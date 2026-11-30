@@ -110,9 +110,6 @@ class Score(BaseModel):
         "since, so the score shown is the one from before (`calculated_at`). Null: the "
         "latest run succeeded.",
     )
-    last_failure_reason: str | None = Field(
-        default=None, description="A short reason for that failure; never a stack trace."
-    )
 
 
 class ScoreRun(BaseModel):

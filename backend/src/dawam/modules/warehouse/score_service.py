@@ -8,6 +8,7 @@ change is triggered by ``score_trigger``, debounced.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
@@ -54,6 +55,8 @@ from .tables import (
     ScoreRunRecord,
     TableMappingRecord,
 )
+
+logger = logging.getLogger("dawam.score")
 
 HISTORY_LIMIT = 100
 KEPT_RUNS = 1000
@@ -130,7 +133,6 @@ class Score:
     disabled_checks: list[DisabledCheck] = field(default_factory=list)
     last_failure_at: datetime | None = None
     """The latest scoring run failed at this time (what is shown is the score before it)."""
-    last_failure_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -256,12 +258,11 @@ class ScoreService:
             disabled = self.disabled_checks(db, warehouse_id)
             warehouse = db.get(DataWarehouseRecord, warehouse_id)
             assert warehouse is not None
-            failed_at, reason = warehouse.score_failed_at, warehouse.score_failure_reason
+            failed_at = warehouse.score_failed_at
         return replace(
             self._view(run, rows),
             disabled_checks=disabled,
             last_failure_at=failed_at,
-            last_failure_reason=reason,
         )
 
     def recalculate_now(self, user: User, workspace_id: uuid.UUID) -> Score:
@@ -276,7 +277,10 @@ class ScoreService:
         try:
             self.recalculate(warehouse_id)
         except Exception as exc:
-            self.record_failure(warehouse_id, failure_reason(exc))
+            try:
+                self.record_failure(warehouse_id, failure_reason(exc))
+            except Exception:
+                logger.exception("could not record the failed score run")
             raise ApiError(
                 500, "score_failed", "Scoring failed again. The score shown is the last good one."
             ) from exc

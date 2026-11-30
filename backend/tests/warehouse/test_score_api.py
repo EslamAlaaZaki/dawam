@@ -450,7 +450,10 @@ def test_a_failed_run_is_recorded_and_the_next_success_clears_it(warehouse: Role
 
     failed_run = score(warehouse)
     assert failed_run["last_failure_at"] is not None
-    assert failed_run["last_failure_reason"] == "RuntimeError: the database went away"
+    assert "last_failure_reason" not in failed_run  # the reason stays server-side
+    with app.state.engine.connect() as conn:
+        stored = conn.execute(sa.text("select score_failure_reason from data_warehouses")).scalar()
+    assert stored == "RuntimeError: the database went away"
     assert failed_run["calculated_at"] == before["calculated_at"]  # still the old score
 
     service.recalculate(_warehouse_id(engine))

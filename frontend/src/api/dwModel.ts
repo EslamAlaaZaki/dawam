@@ -10,29 +10,19 @@ export type DwTableSummary = components["schemas"]["DwTableSummary"];
 export type DwColumn = components["schemas"]["DwColumn"];
 export type StagingResult = components["schemas"]["StagingResult"];
 export type DwLayer = DwTable["layer"];
-export type CreateDwTableRequest =
-  components["schemas"]["CreateDwTableRequest"];
-export type UpdateDwColumnRequest =
-  components["schemas"]["UpdateDwColumnRequest"];
-export type UpdateDwTableRequest =
-  components["schemas"]["UpdateDwTableRequest"];
-export type CreateDwColumnRequest =
-  components["schemas"]["CreateDwColumnRequest"];
+export type CreateDwTableRequest = components["schemas"]["CreateDwTableRequest"];
+export type UpdateDwColumnRequest = components["schemas"]["UpdateDwColumnRequest"];
+export type UpdateDwTableRequest = components["schemas"]["UpdateDwTableRequest"];
+export type CreateDwColumnRequest = components["schemas"]["CreateDwColumnRequest"];
 
-export const FACT_TYPE_LABELS: Record<
-  NonNullable<DwTable["fact_type"]>,
-  string
-> = {
+export const FACT_TYPE_LABELS: Record<NonNullable<DwTable["fact_type"]>, string> = {
   transactional: "Transactional",
   periodic_snapshot: "Periodic snapshot",
   accumulating_snapshot: "Accumulating snapshot",
   factless: "Factless",
 };
 
-export const ADDITIVITY_LABELS: Record<
-  NonNullable<DwColumn["additivity"]>,
-  string
-> = {
+export const ADDITIVITY_LABELS: Record<NonNullable<DwColumn["additivity"]>, string> = {
   additive: "Additive",
   semi_additive: "Semi-additive",
   non_additive: "Non-additive",
@@ -69,8 +59,7 @@ export const NEUTRAL_TYPES = [
   "json",
 ] as const;
 
-const root = (workspaceId: string) =>
-  ["workspace", workspaceId, "dw-model"] as const;
+const root = (workspaceId: string) => ["workspace", workspaceId, "dw-model"] as const;
 const listKey = (workspaceId: string, layer: DwLayer) =>
   [...root(workspaceId), "list", layer] as const;
 const tableKey = (workspaceId: string, tableId: string) =>
@@ -103,11 +92,7 @@ export function useDwTable(workspaceId: string, tableId: string | null) {
     queryFn: async () => {
       const { data, error, response } = await client.GET(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
-        {
-          params: {
-            path: { workspace_id: workspaceId, dw_table_id: tableId as string },
-          },
-        },
+        { params: { path: { workspace_id: workspaceId, dw_table_id: tableId as string } } },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
@@ -202,10 +187,7 @@ export function useUpdateDwTable(workspaceId: string, tableId: string) {
     mutationFn: async (body: UpdateDwTableRequest) => {
       const { data, error, response } = await client.PATCH(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
-        {
-          params: { path: { workspace_id: workspaceId, dw_table_id: tableId } },
-          body,
-        },
+        { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } }, body },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
@@ -232,11 +214,7 @@ export function useUpdateDwColumn(workspaceId: string, tableId: string) {
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}",
         {
           params: {
-            path: {
-              workspace_id: workspaceId,
-              dw_table_id: tableId,
-              dw_column_id: columnId,
-            },
+            path: { workspace_id: workspaceId, dw_table_id: tableId, dw_column_id: columnId },
           },
           body,
         },
@@ -258,9 +236,7 @@ export function useDeleteDwTable(workspaceId: string, tableId: string) {
     mutationFn: async () => {
       const { error, response } = await client.DELETE(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
-        {
-          params: { path: { workspace_id: workspaceId, dw_table_id: tableId } },
-        },
+        { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } } },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
@@ -278,10 +254,7 @@ export function useCreateDwColumn(workspaceId: string, tableId: string) {
     mutationFn: async (body: CreateDwColumnRequest) => {
       const { data, error, response } = await client.POST(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns",
-        {
-          params: { path: { workspace_id: workspaceId, dw_table_id: tableId } },
-          body,
-        },
+        { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } }, body },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
@@ -302,11 +275,7 @@ export function useDeleteDwColumn(workspaceId: string, tableId: string) {
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}",
         {
           params: {
-            path: {
-              workspace_id: workspaceId,
-              dw_table_id: tableId,
-              dw_column_id: columnId,
-            },
+            path: { workspace_id: workspaceId, dw_table_id: tableId, dw_column_id: columnId },
           },
         },
       );

@@ -11071,11 +11071,6 @@ export interface components {
              * @description The latest scoring run failed at this time and no run has succeeded since, so the score shown is the one from before (`calculated_at`). Null: the latest run succeeded.
              */
             last_failure_at?: string | null;
-            /**
-             * Last Failure Reason
-             * @description A short reason for that failure; never a stack trace.
-             */
-            last_failure_reason?: string | null;
         };
         /** ScoreGate */
         ScoreGate: {

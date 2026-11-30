@@ -75,11 +75,17 @@ export function useRecalculateScore(workspaceId: string) {
       }
       return data;
     },
-    onSuccess: (score) => {
-      queryClient.setQueryData(["workspace", workspaceId, "score"], score);
-      return queryClient.invalidateQueries({
-        queryKey: ["workspace", workspaceId, "score-history"],
-      });
-    },
+    onSuccess: (score) =>
+      queryClient.setQueryData(["workspace", workspaceId, "score"], score),
+    // A retry that fails again changes the failure time: reload either way.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["workspace", workspaceId, "score"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["workspace", workspaceId, "score-history"],
+        }),
+      ]),
   });
 }

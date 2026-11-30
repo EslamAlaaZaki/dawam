@@ -214,7 +214,6 @@ function score(extra: object = {}, failed: object[] = FAILURES) {
     checks_failed: failed.length,
     disabled_checks: [],
     last_failure_at: null,
-    last_failure_reason: null,
     ...extra,
   };
 }
@@ -501,7 +500,6 @@ describe("the Staging Evaluation page", () => {
   it("shows a failed run and retries it for an editor", async () => {
     const stale = score({
       last_failure_at: "2026-11-30T09:44:00Z",
-      last_failure_reason: "RuntimeError: x",
     });
     const requests = renderApp(backend(stale, "editor"), PATH);
 
