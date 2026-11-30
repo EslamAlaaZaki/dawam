@@ -27,6 +27,7 @@ import { Loading } from "../shell/Loading";
 import { FixImpacts } from "./FixImpacts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { openFlags } from "./stagingReview";
+import { misfit } from "./stagingTypeFit";
 
 const GRADE_VARIANTS = {
   A: "success",
@@ -55,9 +56,9 @@ const SEVERITY_VARIANTS = {
   info: "neutral",
 } as const;
 
-type Fix = "rename" | "review" | "drop" | null;
+type Fix = "rename" | "review" | "drop" | "edit" | null;
 
-/** The four checks Staging is scored on, in the order they are listed when all pass. */
+/** The five checks Staging is scored on, in the order they are listed when all pass. */
 const CHECKS: {
   code: string;
   title: string;
@@ -103,12 +104,21 @@ const CHECKS: {
     hint: "Check the flagged name or type on Staging Mappings: set your own, or keep the generated one. Either resolves the flag.",
     fix: "review",
   },
+  {
+    code: "types_hold_source",
+    title: "Staging types can hold the source values",
+    category: "Traceability",
+    severity: "error",
+    hint: "Pick a Staging type that can hold every source value: the same family and at least the source's size, or keep the generated type.",
+    fix: "edit",
+  },
 ];
 
 const FIX_LABELS: Record<Exclude<Fix, null>, string> = {
   rename: "Rename in Mappings",
   review: "Review in Mappings",
   drop: "Drop in Mappings",
+  edit: "Edit in Mappings",
 };
 
 const plural = (n: number, one: string, many: string) =>
@@ -174,12 +184,26 @@ function fixTarget(
         }
       : null;
   }
+  if (code === "types_hold_source") {
+    const column = table.columns.find(
+      (c) =>
+        c.mapping_type !== "hashed" &&
+        c.source_type &&
+        misfit(c.source_type, c.data_type),
+    );
+    return column
+      ? {
+          target: { column: column.column_id },
+          edited: column.edited_fields.length > 0,
+        }
+      : null;
+  }
   return null;
 }
 
 /**
  * The Staging Layer's Evaluation page: its score (kept apart from the Data Warehouse score),
- * the trend, and the four checks it is scored on, each failing one with the objects at fault
+ * the trend, and the five checks it is scored on, each failing one with the objects at fault
  * and a button that opens Mappings ready to fix it. A scoring run that failed is shown, with
  * a retry for owners and editors.
  */
@@ -382,7 +406,7 @@ export function StagingEvaluationPanel({
           </h4>
           <span className="text-sm text-muted-foreground tabular-nums">
             {failed.length > 0
-              ? `${failing} of 4 failing · ${plural(failed.length, "issue", "issues")} on ${plural(issueTables, "table", "tables")}`
+              ? `${failing} of 5 failing · ${plural(failed.length, "issue", "issues")} on ${plural(issueTables, "table", "tables")}`
               : `All 4 pass on all ${tableCount} tables`}
           </span>
         </div>

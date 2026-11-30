@@ -55,6 +55,8 @@ function column(
     mapping_type,
     source_column_name: mapping_type === "system" ? null : name,
     source_data_type: mapping_type === "system" ? null : "varchar(40)",
+    source_type:
+      mapping_type === "system" ? null : { type: "string", length: 40 },
     is_pii: mapping_type === "hashed",
     mapping_version: mapping_type === "system" ? null : 1,
     is_nullable: true,
@@ -541,6 +543,36 @@ describe("the Staging Mappings page", () => {
       name: "customer_id",
       is_nullable: false,
     });
+  });
+
+  it("warns, without blocking Save, when the chosen type cannot hold the source", async () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.columns[0] = {
+      ...mappings.tables[0]!.columns[0]!,
+      column_name: "CustomerID",
+    };
+    renderApp(backend(mappings, "editor"), PATH);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit CustomerID" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("Length"), {
+      target: { value: "10" },
+    });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "varchar(10) is shorter than the source's varchar(40).",
+    );
+
+    fireEvent.change(within(dialog).getByLabelText("Data type"), {
+      target: { value: "integer" },
+    });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "integer can't hold varchar values from the source; the load would fail.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("fixes the type of a hashed column: the type control is disabled", async () => {

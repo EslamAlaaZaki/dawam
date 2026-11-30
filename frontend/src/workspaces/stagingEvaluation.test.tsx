@@ -54,6 +54,7 @@ const clock = (iso: string) =>
 const CUSTOMERS = "a0000000-0000-4000-8000-000000000001";
 const ACCOUNTS = "a0000000-0000-4000-8000-000000000002";
 const TIER = "b0000000-0000-4000-8000-000000000001";
+const ACCOUNT_ID = "b0000000-0000-4000-8000-000000000003";
 
 function column(id: string, name: string, extra: object = {}) {
   return {
@@ -67,6 +68,7 @@ function column(id: string, name: string, extra: object = {}) {
     mapping_type: "direct",
     source_column_name: name,
     source_data_type: "varchar(40)",
+    source_type: { type: "string", length: 40 },
     is_pii: false,
     mapping_version: 1,
     is_nullable: true,
@@ -117,7 +119,13 @@ const MAPPINGS = {
       version: 1,
       edited_fields: [],
       naming_violations: [{ code: "prefix", message: "m", expected: "stg_" }],
-      columns: [column("b0000000-0000-4000-8000-000000000003", "id")],
+      columns: [
+        column(ACCOUNT_ID, "id", {
+          data_type: { type: "integer" },
+          source_data_type: "timestamp",
+          source_type: { type: "timestamp" },
+        }),
+      ],
     },
   ],
   totals: {
@@ -362,7 +370,7 @@ describe("the Staging Evaluation page", () => {
     );
   });
 
-  it("lists the four checks, failing first and errors before warnings", async () => {
+  it("lists the five checks, failing first and errors before warnings", async () => {
     const failed = [
       ...FAILURES,
       failure(
@@ -377,7 +385,7 @@ describe("the Staging Evaluation page", () => {
 
     await screen.findByRole("heading", { name: /Staging evaluation/ });
     expect(
-      screen.getByText("4 of 4 failing · 5 issues on 2 tables"),
+      screen.getByText("4 of 5 failing · 5 issues on 2 tables"),
     ).toBeInTheDocument();
     const titles = within(screen.getByRole("region", { name: "Checks" }))
       .getAllByRole("group")
@@ -387,6 +395,7 @@ describe("the Staging Evaluation page", () => {
       "Naming conventions respected",
       "No mapping references a column flagged source_removed",
       "Generated names and type translations flagged for review are resolved",
+      "Staging types can hold the source values",
     ]);
   });
 
@@ -417,13 +426,13 @@ describe("the Staging Evaluation page", () => {
     ).toHaveTextContent("Traceability · Warning in Staging");
   });
 
-  it("says all four pass when nothing fails", async () => {
+  it("says all five pass when nothing fails", async () => {
     renderApp(backend(score({}, [])), PATH);
 
     expect(
-      await screen.findByText("All 4 pass on all 2 tables"),
+      await screen.findByText("All 5 pass on all 2 tables"),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("All 2 tables pass")).toHaveLength(4);
+    expect(screen.getAllByText("All 2 tables pass")).toHaveLength(5);
   });
 
   it("opens Mappings with the column, the table's Rename, or just the page", async () => {
@@ -438,6 +447,30 @@ describe("the Staging Evaluation page", () => {
     );
     expect(currentLocation()).toBe(
       `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmappings&table=${CUSTOMERS}&column=${TIER}`,
+    );
+  });
+
+  it("opens the Edit dialog of the column whose type cannot hold the source", async () => {
+    const failed = [
+      failure(
+        "types_hold_source",
+        "error",
+        ACCOUNTS,
+        "Stg_Accounts",
+        "Stg_Accounts.id: integer can't hold timestamp values from the source.",
+      ),
+    ];
+    renderApp(backend(score({}, failed), "editor"), PATH);
+
+    const check = await screen.findByRole("group", {
+      name: "Staging types can hold the source values",
+    });
+    expect(check).toHaveTextContent("Traceability � Error");
+    fireEvent.click(
+      within(check).getByRole("button", { name: "Edit in Mappings" }),
+    );
+    expect(currentLocation()).toBe(
+      `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmappings&table=${ACCOUNTS}&column=${ACCOUNT_ID}`,
     );
   });
 

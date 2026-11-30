@@ -31,6 +31,7 @@ import { toast } from "../components/ui/sonner";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
 import { Callout, ErrorText, Hint, labelClasses, monoClasses } from "./parts";
 import { flagLabel, isTypeFlag, openFlags } from "./stagingReview";
+import { misfit } from "./stagingTypeFit";
 
 type DataType = StagingMappingColumn["data_type"];
 
@@ -191,6 +192,7 @@ function ColumnForm({
   const [name, setName] = useState(column.column_name);
   const [type, setType] = useState(column.data_type.type);
   const [notNull, setNotNull] = useState(!column.is_nullable);
+  const [typed, setTyped] = useState<DataType>(column.data_type);
   const flags = openFlags(column);
   const [kept, keep] = useKept();
   const source = [
@@ -201,6 +203,8 @@ function ColumnForm({
     .filter(Boolean)
     .join(".");
   const shown = problem(update.error);
+  const fit =
+    !hashed && column.source_type ? misfit(column.source_type, typed) : null;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -234,7 +238,14 @@ function ColumnForm({
   }
 
   return (
-    <form className="flex flex-col gap-3.5" onSubmit={onSubmit}>
+    <form
+      className="flex flex-col gap-3.5"
+      onSubmit={onSubmit}
+      onChange={(event) => {
+        const data = new FormData(event.currentTarget);
+        setTyped(readDataType(data, String(data.get("data_type") ?? type)));
+      }}
+    >
       <DialogHeader>
         <DialogTitle>Edit column</DialogTitle>
         <DialogDescription className={monoClasses}>
@@ -279,6 +290,16 @@ function ColumnForm({
         disabled={hashed}
         inline
       />
+      {fit && (
+        <p
+          role="alert"
+          className={`text-sm ${fit.kind === "incompatible" ? "text-danger-strong" : "text-warning-strong"}`}
+        >
+          {fit.kind === "incompatible"
+            ? fit.message.replace(/\.$/, "; the load would fail.")
+            : fit.message}
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <Checkbox
           id="staging-not-null"
