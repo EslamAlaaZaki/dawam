@@ -13,7 +13,7 @@ This directory contains documentation for DAWAM, a self-hosted data warehouse me
 - **[Specification](./spec.md)** — Full product specification (§ 6 covers features and modules).
 - **[AI Architecture](./ai-architecture.md)** — How the AI side works today: gateway, agent loop, tools, RAG and safety.
 - **[AI Enhancements](./ai-enhancements.md)** — The AI roadmap, with the status of each item.
-- **[Architecture diagrams](./architecture/)** — Interactive, source-linked diagrams: system overview, backend modules, background jobs, source database access, functional use cases and the AI architecture.
+- **[Architecture diagrams](./architecture/)** — Interactive, source-linked diagrams: system overview, backend modules, background jobs, source database access, the database ERD, functional use cases and the AI architecture.
 - **[Architecture Decision Records](./adr/)** — Design decisions and their rationale.
 - **[Agent working agreements](./agents/)** — Issue tracker, triage labels, domain docs and the ticket workflow for coding agents.
 
@@ -86,6 +86,8 @@ docs/
 ├── ai-architecture.md        # How the AI side works today
 ├── ai-enhancements.md        # AI roadmap
 ├── agents/                   # Working agreements for coding agents
+├── architecture/             # Interactive diagrams and the database ERD
+├── assets/                   # Banner and images used by the READMEs
 └── adr/                      # Architecture Decision Records
     ├── 0001-*.md
     ├── 0002-*.md

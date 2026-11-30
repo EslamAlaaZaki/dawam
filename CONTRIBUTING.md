@@ -149,7 +149,7 @@ frontend/
     auth/ admin/ profile/ shell/ workspaces/   screens
     components/     shared components (shadcn/ui in components/ui)
     diagrams/       star schema, lineage and bus matrix diagrams
-    lib/            shared helpers (utils.ts)
+    lib/            shared helpers (utils.ts, relativeTime.ts, typeText.ts)
     security/       security headers (with proxy.ts)
     test/           test harness for component tests
 e2e/                Playwright end-to-end tests (smoke journey and keyboard walkthrough)

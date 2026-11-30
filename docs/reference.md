@@ -151,9 +151,13 @@ paged with `limit` and an opaque `cursor` (the previous page's `next_cursor`).
 - Endpoints: `GET|POST /api/v1/workspaces`, `GET|PATCH /api/v1/workspaces/{workspace_id}`,
   `GET /api/v1/workspaces/{workspace_id}/progress` (stage progress: Source Analysis per
   Source System, KPIs, DW Modeling per Layer; every member sees the same).
-- A Workspace opens as a folder tree (Systems; Data Warehouse with KPIs, Staging, Core and
-  Mart, each with Model, Mappings and Evaluation; Lineage, Score, DDL). The selected folder
-  is the `folder` URL parameter, so it can be linked and reloaded.
+- A Workspace opens as a folder tree: Systems (each Source System with Connection, Source
+  schema, ER diagram, Profiling, PII, Documents, KPIs and Outputs); Data Warehouse (before it
+  is set up, Set up Data Warehouse and KPIs; once it is set up, Staging with Mappings and
+  Evaluation, Core and Mart each with Model, Mappings and Evaluation, then KPIs, Lineage,
+  Score, Files and DDL); and Document index.
+  Staging has no Model page: its tables are generated and edited on Mappings. The selected
+  folder is the `folder` URL parameter, so it can be linked and reloaded.
 - Members: every member sees who belongs (`GET .../members`, not paged: a team's worth
   of members, by display name) and can leave (`POST
   .../leave`). Owners add an existing user by email with a role (`POST .../members`),

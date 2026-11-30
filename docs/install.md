@@ -260,13 +260,14 @@ To run DAWAM fully offline with no internet access:
    ```bash
    docker compose build
    docker pull pgvector/pgvector:pg16
+   docker pull searxng/searxng:2026.10.17-1c10abe2d   # the tag in compose.yaml
    docker pull ollama/ollama   # optional, for local models
-   docker save dawam-app dawam-worker dawam-web dawam-edge pgvector/pgvector:pg16 ollama/ollama | gzip > dawam-images.tar.gz
+   docker save dawam-app dawam-worker dawam-web dawam-edge pgvector/pgvector:pg16 searxng/searxng:2026.10.17-1c10abe2d ollama/ollama | gzip > dawam-images.tar.gz
    ```
 
    The `app` and `worker` images already contain the document AI models (Docling, RapidOCR), so indexing needs no
-   internet ([`deploy/README.md`](../deploy/README.md), "Document AI: CPU vs GPU"). The images are per service: `dawam-app`, `dawam-worker`, `dawam-web`, `dawam-edge`, plus `pgvector/pgvector:pg16`
-   and (optional) `ollama/ollama`. Check `docker images` if your Compose project name differs.
+   internet ([`deploy/README.md`](../deploy/README.md), "Document AI: CPU vs GPU"). The images are per service: `dawam-app`, `dawam-worker`, `dawam-web`, `dawam-edge`, plus `pgvector/pgvector:pg16`,
+   `searxng/searxng` (it starts with the default stack, but only an admin who turns on web access uses it) and (optional) `ollama/ollama`. Check `docker images` if your Compose project name differs.
 
 2. **Transfer the archive** to the air-gapped network (USB drive, secure transfer, etc.).
 

@@ -62,6 +62,12 @@ required. `.env.example` has a longer comment on each setting.
 | `DAWAM_CRAWL4AI_API_TOKEN` | none | The token that server requires; the Compose files hand it this same variable, and without one DAWAM cannot reach it. Only ever sent to that server. Generate one with `openssl rand -hex 32` |
 | `DAWAM_SCORE_DEBOUNCE_SECONDS` | `2` | Wait after a design change before the Data Warehouse score is recalculated |
 
+## Web search (`searxng`)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEARXNG_SECRET` | `change-me` | Secret key of the bundled `searxng` service; set any long random string (`openssl rand -hex 32`). Read by Compose, not by DAWAM |
+
 ## Documents (document AI)
 
 | Variable | Default | What it does |

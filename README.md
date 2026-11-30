@@ -22,8 +22,8 @@ design decision traceable to the real source schema and an AI assistant at each 
 
 ---
 
-> **Status:** under active development toward Release 1. Expect changes to features and
-> the API between versions.
+> **Status:** Release 1 is out (the current version is 1.4). Stage 4, DW Implementation, is
+> the next phase. The API can still change between versions.
 
 ## Why DAWAM
 
@@ -124,6 +124,7 @@ flowchart LR
     app & worker --> llm["LLM providers<br/>local or cloud"]
     app & worker --> sources[("Source databases<br/>read-only")]
     app --> smtp["SMTP"]
+    app -.-> search["searxng<br/>web search"]
 ```
 
 Interactive diagrams, where every box links to the code it is based on:
