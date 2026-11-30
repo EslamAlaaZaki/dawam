@@ -33,6 +33,11 @@ class DataWarehouseRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     version: Mapped[int] = mapped_column()
     """Starts at 1 and goes up by one on every edit (optimistic concurrency, spec §8.3)."""
+    score_failed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    """When the latest scoring run failed; ``None`` once a later run succeeds. Written by a
+    plain UPDATE, so recording it is not itself a design change that rescores."""
+    score_failure_reason: Mapped[str | None] = mapped_column(sa.String(300))
+    """A short reason for that failure (the error's type and first line, never a stack trace)."""
 
 
 TABLE_NAME_UNIQUE = "uq_dw_tables_layer_name"

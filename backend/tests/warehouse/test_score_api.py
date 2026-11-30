@@ -428,6 +428,110 @@ def test_a_zero_debounce_scores_at_once_and_a_shutdown_drops_pending_runs():
     assert len(runs) == 1
 
 
+# --- failed runs ---------------------------------------------------------------------
+
+
+def test_a_failed_run_is_recorded_and_the_next_success_clears_it(warehouse: RoleClients, app):
+    engine = app.state.engine
+    service = ScoreService(
+        engine,
+        workspaces=WorkspaceService(engine, clock=lambda: datetime.now(UTC)),
+        clock=lambda: datetime.now(UTC),
+    )
+    before = score(warehouse)
+    assert before["last_failure_at"] is None
+
+    def broken(_id: uuid.UUID) -> None:
+        raise RuntimeError("the database went away\nTraceback (most recent call last)")
+
+    ScoreScheduler(broken, debounce_seconds=0, on_failure=service.record_failure).request(
+        _warehouse_id(engine)
+    )
+
+    failed_run = score(warehouse)
+    assert failed_run["last_failure_at"] is not None
+    assert failed_run["last_failure_reason"] == "RuntimeError: the database went away"
+    assert failed_run["calculated_at"] == before["calculated_at"]  # still the old score
+
+    service.recalculate(_warehouse_id(engine))
+
+    assert score(warehouse)["last_failure_at"] is None
+
+
+def test_recording_a_failure_is_not_itself_a_design_change(warehouse: RoleClients, app):
+    engine = app.state.engine
+    runs = len(history(warehouse))
+    ScoreScheduler(
+        lambda _id: 1 / 0,
+        debounce_seconds=0,
+        on_failure=ScoreService(
+            engine,
+            workspaces=WorkspaceService(engine, clock=lambda: datetime.now(UTC)),
+            clock=lambda: datetime.now(UTC),
+        ).record_failure,
+    ).request(_warehouse_id(engine))
+
+    assert len(history(warehouse)) == runs
+
+
+def test_the_scheduler_survives_a_failing_failure_hook():
+    def broken(*_args) -> None:
+        raise RuntimeError("no")
+
+    ScoreScheduler(broken, debounce_seconds=0, on_failure=broken).request(uuid.uuid4())
+
+
+def test_recalculate_runs_the_score_now_and_clears_a_failure(warehouse: RoleClients, app):
+    engine = app.state.engine
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update data_warehouses set score_failed_at = now(),"
+                " score_failure_reason = 'RuntimeError: x'"
+            )
+        )
+    runs = len(history(warehouse))
+
+    response = warehouse.client("editor").post(f"{base(warehouse)}/score/recalculate")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["last_failure_at"] is None
+    assert len(history(warehouse)) == runs + 1
+
+
+@pytest.mark.parametrize(("role", "status"), [("viewer", 403), ("editor", 200), ("owner", 200)])
+def test_only_owners_and_editors_can_recalculate(warehouse: RoleClients, role: str, status: int):
+    response = warehouse.client(role).post(f"{base(warehouse)}/score/recalculate")
+
+    assert response.status_code == status, response.text
+
+
+def test_recalculate_needs_a_data_warehouse(roles: RoleClients):
+    response = roles.client("editor").post(f"{base(roles)}/score/recalculate")
+
+    assert response.status_code == 404
+
+
+def test_staging_words_the_sql_check_as_dawams_own(warehouse: RoleClients, app):
+    engine = app.state.engine
+    staging_id = _staging_table(engine, _warehouse_id(engine), "stg_crm_dbo_orders", ["amt"])
+    score(warehouse)  # a first run exists; then plant a failed result for it to read
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into score_check_results (id, data_warehouse_id, check_code, severity,"
+                " layer, object_type, object_id, table_id, object_name, passed, message)"
+                " values (:id, :wh, 'mapping_parses', 'error', :layer, 'table', :t, :t,"
+                " 'stg_crm_dbo_orders', false, 'Does not parse: x.')"
+            ),
+            {"id": uuid.uuid4(), "wh": _warehouse_id(engine), "t": staging_id, "layer": "staging"},
+        )
+
+    [found] = failed(score(warehouse), "mapping_parses")
+
+    assert found["title"] == "Generated mapping SQL is valid"
+
+
 # --- the assistant's tool ------------------------------------------------------------
 
 

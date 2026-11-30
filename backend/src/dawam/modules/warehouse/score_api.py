@@ -104,6 +104,15 @@ class Score(BaseModel):
     disabled_checks: list[DisabledCheck] = Field(
         description="Left out of the score, with the owner's reason."
     )
+    last_failure_at: datetime | None = Field(
+        default=None,
+        description="The latest scoring run failed at this time and no run has succeeded "
+        "since, so the score shown is the one from before (`calculated_at`). Null: the "
+        "latest run succeeded.",
+    )
+    last_failure_reason: str | None = Field(
+        default=None, description="A short reason for that failure; never a stack trace."
+    )
 
 
 class ScoreRun(BaseModel):
@@ -127,6 +136,16 @@ def get_score(workspace_id: uuid.UUID, user: CurrentUser, scores: ScoreServiceDe
     to the object and a fix hint. It is recalculated after every design change. 404 before
     the Data Warehouse is set up."""
     return scores.current(user, workspace_id)
+
+
+@router.post("/recalculate", operation_id="recalculateScore", response_model=Score)
+def recalculate_score(
+    workspace_id: uuid.UUID, user: CurrentUser, scores: ScoreServiceDep
+) -> svc.Score:
+    """Score the Data Warehouse now and return the new score (owners and editors): the retry
+    after a failed run. A successful run clears `last_failure_at`; one that fails again is
+    500 `score_failed`. 404 before the Data Warehouse is set up."""
+    return scores.recalculate_now(user, workspace_id)
 
 
 @router.get("/history", operation_id="getScoreHistory", response_model=ScoreHistory)

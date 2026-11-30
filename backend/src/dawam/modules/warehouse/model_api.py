@@ -89,6 +89,14 @@ class ReviewFlag(BaseModel):
         description="`placeholder`, `truncated`, `collision`, `lossy_type` or `fallback_type`."
     )
     message: str
+    reviewed_by: uuid.UUID | None = Field(
+        default=None, description="Who kept the generated value (marked the flag reviewed)."
+    )
+    reviewed_at: datetime | None = Field(
+        default=None,
+        description="When it was marked reviewed; a reviewed flag counts as resolved. A sync "
+        "that raises the flag again for a new source change brings it back unreviewed.",
+    )
 
 
 class DwColumn(BaseModel):
@@ -211,6 +219,11 @@ class UpdateDwTableRequest(BaseModel):
     unknown_member_defaults: dict[str, DefaultValue] | None = Field(
         None, description="Replaces the unknown member's default values (dimensions)."
     )
+    keep_flags: list[str] | None = Field(
+        None,
+        description="Staging only: the codes of review flags to mark reviewed without changing "
+        "the value (keep the generated one). Works on a hashed column too.",
+    )
 
 
 class CreateDwColumnRequest(BaseModel):
@@ -240,6 +253,11 @@ class UpdateDwColumnRequest(BaseModel):
     semantic_type: str | None = None
     pii_note: str | None = Field(
         None, description="A handling note; only on a PII-derived column. Null clears it."
+    )
+    keep_flags: list[str] | None = Field(
+        None,
+        description="Staging only: the codes of review flags to mark reviewed without changing "
+        "the value (keep the generated one). Works on a hashed column too.",
     )
 
 
@@ -342,7 +360,12 @@ def update_table(
     `version_conflict` if `version` is stale; 422 `invalid_model`."""
     return _table(
         model.update_table(
-            user, workspace_id, dw_table_id, version=body.version, changes=_fields(body)
+            user,
+            workspace_id,
+            dw_table_id,
+            version=body.version,
+            changes=_fields(body, skip=("keep_flags",)),
+            keep_flags=body.keep_flags or (),
         )
     )
 
@@ -394,7 +417,8 @@ def update_column(
             dw_table_id,
             dw_column_id,
             version=body.version,
-            changes=_fields(body, nullable=_NULLABLE_COLUMN),
+            changes=_fields(body, nullable=_NULLABLE_COLUMN, skip=("keep_flags",)),
+            keep_flags=body.keep_flags or (),
         )
     )
 

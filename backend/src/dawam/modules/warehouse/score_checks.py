@@ -37,7 +37,7 @@ from .scoring import (
     fail,
     finding,
 )
-from .staging_naming import TYPE_FLAGS
+from .staging_naming import open_flags
 
 MODEL = ("core", "mart")
 STAGING = ("staging",)
@@ -677,12 +677,8 @@ def no_source_removed_inputs(table: DesignTable, design: Design) -> Outcome | No
 
 def _open_flags(flags, edited_fields) -> list[str]:
     """The flags not yet resolved: a flag is resolved once the user overrides the field it
-    is about."""
-    return [
-        str(f.get("message") or f.get("code"))
-        for f in flags
-        if ("data_type" if f.get("code") in TYPE_FLAGS else "name") not in edited_fields
-    ]
+    is about, or marks it reviewed."""
+    return [str(f.get("message") or f.get("code")) for f in open_flags(flags, edited_fields)]
 
 
 @registry.table_check(

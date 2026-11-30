@@ -21,7 +21,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 
 from .naming import NamingViolation, check_staging_name
 from .platforms import max_identifier_length
-from .staging_naming import TYPE_FLAGS
+from .staging_naming import open_flags
 from .tables import (
     DELETED,
     ColumnMappingRecord,
@@ -213,12 +213,8 @@ def _is_audit(column: DwColumnRecord) -> bool:
 
 def _open_flags(column: StagingMappingColumn) -> list[dict[str, Any]]:
     """The flags the user has not resolved: setting the type (or the name) resolves a type
-    (or name) flag."""
-    return [
-        f
-        for f in column.review_flags
-        if ("data_type" if f.get("code") in TYPE_FLAGS else "name") not in column.edited_fields
-    ]
+    (or name) flag, and so does marking it reviewed."""
+    return [dict(f) for f in open_flags(column.review_flags, column.edited_fields)]
 
 
 def _totals(tables: list[StagingMappingTable], limit: int) -> StagingMappingTotals:

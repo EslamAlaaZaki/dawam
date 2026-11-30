@@ -137,16 +137,18 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     # Revocations of a Layer's approval are timed like the change that caused them.
     install_approval_clock(engine, services.clock)
     # Every committed design change rescores the Data Warehouse, debounced (warehouse).
+    scoring = ScoreService(
+        engine,
+        workspaces=WorkspaceService(engine, clock=services.clock),
+        clock=services.clock,
+        kpis=kpis_for_score,
+    )
     install_score_recalculation(
         engine,
         ScoreScheduler(
-            ScoreService(
-                engine,
-                workspaces=WorkspaceService(engine, clock=services.clock),
-                clock=services.clock,
-                kpis=kpis_for_score,
-            ).recalculate,
+            scoring.recalculate,
             debounce_seconds=settings.score_debounce_seconds,
+            on_failure=scoring.record_failure,
         ),
     )
 

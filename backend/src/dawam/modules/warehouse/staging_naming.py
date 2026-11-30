@@ -13,15 +13,47 @@ import hashlib
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from .platforms import TargetPlatform, is_reserved_word, max_identifier_length
 
 FlagCode = Literal["placeholder", "truncated", "collision", "lossy_type", "fallback_type"]
 TYPE_FLAGS: tuple[FlagCode, ...] = ("lossy_type", "fallback_type")
 """The flags about a column's translated type; the others are about a name."""
+
+
+def flag_field(flag: Mapping[str, Any]) -> str:
+    """The field a flag is about: setting it resolves the flag."""
+    return "data_type" if flag.get("code") in TYPE_FLAGS else "name"
+
+
+def is_resolved(flag: Mapping[str, Any], edited_fields: Collection[str]) -> bool:
+    """A flag is resolved once the user overrides the field it is about, or marks it
+    reviewed (keeps the generated value)."""
+    return bool(flag.get("reviewed_at")) or flag_field(flag) in edited_fields
+
+
+def open_flags(
+    flags: Iterable[Mapping[str, Any]], edited_fields: Collection[str]
+) -> list[Mapping[str, Any]]:
+    """The flags still to be resolved."""
+    return [f for f in flags if not is_resolved(f, edited_fields)]
+
+
+def mark_reviewed(
+    flags: Iterable[Mapping[str, Any]], codes: Collection[str], by: str, at: str
+) -> list[dict[str, Any]]:
+    """The flags with those ``codes`` marked reviewed (by whom, when); a sync that raises a
+    flag again writes a fresh one, so it comes back unreviewed."""
+    return [
+        {**f, "reviewed_by": by, "reviewed_at": at}
+        if f.get("code") in codes and not f.get("reviewed_at")
+        else dict(f)
+        for f in flags
+    ]
+
 
 HASH_LENGTH = 6
 RESERVED_SUFFIX = "_col"

@@ -27,6 +27,7 @@ from .mapping_service import SYSTEM_ROLES
 from .pii_propagation import propagate_pii
 from .score_checks import is_date_dimension
 from .score_checks import registry as default_registry
+from .score_trigger import failure_reason
 from .scoring import (
     ALL_LAYERS,
     SEVERITY_WEIGHTS,
@@ -58,6 +59,9 @@ HISTORY_LIMIT = 100
 KEPT_RUNS = 1000
 """Summary rows kept per Data Warehouse; the oldest go first."""
 MESSAGE_MAX_LENGTH = 1000
+STAGING_TITLES = {"mapping_parses": "Generated mapping SQL is valid"}
+"""A check's title where the Staging Layer words it differently: its SQL is DAWAM's, not
+the user's."""
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,9 @@ class Score:
     checks_passed: int
     checks_failed: int
     disabled_checks: list[DisabledCheck] = field(default_factory=list)
+    last_failure_at: datetime | None = None
+    """The latest scoring run failed at this time (what is shown is the score before it)."""
+    last_failure_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -247,7 +254,43 @@ class ScoreService:
                 )
             )
             disabled = self.disabled_checks(db, warehouse_id)
-        return replace(self._view(run, rows), disabled_checks=disabled)
+            warehouse = db.get(DataWarehouseRecord, warehouse_id)
+            assert warehouse is not None
+            failed_at, reason = warehouse.score_failed_at, warehouse.score_failure_reason
+        return replace(
+            self._view(run, rows),
+            disabled_checks=disabled,
+            last_failure_at=failed_at,
+            last_failure_reason=reason,
+        )
+
+    def recalculate_now(self, user: User, workspace_id: uuid.UUID) -> Score:
+        """Score the Data Warehouse now (owners and editors) and return the new score: the
+        retry after a failed run. A run that fails again is recorded and is 500
+        ``score_failed``. 404 ``not_found`` before set up."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse_id = self._warehouse_id(db, workspace_id)
+        if warehouse_id is None:
+            raise _not_set_up()
+        try:
+            self.recalculate(warehouse_id)
+        except Exception as exc:
+            self.record_failure(warehouse_id, failure_reason(exc))
+            raise ApiError(
+                500, "score_failed", "Scoring failed again. The score shown is the last good one."
+            ) from exc
+        return self.current(user, workspace_id)
+
+    def record_failure(self, data_warehouse_id: uuid.UUID, reason: str) -> None:
+        """Remember that a run failed, with a short reason, until a run succeeds. A plain
+        UPDATE: it is not a design change, so it does not trigger another run."""
+        with Session(self._engine) as db, db.begin():
+            db.execute(
+                sa.update(DataWarehouseRecord)
+                .where(DataWarehouseRecord.id == data_warehouse_id)
+                .values(score_failed_at=self._clock(), score_failure_reason=reason[:300])
+            )
 
     def disabled_checks(self, db: Session, warehouse_id: uuid.UUID) -> list[DisabledCheck]:
         """The checks switched off for the Data Warehouse, with their reasons, by code."""
@@ -379,6 +422,12 @@ class ScoreService:
             )
             report = evaluate(self._design(db, warehouse), self._registry, disabled=switched_off)
             self._store(db, warehouse.id, report)
+            if warehouse.score_failed_at is not None:
+                db.execute(
+                    sa.update(DataWarehouseRecord)
+                    .where(DataWarehouseRecord.id == warehouse.id)
+                    .values(score_failed_at=None, score_failure_reason=None)
+                )
             return report
 
     # --- internals -------------------------------------------------------------------
@@ -594,9 +643,10 @@ class ScoreService:
 
     def _failed(self, row: ScoreCheckResultRecord) -> FailedCheck:
         spec = self._registry.spec(row.check_code)
+        title = STAGING_TITLES.get(row.check_code) if row.layer == "staging" else None
         return FailedCheck(
             check_code=row.check_code,
-            title=spec.title if spec else row.check_code,
+            title=title or (spec.title if spec else row.check_code),
             category=spec.category if spec else "",
             severity=row.severity,
             layer=row.layer,

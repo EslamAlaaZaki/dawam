@@ -751,6 +751,20 @@ def test_review_flags_are_resolved_by_overriding_the_flagged_field():
     assert not result(report, "review_flags_resolved", name="stg_erp_dbo_tbl_007").passed
 
 
+def test_a_reviewed_flag_counts_as_resolved_without_an_override():
+    lossy = {
+        "code": "lossy_type",
+        "message": "NUMBER without precision became numeric(38,10).",
+        "reviewed_by": "someone",
+        "reviewed_at": "2026-01-01T00:00:00+00:00",
+    }
+    kept = _staging("stg_erp_dbo_kept", columns=(col("total", review_flags=(lossy,)),))
+    table_kept = _staging("stg_erp_dbo_tbl_007", review_flags=(lossy | {"code": "placeholder"},))
+    report = run(kept, table_kept)
+    assert result(report, "review_flags_resolved", name="stg_erp_dbo_kept").passed
+    assert result(report, "review_flags_resolved", name="stg_erp_dbo_tbl_007").passed
+
+
 # --- staging -------------------------------------------------------------------------
 
 
