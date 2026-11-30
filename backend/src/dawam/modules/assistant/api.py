@@ -22,7 +22,7 @@ from dawam.platform.pii_validators import redact_json
 
 from .assembly import build_assistant_service
 from .internal.agent import Reasoning, Text, ToolFinished
-from .internal.mentions import MAX_MENTIONS
+from .internal.mentions import MAX_MENTION_IDS, MAX_MENTIONS
 from .service import (
     AssistantService,
     ChatMessage,
@@ -278,7 +278,7 @@ class SendMessageRequest(BaseModel):
     )
     file_ids: list[uuid.UUID] = Field(
         default_factory=list,
-        max_length=MAX_MENTIONS,
+        max_length=MAX_MENTION_IDS,
         description=f"Workspace files the member @mentions (at most {MAX_MENTIONS}; duplicates "
         "count once), from `searchWorkspaceFiles`. Their text goes with this message within a "
         "budget, else a reference to them. 404 for a file not in the Workspace, 422 "

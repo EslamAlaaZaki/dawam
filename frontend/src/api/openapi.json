@@ -32966,7 +32966,7 @@
               "format": "uuid"
             },
             "type": "array",
-            "maxItems": 50,
+            "maxItems": 500,
             "title": "File Ids",
             "description": "Workspace files the member @mentions (at most 50; duplicates count once), from `searchWorkspaceFiles`. Their text goes with this message within a budget, else a reference to them. 404 for a file not in the Workspace, 422 `file_has_no_text`."
           }

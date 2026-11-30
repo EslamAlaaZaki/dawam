@@ -25,6 +25,8 @@ from .prompt import quote_data
 
 MAX_MENTIONS = 50
 """File ids one message may mention (a technical cap, not a product limit)."""
+MAX_MENTION_IDS = 500
+"""Ids one request may list before duplicates are dropped; ``MAX_MENTIONS`` caps the rest."""
 MENTION_SHARE = 0.25
 """The share of the answering model's window one message's mentioned files may fill."""
 MAX_FILE_TOKENS = 8000
@@ -52,10 +54,16 @@ class Preview:
     rows: list[list[Any]]
 
 
-def in_full(sizes: Sequence[int], window: int | None) -> list[bool]:
+def mention_budget(window: int | None) -> int:
+    """The tokens of file text one message's mentions may fill: ``MENTION_SHARE`` of
+    ``window``. The earlier messages of the history share one such budget between them."""
+    return int((window or DEFAULT_WINDOW) * MENTION_SHARE)
+
+
+def in_full(sizes: Sequence[int], window: int | None, budget: int | None = None) -> list[bool]:
     """Which of files of ``sizes`` (estimated tokens) go in full: smallest first, each at most
-    ``MAX_FILE_TOKENS``, all together at most ``MENTION_SHARE`` of ``window``."""
-    budget = int((window or DEFAULT_WINDOW) * MENTION_SHARE)
+    ``MAX_FILE_TOKENS``, all together at most ``budget`` (default: ``mention_budget``)."""
+    budget = mention_budget(window) if budget is None else budget
     chosen = [False] * len(sizes)
     used = 0
     for i in sorted(range(len(sizes)), key=lambda i: sizes[i]):
@@ -80,13 +88,16 @@ def mention_block(
     shared: bool,
     preview: Callable[[MentionedFile], Preview | None],
     inspect: Inspector,
-) -> str:
-    """The text added to the member's message for ``files``. ``shared``: the Workspace
+    budget: int | None = None,
+) -> tuple[str, int]:
+    """The text added to the member's message for ``files``, and the tokens of file text it
+    sent in full (at most ``budget``, default ``mention_budget``). ``shared``: the Workspace
     shares documents with the AI (else only references go). ``preview`` gives an
     over-budget spreadsheet's first rows (``None``: it cannot be read). A file's text that
     looks like a prompt injection still goes, under a warning."""
     sizes = [estimate_tokens(f.text) for f in files]
-    full = in_full(sizes, window) if shared else [False] * len(files)
+    full = in_full(sizes, window, budget) if shared else [False] * len(files)
+    used = sum(size for size, whole in zip(sizes, full, strict=True) if whole)
     parts = [HEADER]
     for file, size, whole in sorted(zip(files, sizes, full, strict=True), key=lambda part: part[1]):
         if whole:
@@ -115,7 +126,7 @@ def mention_block(
                 + "\nToo large to include in full. Search inside it with search_documents "
                 f'(file_ids: ["{file.file.id}"]), or read a text file with read_file.'
             )
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), used
 
 
 @dataclass(frozen=True)

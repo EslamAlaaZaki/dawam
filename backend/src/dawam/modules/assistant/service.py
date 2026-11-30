@@ -71,6 +71,7 @@ from .internal.mentions import (
     Preview,
     history_note,
     mention_block,
+    mention_budget,
 )
 from .internal.prompt import (
     JOB_PROMPT,
@@ -836,7 +837,8 @@ class AssistantService:
     ) -> list[Message]:
         """Each member's message followed by the files it mentions, the latest (``mentioned``)
         and the earlier ones in the history (``past``, by message index, with the files'
-        current text): their text quoted as data within each message's budget, else
+        current text): their text quoted as data within a budget (the latest message's own;
+        one shared by the earlier ones, newest first), else
         references; only references when the Workspace does not share documents with the AI
         (the rule ``read_file`` follows). An earlier file deleted since, or without text now,
         is named in a note instead."""
@@ -853,13 +855,17 @@ class AssistantService:
 
         shared = self._ai.policy(workspace_id).allows(DataSharingLevel.DOCUMENTS)
 
-        def block(files: Sequence[MentionedFile]) -> str:
+        def block(files: Sequence[MentionedFile], budget: int | None = None) -> tuple[str, int]:
             if not files:
-                return ""
-            text = mention_block(files, window, shared=shared, preview=preview, inspect=inspect)
-            return f"\n\n{text}"
+                return "", 0
+            text, used = mention_block(
+                files, window, shared=shared, preview=preview, inspect=inspect, budget=budget
+            )
+            return f"\n\n{text}", used
 
         result = list(messages)
+        # The earlier messages share one budget, newest first; the current one has its own.
+        left = mention_budget(window)
         ids = list(dict.fromkeys(m.file_id for mentions in past.values() for m in mentions))
         if ids:  # one load for every earlier message
             found = {
@@ -868,7 +874,7 @@ class AssistantService:
             }
             missing = [i for i in ids if i not in found]
             alive = set(self._files.found_by_id(user, workspace_id, missing)) if missing else set()
-            for index, mentions in past.items():
+            for index, mentions in sorted(past.items(), reverse=True):
                 files = [found[m.file_id] for m in mentions if m.file_id in found]
                 unavailable = [
                     replace(m, deleted=m.file_id not in alive)
@@ -876,11 +882,13 @@ class AssistantService:
                     if m.file_id not in found
                 ]
                 message = result[index]
-                content = f"{message.content}{block(files)}{history_note(unavailable)}"
+                attached, used = block(files, left)
+                left -= used
+                content = f"{message.content}{attached}{history_note(unavailable)}"
                 result[index] = replace(message, content=content)
         if mentioned:
             last = result[-1]
-            result[-1] = replace(last, content=f"{last.content}{block(mentioned)}")
+            result[-1] = replace(last, content=f"{last.content}{block(mentioned)[0]}")
         return result
 
     def stop(self, user: User, workspace_id: uuid.UUID, conversation_id: uuid.UUID) -> None:

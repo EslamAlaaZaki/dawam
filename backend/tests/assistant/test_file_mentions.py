@@ -187,10 +187,13 @@ def test_a_file_without_text_an_unknown_one_and_too_many_are_refused(roles, mode
     no_text = post(roles, cid, [image])
     unknown = post(roles, cid, [uuid.uuid4()])
     too_many = post(roles, cid, [uuid.uuid4() for _ in range(51)])
+    unknown_ids = [uuid.uuid4() for _ in range(50)]
+    fifty_unique = post(roles, cid, [*unknown_ids, unknown_ids[0]])
 
     assert no_text.status_code == 422 and no_text.json()["error"]["code"] == "file_has_no_text"
     assert unknown.status_code == 404
-    assert too_many.status_code == 422
+    assert too_many.status_code == 422 and too_many.json()["error"]["code"] == "too_many_files"
+    assert fifty_unique.status_code == 404  # 51 ids, 50 once duplicates go: past the cap
     assert messages(roles, cid) == []  # nothing was stored
     assert not fake_llm.calls
 
@@ -284,6 +287,28 @@ def test_without_shared_documents_an_earlier_mention_stays_a_reference(roles, mo
     history = "\n".join(m.content or "" for m in fake_llm.calls[0].messages)
     assert "Settlement runs nightly" not in history
     assert f"file_id: {file_id}" in history and "does not share documents" in history
+
+
+def test_earlier_mentions_share_one_budget_newest_first(roles, model, fake_llm):
+    system = add_system(roles)
+    oldest = upload(roles, system, "a.md", words("OLDESTTEXT", 3_000))
+    middle = upload(roles, system, "b.md", words("MIDDLETEXT", 3_000))
+    newest = upload(roles, system, "c.md", words("NEWESTTEXT", 3_000))
+    level(roles, "documents")
+    owner = roles.client("owner")
+    cid = conversation(owner, roles)
+    fake_llm.script(*(Reply(text="ok") for _ in range(4)))
+    for file_id in (oldest, middle, newest):
+        ask(owner, roles, cid, "Read this", file_ids=[file_id])
+    fake_llm.calls.clear()
+
+    ask(owner, roles, cid, "Compare them")
+
+    history = "\n".join(m.content or "" for m in fake_llm.calls[0].messages)
+    # 8,192 tokens for all earlier mentions: the two newest fit, the oldest is a reference.
+    assert "NEWESTTEXT" in history and "MIDDLETEXT" in history
+    assert "OLDESTTEXT" not in history
+    assert f'search_documents (file_ids: ["{oldest}"])' in history
 
 
 # -- search_documents ------------------------------------------------------------------
