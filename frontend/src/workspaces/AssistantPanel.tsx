@@ -85,6 +85,7 @@ import {
   MessageText,
   PickedFiles,
   mentionAt,
+  mentionsPath,
   optionId,
   unavailable,
 } from "./FileMentions";
@@ -1003,7 +1004,7 @@ export function AssistantPanel({
       return;
     }
     const fileIds = mentions
-      .filter((m) => content.includes(`@${m.path}`))
+      .filter((m) => mentionsPath(content, m.path))
       .map((m) => m.id);
     setQuestion("");
     setMentions([]);
@@ -1025,6 +1026,13 @@ export function AssistantPanel({
   );
   const files = mentionOpen ? (found.data ?? []) : [];
   const listId = "assistant-files";
+  // The rows that can be picked, and the active one: the chosen row if it can be, else the
+  // first that can (-1 when none can).
+  const pickable = files.flatMap((f, i) => (unavailable(f) === null ? [i] : []));
+  const activeRow = pickable.includes(activeFile)
+    ? activeFile
+    : (pickable[0] ?? -1);
+  const listShown = mentionOpen && files.length > 0;
 
   function pickFile(file: FoundFile) {
     if (!trigger || unavailable(file) !== null) {
@@ -1295,8 +1303,8 @@ export function AssistantPanel({
                 <MentionList
                   items={files}
                   searching={found.isPending}
-                  active={activeFile}
-                  onActive={setActiveFile}
+                  active={activeRow}
+                  onActive={(i) => pickable.includes(i) && setActiveFile(i)}
                   onPick={pickFile}
                   listId={listId}
                 />
@@ -1306,12 +1314,12 @@ export function AssistantPanel({
                 ref={input}
                 aria-label="Ask the assistant"
                 role="combobox"
-                aria-expanded={mentionOpen}
-                aria-controls={mentionOpen ? listId : undefined}
+                aria-expanded={listShown}
+                aria-controls={listShown ? listId : undefined}
                 aria-autocomplete="list"
                 aria-activedescendant={
-                  mentionOpen && files.length > 0
-                    ? optionId(listId, Math.min(activeFile, files.length - 1))
+                  listShown && activeRow >= 0
+                    ? optionId(listId, activeRow)
                     : undefined
                 }
                 placeholder="Ask the assistant…"
@@ -1328,15 +1336,17 @@ export function AssistantPanel({
                 }
                 onKeyDown={(event) => {
                   if (mentionOpen) {
-                    const last = files.length - 1;
-                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    if (
+                      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+                      pickable.length > 0
+                    ) {
+                      // Arrows skip the rows that cannot be picked.
                       event.preventDefault();
+                      const at = pickable.indexOf(activeRow);
                       const step = event.key === "ArrowDown" ? 1 : -1;
-                      setActiveFile((i) =>
-                        last < 0
-                          ? 0
-                          : (Math.min(i, last) + step + last + 1) % (last + 1),
-                      );
+                      const next =
+                        (at + step + pickable.length) % pickable.length;
+                      setActiveFile(pickable[next] ?? 0);
                       return;
                     }
                     if (event.key === "Escape") {
@@ -1346,7 +1356,8 @@ export function AssistantPanel({
                       setClosedAt(trigger.start);
                       return;
                     }
-                    const row = files[Math.min(activeFile, last)];
+                    const row = files[activeRow];
+                    // With nothing to pick, Enter sends as usual.
                     if (
                       (event.key === "Enter" || event.key === "Tab") &&
                       !event.nativeEvent.isComposing &&

@@ -1918,6 +1918,68 @@ describe("@mentioning Workspace files", () => {
     );
   });
 
+  it("starts on the first pickable row and skips disabled ones", async () => {
+    renderApp(backend({ found: [FOUND[1], FOUND[0]] }), PATH);
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@", selectionStart: 1 } });
+    const options = await screen.findAllByRole("option");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("@docs/README.md ");
+  });
+
+  it("sends on Enter when no listed file can be picked", async () => {
+    const requests = renderApp(
+      backend({
+        found: [FOUND[1]],
+        answer: () => sse([frame("done", { run: run(), message_id: "a" })]),
+      }),
+      PATH,
+    );
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@sc", selectionStart: 3 } });
+    await screen.findByRole("listbox");
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (r) => r.method === "POST" && r.path.endsWith("/messages"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("does not send a file whose path only starts a longer one", async () => {
+    const requests = renderApp(
+      backend({
+        found: FOUND,
+        answer: () => sse([frame("done", { run: run(), message_id: "a" })]),
+      }),
+      PATH,
+    );
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@do", selectionStart: 3 } });
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.change(input, {
+      target: { value: "see @docs/README.md.bak", selectionStart: 23 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(
+        requests.find(
+          (r) => r.method === "POST" && r.path.endsWith("/messages"),
+        ),
+      ).toMatchObject({ body: { file_ids: [] } }),
+    );
+  });
+
   it("moves with the arrow keys and closes the list with Escape", async () => {
     renderApp(
       backend({ found: [FOUND[0], { ...FOUND[0], id: "f3", path: "b.md" }] }),

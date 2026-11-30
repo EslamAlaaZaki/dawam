@@ -20,6 +20,24 @@ export function mentionAt(
   return term === undefined ? null : { start: caret - term.length - 1, term };
 }
 
+/** Whether `text` mentions `path`: `@path` followed by whitespace, the end, or punctuation,
+ * so `@a.md` is not found in `@a.md.bak`. */
+export function mentionsPath(text: string, path: string): boolean {
+  const token = `@${path}`;
+  for (
+    let at = text.indexOf(token);
+    at >= 0;
+    at = text.indexOf(token, at + 1)
+  ) {
+    // A full stop ends the mention only at the end of a sentence, not inside a longer path.
+    const after = text.slice(at + token.length, at + token.length + 2);
+    if (after === "" || /^([\s,;:!?)]|\.(\s|$))/.test(after)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Why a file cannot be picked yet, or null when it can. */
 export function unavailable(file: FoundFile): string | null {
   if (file.mentionable) {
