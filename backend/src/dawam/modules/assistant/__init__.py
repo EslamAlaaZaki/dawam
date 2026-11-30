@@ -35,8 +35,8 @@ Public interface. Other modules import only what is re-exported here:
   ``GET /admin/assistant/runs`` and ``GET /admin/assistant/runs/{run_id}`` (steps, redacted
   prompts, tokens, cost, prompt version and feedback).
 
-Owns the ``assistant_conversations``, ``assistant_messages``, ``assistant_runs`` and
-``assistant_run_feedback`` tables.
+Owns the ``assistant_conversations``, ``assistant_messages``, ``assistant_message_files``
+(files a member @mentioned), ``assistant_runs`` and ``assistant_run_feedback`` tables.
 Imports ``auth``, ``workspaces``, ``jobs``, ``llm``, ``files``, ``kpis``, ``changesets``,
 ``notifications``, ``sources``, ``warehouse`` and ``web``.
 """

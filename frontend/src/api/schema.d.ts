@@ -3529,6 +3529,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/files/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Workspace Files
+         * @description The files of every file area (each Source System's and the Data Warehouse's) whose
+         *     path contains `q`, by path: what a member picks from to @mention files to the
+         *     assistant. Any member; 404 for non-members.
+         */
+        get: operations["searchWorkspaceFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/systems/{system_id}/files": {
         parameters: {
             query?: never;
@@ -4855,7 +4877,8 @@ export interface paths {
          * @description Ask the assistant and stream its answer. Refusals before the stream starts are
          *     ordinary errors (409 `workspace_archived`, 409 `run_in_progress`, 403
          *     `read_only_conversation` for a Viewer in a shared conversation, 404 for somebody
-         *     else's private one, 422 `invalid_message`). The run uses the sender's permissions;
+         *     else's private one, 422 `invalid_message`; for `file_ids`, 404 for a file not in the
+         *     Workspace, 422 `file_has_no_text` or `too_many_files`). The run uses the sender's permissions;
          *     a model that cannot answer (provider
          *     down, budget spent, no model assigned) ends the stream with `done` carrying the reason.
          */
@@ -7661,6 +7684,25 @@ export interface components {
             /** Is Document */
             is_document: boolean;
         };
+        /** FileSourceOut */
+        FileSourceOut: {
+            /**
+             * Kind
+             * @description `source_system` or `data_warehouse`.
+             */
+            kind: string;
+            /**
+             * Id
+             * Format: uuid
+             * @description The Source System's or the Data Warehouse's id.
+             */
+            id: string;
+            /**
+             * Name
+             * @description The Source System's name, or `Data Warehouse`.
+             */
+            name: string;
+        };
         /** Finding */
         Finding: {
             /** Title */
@@ -7743,6 +7785,37 @@ export interface components {
         ForgotPasswordRequest: {
             /** Email */
             email: string;
+        };
+        /** FoundFile */
+        FoundFile: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Path
+             * @description The file's name in its area, folders included.
+             */
+            path: string;
+            source: components["schemas"]["FileSourceOut"];
+            /** Mime */
+            mime: string;
+            /**
+             * Index Status
+             * @description `queued`, `extracting`, `ocr`, `chunking`, `embedding`, `indexed` or `failed`.
+             */
+            index_status: string;
+            /**
+             * Mentionable
+             * @description It has text (extracted, or an image's description), so it can be mentioned to the assistant.
+             */
+            mentionable: boolean;
+        };
+        /** FoundFiles */
+        FoundFiles: {
+            /** Items */
+            items: components["schemas"]["FoundFile"][];
         };
         /** GrowthPoint */
         GrowthPoint: {
@@ -9503,6 +9576,44 @@ export interface components {
             /** Items */
             items: components["schemas"]["MemoryItem"][];
         };
+        /** MentionSourceOut */
+        MentionSourceOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source_system" | "data_warehouse";
+            /**
+             * Id
+             * Format: uuid
+             * @description The Source System's or the Data Warehouse's id.
+             */
+            id: string;
+            /**
+             * Label
+             * @description The Source System's name, or `Data Warehouse`.
+             */
+            label: string;
+        };
+        /** MentionedFileOut */
+        MentionedFileOut: {
+            /**
+             * File Id
+             * Format: uuid
+             */
+            file_id: string;
+            /**
+             * Name
+             * @description The file's current path; the path it had when mentioned once deleted.
+             */
+            name: string;
+            source: components["schemas"]["MentionSourceOut"];
+            /**
+             * Deleted
+             * @description The file no longer exists.
+             */
+            deleted: boolean;
+        };
         /** MergeRequest */
         MergeRequest: {
             /**
@@ -9554,6 +9665,11 @@ export interface components {
              * @default false
              */
             fell_back: boolean;
+            /**
+             * Files
+             * @description On a member's message: the Workspace files it @mentioned.
+             */
+            files?: components["schemas"]["MentionedFileOut"][];
         };
         /** ModelCallsOut */
         ModelCallsOut: {
@@ -11233,6 +11349,11 @@ export interface components {
              * @description The reasoning effort for this message, kept for the conversation. Omitted: the conversation's last pick, else medium. Ignored by a model that does not reason.
              */
             effort?: ("low" | "medium" | "high") | null;
+            /**
+             * File Ids
+             * @description Workspace files the member @mentions (at most 50; duplicates count once), from `searchWorkspaceFiles`. Their text goes with this message within a budget, else a reference to them. 404 for a file not in the Workspace, 422 `file_has_no_text`.
+             */
+            file_ids?: string[];
         };
         /** SenderOut */
         SenderOut: {
@@ -21643,6 +21764,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Comment"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    searchWorkspaceFiles: {
+        parameters: {
+            query?: {
+                /** @description Part of the path (any case); empty lists all. */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundFiles"];
                 };
             };
             /** @description Validation error */

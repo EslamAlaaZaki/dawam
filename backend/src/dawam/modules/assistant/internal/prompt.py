@@ -64,7 +64,8 @@ Answer style:
 - Identifiers you generate follow the Workspace's naming rules whatever the language.
 - When you mention a table, column, routine, KPI or document, link it as a markdown link to \
 the `link` its tool result gives.
-- Cite a document by name and section.\
+- Cite a document by name and section.
+- When the member mentions files, answer from those files first and cite them by name.\
 """
 
 

@@ -22,6 +22,7 @@ from dawam.platform.pii_validators import redact_json
 
 from .assembly import build_assistant_service
 from .internal.agent import Reasoning, Text, ToolFinished
+from .internal.mentions import MAX_MENTIONS
 from .service import (
     AssistantService,
     ChatMessage,
@@ -189,6 +190,21 @@ class SenderOut(BaseModel):
     email: str
 
 
+class MentionSourceOut(BaseModel):
+    kind: Literal["source_system", "data_warehouse"]
+    id: uuid.UUID = Field(description="The Source System's or the Data Warehouse's id.")
+    label: str = Field(description="The Source System's name, or `Data Warehouse`.")
+
+
+class MentionedFileOut(BaseModel):
+    file_id: uuid.UUID
+    name: str = Field(
+        description="The file's current path; the path it had when mentioned once deleted."
+    )
+    source: MentionSourceOut
+    deleted: bool = Field(description="The file no longer exists.")
+
+
 class MessageOut(BaseModel):
     id: uuid.UUID
     role: str
@@ -205,6 +221,10 @@ class MessageOut(BaseModel):
         default=False,
         description="On a reply: a fallback model wrote it, because the model picked (or the "
         "Workspace's default) failed. Shown as `<model> (fallback)`.",
+    )
+    files: list[MentionedFileOut] = Field(
+        default_factory=list,
+        description="On a member's message: the Workspace files it @mentioned.",
     )
 
 
@@ -255,6 +275,14 @@ class SendMessageRequest(BaseModel):
         default=None,
         description="The reasoning effort for this message, kept for the conversation. Omitted: "
         "the conversation's last pick, else medium. Ignored by a model that does not reason.",
+    )
+    file_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=MAX_MENTIONS,
+        description=f"Workspace files the member @mentions (at most {MAX_MENTIONS}; duplicates "
+        "count once), from `searchWorkspaceFiles`. Their text goes with this message within a "
+        "budget, else a reference to them. 404 for a file not in the Workspace, 422 "
+        "`file_has_no_text`.",
     )
 
 
@@ -314,6 +342,19 @@ def _message(view: ChatMessage) -> MessageOut:
         sender=SenderOut(id=view.sender.id, email=view.sender.email) if view.sender else None,
         model=view.model,
         fell_back=view.fell_back,
+        files=[
+            MentionedFileOut(
+                file_id=f.file_id,
+                name=f.name,
+                source=MentionSourceOut(
+                    kind=f.source_kind,  # type: ignore[arg-type]
+                    id=f.source_id,
+                    label=f.source_label,
+                ),
+                deleted=f.deleted,
+            )
+            for f in view.files
+        ],
     )
 
 
@@ -492,7 +533,8 @@ def send_message(
     """Ask the assistant and stream its answer. Refusals before the stream starts are
     ordinary errors (409 `workspace_archived`, 409 `run_in_progress`, 403
     `read_only_conversation` for a Viewer in a shared conversation, 404 for somebody
-    else's private one, 422 `invalid_message`). The run uses the sender's permissions;
+    else's private one, 422 `invalid_message`; for `file_ids`, 404 for a file not in the
+    Workspace, 422 `file_has_no_text` or `too_many_files`). The run uses the sender's permissions;
     a model that cannot answer (provider
     down, budget spent, no model assigned) ends the stream with `done` carrying the reason."""
     context = (
@@ -501,7 +543,14 @@ def send_message(
         else None
     )
     events = service.send_message(
-        user, workspace_id, conversation_id, body.content, context, body.model_id, body.effort
+        user,
+        workspace_id,
+        conversation_id,
+        body.content,
+        context,
+        body.model_id,
+        body.effort,
+        body.file_ids,
     )
     return StreamingResponse(
         _frames(events),

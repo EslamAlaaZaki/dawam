@@ -11,7 +11,7 @@ from typing import BinaryIO
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from dawam.modules.activity import record_activity
 from dawam.modules.auth import User
@@ -20,7 +20,12 @@ from dawam.modules.warehouse import DataWarehouseService
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
-from dawam.platform.pagination import DEFAULT_PAGE_SIZE, decode_cursor, encode_cursor
+from dawam.platform.pagination import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    decode_cursor,
+    encode_cursor,
+)
 from dawam.platform.storage import FileStorage, new_key
 
 from .internal.content import TEXT_TYPES, Unsupported, detect
@@ -28,6 +33,7 @@ from .search import DocumentSearchService
 from .tables import PATH_MAX_LENGTH, WorkspaceFileRecord, is_text_only
 
 logger = logging.getLogger(__name__)
+WAREHOUSE_SOURCE_NAME = "Data Warehouse"
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -65,6 +71,38 @@ class WorkspaceFilePage:
 class TextFile:
     file: WorkspaceFile
     content: str
+
+
+@dataclass(frozen=True)
+class FileSource:
+    """The file area a file is in: a Source System's, or the Data Warehouse's."""
+
+    kind: str
+    """``source_system`` or ``data_warehouse``."""
+    id: uuid.UUID
+    name: str
+    """The Source System's name, or ``Data Warehouse``."""
+
+
+@dataclass(frozen=True)
+class FileMatch:
+    """A file found across the Workspace's file areas, with its area."""
+
+    file: WorkspaceFile
+    source: FileSource
+    mentionable: bool
+    """It has text (extracted, or an image's stored description), so it can be mentioned
+    to the assistant."""
+
+
+@dataclass(frozen=True)
+class MentionedFile:
+    """A file mentioned to the assistant, with its stored text."""
+
+    file: WorkspaceFile
+    source: FileSource
+    text: str
+    """The extracted text; for an image, its stored description."""
 
 
 @dataclass(frozen=True)
@@ -543,6 +581,122 @@ class FileService:
             records = list(db.scalars(query))
         next_cursor = encode_cursor(records[limit - 1].path) if len(records) > limit else None
         return WorkspaceFilePage(items=[_view(r) for r in records[:limit]], next_cursor=next_cursor)
+
+    # -- across the file areas ---------------------------------------------------------
+
+    def _sources(self, user: User, workspace_id: uuid.UUID) -> dict[uuid.UUID, FileSource]:
+        """The Workspace's file areas by owner id: its present Source Systems (a soft-deleted
+        one's files stay hidden) and the Data Warehouse once set up."""
+        sources: dict[uuid.UUID, FileSource] = {}
+        cursor = None
+        while True:
+            page = self._systems.list(user, workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor)
+            for system in page.items:
+                sources[system.id] = FileSource("source_system", system.id, system.name)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        warehouse = self._warehouses.get(user, workspace_id)
+        if warehouse is not None:
+            sources[warehouse.id] = FileSource(
+                "data_warehouse", warehouse.id, WAREHOUSE_SOURCE_NAME
+            )
+        return sources
+
+    @staticmethod
+    def _in_areas(
+        workspace_id: uuid.UUID, sources: dict[uuid.UUID, FileSource]
+    ) -> sa.Select[tuple[WorkspaceFileRecord, bool]]:
+        """The Workspace's files in ``sources``, each with whether it has text (the text
+        itself is not loaded)."""
+        return (
+            sa.select(WorkspaceFileRecord, WorkspaceFileRecord.extracted_text.is_not(None))
+            .options(defer(WorkspaceFileRecord.extracted_text))
+            .where(
+                WorkspaceFileRecord.workspace_id == workspace_id,
+                WorkspaceFileRecord.owner_id.in_(list(sources)),
+            )
+        )
+
+    def find(
+        self, user: User, workspace_id: uuid.UUID, query: str = "", *, limit: int = 20
+    ) -> list[FileMatch]:
+        """The files of every file area whose path contains ``query`` (any case), by path;
+        any member. Each says whether it can be mentioned to the assistant."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        sources = self._sources(user, workspace_id)
+        if not sources:
+            return []
+        statement = self._in_areas(workspace_id, sources)
+        needle = query.strip()
+        if needle:
+            escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            statement = statement.where(WorkspaceFileRecord.path.ilike(f"%{escaped}%", escape="\\"))
+        statement = statement.order_by(WorkspaceFileRecord.path, WorkspaceFileRecord.id).limit(
+            limit
+        )
+        with Session(self._engine) as db:
+            rows = db.execute(statement).all()
+            return [FileMatch(_view(r), sources[r.owner_id], bool(has)) for r, has in rows]
+
+    def found_by_id(
+        self, user: User, workspace_id: uuid.UUID, file_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, FileMatch]:
+        """Those of ``file_ids`` that are still files of the Workspace (in an area that is
+        not hidden), any member; a missing id is simply left out."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        if not file_ids:
+            return {}
+        sources = self._sources(user, workspace_id)
+        if not sources:
+            return {}
+        statement = self._in_areas(workspace_id, sources).where(
+            WorkspaceFileRecord.id.in_(file_ids)
+        )
+        with Session(self._engine) as db:
+            return {
+                r.id: FileMatch(_view(r), sources[r.owner_id], bool(has))
+                for r, has in db.execute(statement).all()
+            }
+
+    def mentioned(
+        self, user: User, workspace_id: uuid.UUID, file_ids: list[uuid.UUID]
+    ) -> list[MentionedFile]:
+        """The files a member mentions to the assistant, with their stored text, in the order
+        given (any member). 404 ``not_found`` for a file not in the Workspace, 422
+        ``file_has_no_text`` for one without text (not indexed yet, a scan without text, an
+        image without a description)."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        if not file_ids:
+            return []
+        sources = self._sources(user, workspace_id)
+        with Session(self._engine) as db:
+            records = {
+                r.id: r
+                for r in db.scalars(
+                    sa.select(WorkspaceFileRecord).where(
+                        WorkspaceFileRecord.workspace_id == workspace_id,
+                        WorkspaceFileRecord.id.in_(file_ids),
+                    )
+                )
+                if r.owner_id in sources
+            }
+            found: list[MentionedFile] = []
+            for file_id in file_ids:
+                record = records.get(file_id)
+                if record is None:
+                    raise _not_found()
+                if record.extracted_text is None:
+                    raise ApiError(
+                        422,
+                        "file_has_no_text",
+                        f"{record.path} has no text to send to the assistant yet.",
+                        {"file_id": str(file_id)},
+                    )
+                found.append(
+                    MentionedFile(_view(record), sources[record.owner_id], record.extracted_text)
+                )
+            return found
 
     def download(self, user: User, workspace_id: uuid.UUID, file_id: uuid.UUID) -> FileContent:
         """A file's bytes, any member. A file of another Workspace is as missing as one

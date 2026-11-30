@@ -125,6 +125,58 @@ def _out(file: WorkspaceFileView) -> WorkspaceFile:
     return WorkspaceFile.model_validate(file)
 
 
+class FileSourceOut(BaseModel):
+    kind: str = Field(description="`source_system` or `data_warehouse`.")
+    id: uuid.UUID = Field(description="The Source System's or the Data Warehouse's id.")
+    name: str = Field(description="The Source System's name, or `Data Warehouse`.")
+
+
+class FoundFile(BaseModel):
+    id: uuid.UUID
+    path: str = Field(description="The file's name in its area, folders included.")
+    source: FileSourceOut
+    mime: str
+    index_status: str = Field(
+        description="`queued`, `extracting`, `ocr`, `chunking`, `embedding`, `indexed` or `failed`."
+    )
+    mentionable: bool = Field(
+        description="It has text (extracted, or an image's description), so it can be "
+        "mentioned to the assistant."
+    )
+
+
+class FoundFiles(BaseModel):
+    items: list[FoundFile]
+
+
+@router.get("/files/search", operation_id="searchWorkspaceFiles")
+def search_workspace_files(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    files: FileServiceDep,
+    q: Annotated[
+        str, Query(max_length=255, description="Part of the path (any case); empty lists all.")
+    ] = "",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> FoundFiles:
+    """The files of every file area (each Source System's and the Data Warehouse's) whose
+    path contains `q`, by path: what a member picks from to @mention files to the
+    assistant. Any member; 404 for non-members."""
+    return FoundFiles(
+        items=[
+            FoundFile(
+                id=m.file.id,
+                path=m.file.name,
+                source=FileSourceOut(kind=m.source.kind, id=m.source.id, name=m.source.name),
+                mime=m.file.mime,
+                index_status=m.file.index_status,
+                mentionable=m.mentionable,
+            )
+            for m in files.find(user, workspace_id, q, limit=limit)
+        ]
+    )
+
+
 @router.get("/systems/{system_id}/files", operation_id="listSourceSystemFiles")
 def list_source_system_files(
     workspace_id: uuid.UUID,

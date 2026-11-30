@@ -9,11 +9,14 @@ Public interface. Other modules import only what is re-exported here:
   (sniffed against an allow-list, not trusted from the client), stored under a random
   key in the configured storage backend (``dawam.platform.storage``) and have their
   text extracted (``WorkspaceFile.text_status``). A *document* is such a file; there is
-  one model. Every call authorizes through the workspaces module's policy.
+  one model. ``find``, ``found_by_id`` and ``mentioned`` (``FileMatch``, ``FileSource``,
+  ``MentionedFile``) reach files across every area, for the assistant's file mentions.
+  Every call authorizes through the workspaces module's policy.
 - ``router``: ``GET|POST /workspaces/{workspace_id}/systems/{system_id}/files``,
   ``GET|POST /workspaces/{workspace_id}/data-warehouse/files``,
   ``GET .../systems/{system_id}/files/download`` and ``.../data-warehouse/files/download``
-  (zips), ``GET /workspaces/{workspace_id}/files/{file_id}/download``,
+  (zips), ``GET /workspaces/{workspace_id}/files/search`` (every area, by path: the
+  assistant's @mention list), ``GET /workspaces/{workspace_id}/files/{file_id}/download``,
   ``GET|PUT .../files/{file_id}/content`` (text edit), ``PUT .../files/{file_id}/replace``.
 
 - ``DocumentSearchService``: indexes uploaded documents (Postgres full-text with Arabic
@@ -88,7 +91,16 @@ from .search import (
     VisionModels,
     WorkspaceDocumentAi,
 )
-from .service import FileContent, FileService, TextFile, WorkspaceFile, WorkspaceFilePage
+from .service import (
+    FileContent,
+    FileMatch,
+    FileService,
+    FileSource,
+    MentionedFile,
+    TextFile,
+    WorkspaceFile,
+    WorkspaceFilePage,
+)
 
 router = APIRouter()
 router.include_router(_files_router)
@@ -108,11 +120,14 @@ __all__ = [
     "EmbeddingModels",
     "FileContent",
     "FileContentHandler",
+    "FileMatch",
     "FileObjectLink",
     "FileRef",
     "FileService",
+    "FileSource",
     "ImageDescription",
     "LinkService",
+    "MentionedFile",
     "NoDocumentAi",
     "NoRerankModels",
     "OcrEngine",
