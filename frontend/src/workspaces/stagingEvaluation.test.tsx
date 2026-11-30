@@ -292,7 +292,9 @@ function backend(
       case `GET ${API}/data-warehouse/score/history`:
         return json({ items: history });
       case `POST ${API}/data-warehouse/score/recalculate`:
-        return json(score());
+        // A good run clears the failure, as the server does.
+        current = score();
+        return json(current);
     }
     return undefined;
   };
@@ -465,7 +467,9 @@ describe("the Staging Evaluation page", () => {
     const check = await screen.findByRole("group", {
       name: "Types can hold the source values",
     });
-    expect(check).toHaveTextContent("Traceability � Error");
+    expect(check).toHaveTextContent(
+      "Error if incompatible, warning if narrower",
+    );
     fireEvent.click(
       within(check).getByRole("button", { name: "Edit in Mappings" }),
     );
