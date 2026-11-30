@@ -149,12 +149,32 @@ function backend(tables: DwTableSummary[], score: object | null = SCORE) {
         return json({
           tables: tables.map((t) => ({
             table_id: t.id,
+            table_name: t.name,
+            status: "present",
+            review_flags: [],
+            system_id: null,
+            system_name: null,
+            system_code: null,
+            source_db_schema: null,
+            source_table_name: null,
+            version: 1,
+            edited_fields: [],
             naming_violations:
               t.naming_violation_count > 0
                 ? [{ code: "prefix", message: "m", expected: "stg_" }]
                 : [],
             columns: [],
           })),
+          totals: {
+            tables: tables.length,
+            columns: 0,
+            direct: 0,
+            hashed: 0,
+            audit: 0,
+            to_review: 0,
+            pii: 0,
+            identifier_limit: 63,
+          },
         });
       case `GET ${API}/data-warehouse/tables`:
         return json({ items: r.query.layer === "staging" ? tables : [] });

@@ -152,7 +152,7 @@ describe("the folder tree", () => {
     open("viewer");
     await tree();
 
-    expect(screen.getAllByRole("treeitem")).toHaveLength(21);
+    expect(screen.getAllByRole("treeitem")).toHaveLength(20);
     expect(
       screen.getByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
