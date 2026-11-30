@@ -102,6 +102,48 @@ def test_review_flags_and_removed_sources_count_as_to_review(graph, roles):
     assert body["totals"]["to_review"] == 2
 
 
+def test_columns_and_tables_carry_what_the_page_edits(graph, roles):
+    [table] = listing(roles)["tables"]
+
+    assert table["version"] >= 1
+    assert table["edited_fields"] == []
+    assert table["naming_violations"] == []
+    amount = {c["column_name"]: c for c in table["columns"]}["amount"]
+    assert amount["is_nullable"] is True
+    assert amount["version"] >= 1
+    assert amount["edited_fields"] == []
+    assert amount["naming_violations"] == []
+
+
+def test_naming_violations_are_listed_and_count_as_to_review(graph, roles):
+    run(roles, f"update dw_tables set name = 'Orders' where id = '{graph['stg']['id']}'")
+    run(roles, f"update dw_columns set name = 'Amount' where id = '{graph['stg_amount']}'")
+
+    body = listing(roles)
+
+    [table] = body["tables"]
+    assert [v["code"] for v in table["naming_violations"]] == ["prefix", "case_style"]
+    columns = {c["column_name"]: c for c in table["columns"]}
+    assert [v["code"] for v in columns["Amount"]["naming_violations"]] == ["case_style"]
+    assert all(c["naming_violations"] == [] for c in table["columns"] if c["is_system"])
+    assert body["totals"]["to_review"] == 1
+
+
+def test_an_edit_is_listed_as_edited(graph, roles):
+    column = {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+    ok(
+        roles.client("editor").patch(
+            f"{dw(roles)}/tables/{graph['stg']['id']}/columns/{column['column_id']}",
+            json={"version": column["version"], "is_nullable": False},
+        )
+    )
+
+    edited = {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+
+    assert edited["is_nullable"] is False
+    assert edited["edited_fields"] == ["is_nullable"]
+
+
 def test_only_the_staging_layer_is_listed(graph, roles):
     assert [t["table_name"] for t in listing(roles)["tables"]] == [graph["stg"]["name"]]
 

@@ -29020,7 +29020,8 @@
             "type": "string",
             "enum": [
               "case_style",
-              "prefix"
+              "prefix",
+              "length"
             ],
             "title": "Code"
           },
@@ -34572,6 +34573,31 @@
             ],
             "title": "Mapping Version",
             "description": "The mapping's version, to send when switching it; null without a mapping."
+          },
+          "is_nullable": {
+            "type": "boolean",
+            "title": "Is Nullable"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The column's version, to send when editing it."
+          },
+          "edited_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edited Fields",
+            "description": "The fields a user overrode (`name`, `data_type`, `is_nullable`)."
+          },
+          "naming_violations": {
+            "items": {
+              "$ref": "#/components/schemas/NamingViolation"
+            },
+            "type": "array",
+            "title": "Naming Violations",
+            "description": "Staging's naming convention this name breaks (a warning)."
           }
         },
         "type": "object",
@@ -34587,7 +34613,11 @@
           "source_column_name",
           "source_data_type",
           "is_pii",
-          "mapping_version"
+          "mapping_version",
+          "is_nullable",
+          "version",
+          "edited_fields",
+          "naming_violations"
         ],
         "title": "StagingMappingListColumn"
       },
@@ -34682,6 +34712,27 @@
             "type": "array",
             "title": "Columns",
             "description": "By ordinal."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The table's version, to send when renaming it."
+          },
+          "edited_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edited Fields",
+            "description": "The fields a user overrode (`name`)."
+          },
+          "naming_violations": {
+            "items": {
+              "$ref": "#/components/schemas/NamingViolation"
+            },
+            "type": "array",
+            "title": "Naming Violations",
+            "description": "Staging's naming convention the table name breaks (a warning)."
           }
         },
         "type": "object",
@@ -34695,7 +34746,10 @@
           "system_code",
           "source_db_schema",
           "source_table_name",
-          "columns"
+          "columns",
+          "version",
+          "edited_fields",
+          "naming_violations"
         ],
         "title": "StagingMappingListTable"
       },
@@ -34724,7 +34778,7 @@
           "to_review": {
             "type": "integer",
             "title": "To Review",
-            "description": "Columns with at least one review flag, or `source_removed`."
+            "description": "Columns with at least one review flag, a naming violation, or `source_removed`."
           },
           "pii": {
             "type": "integer",

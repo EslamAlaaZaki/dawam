@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-ViolationCode = Literal["case_style", "prefix"]
+ViolationCode = Literal["case_style", "prefix", "length"]
 
 _KIND_PREFIX = {
     "dimension": "dimension_prefix",
@@ -71,3 +71,29 @@ def check_column_name(
     if layer == "staging" or is_system:
         return []
     return [v for v in [_case_violation(name, rules.case_style)] if v]
+
+
+STAGING_PREFIX = "stg_"
+
+
+def check_staging_name(name: str, *, is_table: bool, limit: int) -> list[NamingViolation]:
+    """Staging's own convention (spec §6.7): ``stg_`` tables, lower case, and every name
+    within the target platform's identifier limit (``limit``, in bytes)."""
+    found: list[NamingViolation] = []
+    if is_table and not name.startswith(STAGING_PREFIX):
+        found.append(
+            NamingViolation(
+                "prefix",
+                f"A Staging Table name should start with {STAGING_PREFIX!r}.",
+                STAGING_PREFIX,
+            )
+        )
+    if name != name.lower():
+        found.append(NamingViolation("case_style", "The name should be in lower case.", "lower"))
+    if len(name.encode()) > limit:
+        found.append(
+            NamingViolation(
+                "length", f"The name is over the platform's {limit}-byte limit.", str(limit)
+            )
+        )
+    return found

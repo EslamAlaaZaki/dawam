@@ -129,6 +129,26 @@ def test_the_column_type_follows_the_mapping(graph, roles):
     assert columns_of(roles, graph["stg"])["amount"]["data_type"] == before["data_type"]
 
 
+def test_a_hashed_column_refuses_a_type_change(graph, roles):
+    accept_pii(roles, graph["src_amount"])
+    hash_column(roles, graph["stg_amount"])
+    column = columns_of(roles, graph["stg"])["amount"]
+    url = f"{dw(roles)}/tables/{graph['stg']['id']}/columns/{column['id']}"
+
+    refused = roles.client("editor").patch(
+        url, json={"version": column["version"], "data_type": {"type": "text"}}
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "hashed_column_type"
+    # Its name and nullability stay editable.
+    renamed = roles.client("editor").patch(
+        url, json={"version": column["version"], "is_nullable": False}
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["data_type"]["length"] == 64
+
+
 def test_a_stale_version_is_a_conflict(graph, roles):
     accept_pii(roles, graph["src_amount"])
     hash_column(roles, graph["stg_amount"])

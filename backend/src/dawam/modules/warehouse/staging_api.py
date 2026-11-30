@@ -18,7 +18,7 @@ from dawam.modules.changesets import ChangeSetDetail, ChangeSetService, ObjectHa
 from dawam.modules.notifications import NotificationService
 from dawam.modules.workspaces import WorkspaceService
 
-from .model_api import ColumnRole, DwDataType, ReviewFlag
+from .model_api import ColumnRole, DwDataType, NamingViolation, ReviewFlag
 from .pii_hashing import PiiHashingService
 from .staging_mappings import StagingMappingsService
 from .staging_service import StagingService
@@ -239,6 +239,14 @@ class StagingMappingListColumn(BaseModel):
     mapping_version: int | None = Field(
         description="The mapping's version, to send when switching it; null without a mapping."
     )
+    is_nullable: bool
+    version: int = Field(description="The column's version, to send when editing it.")
+    edited_fields: list[str] = Field(
+        description="The fields a user overrode (`name`, `data_type`, `is_nullable`)."
+    )
+    naming_violations: list[NamingViolation] = Field(
+        description="Staging's naming convention this name breaks (a warning)."
+    )
 
 
 class StagingMappingListTable(BaseModel):
@@ -254,6 +262,11 @@ class StagingMappingListTable(BaseModel):
     source_db_schema: str | None = Field(description="The source table's database schema.")
     source_table_name: str | None
     columns: list[StagingMappingListColumn] = Field(description="By ordinal.")
+    version: int = Field(description="The table's version, to send when renaming it.")
+    edited_fields: list[str] = Field(description="The fields a user overrode (`name`).")
+    naming_violations: list[NamingViolation] = Field(
+        description="Staging's naming convention the table name breaks (a warning)."
+    )
 
 
 class StagingMappingTotals(BaseModel):
@@ -265,7 +278,8 @@ class StagingMappingTotals(BaseModel):
     hashed: int
     audit: int
     to_review: int = Field(
-        description="Columns with at least one review flag, or `source_removed`."
+        description="Columns with at least one review flag, a naming violation, or "
+        "`source_removed`."
     )
     pii: int = Field(description="Columns whose source column is accepted PII.")
 
