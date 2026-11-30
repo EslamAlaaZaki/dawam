@@ -11,6 +11,7 @@ id, with how to look inside it (a spreadsheet also shows its columns and first r
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -119,28 +120,28 @@ def mention_block(
 
 @dataclass(frozen=True)
 class PastMention:
-    """A file mentioned with an earlier message, as the history names it."""
+    """A file mentioned with an earlier message."""
 
-    file_id: str
+    file_id: uuid.UUID
     name: str
     source: str
     deleted: bool
 
 
 def history_note(mentions: Sequence[PastMention]) -> str:
-    """What an earlier message carries in the history about the files it mentioned: their
-    names and ids (the agent can read them again with its tools), and which no longer exist."""
+    """What an earlier message carries in the history about mentioned files it can no longer
+    attach: their names and ids, and which no longer exist."""
     if not mentions:
         return ""
     lines = [
         f"- {m.name} ({m.source}), file_id {m.file_id}"
-        + (": deleted since, it no longer exists" if m.deleted else "")
+        + (": deleted since, it no longer exists" if m.deleted else ": it has no text right now")
         for m in mentions
     ]
-    note = "\n\nFiles mentioned with this message:\n" + quote_data(
+    note = "\n\nFiles mentioned with this message that cannot be attached:\n" + quote_data(
         "mentioned-files", "\n".join(lines)
     )
-    gone = [m.file_id for m in mentions if m.deleted]
+    gone = [str(m.file_id) for m in mentions if m.deleted]
     if gone:
         note += f"\nDeleted since, so they no longer exist: file_id {', '.join(gone)}."
     return note

@@ -660,12 +660,18 @@ class FileService:
             }
 
     def mentioned(
-        self, user: User, workspace_id: uuid.UUID, file_ids: list[uuid.UUID]
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        file_ids: list[uuid.UUID],
+        *,
+        skip_unavailable: bool = False,
     ) -> list[MentionedFile]:
         """The files a member mentions to the assistant, with their stored text, in the order
         given (any member). 404 ``not_found`` for a file not in the Workspace, 422
         ``file_has_no_text`` for one without text (not indexed yet, a scan without text, an
-        image without a description)."""
+        image without a description). With ``skip_unavailable`` (files mentioned earlier)
+        such files are left out instead."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         if not file_ids:
             return []
@@ -684,6 +690,8 @@ class FileService:
             found: list[MentionedFile] = []
             for file_id in file_ids:
                 record = records.get(file_id)
+                if skip_unavailable and (record is None or record.extracted_text is None):
+                    continue
                 if record is None:
                     raise _not_found()
                 if record.extracted_text is None:

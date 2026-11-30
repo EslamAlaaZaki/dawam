@@ -757,7 +757,6 @@ class AssistantService:
                 record,
                 compaction=light is not None,
                 current=message.id,
-                existing=lambda ids: set(self._files.found_by_id(user, workspace_id, ids)),
             )
             started = Started(run.id, message.id)
         return in_ai_call_context(
@@ -831,12 +830,16 @@ class AssistantService:
         workspace_id: uuid.UUID,
         messages: list[Message],
         mentioned: Sequence[MentionedFile],
+        past: Mapping[int, Sequence[PastMention]],
         window: int | None,
         inspect: Inspector,
     ) -> list[Message]:
-        """The member's latest message followed by the files it mentions: their text quoted as
-        data within the budget, else references; only references when the Workspace does not
-        share documents with the AI (the rule ``read_file`` follows)."""
+        """Each member's message followed by the files it mentions, the latest (``mentioned``)
+        and the earlier ones in the history (``past``, by message index, with the files'
+        current text): their text quoted as data within each message's budget, else
+        references; only references when the Workspace does not share documents with the AI
+        (the rule ``read_file`` follows). An earlier file deleted since, or without text now,
+        is named in a note instead."""
 
         def preview(file: MentionedFile) -> Preview | None:
             try:
@@ -848,15 +851,37 @@ class AssistantService:
                 return None
             return Preview(list(result.columns), [list(row) for row in result.rows])
 
-        block = mention_block(
-            mentioned,
-            window,
-            shared=self._ai.policy(workspace_id).allows(DataSharingLevel.DOCUMENTS),
-            preview=preview,
-            inspect=inspect,
-        )
-        *earlier, last = messages
-        return [*earlier, replace(last, content=f"{last.content}\n\n{block}")]
+        shared = self._ai.policy(workspace_id).allows(DataSharingLevel.DOCUMENTS)
+
+        def block(files: Sequence[MentionedFile]) -> str:
+            if not files:
+                return ""
+            text = mention_block(files, window, shared=shared, preview=preview, inspect=inspect)
+            return f"\n\n{text}"
+
+        result = list(messages)
+        ids = list(dict.fromkeys(m.file_id for mentions in past.values() for m in mentions))
+        if ids:  # one load for every earlier message
+            found = {
+                f.file.id: f
+                for f in self._files.mentioned(user, workspace_id, ids, skip_unavailable=True)
+            }
+            missing = [i for i in ids if i not in found]
+            alive = set(self._files.found_by_id(user, workspace_id, missing)) if missing else set()
+            for index, mentions in past.items():
+                files = [found[m.file_id] for m in mentions if m.file_id in found]
+                unavailable = [
+                    replace(m, deleted=m.file_id not in alive)
+                    for m in mentions
+                    if m.file_id not in found
+                ]
+                message = result[index]
+                content = f"{message.content}{block(files)}{history_note(unavailable)}"
+                result[index] = replace(message, content=content)
+        if mentioned:
+            last = result[-1]
+            result[-1] = replace(last, content=f"{last.content}{block(mentioned)}")
+        return result
 
     def stop(self, user: User, workspace_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
         """Ask the conversation's running response to stop (by a member who may post to it).
@@ -1259,12 +1284,13 @@ class AssistantService:
                     if found is not None:
                         retrieved.append(found)
                         yield ToolFinished(found)
-                if mentioned:
+                if mentioned or history.mentions:
                     messages = self._attach_mentions(
                         user,
                         workspace_id,
                         messages,
                         mentioned,
+                        history.mentions,
                         gateway.capabilities().context_window,
                         inspect,
                     )
@@ -1546,14 +1572,13 @@ class AssistantService:
         *,
         compaction: bool = False,
         current: uuid.UUID | None = None,
-        existing: Callable[[list[uuid.UUID]], set[uuid.UUID]] = set,
     ) -> _History:
         """What goes to the model with a new message. Without compaction the last
         ``HISTORY_MESSAGES`` turns, text only. With it, the turns after the saved summary
         (the window decides how many are kept), each answer followed by digests of the
-        tool calls that led to it, so a follow-up does not repeat them. An earlier message of
-        the member names the files it mentioned (not their text) and which of them
-        ``existing`` no longer finds; the run attaches the ``current`` message's files."""
+        tool calls that led to it, so a follow-up does not repeat them. The files each
+        earlier member's message mentioned are returned by message (``_History.mentions``);
+        the run attaches them, and the ``current`` message's, once it knows the window."""
         query = sa.select(MessageRecord).where(MessageRecord.conversation_id == conversation.id)
         summary = None
         if compaction:
@@ -1591,24 +1616,20 @@ class AssistantService:
                 .order_by(MessageFileRecord.file_name, MessageFileRecord.file_id)
             ):
                 mentions.setdefault(row.message_id, []).append(row)
-        mentioned = list({r.file_id for rows in mentions.values() for r in rows})
-        alive = existing(mentioned) if mentioned else set()
         messages: list[Message] = []
         positions: list[int] = []
         results: list[tuple[Message, Message]] = []
+        past: dict[int, list[PastMention]] = {}
         for m in recent:
             run = by_answer.get(m.id)
             if m.role == "user" or run is None:
                 role = "user" if m.role == "user" else "assistant"
-                note = history_note(
-                    [
-                        PastMention(
-                            str(r.file_id), r.file_name, r.source_name, r.file_id not in alive
-                        )
-                        for r in mentions.get(m.id, [])
+                if m.id in mentions:
+                    past[len(messages)] = [
+                        PastMention(r.file_id, r.file_name, r.source_name, False)
+                        for r in mentions[m.id]
                     ]
-                )
-                messages.append(Message(role, strip_cards(m.content) + note))
+                messages.append(Message(role, strip_cards(m.content)))
                 positions.append(m.position)
                 continue
             rows = stored.get(run.id, []) if m.id in full_turns else []
@@ -1625,7 +1646,7 @@ class AssistantService:
                     Message("assistant", strip_cards(m.content) + _tool_note(run.tool_calls))
                 )
             positions.append(m.position)
-        return _History(messages, positions, summary, results)
+        return _History(messages, positions, summary, results, past)
 
     def _save_summary(self, conversation_id: uuid.UUID, summary: str, through: int) -> None:
         with Session(self._engine) as db, db.begin():
@@ -1677,6 +1698,8 @@ class _History:
     summary: str | None
     results: list[tuple[Message, Message]] = field(default_factory=list)
     """The tool results sent in full, each with its digest form."""
+    mentions: dict[int, list[PastMention]] = field(default_factory=dict)
+    """The files earlier member's messages mentioned, by the index of the message."""
 
 
 def _exchange(

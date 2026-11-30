@@ -245,27 +245,45 @@ def test_a_deleted_file_keeps_its_name_and_the_agent_is_told_it_is_gone(roles, m
     ]
     assert follow_up["files"] == []
     history = "\n".join(m.content or "" for m in fake_llm.calls[0].messages)
-    assert "Settlement runs nightly" not in history  # the text was for that message only
+    assert "Settlement runs nightly" not in history  # deleted: its text is gone too
     assert f"file_id {file_id}: deleted since, it no longer exists" in history
     assert fake_llm.calls[0].messages[-1].content == "And now?"
 
 
-def test_an_earlier_mention_is_named_in_the_history_without_its_text(roles, model, fake_llm):
+def test_an_earlier_mention_keeps_its_text_in_the_history(roles, model, fake_llm):
     system = add_system(roles)
     file_id = upload(roles, system, "design.md", "# Settlement\nSettlement runs nightly.")
     level(roles, "documents")
     owner = roles.client("owner")
     cid = conversation(owner, roles)
     fake_llm.script(Reply(text="ok"), Reply(text="again"))
-    ask(owner, roles, cid, "When?", file_ids=[file_id])
+    ask(owner, roles, cid, "Summarise", file_ids=[file_id])
     fake_llm.calls.clear()
 
-    ask(owner, roles, cid, "Why?")
+    ask(owner, roles, cid, "When does it run?")
+
+    messages = fake_llm.calls[0].messages
+    earlier = next(m.content or "" for m in messages if (m.content or "").startswith("Summarise"))
+    assert f'<data source="mentioned-file:{file_id}">' in earlier
+    assert "Settlement runs nightly." in earlier
+    assert messages[-1].content == "When does it run?"  # the new message carries none
+    assert "no longer exists" not in "\n".join(m.content or "" for m in messages)
+
+
+def test_without_shared_documents_an_earlier_mention_stays_a_reference(roles, model, fake_llm):
+    system = add_system(roles)
+    file_id = upload(roles, system, "design.md", "# Settlement\nSettlement runs nightly.")
+    owner = roles.client("owner")
+    cid = conversation(owner, roles)
+    fake_llm.script(Reply(text="ok"), Reply(text="again"))
+    ask(owner, roles, cid, "Summarise", file_ids=[file_id])
+    fake_llm.calls.clear()
+
+    ask(owner, roles, cid, "When does it run?")
 
     history = "\n".join(m.content or "" for m in fake_llm.calls[0].messages)
     assert "Settlement runs nightly" not in history
-    assert f"- design.md (Core), file_id {file_id}" in history
-    assert "no longer exists" not in history
+    assert f"file_id: {file_id}" in history and "does not share documents" in history
 
 
 # -- search_documents ------------------------------------------------------------------
