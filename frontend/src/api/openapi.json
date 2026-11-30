@@ -34651,6 +34651,17 @@
             "title": "Source Data Type",
             "description": "The source column's data type as extracted; null for an audit column."
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DwDataType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source column's type translated for the platform: what the Staging type must be able to hold; null for an audit column."
+          },
           "is_pii": {
             "type": "boolean",
             "title": "Is Pii",
@@ -34706,6 +34717,7 @@
           "mapping_type",
           "source_column_name",
           "source_data_type",
+          "source_type",
           "is_pii",
           "mapping_version",
           "is_nullable",

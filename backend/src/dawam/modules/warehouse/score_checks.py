@@ -38,6 +38,7 @@ from .scoring import (
     finding,
 )
 from .staging_naming import open_flags
+from .staging_type_fit import misfit
 
 MODEL = ("core", "mart")
 STAGING = ("staging",)
@@ -699,6 +700,37 @@ def review_flags_resolved(table: DesignTable, design: Design) -> Outcome:
         for m in _open_flags(c.review_flags, c.edited_fields)
     ]
     return fail(" ".join(open_flags)) if open_flags else PASS
+
+
+@registry.table_check(
+    "types_hold_source",
+    category="traceability",
+    severity="error",
+    layers=STAGING,
+    hint=(
+        "Pick a Staging type that can hold every source value: the same family and at least "
+        "the source's size, or keep the generated type."
+    ),
+    title="Staging types can hold the source values",
+)
+def types_hold_source(table: DesignTable, design: Design) -> Outcome:
+    errors: list[str] = []
+    warnings: list[str] = []
+    for c in table.columns:
+        if c.source_type is None or c.needs_no_mapping or c.is_system:
+            continue
+        if any(m.mapping_type == "hashed" for m in c.mappings):
+            continue  # a hash is char(64) whatever the source type
+        found = misfit(c.source_type, c.data_type)
+        if found:
+            (errors if found.kind == "incompatible" else warnings).append(
+                f"{table.name}.{c.name}: {found.message}"
+            )
+    if errors:
+        return fail(" ".join(errors + warnings), severity="error")
+    if warnings:
+        return fail(" ".join(warnings), severity="warning")
+    return PASS
 
 
 # --- documentation -------------------------------------------------------------------

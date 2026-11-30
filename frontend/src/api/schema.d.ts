@@ -12108,6 +12108,8 @@ export interface components {
              * @description The source column's data type as extracted; null for an audit column.
              */
             source_data_type: string | null;
+            /** @description The source column's type translated for the platform: what the Staging type must be able to hold; null for an audit column. */
+            source_type: components["schemas"]["DwDataType"] | null;
             /**
              * Is Pii
              * @description Its source column is accepted PII: it can be switched between `direct` and `hashed` (`PUT .../staging/columns/{id}/mapping`).

@@ -232,6 +232,10 @@ class StagingMappingListColumn(BaseModel):
     source_data_type: str | None = Field(
         description="The source column's data type as extracted; null for an audit column."
     )
+    source_type: DwDataType | None = Field(
+        description="The source column's type translated for the platform: what the Staging "
+        "type must be able to hold; null for an audit column."
+    )
     is_pii: bool = Field(
         description="Its source column is accepted PII: it can be switched between `direct` "
         "and `hashed` (`PUT .../staging/columns/{id}/mapping`)."

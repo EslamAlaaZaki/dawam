@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
-from dawam.modules.sources import accepted_pii_column_ids
+from dawam.modules.sources import accepted_pii_column_ids, source_column_types
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -44,6 +44,7 @@ from .scoring import (
     grade_of,
 )
 from .service import NamingRules
+from .staging_types import translate_type
 from .tables import (
     ColumnMappingRecord,
     DataWarehouseRecord,
@@ -513,6 +514,9 @@ class ScoreService:
             if with_pii
             else frozenset()
         )
+        source_types = self._source_types(
+            db, warehouse.target_platform, [c for cs in columns.values() for c in cs]
+        )
         return Design(
             platform=warehouse.target_platform,
             naming_rules=NamingRules(**warehouse.naming_rules),
@@ -549,6 +553,7 @@ class ScoreService:
                             review_flags=tuple(c.review_flags or ()),
                             edited_fields=tuple(c.edited_fields or ()),
                             pii_derived=c.id in pii_derived,
+                            source_type=source_types.get(c.id),
                         )
                         for c in columns.get(t.id, ())
                     ),
@@ -557,6 +562,18 @@ class ScoreService:
                 for t in tables
             ),
         )
+
+    @staticmethod
+    def _source_types(
+        db: Session, platform: str, columns: Iterable[DwColumnRecord]
+    ) -> dict[uuid.UUID, dict]:
+        """Each staging column's source type, translated for the platform."""
+        by_source = {c.source_column_id: c.id for c in columns if c.source_column_id}
+        found = source_column_types(db, by_source)
+        return {
+            by_source[source_id]: translate_type(platform, text, engine=engine).data_type  # type: ignore[arg-type]
+            for source_id, (text, engine) in found.items()
+        }
 
     def _store(self, db: Session, warehouse_id: uuid.UUID, report: ScoreReport) -> None:
         now = self._clock()

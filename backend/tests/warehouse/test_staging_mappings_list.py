@@ -42,6 +42,12 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
     assert amount["mapping_type"] == "direct"
     assert amount["source_column_name"] == "amount"
     assert amount["source_data_type"] == "numeric(12,2)"
+    assert amount["source_type"] == {
+        "type": "decimal",
+        "length": None,
+        "precision": 12,
+        "scale": 2,
+    }
     assert amount["data_type"]["type"] == "decimal"
     assert amount["is_system"] is False
     assert amount["status"] == "present"
@@ -52,6 +58,7 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
         assert c["mapping_type"] == "system"
         assert c["source_column_name"] is None
         assert c["source_data_type"] is None
+        assert c["source_type"] is None
     assert body["totals"].pop("identifier_limit") > 0
     assert body["totals"] == {
         "tables": 1,
