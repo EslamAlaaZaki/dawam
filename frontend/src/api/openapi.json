@@ -3721,6 +3721,61 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/recalculate": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "score"
+        ],
+        "summary": "Recalculate Score",
+        "description": "Score the Data Warehouse now and return the new score (owners and editors): the retry\nafter a failed run. A successful run clears `last_failure_at`; one that fails again is\n500 `score_failed`. 404 before the Data Warehouse is set up.",
+        "operationId": "recalculateScore",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Score"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/score/history": {
       "get": {
         "tags": [
@@ -31485,6 +31540,32 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By",
+            "description": "Who kept the generated value (marked the flag reviewed)."
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At",
+            "description": "When it was marked reviewed; a reviewed flag counts as resolved. A sync that raises the flag again for a new source change brings it back unreviewed."
           }
         },
         "type": "object",
@@ -32208,6 +32289,31 @@
             "type": "array",
             "title": "Disabled Checks",
             "description": "Left out of the score, with the owner's reason."
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At",
+            "description": "The latest scoring run failed at this time and no run has succeeded since, so the score shown is the one from before (`calculated_at`). Null: the latest run succeeded."
+          },
+          "last_failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Reason",
+            "description": "A short reason for that failure; never a stack trace."
           }
         },
         "type": "object",
@@ -36372,6 +36478,21 @@
             ],
             "title": "Pii Note",
             "description": "A handling note; only on a PII-derived column. Null clears it."
+          },
+          "keep_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Flags",
+            "description": "Staging only: the codes of review flags to mark reviewed without changing the value (keep the generated one). Works on a hashed column too."
           }
         },
         "type": "object",
@@ -36501,6 +36622,21 @@
             ],
             "title": "Unknown Member Defaults",
             "description": "Replaces the unknown member's default values (dimensions)."
+          },
+          "keep_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Flags",
+            "description": "Staging only: the codes of review flags to mark reviewed without changing the value (keep the generated one). Works on a hashed column too."
           }
         },
         "type": "object",
