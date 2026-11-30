@@ -532,7 +532,7 @@ def test_staging_words_the_sql_check_as_dawams_own(warehouse: RoleClients, app):
 
     [found] = failed(score(warehouse), "mapping_parses")
 
-    assert found["title"] == "Generated mapping SQL is valid"
+    assert found["title"] == "Generated SQL is valid"
 
 
 # --- the assistant's tool ------------------------------------------------------------

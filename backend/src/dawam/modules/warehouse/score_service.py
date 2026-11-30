@@ -63,7 +63,13 @@ HISTORY_LIMIT = 100
 KEPT_RUNS = 1000
 """Summary rows kept per Data Warehouse; the oldest go first."""
 MESSAGE_MAX_LENGTH = 1000
-STAGING_TITLES = {"mapping_parses": "Generated mapping SQL is valid"}
+STAGING_TITLES = {
+    "naming_conventions": "Names follow the Staging rules",
+    "types_hold_source": "Types can hold the source values",
+    "no_source_removed_inputs": "Every column still exists in the source",
+    "review_flags_resolved": "Generated names and types are reviewed",
+    "mapping_parses": "Generated SQL is valid",
+}
 """A check's title where the Staging Layer words it differently: its SQL is DAWAM's, not
 the user's."""
 

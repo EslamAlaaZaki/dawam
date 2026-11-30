@@ -391,11 +391,11 @@ describe("the Staging Evaluation page", () => {
       .getAllByRole("group")
       .map((g) => g.getAttribute("aria-label"));
     expect(titles).toEqual([
-      "Generated mapping SQL is valid",
-      "Naming conventions respected",
-      "No mapping references a column flagged source_removed",
-      "Generated names and type translations flagged for review are resolved",
-      "Staging types can hold the source values",
+      "Names follow the Staging rules",
+      "Types can hold the source values",
+      "Every column still exists in the source",
+      "Generated names and types are reviewed",
+      "Generated SQL is valid",
     ]);
   });
 
@@ -403,27 +403,27 @@ describe("the Staging Evaluation page", () => {
     renderApp(backend(score()), PATH);
 
     const passing = await screen.findByRole("group", {
-      name: "Generated mapping SQL is valid",
+      name: "Generated SQL is valid",
     });
-    expect(passing).toHaveTextContent("Traceability · Error");
+    expect(passing).toHaveTextContent("Error");
     expect(passing).toHaveTextContent("All 2 tables pass");
 
     const review = screen.getByRole("group", {
-      name: "Generated names and type translations flagged for review are resolved",
+      name: "Generated names and types are reviewed",
     });
     expect(review).toHaveTextContent("2 issues");
     expect(review).toHaveTextContent("0 of 2 tables pass");
     expect(review).toHaveTextContent(
-      "Check the flagged name or type on Staging Mappings: set your own, or keep the generated one. Either resolves the flag.",
+      "DAWAM had to guess these names or types. Check each on Staging Mappings: set your own, or tick Keep as generated. Either resolves it.",
     );
     expect(review).toHaveTextContent(
       "stg_cbs_customers.unit_cost: money became numeric(19,4).",
     );
     expect(
       screen.getByRole("group", {
-        name: "No mapping references a column flagged source_removed",
+        name: "Every column still exists in the source",
       }),
-    ).toHaveTextContent("Traceability · Warning in Staging");
+    ).toHaveTextContent("Warning");
   });
 
   it("says all five pass when nothing fails", async () => {
@@ -439,7 +439,7 @@ describe("the Staging Evaluation page", () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const naming = await screen.findByRole("group", {
-      name: "Naming conventions respected",
+      name: "Names follow the Staging rules",
     });
     expect(within(naming).getByText("Edited by you")).toBeInTheDocument();
     fireEvent.click(
@@ -463,7 +463,7 @@ describe("the Staging Evaluation page", () => {
     renderApp(backend(score({}, failed), "editor"), PATH);
 
     const check = await screen.findByRole("group", {
-      name: "Staging types can hold the source values",
+      name: "Types can hold the source values",
     });
     expect(check).toHaveTextContent("Traceability � Error");
     fireEvent.click(
@@ -478,7 +478,7 @@ describe("the Staging Evaluation page", () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const review = await screen.findByRole("group", {
-      name: "Generated names and type translations flagged for review are resolved",
+      name: "Generated names and types are reviewed",
     });
     const buttons = within(review).getAllByRole("button", {
       name: "Review in Mappings",
@@ -493,7 +493,7 @@ describe("the Staging Evaluation page", () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const removed = await screen.findByRole("group", {
-      name: "No mapping references a column flagged source_removed",
+      name: "Every column still exists in the source",
     });
     expect(
       within(removed).getByRole("button", { name: "Fix impacts" }),
@@ -519,7 +519,7 @@ describe("the Staging Evaluation page", () => {
     renderApp(backend(score({}, failed)), PATH);
 
     const sql = await screen.findByRole("group", {
-      name: "Generated mapping SQL is valid",
+      name: "Generated SQL is valid",
     });
     expect(sql).toHaveTextContent("DAWAM writes this SQL");
     expect(within(sql).getByText("Not fixable here")).toBeInTheDocument();
