@@ -209,12 +209,16 @@ describe("the Staging overview", () => {
       await screen.findByText(/4 tables · 18 columns · 2 Source Systems · /),
     ).toBeInTheDocument();
 
-    const model = screen.getByRole("link", { name: /^Tables: 4 Staging Tables/ });
-    expect(within(model).getByText("1 with naming issues")).toBeInTheDocument();
-    const mappings = screen.getByRole("link", { name: /^Mappings: 18 columns/ });
+    const mappings = screen.getByRole("link", {
+      name: /^Mappings: 4 Staging Tables, 18 columns/,
+    });
     expect(
-      within(mappings).getByText("generated 1:1 from the source"),
+      within(mappings).getByText("1 with naming issues"),
     ).toBeInTheDocument();
+    expect(
+      within(mappings).getByText("18 columns, generated 1:1 from the source"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Tables:/ })).toBeNull();
     const evaluation = await screen.findByRole("link", {
       name: /^Evaluation: score 72/,
     });
@@ -263,7 +267,7 @@ describe("the Staging overview", () => {
     renderApp(backend(TABLES), PATH);
 
     fireEvent.click(
-      await screen.findByRole("link", { name: /^Tables: 4 Staging Tables/ }),
+      await screen.findByRole("link", { name: /^Mappings: 4 Staging Tables/ }),
     );
     expect(await screen.findByText("Staging mappings")).toBeInTheDocument();
   });
@@ -271,7 +275,9 @@ describe("the Staging overview", () => {
   it("shows an empty state that opens the Mappings page", async () => {
     renderApp(backend([]), PATH);
 
-    expect(await screen.findByText("No Staging Tables yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No Staging Tables yet"),
+    ).toBeInTheDocument();
     expect(
       within(screen.getByRole("heading", { name: /Staging Layer/ })).getByText(
         "Not started",
