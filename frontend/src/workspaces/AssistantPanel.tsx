@@ -31,8 +31,10 @@ import {
   useRateAnswer,
   useSendMessage,
   useShareConversation,
+  useSearchWorkspaceFiles,
   useStopResponse,
   type AnswerEvent,
+  type FoundFile,
   type ChatMessage,
   type PageContext,
   type Run,
@@ -78,6 +80,14 @@ import {
   ConversationSearchResults,
   useSearchTerm,
 } from "./ConversationSearch";
+import {
+  MentionList,
+  MessageText,
+  PickedFiles,
+  mentionAt,
+  optionId,
+  unavailable,
+} from "./FileMentions";
 import type { AssistantRequest } from "./FailedChecksPanel";
 import {
   ErrorText,
@@ -693,7 +703,11 @@ function Turn({
         mine={meEmail !== undefined && message.sender?.email === meEmail}
         at={message.created_at}
       >
-        {message.content}
+        <MessageText
+          content={message.content}
+          files={message.files ?? []}
+          workspaceId={workspaceId}
+        />
       </Bubble>
       {(answer || hasNotes(run)) && (
         <Bubble
@@ -862,6 +876,13 @@ export function AssistantPanel({
   const detail = useConversation(workspace.id, selected);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [question, setQuestion] = useState("");
+  // The files picked with `@` for the message being written (their `@path` is in the text),
+  // where the caret is, the list's active row, and the `@` whose list was closed with Escape.
+  const [mentions, setMentions] = useState<{ id: string; path: string }[]>([]);
+  const [caret, setCaret] = useState(0);
+  const [activeFile, setActiveFile] = useState(0);
+  const [closedAt, setClosedAt] = useState<number | null>(null);
+  const caretAfterPick = useRef<number | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [failed, setFailed] = useState<Run | null>(null);
   const [listOpen, setListOpen] = useState(isWide);
@@ -901,6 +922,7 @@ export function AssistantPanel({
     conversationId: string,
     content: string,
     asking: PageContext | null = context,
+    fileIds: string[] = [],
   ) {
     setRefusal(null);
     setFailed(null);
@@ -916,6 +938,7 @@ export function AssistantPanel({
         conversationId,
         content,
         context: asking ?? undefined,
+        fileIds,
         modelId: picked ?? undefined,
         effort: reasons ? effort : undefined,
         onEvent: (event: AnswerEvent) => {
@@ -979,14 +1002,54 @@ export function AssistantPanel({
     if (!content || running) {
       return;
     }
+    const fileIds = mentions
+      .filter((m) => content.includes(`@${m.path}`))
+      .map((m) => m.id);
     setQuestion("");
+    setMentions([]);
     let id = selected;
     if (id === null) {
       const created = await create.mutateAsync();
       id = created.id;
       setChosen(id);
     }
-    await ask(id, content);
+    await ask(id, content, context, fileIds);
+  }
+
+  const trigger = canPost && !running ? mentionAt(question, caret) : null;
+  const mentionOpen = trigger !== null && trigger.start !== closedAt;
+  const found = useSearchWorkspaceFiles(
+    workspace.id,
+    trigger?.term ?? "",
+    mentionOpen,
+  );
+  const files = mentionOpen ? (found.data ?? []) : [];
+  const listId = "assistant-files";
+
+  function pickFile(file: FoundFile) {
+    if (!trigger || unavailable(file) !== null) {
+      return;
+    }
+    const token = `@${file.path} `;
+    caretAfterPick.current = trigger.start + token.length;
+    setQuestion(
+      question.slice(0, trigger.start) + token + question.slice(caret),
+    );
+    setMentions((all) =>
+      all.some((m) => m.id === file.id)
+        ? all
+        : [...all, { id: file.id, path: file.path }],
+    );
+  }
+
+  function removeMention(id: string) {
+    const gone = mentions.find((m) => m.id === id);
+    setMentions((all) => all.filter((m) => m.id !== id));
+    if (gone) {
+      setQuestion((text) =>
+        text.replace(`@${gone.path}`, "").replace("  ", " "),
+      );
+    }
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1037,6 +1100,11 @@ export function AssistantPanel({
     if (el) {
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
+      if (caretAfterPick.current !== null) {
+        el.setSelectionRange(caretAfterPick.current, caretAfterPick.current);
+        setCaret(caretAfterPick.current);
+        caretAfterPick.current = null;
+      }
     }
   }, [question]);
 
@@ -1222,15 +1290,73 @@ export function AssistantPanel({
         {canAsk && !archived && (
           <form onSubmit={onSubmit} className="px-4 pt-1 pb-3">
             {/* One box, like a message being written: the text on top, its tools below. */}
-            <div className="flex w-full flex-col rounded-xl border border-border-strong bg-surface-raised p-1">
+            <div className="relative flex w-full flex-col rounded-xl border border-border-strong bg-surface-raised p-1">
+              {mentionOpen && (
+                <MentionList
+                  items={files}
+                  searching={found.isPending}
+                  active={activeFile}
+                  onActive={setActiveFile}
+                  onPick={pickFile}
+                  listId={listId}
+                />
+              )}
+              <PickedFiles files={mentions} onRemove={removeMention} />
               <Textarea
                 ref={input}
                 aria-label="Ask the assistant"
+                role="combobox"
+                aria-expanded={mentionOpen}
+                aria-controls={mentionOpen ? listId : undefined}
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  mentionOpen && files.length > 0
+                    ? optionId(listId, Math.min(activeFile, files.length - 1))
+                    : undefined
+                }
                 placeholder="Ask the assistant…"
                 disabled={!canPost}
                 value={question}
-                onChange={(event) => setQuestion(event.target.value)}
+                onChange={(event) => {
+                  setQuestion(event.target.value);
+                  setCaret(event.target.selectionStart);
+                  setActiveFile(0);
+                  setClosedAt(null);
+                }}
+                onSelect={(event) =>
+                  setCaret(event.currentTarget.selectionStart)
+                }
                 onKeyDown={(event) => {
+                  if (mentionOpen) {
+                    const last = files.length - 1;
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      event.preventDefault();
+                      const step = event.key === "ArrowDown" ? 1 : -1;
+                      setActiveFile((i) =>
+                        last < 0
+                          ? 0
+                          : (Math.min(i, last) + step + last + 1) % (last + 1),
+                      );
+                      return;
+                    }
+                    if (event.key === "Escape") {
+                      // Closes the list, not the whole Assistant.
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setClosedAt(trigger.start);
+                      return;
+                    }
+                    const row = files[Math.min(activeFile, last)];
+                    if (
+                      (event.key === "Enter" || event.key === "Tab") &&
+                      !event.nativeEvent.isComposing &&
+                      row
+                    ) {
+                      event.preventDefault();
+                      pickFile(row);
+                      return;
+                    }
+                  }
                   // keyCode 229: Safari's IME composition, which isComposing misses.
                   if (
                     event.key === "Enter" &&

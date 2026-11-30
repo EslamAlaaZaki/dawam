@@ -13,6 +13,38 @@ export type Run = components["schemas"]["RunOut"];
 export type Feedback = components["schemas"]["FeedbackOut"];
 export type ToolCall = components["schemas"]["ToolCallOut"];
 export type PageContext = components["schemas"]["PageContextIn"];
+export type FoundFile = components["schemas"]["FoundFile"];
+export type MentionedFile = components["schemas"]["MentionedFileOut"];
+
+/** Workspace files whose path contains `term` (every file area), for the composer's @list.
+ * Waits for `enabled`; keeps the previous list on screen while the next one loads. */
+export function useSearchWorkspaceFiles(
+  workspaceId: string,
+  term: string,
+  enabled: boolean,
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: ["workspace", workspaceId, "assistant", "files", term] as const,
+    enabled,
+    placeholderData: (previous) => previous,
+    queryFn: async () => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/files/search",
+        {
+          params: {
+            path: { workspace_id: workspaceId },
+            query: { q: term, limit: 20 },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
 
 const conversationsKey = (workspaceId: string) =>
   ["workspace", workspaceId, "assistant", "conversations"] as const;
@@ -308,6 +340,8 @@ export function useSendMessage(workspaceId: string) {
       modelId?: string;
       /** The reasoning effort; omitted: the conversation's last pick, else medium. */
       effort?: "low" | "medium" | "high";
+      /** The Workspace files @mentioned in `content`. */
+      fileIds?: string[];
       onEvent: (event: AnswerEvent) => void;
     }) => {
       const { error, response } = await client.POST(
@@ -324,6 +358,7 @@ export function useSendMessage(workspaceId: string) {
             context: input.context ?? null,
             model_id: input.modelId ?? null,
             effort: input.effort ?? null,
+            file_ids: input.fileIds ?? [],
           },
           parseAs: "stream",
         },
