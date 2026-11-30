@@ -123,9 +123,9 @@ test("the main path: sign in to lineage", async ({ page }) => {
   await test.step("generate the staging layer", async () => {
     // No screen starts this yet: the API does, as the same signed-in owner.
     await api(page, "POST", `/workspaces/${workspaceId}/data-warehouse/staging/generate`);
-    await page.goto(`/workspaces/${workspaceId}?folder=dw/staging/model`);
-    await expect(page.getByRole("button", { name: STAGING_CUSTOMERS })).toBeVisible();
-    await expect(page.getByRole("button", { name: "stg_shop_sales_orders" })).toBeVisible();
+    await page.goto(`/workspaces/${workspaceId}?folder=dw/staging/mappings`);
+    await expect(page.getByRole("button", { name: STAGING_CUSTOMERS, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "stg_shop_sales_orders", exact: true })).toBeVisible();
   });
 
   await test.step("generate the core layer with the assistant and accept the Change Set", async () => {

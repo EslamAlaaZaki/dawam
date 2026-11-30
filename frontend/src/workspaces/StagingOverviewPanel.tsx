@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 
 import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
 import { useDwTables } from "../api/dwModel";
+import { useStagingMappings } from "../api/mappings";
 import { useScore } from "../api/score";
 import { useSourceSystems } from "../api/systems";
 import {
@@ -25,7 +26,7 @@ import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { Big, Card } from "./overviewParts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
-import { groupTables } from "./StagingModelPanel";
+import { groupTables } from "./stagingParts";
 
 const STATUS_LABELS: Record<StageStatus, string> = {
   not_started: "Not started",
@@ -57,9 +58,9 @@ const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
 /**
- * The Staging Layer's root page: what the Layer holds, in three cards that open its Model,
- * Mappings and Evaluation folders, and the Staging Tables per Source System. `onOpen` takes
- * the folder's last path segment.
+ * The Staging Layer's root page: what the Layer holds, in three cards (Tables and Mappings
+ * both open its Mappings folder, the third its Evaluation), and the Staging Tables per
+ * Source System. `onOpen` takes the folder's last path segment.
  */
 export function StagingOverviewPanel({
   workspace,
@@ -69,6 +70,7 @@ export function StagingOverviewPanel({
   onOpen: (folder: string) => void;
 }) {
   const tables = useDwTables(workspace.id, "staging");
+  const mappings = useStagingMappings(workspace.id);
   const systems = useSourceSystems(workspace.id);
   const warehouse = useDataWarehouse(workspace.id);
   const progress = useStageProgress(workspace.id);
@@ -124,11 +126,11 @@ export function StagingOverviewPanel({
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
         {header()}
         <EmptyState title="No Staging Tables yet">
-          Generate the Staging Layer on the Model page. Its mappings and
+          Generate the Staging Layer on the Mappings page. Its tables and
           evaluation show here once it exists.
           <span className="mt-3 block">
-            <Button type="button" onClick={() => onOpen("model")}>
-              Open Model
+            <Button type="button" onClick={() => onOpen("mappings")}>
+              Open Mappings
               <ArrowRight aria-hidden />
             </Button>
           </span>
@@ -153,9 +155,17 @@ export function StagingOverviewPanel({
 
   const { groups, other } = groupTables(tableData, systems.data);
   const columns = tableData.reduce((sum, t) => sum + t.column_count, 0);
-  const withIssues = tableData.filter(
-    (t) => t.naming_violation_count > 0,
-  ).length;
+  // The table list does not carry Staging naming issues; the mappings do.
+  const misnamed = new Set(
+    (mappings.data?.tables ?? [])
+      .filter(
+        (t) =>
+          t.naming_violations.length > 0 ||
+          t.columns.some((c) => c.naming_violations.length > 0),
+      )
+      .map((t) => t.table_id),
+  );
+  const withIssues = tableData.filter((t) => misnamed.has(t.id)).length;
   const platform = warehouse.data?.target_platform
     ? PLATFORM_LABELS[warehouse.data.target_platform]
     : null;
@@ -200,10 +210,10 @@ export function StagingOverviewPanel({
       )}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Card
-          name="Model"
-          label={`Model: ${tableData.length} Staging Tables`}
-          folder="dw/staging/model"
-          onOpen={() => onOpen("model")}
+          name="Tables"
+          label={`Tables: ${tableData.length} Staging Tables`}
+          folder="dw/staging/mappings"
+          onOpen={() => onOpen("mappings")}
         >
           <Big value={tableData.length} unit="Staging Tables" />
           {withIssues > 0 && (
@@ -305,7 +315,7 @@ export function StagingOverviewPanel({
                   </TableCell>
                   <TableCell className="text-end tabular-nums">
                     {
-                      row.items.filter((t) => t.naming_violation_count > 0)
+                      row.items.filter((t) => misnamed.has(t.id))
                         .length
                     }
                   </TableCell>

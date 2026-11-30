@@ -1,0 +1,372 @@
+"use client";
+
+import { TriangleAlert } from "lucide-react";
+import { useState, type FormEvent } from "react";
+
+import { ApiError } from "../api/client";
+import {
+  useUpdateDwColumn,
+  useUpdateDwTable,
+  type UpdateDwColumnRequest,
+} from "../api/dwModel";
+import type {
+  StagingMappingColumn,
+  StagingMappingTable,
+} from "../api/mappings";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { toast } from "../components/ui/sonner";
+import { DataTypeFields, readDataType } from "./DataTypeFields";
+import { Callout, ErrorText, Hint, labelClasses, monoClasses } from "./parts";
+import { flagLabel, isTypeFlag, openFlags } from "./stagingReview";
+
+type DataType = StagingMappingColumn["data_type"];
+
+/** Two spellings of one type (a missing number or null) compare equal. */
+const same = (a: DataType, b: DataType) =>
+  a.type === b.type &&
+  (a.length ?? null) === (b.length ?? null) &&
+  (a.precision ?? null) === (b.precision ?? null) &&
+  (a.scale ?? null) === (b.scale ?? null);
+
+/** Where an API error shows: under the Name field, or as a line of its own. */
+function problem(error: Error | null) {
+  if (!error) {
+    return { name: null, other: null };
+  }
+  if (!(error instanceof ApiError)) {
+    return { name: null, other: error.message };
+  }
+  if (error.code === "version_conflict") {
+    return {
+      name: null,
+      other:
+        "Someone else changed this since you opened it. The latest version is loaded; check it and save again.",
+    };
+  }
+  const field = (error.details as { field?: string } | null | undefined)?.field;
+  return field === "name" || error.code === "name_taken"
+    ? { name: error.message, other: null }
+    : { name: null, other: error.message };
+}
+
+const isConflict = (error: Error) =>
+  error instanceof ApiError && error.code === "version_conflict";
+
+/** Edit a Staging column's name, data type and nullability; an edit resolves its review flags. */
+export function EditColumnDialog({
+  workspaceId,
+  table,
+  column,
+  limit,
+  onClose,
+  onStale,
+}: {
+  workspaceId: string;
+  table: StagingMappingTable;
+  /** Null while closed. */
+  column: StagingMappingColumn | null;
+  limit: number;
+  onClose: () => void;
+  /** Called on a version conflict, to load the latest. */
+  onStale: () => void;
+}) {
+  return (
+    <Dialog open={column !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        {column && (
+          <ColumnForm
+            // Another column starts with fresh fields.
+            key={column.column_id}
+            workspaceId={workspaceId}
+            table={table}
+            column={column}
+            limit={limit}
+            onClose={onClose}
+            onStale={onStale}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ColumnForm({
+  workspaceId,
+  table,
+  column,
+  limit,
+  onClose,
+  onStale,
+}: {
+  workspaceId: string;
+  table: StagingMappingTable;
+  column: StagingMappingColumn;
+  limit: number;
+  onClose: () => void;
+  onStale: () => void;
+}) {
+  const update = useUpdateDwColumn(workspaceId, table.table_id);
+  const hashed = column.mapping_type === "hashed";
+  const [name, setName] = useState(column.column_name);
+  const [type, setType] = useState(column.data_type.type);
+  const [notNull, setNotNull] = useState(!column.is_nullable);
+  const flags = openFlags(column);
+  const source = [
+    table.source_db_schema,
+    table.source_table_name,
+    column.source_column_name,
+  ]
+    .filter(Boolean)
+    .join(".");
+  const shown = problem(update.error);
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body: UpdateDwColumnRequest = { version: column.version };
+    const trimmed = name.trim();
+    if (trimmed !== column.column_name) {
+      body.name = trimmed;
+    }
+    if (!hashed) {
+      const dataType = readDataType(new FormData(event.currentTarget), type);
+      if (!same(dataType, column.data_type)) {
+        body.data_type = dataType;
+      }
+    }
+    if (notNull === column.is_nullable) {
+      body.is_nullable = !notNull;
+    }
+    update.mutate(
+      { columnId: column.column_id, body },
+      {
+        onSuccess: () => {
+          toast.success("Saved.");
+          onClose();
+        },
+        onError: (error) => isConflict(error) && onStale(),
+      },
+    );
+  }
+
+  return (
+    <form className="flex flex-col gap-3.5" onSubmit={onSubmit}>
+      <DialogHeader>
+        <DialogTitle>Edit column</DialogTitle>
+        <DialogDescription className={monoClasses}>
+          {table.table_name}.{column.column_name}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-md border border-border bg-surface px-3 py-2 text-sm">
+        <span className="text-muted-foreground">Source</span>
+        <span className={monoClasses}>{source}</span>
+        <span className={`${monoClasses} text-muted-foreground`}>
+          {column.source_data_type}
+        </span>
+        {hashed && (
+          <Badge variant="danger">Hashed · type fixed at char(64)</Badge>
+        )}
+      </div>
+      {flags.map((flag) => (
+        <Callout
+          key={flag.code}
+          tone="warning"
+          icon={<TriangleAlert aria-hidden />}
+        >
+          <span>
+            <b className="font-medium text-warning-strong">
+              {flagLabel(flag.code)}
+            </b>{" "}
+            {flag.message} Saving your {isTypeFlag(flag.code) ? "type" : "name"}{" "}
+            resolves this.
+          </span>
+        </Callout>
+      ))}
+      <label className={labelClasses}>
+        Name
+        <Input
+          name="name"
+          required
+          maxLength={128}
+          value={name}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+          aria-invalid={shown.name !== null}
+          onChange={(e) => setName(e.target.value)}
+        />
+        {shown.name && <ErrorText>{shown.name}</ErrorText>}
+      </label>
+      <DataTypeFields
+        type={type}
+        onTypeChange={setType}
+        initial={column.data_type}
+        disabled={hashed}
+        inline
+      />
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="staging-not-null"
+          checked={notNull}
+          onCheckedChange={(checked) => setNotNull(checked === true)}
+        />
+        <Label htmlFor="staging-not-null">Not null</Label>
+      </div>
+      <Hint className="text-xs text-subtle-foreground">
+        Lower case, up to {limit} bytes. Your edits are kept: when a later
+        Snapshot changes this source column, the sync shows it as a conflict
+        instead of overwriting.
+      </Hint>
+      {shown.other && <ErrorText>{shown.other}</ErrorText>}
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button type="button" variant="ghost">
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={update.isPending || name.trim() === ""}
+        >
+          Save
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** Rename a Staging Table. */
+export function RenameTableDialog({
+  workspaceId,
+  table,
+  limit,
+  open,
+  onClose,
+  onStale,
+}: {
+  workspaceId: string;
+  table: StagingMappingTable;
+  limit: number;
+  open: boolean;
+  onClose: () => void;
+  onStale: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent>
+        {open && (
+          <TableForm
+            key={table.table_id}
+            workspaceId={workspaceId}
+            table={table}
+            limit={limit}
+            onClose={onClose}
+            onStale={onStale}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TableForm({
+  workspaceId,
+  table,
+  limit,
+  onClose,
+  onStale,
+}: {
+  workspaceId: string;
+  table: StagingMappingTable;
+  limit: number;
+  onClose: () => void;
+  onStale: () => void;
+}) {
+  const update = useUpdateDwTable(workspaceId, table.table_id);
+  const [name, setName] = useState(table.table_name);
+  const source = [table.source_db_schema, table.source_table_name]
+    .filter(Boolean)
+    .join(".");
+  const shown = problem(update.error);
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    update.mutate(
+      { version: table.version, name: name.trim() },
+      {
+        onSuccess: () => {
+          toast.success("Saved.");
+          onClose();
+        },
+        onError: (error) => isConflict(error) && onStale(),
+      },
+    );
+  }
+
+  return (
+    <form className="flex flex-col gap-3.5" onSubmit={onSubmit}>
+      <DialogHeader>
+        <DialogTitle>Rename table</DialogTitle>
+        <DialogDescription>
+          {source ? (
+            <>
+              from <span className={monoClasses}>{source}</span>
+            </>
+          ) : (
+            "A Staging Table"
+          )}
+        </DialogDescription>
+      </DialogHeader>
+      <label className={labelClasses}>
+        Name
+        <Input
+          name="name"
+          required
+          maxLength={128}
+          value={name}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+          aria-invalid={shown.name !== null}
+          onChange={(e) => setName(e.target.value)}
+        />
+        {shown.name && <ErrorText>{shown.name}</ErrorText>}
+      </label>
+      <Hint className="text-xs text-subtle-foreground">
+        Starts with stg_, lower case, up to {limit} bytes.
+      </Hint>
+      {shown.other && <ErrorText>{shown.other}</ErrorText>}
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button type="button" variant="ghost">
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            update.isPending ||
+            name.trim() === "" ||
+            name.trim() === table.table_name
+          }
+        >
+          Save
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

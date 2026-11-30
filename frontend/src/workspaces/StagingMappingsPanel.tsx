@@ -1,8 +1,17 @@
 "use client";
 
-import { ArrowRight, Database, LockKeyhole, Table2 } from "lucide-react";
+import {
+  ArrowRight,
+  Database,
+  LockKeyhole,
+  Pencil,
+  RefreshCw,
+  Table2,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
+import { useGenerateStaging, type StagingResult } from "../api/dwModel";
 import {
   stagingMappingSheetUrl,
   useSetStagingHashing,
@@ -25,14 +34,12 @@ import {
 } from "./mappingParts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
+import { EditColumnDialog, RenameTableDialog } from "./StagingEditDialogs";
+import { ResultStrip } from "./stagingParts";
+import { reviewLabels, tableNaming } from "./stagingReview";
 
-const FLAG_LABELS: Record<string, string> = {
-  placeholder: "Placeholder name",
-  truncated: "Truncated",
-  collision: "Collision",
-  lossy_type: "Lossy type",
-  fallback_type: "Fallback type",
-};
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
 
 type Filter = "all" | "hashed" | "review" | "audit";
 
@@ -56,11 +63,6 @@ const SEGMENTS = [
   { key: "audit", label: "audit", className: "bg-subtle-foreground" },
 ] as const;
 
-const reviewLabels = (column: StagingMappingColumn): string[] => [
-  ...column.review_flags.map((f) => FLAG_LABELS[f.code] ?? f.code),
-  ...(column.status === "source_removed" ? ["Source removed"] : []),
-];
-
 const matches = (column: StagingMappingColumn, filter: Filter) =>
   filter === "all" ||
   (filter === "hashed" && column.mapping_type === "hashed") ||
@@ -69,7 +71,10 @@ const matches = (column: StagingMappingColumn, filter: Filter) =>
 
 /** The state a table's dot shows: to review wins over hashed, which wins over direct. */
 function tableState(table: StagingMappingTable) {
-  if (table.columns.some((c) => reviewLabels(c).length > 0)) {
+  if (
+    tableNaming(table).length > 0 ||
+    table.columns.some((c) => reviewLabels(c).length > 0)
+  ) {
     return DOTS.review;
   }
   if (table.columns.some((c) => c.mapping_type === "hashed")) {
@@ -80,24 +85,40 @@ function tableState(table: StagingMappingTable) {
 
 /**
  * The Staging Layer's Mappings page: how each Staging column is copied from its source
- * column. DAWAM generates them, hashing accepted PII from the start; owners and editors
- * switch a PII column between hashed and direct here. `onOpenModel` opens the Model page.
+ * column, and the one place the Layer is generated and fixed. DAWAM generates the tables,
+ * hashing accepted PII from the start; owners and editors switch a PII column between hashed
+ * and direct, and fix a flagged or misnamed name and type (an edit is kept when the source
+ * changes).
  */
-export function StagingMappingsPanel({
-  workspace,
-  onOpenModel,
-}: {
-  workspace: Workspace;
-  onOpenModel: () => void;
-}) {
+export function StagingMappingsPanel({ workspace }: { workspace: Workspace }) {
   const mappings = useStagingMappings(workspace.id);
+  const warehouse = useDataWarehouse(workspace.id);
+  const generate = useGenerateStaging(workspace.id);
+  const [result, setResult] = useState<StagingResult | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const canGenerate = allows(workspace, "dw_schema.edit");
 
-  const head = (full: boolean, extra?: ReactNode) => (
-    <header className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-start">
+  const generateButton = (
+    <Button
+      type="button"
+      variant="primary"
+      disabled={generate.isPending}
+      onClick={() => {
+        setResult(null);
+        generate.reset();
+        generate.mutate(undefined, { onSuccess: (data) => setResult(data) });
+      }}
+    >
+      <Database aria-hidden />
+      Generate Staging Layer
+    </Button>
+  );
+
+  const head = (full: boolean, extra?: ReactNode, facts?: string) => (
+    <header className="flex flex-col gap-3 border-b border-border pb-5 xl:flex-row xl:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <h3
           id="folder-title"
@@ -114,14 +135,43 @@ export function StagingMappingsPanel({
           )}
         </h3>
         <p className="text-sm text-muted-foreground">
-          Each staging column is copied 1:1 from its source column. DAWAM
-          generates these, so there is nothing to map by hand. Review the
-          columns that are hashed or had to change on the way.
+          One Staging Table per source table, each column copied 1:1 from its
+          source column. DAWAM generates them. Review the columns flagged on the
+          way and fix their name or type here; your edits are kept when the
+          source changes.
         </p>
-        {extra}
+        {facts && (
+          <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
+        )}
       </div>
-      <LayerStrip active={["Source", "Staging"]} />
+      <div className="flex flex-wrap items-center gap-2">
+        <LayerStrip active={["Source", "Staging"]} />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Refresh"
+          title="Refresh the Staging Tables"
+          onClick={() => void mappings.refetch()}
+        >
+          <RefreshCw
+            aria-hidden
+            className={cn(mappings.isFetching && "motion-safe:animate-spin")}
+          />
+        </Button>
+        {extra}
+        {canGenerate && full && generateButton}
+      </div>
     </header>
+  );
+
+  const outcome = (
+    <>
+      {generate.isError && <ErrorText>{generate.error.message}</ErrorText>}
+      {result && (
+        <ResultStrip result={result} onDismiss={() => setResult(null)} />
+      )}
+    </>
   );
 
   if (mappings.isPending) {
@@ -143,15 +193,13 @@ export function StagingMappingsPanel({
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
         {head(false)}
-        <EmptyState title="No staging mappings yet">
-          Generate the Staging Layer on the Model page. Its mappings show here
-          once it exists.
-          <span className="mt-3 block">
-            <Button type="button" variant="secondary" onClick={onOpenModel}>
-              Open Model
-              <ArrowRight aria-hidden />
-            </Button>
-          </span>
+        {outcome}
+        <EmptyState title="No Staging Tables yet">
+          Staging Tables are created from the Source Schema: one per source
+          table, named stg_&lt;system code&gt;_&lt;schema&gt;_&lt;table&gt;,
+          with translated types and audit columns. Running it again adds only
+          what is new.
+          {canGenerate && <span className="mt-3 block">{generateButton}</span>}
         </EmptyState>
       </section>
     );
@@ -164,6 +212,18 @@ export function StagingMappingsPanel({
   );
 
   const all = tables.flatMap((t) => t.columns);
+  const systemCount = new Set(tables.map((t) => t.system_id ?? "none")).size;
+  const platform = warehouse.data?.target_platform
+    ? PLATFORM_LABELS[warehouse.data.target_platform]
+    : null;
+  const facts = [
+    plural(tables.length, "table", "tables"),
+    plural(all.length, "column", "columns"),
+    plural(systemCount, "Source System", "Source Systems"),
+    platform,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const counts: Record<Filter, number> = {
     all: all.length,
     hashed: all.filter((c) => matches(c, "hashed")).length,
@@ -184,7 +244,13 @@ export function StagingMappingsPanel({
       );
       return { table, columns };
     })
-    .filter(({ columns }) => !filtering || columns.length > 0);
+    .filter(
+      ({ table, columns }) =>
+        !filtering ||
+        columns.length > 0 ||
+        // A table whose own name is the issue has no column to show.
+        (filter === "review" && needle === "" && tableNaming(table).length > 0),
+    );
   // The clicked table, or the first visible one when it is filtered out.
   const selected =
     visible.find(({ table }) => table.table_id === chosen) ??
@@ -203,7 +269,8 @@ export function StagingMappingsPanel({
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
-      {head(true, exportMenu)}
+      {head(true, exportMenu, facts)}
+      {outcome}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Coverage">
           <Big>
@@ -255,7 +322,7 @@ export function StagingMappingsPanel({
         </Stat>
         <Stat label="To review">
           <Big className="text-warning-strong">{totals.to_review}</Big>
-          <Note>renamed, retyped or removed</Note>
+          <Note>flagged, misnamed or removed</Note>
         </Stat>
       </div>
 
@@ -351,6 +418,8 @@ export function StagingMappingsPanel({
               workspace={workspace}
               table={selected.table}
               columns={selected.columns}
+              limit={totals.identifier_limit}
+              onStale={() => void mappings.refetch()}
             />
           ) : (
             <EmptyState
@@ -401,9 +470,9 @@ function Note({ children }: { children: ReactNode }) {
   return <span className="text-sm text-subtle-foreground">{children}</span>;
 }
 
-/** The column grid: source column, arrow, staging column, mapping, review. */
+/** The column grid: source column, arrow, staging column, mapping, review, edit. */
 const gridCols =
-  "grid grid-cols-[minmax(0,1.25fr)_1.75rem_minmax(0,1.25fr)_8.5rem_minmax(0,1fr)] gap-3";
+  "grid grid-cols-[minmax(0,1.25fr)_1.75rem_minmax(0,1.25fr)_8.5rem_minmax(0,1fr)_2rem] gap-3";
 
 const ARROW: Record<StagingMappingColumn["mapping_type"], string> = {
   direct: "text-success",
@@ -466,17 +535,26 @@ function TableDetail({
   workspace,
   table,
   columns,
+  limit,
+  onStale,
 }: {
   workspace: Workspace;
   table: StagingMappingTable;
   columns: StagingMappingColumn[];
+  /** The longest name the platform takes, in bytes. */
+  limit: number;
+  /** Loads the latest, after an edit hit a version conflict. */
+  onStale: () => void;
 }) {
   const canSwitch = allows(workspace, "dw_schema.edit");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const switchHashing = useSetStagingHashing(workspace.id);
   const hashed = table.columns.filter(
     (c) => c.mapping_type === "hashed",
   ).length;
   const review = table.columns.filter((c) => reviewLabels(c).length > 0).length;
+  const naming = tableNaming(table);
   const source = table.source_table_name
     ? [table.source_db_schema, table.source_table_name]
         .filter(Boolean)
@@ -488,9 +566,26 @@ function TableDetail({
       className="flex min-w-0 flex-col"
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-4">
-        <h5 className={cn(monoClasses, "text-xl font-medium")}>
+        <h5 className={cn(monoClasses, "text-xl font-medium break-all")}>
           {table.table_name}
         </h5>
+        {canSwitch && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Rename ${table.table_name}`}
+            title="Rename table"
+            onClick={() => setRenaming(true)}
+          >
+            <Pencil aria-hidden />
+          </Button>
+        )}
+        {naming.map((label) => (
+          <Badge key={label} variant="warning">
+            {label}
+          </Badge>
+        ))}
         {table.system_name && <Badge>{table.system_name}</Badge>}
         {hashed > 0 && <Badge variant="danger">{hashed} hashed</Badge>}
         {review > 0 && <Badge variant="warning">{review} to review</Badge>}
@@ -528,6 +623,9 @@ function TableDetail({
             <span role="columnheader">Staging column</span>
             <span role="columnheader">Mapping</span>
             <span role="columnheader">Review</span>
+            <span role="columnheader">
+              <span className="sr-only">Edit</span>
+            </span>
           </div>
           {columns.map((column) => (
             <div
@@ -582,7 +680,16 @@ function TableDetail({
                   className={cn(monoClasses, "text-xs text-muted-foreground")}
                 >
                   {typeText(column.data_type)}
+                  {column.is_nullable ? "" : " not null"}
                 </span>
+                {column.edited_fields.length > 0 && (
+                  <Badge
+                    variant="accent"
+                    title="Your edit: kept when the source changes"
+                  >
+                    Edited
+                  </Badge>
+                )}
               </span>
               <span role="cell" className="flex">
                 {column.mapping_type !== "system" &&
@@ -629,10 +736,40 @@ function TableDetail({
                   </span>
                 )}
               </span>
+              <span role="cell" className="flex">
+                {canSwitch && column.mapping_type !== "system" && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Edit ${column.column_name}`}
+                    title="Edit column"
+                    onClick={() => setEditing(column.column_id)}
+                  >
+                    <Pencil aria-hidden />
+                  </Button>
+                )}
+              </span>
             </div>
           ))}
         </div>
       </div>
+      <RenameTableDialog
+        workspaceId={workspace.id}
+        table={table}
+        limit={limit}
+        open={renaming}
+        onClose={() => setRenaming(false)}
+        onStale={onStale}
+      />
+      <EditColumnDialog
+        workspaceId={workspace.id}
+        table={table}
+        column={table.columns.find((c) => c.column_id === editing) ?? null}
+        limit={limit}
+        onClose={() => setEditing(null)}
+        onStale={onStale}
+      />
     </section>
   );
 }

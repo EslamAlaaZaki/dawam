@@ -254,8 +254,8 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
     (system) => folder.id === `systems/${system.id}/documents`,
   );
 
-  // `dw/<layer>/model`: a Layer's tables.
-  const modelLayer = (["staging", "core", "mart"] as const).find(
+  // `dw/<layer>/model`: a Layer's tables (Staging has none: see its Mappings).
+  const modelLayer = (["core", "mart"] as const).find(
     (layer) => folder.id === `dw/${layer}/model`,
   );
 
@@ -434,10 +434,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               onOpen={(child) => select(`dw/staging/${child}`)}
             />
           ) : folder.id === "dw/staging/mappings" ? (
-            <StagingMappingsPanel
-              workspace={workspace.data}
-              onOpenModel={() => select("dw/staging/model")}
-            />
+            <StagingMappingsPanel workspace={workspace.data} />
           ) : mappingsLayer ? (
             <LayerMappingsPanel
               // Another Layer starts with its own table selected.

@@ -145,6 +145,37 @@ function backend(tables: DwTableSummary[], score: object | null = SCORE) {
         });
       case `GET ${API}/systems`:
         return json({ items: SYSTEMS, next_cursor: null });
+      case `GET ${API}/data-warehouse/staging/mappings`:
+        return json({
+          tables: tables.map((t) => ({
+            table_id: t.id,
+            table_name: t.name,
+            status: "present",
+            review_flags: [],
+            system_id: null,
+            system_name: null,
+            system_code: null,
+            source_db_schema: null,
+            source_table_name: null,
+            version: 1,
+            edited_fields: [],
+            naming_violations:
+              t.naming_violation_count > 0
+                ? [{ code: "prefix", message: "m", expected: "stg_" }]
+                : [],
+            columns: [],
+          })),
+          totals: {
+            tables: tables.length,
+            columns: 0,
+            direct: 0,
+            hashed: 0,
+            audit: 0,
+            to_review: 0,
+            pii: 0,
+            identifier_limit: 63,
+          },
+        });
       case `GET ${API}/data-warehouse/tables`:
         return json({ items: r.query.layer === "staging" ? tables : [] });
       case `GET ${API}/data-warehouse/score`:
@@ -178,7 +209,7 @@ describe("the Staging overview", () => {
       await screen.findByText(/4 tables · 18 columns · 2 Source Systems · /),
     ).toBeInTheDocument();
 
-    const model = screen.getByRole("link", { name: /^Model: 4 Staging Tables/ });
+    const model = screen.getByRole("link", { name: /^Tables: 4 Staging Tables/ });
     expect(within(model).getByText("1 with naming issues")).toBeInTheDocument();
     const mappings = screen.getByRole("link", { name: /^Mappings: 18 columns/ });
     expect(
@@ -232,12 +263,12 @@ describe("the Staging overview", () => {
     renderApp(backend(TABLES), PATH);
 
     fireEvent.click(
-      await screen.findByRole("link", { name: /^Model: 4 Staging Tables/ }),
+      await screen.findByRole("link", { name: /^Tables: 4 Staging Tables/ }),
     );
-    expect(await screen.findByText("Staging model")).toBeInTheDocument();
+    expect(await screen.findByText("Staging mappings")).toBeInTheDocument();
   });
 
-  it("shows an empty state that opens the Model page", async () => {
+  it("shows an empty state that opens the Mappings page", async () => {
     renderApp(backend([]), PATH);
 
     expect(await screen.findByText("No Staging Tables yet")).toBeInTheDocument();
@@ -249,7 +280,7 @@ describe("the Staging overview", () => {
     expect(screen.queryByText(/Source Systems · /)).not.toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Open Model/ }));
-    expect(await screen.findByText("Staging model")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Open Mappings/ }));
+    expect(await screen.findByText("Staging mappings")).toBeInTheDocument();
   });
 });

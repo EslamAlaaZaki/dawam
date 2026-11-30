@@ -1,7 +1,7 @@
 /** The Workspace's folder tree (spec §1, story 29), the same for every member. */
 
 export interface Folder {
-  /** Path in the `folder` URL parameter, e.g. `dw/staging/model`; "" is the Workspace. */
+  /** Path in the `folder` URL parameter, e.g. `dw/core/model`; "" is the Workspace. */
   id: string;
   label: string;
   children: Folder[];
@@ -59,12 +59,19 @@ function systemFolder(system: SystemFolderInfo): Folder {
 
 const LAYER_FOLDERS = ["Model", "Mappings", "Evaluation"] as const;
 
-function layer(id: string, label: string): Folder {
+/** Staging has no Model folder: its tables are generated and edited on Mappings. */
+const STAGING_FOLDERS = ["Mappings", "Evaluation"] as const;
+
+function layer(
+  id: string,
+  label: string,
+  names: readonly string[] = LAYER_FOLDERS,
+): Folder {
   return {
     id: `dw/${id}`,
     label,
     empty: `The ${label} Layer has no model, mappings or evaluation yet.`,
-    children: LAYER_FOLDERS.map((name) => ({
+    children: names.map((name) => ({
       id: `dw/${id}/${name.toLowerCase()}`,
       label: name,
       children: [],
@@ -118,7 +125,7 @@ export function workspaceFolders(
           },
           ...(dwSetUp
             ? [
-                layer("staging", "Staging"),
+                layer("staging", "Staging", STAGING_FOLDERS),
                 layer("core", "Core"),
                 layer("mart", "Mart"),
                 {

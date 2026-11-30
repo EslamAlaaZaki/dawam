@@ -21,7 +21,7 @@ from .lineage_sql import (
     parse_branch,
     parse_expression,
 )
-from .naming import check_column_name, check_table_name
+from .naming import check_column_name, check_staging_name, check_table_name
 from .platforms import max_identifier_length
 from .scoring import (
     ALL_LAYERS,
@@ -467,23 +467,18 @@ def bridge_has_keys(table: DesignTable, design: Design) -> Outcome:
 # --- consistency ---------------------------------------------------------------------
 
 
-STAGING_PREFIX = "stg_"
-
-
 def _staging_naming(table: DesignTable, design: Design) -> list[str]:
-    """Staging's own convention (spec §6.7): ``stg_`` tables, lower case, and every name
-    within the target platform's identifier limit."""
+    """Staging's own convention (spec §6.7): see ``check_staging_name``."""
     limit = max_identifier_length(design.platform)  # type: ignore[arg-type]
-    problems: list[str] = []
-    if not table.name.startswith(STAGING_PREFIX):
-        problems.append(f"{table.name}: A Staging Table name should start with {STAGING_PREFIX!r}.")
-    for label, name in [(table.name, table.name)] + [
-        (f"{table.name}.{c.name}", c.name) for c in table.columns
-    ]:
-        if name != name.lower():
-            problems.append(f"{label}: The name should be in lower case.")
-        if len(name.encode()) > limit:
-            problems.append(f"{label}: The name is over the platform's {limit}-byte limit.")
+    problems = [
+        f"{table.name}: {v.message}"
+        for v in check_staging_name(table.name, is_table=True, limit=limit)
+    ]
+    for c in table.columns:
+        problems += [
+            f"{table.name}.{c.name}: {v.message}"
+            for v in check_staging_name(c.name, is_table=False, limit=limit)
+        ]
     return problems
 
 

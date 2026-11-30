@@ -79,7 +79,7 @@ class DwUnknownMember(BaseModel):
 class NamingViolation(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    code: Literal["case_style", "prefix"]
+    code: Literal["case_style", "prefix", "length"]
     message: str
     expected: str = Field(description="The prefix, or the case style, the name should follow.")
 

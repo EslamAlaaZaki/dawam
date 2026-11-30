@@ -52,6 +52,7 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
         assert c["mapping_type"] == "system"
         assert c["source_column_name"] is None
         assert c["source_data_type"] is None
+    assert body["totals"].pop("identifier_limit") > 0
     assert body["totals"] == {
         "tables": 1,
         "columns": 4,
@@ -100,6 +101,49 @@ def test_review_flags_and_removed_sources_count_as_to_review(graph, roles):
     assert columns["amount"]["review_flags"] == [{"code": "lossy_type", "message": "m"}]
     assert columns["status"]["status"] == "source_removed"
     assert body["totals"]["to_review"] == 2
+
+
+def test_columns_and_tables_carry_what_the_page_edits(graph, roles):
+    [table] = listing(roles)["tables"]
+
+    assert table["version"] >= 1
+    assert table["edited_fields"] == []
+    assert table["naming_violations"] == []
+    amount = {c["column_name"]: c for c in table["columns"]}["amount"]
+    assert amount["is_nullable"] is True
+    assert amount["version"] >= 1
+    assert amount["edited_fields"] == []
+    assert amount["naming_violations"] == []
+
+
+def test_naming_violations_are_listed_and_count_as_to_review(graph, roles):
+    run(roles, f"update dw_tables set name = 'Orders' where id = '{graph['stg']['id']}'")
+    run(roles, f"update dw_columns set name = 'Amount' where id = '{graph['stg_amount']}'")
+
+    body = listing(roles)
+
+    [table] = body["tables"]
+    assert [v["code"] for v in table["naming_violations"]] == ["prefix", "case_style"]
+    columns = {c["column_name"]: c for c in table["columns"]}
+    assert [v["code"] for v in columns["Amount"]["naming_violations"]] == ["case_style"]
+    assert all(c["naming_violations"] == [] for c in table["columns"] if c["is_system"])
+    # The misnamed column and the misnamed table.
+    assert body["totals"]["to_review"] == 2
+
+
+def test_an_edit_is_listed_as_edited(graph, roles):
+    column = {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+    ok(
+        roles.client("editor").patch(
+            f"{dw(roles)}/tables/{graph['stg']['id']}/columns/{column['column_id']}",
+            json={"version": column["version"], "is_nullable": False},
+        )
+    )
+
+    edited = {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+
+    assert edited["is_nullable"] is False
+    assert edited["edited_fields"] == ["is_nullable"]
 
 
 def test_only_the_staging_layer_is_listed(graph, roles):
@@ -162,3 +206,25 @@ def test_the_default_sheet_still_leaves_staging_out(graph, roles):
     rows = book(roles.client("viewer").get(f"{dw(roles)}/mapping-sheet").content)["Mapping"]
 
     assert {r["layer"] for r in rows} == {"core", "mart"}
+
+
+def test_an_edit_resolves_the_flag_so_it_no_longer_counts_as_to_review(graph, roles):
+    run(
+        roles,
+        'update dw_columns set review_flags = cast(\'[{"code": "lossy_type",'
+        ' "message": "m"}]\' as json) where id = \'' + graph["stg_amount"] + "'",
+    )
+    assert listing(roles)["totals"]["to_review"] == 1
+    column = {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+
+    ok(
+        roles.client("editor").patch(
+            f"{dw(roles)}/tables/{graph['stg']['id']}/columns/{column['column_id']}",
+            json={"version": column["version"], "data_type": {"type": "text"}},
+        )
+    )
+
+    body = listing(roles)
+    assert body["totals"]["to_review"] == 0
+    amount = {c["column_name"]: c for c in body["tables"][0]["columns"]}["amount"]
+    assert amount["edited_fields"] == ["data_type"]

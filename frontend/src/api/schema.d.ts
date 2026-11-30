@@ -9645,7 +9645,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "case_style" | "prefix";
+            code: "case_style" | "prefix" | "length";
             /** Message */
             message: string;
             /**
@@ -12081,6 +12081,23 @@ export interface components {
              * @description The mapping's version, to send when switching it; null without a mapping.
              */
             mapping_version: number | null;
+            /** Is Nullable */
+            is_nullable: boolean;
+            /**
+             * Version
+             * @description The column's version, to send when editing it.
+             */
+            version: number;
+            /**
+             * Edited Fields
+             * @description The fields a user overrode (`name`, `data_type`, `is_nullable`).
+             */
+            edited_fields: string[];
+            /**
+             * Naming Violations
+             * @description Staging's naming convention this name breaks (a warning).
+             */
+            naming_violations: components["schemas"]["NamingViolation"][];
         };
         /** StagingMappingListTable */
         StagingMappingListTable: {
@@ -12119,6 +12136,21 @@ export interface components {
              * @description By ordinal.
              */
             columns: components["schemas"]["StagingMappingListColumn"][];
+            /**
+             * Version
+             * @description The table's version, to send when renaming it.
+             */
+            version: number;
+            /**
+             * Edited Fields
+             * @description The fields a user overrode (`name`).
+             */
+            edited_fields: string[];
+            /**
+             * Naming Violations
+             * @description Staging's naming convention the table name breaks (a warning).
+             */
+            naming_violations: components["schemas"]["NamingViolation"][];
         };
         /** StagingMappingTotals */
         StagingMappingTotals: {
@@ -12134,7 +12166,7 @@ export interface components {
             audit: number;
             /**
              * To Review
-             * @description Columns with at least one review flag, or `source_removed`.
+             * @description Columns with an unresolved review flag (editing the flagged field resolves it), a naming violation, or `source_removed`, plus tables with a naming violation.
              */
             to_review: number;
             /**
@@ -12142,6 +12174,11 @@ export interface components {
              * @description Columns whose source column is accepted PII.
              */
             pii: number;
+            /**
+             * Identifier Limit
+             * @description The longest table or column name, in bytes, on the target platform.
+             */
+            identifier_limit: number;
         };
         /** StagingResult */
         StagingResult: {

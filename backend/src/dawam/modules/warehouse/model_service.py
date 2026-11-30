@@ -50,6 +50,7 @@ from .tables import (
     NAME_MAX_LENGTH,
     PII_NOTE_MAX_LENGTH,
     TABLE_NAME_UNIQUE,
+    ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
     DwTableRecord,
@@ -773,6 +774,17 @@ class ModelService:
                     raise _system_column()
                 if column.version != version:
                     raise _conflict(column.version)
+                if (
+                    table.layer == "staging"
+                    and "data_type" in changes
+                    and self._is_hashed(db, column)
+                ):
+                    raise ApiError(
+                        422,
+                        "hashed_column_type",
+                        "A hashed column stays char(64): switch it to direct to change its type.",
+                        {"field": "data_type"},
+                    )
                 before_table = _table_snapshot(table)
                 before = _column_snapshot(column)
                 now = self._clock()
@@ -1136,6 +1148,18 @@ class ModelService:
                 )
             defaults[column.name] = default
         return defaults
+
+    @staticmethod
+    def _is_hashed(db: Session, column: DwColumnRecord) -> bool:
+        return (
+            db.scalar(
+                sa.select(ColumnMappingRecord.mapping_type).where(
+                    ColumnMappingRecord.dw_column_id == column.id,
+                    ColumnMappingRecord.branch_id.is_(None),
+                )
+            )
+            == "hashed"
+        )
 
     def _rename_default(self, table: DwTableRecord, old: str, new: str | None) -> None:
         """Keep the unknown member's defaults pointing at existing columns."""
