@@ -17,12 +17,22 @@ export const flagLabel = (code: string) => FLAG_LABELS[code] ?? code;
 
 export const isTypeFlag = (code: string) => TYPE_FLAGS.includes(code);
 
-/** The flags still open: saving the flagged field (the type, or the name) resolves one. */
-export const openFlags = (column: StagingMappingColumn) =>
-  column.review_flags.filter(
+type Flagged = Pick<StagingMappingColumn, "review_flags" | "edited_fields">;
+
+/**
+ * The flags still open: saving the flagged field (the type, or the name) resolves one, and
+ * so does keeping the generated value (the flag is marked reviewed).
+ */
+export const openFlags = (object: Flagged) =>
+  object.review_flags.filter(
     (f) =>
-      !column.edited_fields.includes(isTypeFlag(f.code) ? "data_type" : "name"),
+      !f.reviewed_at &&
+      !object.edited_fields.includes(isTypeFlag(f.code) ? "data_type" : "name"),
   );
+
+/** Whether a flag was kept as generated. */
+export const hasKeptFlags = (object: Pick<Flagged, "review_flags">) =>
+  object.review_flags.some((f) => f.reviewed_at);
 
 /** A naming issue as a badge: the API's violation, worded for the page. */
 export const namingLabel = (v: {

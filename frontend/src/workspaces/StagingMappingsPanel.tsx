@@ -2,16 +2,22 @@
 
 import {
   ArrowRight,
+  CircleCheck,
   Database,
   LockKeyhole,
   Pencil,
   RefreshCw,
   Table2,
 } from "lucide-react";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
 import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
-import { useGenerateStaging, type StagingResult } from "../api/dwModel";
+import {
+  useDropRemovedStaging,
+  useGenerateStaging,
+  type StagingResult,
+} from "../api/dwModel";
 import {
   stagingMappingSheetUrl,
   useSetStagingHashing,
@@ -36,7 +42,7 @@ import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
 import { EditColumnDialog, RenameTableDialog } from "./StagingEditDialogs";
 import { ResultStrip } from "./stagingParts";
-import { reviewLabels, tableNaming } from "./stagingReview";
+import { hasKeptFlags, reviewLabels, tableNaming } from "./stagingReview";
 
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
@@ -90,14 +96,27 @@ function tableState(table: StagingMappingTable) {
  * and direct, and fix a flagged or misnamed name and type (an edit is kept when the source
  * changes).
  */
-export function StagingMappingsPanel({ workspace }: { workspace: Workspace }) {
+export function StagingMappingsPanel({
+  workspace,
+  initialTableId = null,
+  initialColumnId = null,
+  initialRename = false,
+}: {
+  workspace: Workspace;
+  /** A table to open with (the Evaluation page links to one). */
+  initialTableId?: string | null;
+  /** Opens that column's Edit dialog. */
+  initialColumnId?: string | null;
+  /** Opens the table's Rename dialog. */
+  initialRename?: boolean;
+}) {
   const mappings = useStagingMappings(workspace.id);
   const warehouse = useDataWarehouse(workspace.id);
   const generate = useGenerateStaging(workspace.id);
   const [result, setResult] = useState<StagingResult | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [text, setText] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialTableId);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const canGenerate = allows(workspace, "dw_schema.edit");
 
@@ -326,6 +345,10 @@ export function StagingMappingsPanel({ workspace }: { workspace: Workspace }) {
         </Stat>
       </div>
 
+      {canGenerate && (
+        <DropRemovedStrip workspaceId={workspace.id} tables={tables} />
+      )}
+
       <section aria-labelledby="mappings-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h4 id="mappings-title" className="text-xl font-semibold">
@@ -419,6 +442,14 @@ export function StagingMappingsPanel({ workspace }: { workspace: Workspace }) {
               table={selected.table}
               columns={selected.columns}
               limit={totals.identifier_limit}
+              initialColumnId={
+                selected.table.table_id === initialTableId
+                  ? initialColumnId
+                  : null
+              }
+              initialRename={
+                selected.table.table_id === initialTableId && initialRename
+              }
               onStale={() => void mappings.refetch()}
             />
           ) : (
@@ -436,6 +467,107 @@ export function StagingMappingsPanel({ workspace }: { workspace: Workspace }) {
         </MappingsExplorer>
       </section>
     </section>
+  );
+}
+
+/** What the strip names: removed tables, and removed columns of tables still there. */
+function removedObjects(tables: StagingMappingTable[]) {
+  return tables.flatMap((t) =>
+    t.status === "source_removed"
+      ? [{ name: t.table_name, table: true }]
+      : t.columns
+          .filter((c) => c.status === "source_removed")
+          .map((c) => ({
+            name: `${t.table_name}.${c.column_name}`,
+            table: false,
+          })),
+  );
+}
+
+/**
+ * Between the stat cards and the column grid: Staging objects whose source is gone, and the
+ * one action that drops them (owners and editors). It proposes a Change Set; nothing changes
+ * until it is approved.
+ */
+function DropRemovedStrip({
+  workspaceId,
+  tables,
+}: {
+  workspaceId: string;
+  tables: StagingMappingTable[];
+}) {
+  const drop = useDropRemovedStaging(workspaceId);
+  const removed = removedObjects(tables);
+  const proposed = drop.data?.change_set_id ? drop.data : null;
+  if (removed.length === 0 && !proposed) {
+    return null;
+  }
+  const noun = (n: number) =>
+    removed.every((r) => r.table)
+      ? plural(n, "table", "tables")
+      : removed.every((r) => !r.table)
+        ? plural(n, "column", "columns")
+        : plural(n, "object", "objects");
+  const stripClasses =
+    "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-l-2 border-border px-3 py-2.5 text-sm";
+
+  if (proposed) {
+    return (
+      <div
+        role="status"
+        aria-label="Removed from the source"
+        className={cn(stripClasses, "border-l-success bg-success-subtle")}
+      >
+        <CircleCheck aria-hidden className="size-4 text-success-strong" />
+        <span className="min-w-60 flex-1">
+          <b className="font-medium text-success-strong">Change Set proposed</b>
+          : drop {noun(proposed.items)} from Staging. Nothing changes until it
+          is approved.
+        </span>
+        <Button type="button" size="sm" asChild>
+          <Link
+            href={`/workspaces/${workspaceId}/change-sets/${proposed.change_set_id}`}
+          >
+            Review Change Set
+          </Link>
+        </Button>
+      </div>
+    );
+  }
+  const many = removed.length !== 1;
+  return (
+    <div
+      role="status"
+      aria-label="Removed from the source"
+      className={cn(stripClasses, "border-l-warning bg-warning-subtle")}
+    >
+      <span className="min-w-60 flex-1">
+        <b className="font-medium text-warning-strong">
+          {noun(removed.length)} {many ? "are" : "is"} gone from the source
+        </b>
+        :{" "}
+        <span className={monoClasses}>
+          {removed.map((r) => r.name).join(", ")}
+        </span>
+        . Fix what reads {many ? "them" : "it"} in Core and Mart first, then
+        drop {many ? "them" : "it"} from Staging.
+        {drop.isSuccess && (
+          <span className="mt-1 block text-muted-foreground">
+            Nothing can be dropped yet: Core or Mart mappings still read{" "}
+            {many ? "them" : "it"}.
+          </span>
+        )}
+        {drop.isError && <ErrorText>{drop.error.message}</ErrorText>}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        disabled={drop.isPending}
+        onClick={() => drop.mutate()}
+      >
+        Drop removed columns
+      </Button>
+    </div>
   );
 }
 
@@ -536,6 +668,8 @@ function TableDetail({
   table,
   columns,
   limit,
+  initialColumnId,
+  initialRename,
   onStale,
 }: {
   workspace: Workspace;
@@ -543,12 +677,18 @@ function TableDetail({
   columns: StagingMappingColumn[];
   /** The longest name the platform takes, in bytes. */
   limit: number;
+  /** A column whose Edit dialog opens with the page. */
+  initialColumnId: string | null;
+  /** Opens the Rename dialog with the page. */
+  initialRename: boolean;
   /** Loads the latest, after an edit hit a version conflict. */
   onStale: () => void;
 }) {
   const canSwitch = allows(workspace, "dw_schema.edit");
-  const [editing, setEditing] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState(false);
+  const [editing, setEditing] = useState<string | null>(
+    canSwitch ? initialColumnId : null,
+  );
+  const [renaming, setRenaming] = useState(canSwitch && initialRename);
   const switchHashing = useSetStagingHashing(workspace.id);
   const hashed = table.columns.filter(
     (c) => c.mapping_type === "hashed",
@@ -688,6 +828,11 @@ function TableDetail({
                     title="Your edit: kept when the source changes"
                   >
                     Edited
+                  </Badge>
+                )}
+                {hasKeptFlags(column) && (
+                  <Badge title="Flag reviewed: the generated value is kept">
+                    Kept as generated
                   </Badge>
                 )}
               </span>

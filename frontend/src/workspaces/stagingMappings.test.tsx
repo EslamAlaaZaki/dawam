@@ -518,7 +518,9 @@ describe("the Staging Mappings page", () => {
       within(dialog).getByText("dbo.customers.customer_id"),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/Saving your name resolves this/),
+      within(dialog).getByText(
+        /Change the name below, or keep the generated one\./,
+      ),
     ).toBeInTheDocument();
 
     fireEvent.change(within(dialog).getByLabelText("Name"), {
@@ -597,5 +599,250 @@ describe("the Staging Mappings page", () => {
     expect(
       await screen.findByRole("heading", { name: /Staging mappings/ }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a flag as generated: the ticked codes are saved without a change", async () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.columns[2] = {
+      ...mappings.tables[0]!.columns[2]!,
+      version: 5,
+      review_flags: [
+        { code: "truncated", message: "cut" },
+        { code: "lossy_type", message: "money became numeric(19,4)." },
+      ] as never,
+    };
+    const requests = renderApp(backend(mappings, "editor"), PATH);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit full_name" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        /Change the type below, or keep the generated one\./,
+      ),
+    ).toBeInTheDocument();
+    const ticks = within(dialog).getAllByRole("checkbox", {
+      name: "Keep as generated: I checked it",
+    });
+    expect(ticks).toHaveLength(2);
+    fireEvent.click(ticks[1]!);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+    );
+    expect(requests.find((r) => r.method === "PATCH")!.body).toEqual({
+      version: 5,
+      keep_flags: ["lossy_type"],
+    });
+  });
+
+  it("says a hashed column keeps its type at char(64), and still lets the flag be kept", async () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.columns[1] = {
+      ...mappings.tables[0]!.columns[1]!,
+      review_flags: [{ code: "lossy_type", message: "Lossy." }] as never,
+    };
+    const requests = renderApp(backend(mappings, "editor"), PATH);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit email" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        /The column is hashed, so its type stays char\(64\)\./,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", {
+        name: "Keep as generated: I checked it",
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+    );
+    expect(requests.find((r) => r.method === "PATCH")!.body).toMatchObject({
+      keep_flags: ["lossy_type"],
+    });
+  });
+
+  it("counts a reviewed flag as resolved and badges the column Kept as generated", async () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.columns[2] = {
+      ...mappings.tables[0]!.columns[2]!,
+      review_flags: [
+        {
+          code: "truncated",
+          message: "cut",
+          reviewed_by: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
+          reviewed_at: "2026-01-05T09:00:00Z",
+        },
+      ] as never,
+    };
+    renderApp(backend(mappings, "editor"), PATH);
+
+    const region = await screen.findByRole("region", {
+      name: "Mappings of stg_cbs_customers",
+    });
+    expect(within(region).getByText("Kept as generated")).toBeInTheDocument();
+    // Nothing is left to review in the table.
+    expect(within(region).queryByText("1 to review")).not.toBeInTheDocument();
+    expect(within(region).queryByText("Truncated")).not.toBeInTheDocument();
+  });
+
+  it("opens the Edit dialog of the column a link names", async () => {
+    const column = MAPPINGS.tables[0]!.columns[0]!;
+    renderApp(
+      backend(MAPPINGS, "editor"),
+      `${PATH}&table=${MAPPINGS.tables[0]!.table_id}&column=${column.column_id}`,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Edit column")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("stg_cbs_customers.customer_id"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the Rename dialog of the table a link names", async () => {
+    renderApp(
+      backend(MAPPINGS, "editor"),
+      `${PATH}&table=${MAPPINGS.tables[1]!.table_id}&rename=1`,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Rename table")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveValue(
+      "stg_cbs_accounts",
+    );
+  });
+
+  it("does not open a dialog for a viewer who follows such a link", async () => {
+    renderApp(
+      backend(MAPPINGS),
+      `${PATH}&table=${MAPPINGS.tables[0]!.table_id}&column=${MAPPINGS.tables[0]!.columns[0]!.column_id}`,
+    );
+
+    await screen.findByRole("region", {
+      name: "Mappings of stg_cbs_customers",
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("the Drop removed columns strip", () => {
+  const CHANGE_SET = "cc000000-0000-4000-8000-000000000001";
+  const removed = () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.columns[0] = {
+      ...mappings.tables[0]!.columns[0]!,
+      status: "source_removed",
+    } as never;
+    mappings.tables[1]!.columns[0] = {
+      ...mappings.tables[1]!.columns[0]!,
+      status: "source_removed",
+    } as never;
+    return mappings;
+  };
+  const withDrop = (mappings: object, role: "viewer" | "editor") => {
+    const inner = backend(mappings, role);
+    return (r: ApiRequest) =>
+      r.method === "POST" && r.path.endsWith("/staging/drop-removed")
+        ? json({ change_set_id: CHANGE_SET, items: 2, conflicts: 0 })
+        : inner(r);
+  };
+
+  it("names what is gone and proposes the Change Set once", async () => {
+    const requests = renderApp(withDrop(removed(), "editor"), PATH);
+
+    const strip = await screen.findByRole("status", {
+      name: "Removed from the source",
+    });
+    expect(strip).toHaveTextContent("2 columns are gone from the source");
+    expect(strip).toHaveTextContent(
+      "stg_cbs_customers.customer_id, stg_cbs_accounts.account_id",
+    );
+    expect(strip).toHaveTextContent(
+      "Fix what reads them in Core and Mart first, then drop them from Staging.",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Drop removed columns" }),
+    );
+
+    expect(await screen.findByText("Change Set proposed")).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Removed from the source" }),
+    ).toHaveTextContent(
+      "drop 2 columns from Staging. Nothing changes until it is approved.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Review Change Set" }),
+    ).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/change-sets/${CHANGE_SET}`,
+    );
+    expect(
+      requests.filter((r) => r.path.endsWith("/staging/drop-removed")),
+    ).toHaveLength(1);
+  });
+
+  it("is hidden from a viewer", async () => {
+    renderApp(withDrop(removed(), "viewer"), PATH);
+
+    await screen.findByRole("region", {
+      name: "Mappings of stg_cbs_customers",
+    });
+    expect(screen.queryByText(/gone from the source/)).not.toBeInTheDocument();
+  });
+
+  it("is not shown when no object is removed", async () => {
+    renderApp(withDrop(MAPPINGS, "editor"), PATH);
+
+    await screen.findByRole("region", {
+      name: "Mappings of stg_cbs_customers",
+    });
+    expect(screen.queryByText(/gone from the source/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Drop removed columns" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("keeping a table flag as generated", () => {
+  it("saves the ticked flag from the Rename dialog without a new name", async () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.review_flags = [
+      { code: "placeholder", message: "Not Latin." },
+    ] as never;
+    const requests = renderApp(backend(mappings, "editor"), PATH);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Rename stg_cbs_customers" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        /Change the name below, or keep the generated one\./,
+      ),
+    ).toBeInTheDocument();
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", {
+        name: "Keep as generated: I checked it",
+      }),
+    );
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+    );
+    expect(requests.find((r) => r.method === "PATCH")!.body).toEqual({
+      version: 3,
+      keep_flags: ["placeholder"],
+    });
   });
 });
