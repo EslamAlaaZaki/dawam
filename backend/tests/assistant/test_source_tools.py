@@ -468,6 +468,25 @@ def test_search_documents_cites_the_document_and_section_at_the_documents_level(
     assert file_id in passage["link"] and passage["file_id"] == file_id
 
 
+def test_search_documents_names_where_each_document_lives(roles, model, fake_llm, source):
+    from tests.files.test_file_areas import dw_upload, set_up_warehouse
+
+    upload(roles, source, "design.md", "# Settlement\nSettlement runs nightly in the core.")
+    set_up_warehouse(roles)
+    dw_file = dw_upload(roles, "dw-notes.md", b"# Settlement\nSettlement facts load at 03:00.")
+    assert dw_file.status_code == 201, dw_file.text
+    level(roles, "documents")
+
+    _, seen = use(roles, fake_llm, "search_documents", query="settlement", limit=10)
+
+    passages = {p["document"]: p for p in payload(seen)["passages"]}
+    core, dw = passages["design.md"], passages["dw-notes.md"]
+    assert core["source"] == "Core" and core["source_system_id"] == system_id(source)
+    assert core["link"].startswith(f"?folder=systems/{system_id(source)}/documents")
+    assert dw["source"] == "Data Warehouse" and "source_system_id" not in dw
+    assert dw["link"] == f"?folder=dw/files&file={dw_file.json()['id']}"
+
+
 def test_search_documents_filters_by_metadata_through_the_gateway(roles, model, fake_llm, source):
     upload(roles, source, "design.md", "# Settlement\nSettlement runs nightly.")
     level(roles, "documents")

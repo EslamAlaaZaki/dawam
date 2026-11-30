@@ -440,11 +440,17 @@ class Passage:
     text: str
     score: float
     source_system_id: uuid.UUID
+    """The document's owner: a Source System's id, or the Data Warehouse's when
+    ``source_kind`` is ``data_warehouse``."""
     document_type: str | None = None
     language: str | None = None
     page: int | None = None
     sheet: str | None = None
     tags: tuple[str, ...] = ()
+    source_kind: str = "source_system"
+    """``source_system`` or ``data_warehouse``: whose file area the document is in."""
+    source_name: str | None = None
+    """The Source System's name; ``None`` for the Data Warehouse."""
 
 
 @dataclass(frozen=True)
@@ -1550,7 +1556,9 @@ class DocumentSearchService:
                             relevant.add(chunk_id)
                 ordered = sorted(relevant, key=lambda cid: (-scores[cid], str(cid)))
                 rows = self._chunk_rows(db, ordered)
-                passages = self._parents(ordered, rows, scores)
+                passages = self._parents(
+                    ordered, rows, scores, source_system_names(db, workspace_id)
+                )
                 # A ranking that ran into the floor has nothing more to give: growing the pool
                 # would only add passages below it.
                 full = any(
@@ -1596,6 +1604,7 @@ class DocumentSearchService:
                     DocumentChunkRecord.tags,
                     WorkspaceFileRecord.id.label("file_id"),
                     WorkspaceFileRecord.path,
+                    WorkspaceFileRecord.owner_kind,
                     WorkspaceFileRecord.owner_id,
                 )
                 .join(WorkspaceFileRecord, WorkspaceFileRecord.id == DocumentChunkRecord.file_id)
@@ -1756,7 +1765,10 @@ class DocumentSearchService:
 
     @staticmethod
     def _parents(
-        ordered: list[uuid.UUID], rows: Mapping[uuid.UUID, Any], scores: Mapping[uuid.UUID, float]
+        ordered: list[uuid.UUID],
+        rows: Mapping[uuid.UUID, Any],
+        scores: Mapping[uuid.UUID, float],
+        systems: Mapping[uuid.UUID, str],
     ) -> list[Passage]:
         """Children are matched; a parent is returned once, at its best child's rank."""
         passages: list[Passage] = []
@@ -1780,6 +1792,10 @@ class DocumentSearchService:
                     page=row.page,
                     sheet=row.sheet,
                     tags=tuple(row.tags),
+                    source_kind=row.owner_kind,
+                    source_name=(
+                        systems.get(row.owner_id) if row.owner_kind == "source_system" else None
+                    ),
                 )
             )
         return passages

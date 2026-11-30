@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from dawam.modules.auth import User
 from dawam.modules.changesets import ChangeSetService, ProposedItem
-from dawam.modules.files import DocumentSearchService, FileService, PassageFilters
+from dawam.modules.files import DocumentSearchService, FileService, Passage, PassageFilters
 from dawam.modules.jobs import PRIORITY_CHAT, JobService
 from dawam.modules.kpis import KpiService, KpiSuggestion
 from dawam.modules.lineage import LineageService
@@ -1563,6 +1563,21 @@ def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
     )
 
 
+def _passage_link(p: Passage) -> str:
+    """Where the document opens: its Source System's Documents folder or the Data
+    Warehouse's Files folder."""
+    if p.source_kind == "data_warehouse":
+        return f"?folder=dw/files&file={p.file_id}"
+    return f"?folder=systems/{p.source_system_id}/documents&file={p.file_id}"
+
+
+def _passage_source(p: Passage) -> dict[str, Any]:
+    """Whose document it is, by name; a Source System's id too, for ``system_id``."""
+    if p.source_kind == "data_warehouse":
+        return {"source": "Data Warehouse"}
+    return {"source": p.source_name, "source_system_id": p.source_system_id}
+
+
 def _mentions(ctx: ToolContext, start: Any) -> dict[str, Any]:
     """The passages that name the object, when the Workspace shares documents."""
     if not ctx.policy.allows(DataSharingLevel.DOCUMENTS):
@@ -1582,7 +1597,8 @@ def _mentions(ctx: ToolContext, start: Any) -> dict[str, Any]:
                 "document": p.document,
                 "section": p.section,
                 "text": p.text[:GRAPH_PASSAGE_CHARS],
-                "link": f"?folder=systems/{p.source_system_id}/documents&file={p.file_id}",
+                **_passage_source(p),
+                "link": _passage_link(p),
             }
             for p in passages
             if name.casefold() in p.text.casefold()
@@ -1756,8 +1772,8 @@ def _search_documents(ctx: ToolContext, args: _SearchDocuments) -> Any:
             "language": p.language,
             "page": p.page,
             "sheet": p.sheet,
-            "source_system_id": p.source_system_id,
-            "link": f"?folder=systems/{p.source_system_id}/documents&file={p.file_id}",
+            **_passage_source(p),
+            "link": _passage_link(p),
         }
         for p in passages
     ]
