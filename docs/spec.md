@@ -601,7 +601,7 @@ See [ADR 0001](./adr/0001-forward-only-changes-no-revert.md).
 
 ### 6.11 DW Scoring & AI evaluation
 
-Scoring is rule-based and deterministic. It recalculates after every design change (debounced) and stores a `ScoreRun`. Checks apply per Layer as listed; staging is scored only on Consistency (naming) and Traceability, and generated tables (date, time) are exempt from mapping checks.
+Scoring is rule-based and deterministic. It recalculates after every design change (debounced) and stores a `ScoreRun`. Checks apply per Layer as listed; staging is scored only on Consistency (naming) and Traceability (including that each Staging type can hold its source column's values), and generated tables (date, time) are exempt from mapping checks.
 
 | Category | Check | Severity | Layers |
 |---|---|---|---|
@@ -626,6 +626,7 @@ Scoring is rule-based and deterministic. It recalculates after every design chan
 | Traceability | All mapped input columns exist | Error | all |
 | Traceability | No mapping references a column flagged `source_removed` | Error (core, mart) / Warning (staging) | all |
 | Traceability | Generated names and type translations flagged for review are resolved | Warning | staging |
+| Traceability | Staging types can hold the source values | Error (incompatible type) / Warning (narrower than the source) | staging |
 | Documentation | Descriptions present on all DW tables, measures and KPIs | Info | core, mart |
 | Performance readiness | Surrogate keys use integer types (the `YYYYMMDD` date key qualifies) | Warning | core, mart |
 | Performance readiness | Free-text attributes or text measures on fact tables (degenerate dimensions exempt) | Warning | core, mart |
@@ -640,7 +641,7 @@ Scoring is rule-based and deterministic. It recalculates after every design chan
 
 Disabled checks are excluded from the formula and listed separately with their reasons. Objects marked `deleted` are excluded from scoring; `source_removed` objects are included. The score trend is kept as one summary row per `ScoreRun` (score, grade, per-Layer scores); full per-check results are kept only for the latest run.
 
-**Staging evaluation page.** Staging has its own Evaluation page (Staging › Evaluation): its Staging score and grade (kept apart from the Data Warehouse score; the Layer has no approval gate), a trend of that score over the last runs, and the four checks Staging is scored on (naming conventions, generated mapping SQL is valid, no mapping references a `source_removed` column, review flags resolved), failing ones first with the objects at fault. Each failing check shows its fix hint and a button that opens Staging Mappings with the column's Edit dialog or the table's Rename dialog ready (Drop opens the Mappings page, where the drop-removed strip is). A failed generated-SQL check is a DAWAM bug and is not fixable by the user. The page has no Explain or Propose fix actions. Before Staging exists it shows "Not scored" with a way to Mappings.
+**Staging evaluation page.** Staging has its own Evaluation page (Staging › Evaluation): its Staging score and grade (kept apart from the Data Warehouse score; the Layer has no approval gate), a trend of that score over the last runs, and the five checks Staging is scored on (naming conventions, generated mapping SQL is valid, no mapping references a `source_removed` column, review flags resolved, Staging types can hold the source values), failing ones first with the objects at fault. Each failing check shows its fix hint and a button that opens Staging Mappings with the column's Edit dialog or the table's Rename dialog ready (the types check says Edit in Mappings, and the Edit dialog also warns live, without blocking Save, when the chosen type is incompatible with or narrower than the source type; Drop opens the Mappings page, where the drop-removed strip is). A failed generated-SQL check is a DAWAM bug and is not fixable by the user. The page has no Explain or Propose fix actions. Before Staging exists it shows "Not scored" with a way to Mappings.
 
 **Failed scoring runs.** A scoring run that fails never fails the change that triggered it, but it is recorded on the Data Warehouse (the time and a short reason, never a stack trace) and cleared by the next successful run. `GET /data-warehouse/score` returns it as `last_failure_at` (and `last_failure_reason`), so the page can say the score it shows is stale. Owners and editors can retry with `POST /data-warehouse/score/recalculate`, which scores now and returns the new score.
 
