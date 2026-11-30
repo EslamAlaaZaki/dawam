@@ -40,14 +40,35 @@ export function useWorkspaceFolders(
 
   // A table the folder opens with (the Model page links to a Mappings page with one).
   const table = searchParams.get("table");
+  // With a table, a column whose edit dialog opens, or `rename` for the table's own
+  // (the Staging Evaluation page links to Mappings that way).
+  const column = searchParams.get("column");
+  const rename = searchParams.get("rename") === "1";
 
-  function select(id: string, tableId?: string) {
-    router.push(
-      id === ""
-        ? pathname
-        : `${pathname}?${new URLSearchParams({ folder: id, ...(tableId ? { table: tableId } : {}) })}`,
-    );
+  function select(
+    id: string,
+    tableId?: string,
+    open?: { column?: string; rename?: boolean },
+  ) {
+    const params = new URLSearchParams({
+      folder: id,
+      ...(tableId ? { table: tableId } : {}),
+      ...(tableId && open?.column ? { column: open.column } : {}),
+      ...(tableId && open?.rename ? { rename: "1" } : {}),
+    });
+    router.push(id === "" ? pathname : `${pathname}?${params}`);
   }
 
-  return { root, folder, wanted, table, select, warehouse, systems, systemList };
+  return {
+    root,
+    folder,
+    wanted,
+    table,
+    column,
+    rename,
+    select,
+    warehouse,
+    systems,
+    systemList,
+  };
 }
