@@ -719,8 +719,8 @@ def types_hold_source(table: DesignTable, design: Design) -> Outcome:
     for c in table.columns:
         if c.source_type is None or c.needs_no_mapping or c.is_system:
             continue
-        if any(m.mapping_type == "hashed" for m in c.mappings):
-            continue  # a hash is char(64) whatever the source type
+        if any(m.mapping_type != "direct" for m in c.mappings):
+            continue  # hashed, derived or constant: its value is not the source value
         found = misfit(c.source_type, c.data_type)
         if found:
             (errors if found.kind == "incompatible" else warnings).append(

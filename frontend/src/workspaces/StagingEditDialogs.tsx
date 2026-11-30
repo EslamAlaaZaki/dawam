@@ -204,7 +204,9 @@ function ColumnForm({
     .join(".");
   const shown = problem(update.error);
   const fit =
-    !hashed && column.source_type ? misfit(column.source_type, typed) : null;
+    column.mapping_type === "direct" && column.source_type
+      ? misfit(column.source_type, typed)
+      : null;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

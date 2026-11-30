@@ -187,7 +187,7 @@ function fixTarget(
   if (code === "types_hold_source") {
     const column = table.columns.find(
       (c) =>
-        c.mapping_type !== "hashed" &&
+        c.mapping_type === "direct" &&
         c.source_type &&
         misfit(c.source_type, c.data_type),
     );

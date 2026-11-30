@@ -790,7 +790,18 @@ def test_a_staging_type_that_cannot_hold_the_source_is_an_error_and_a_narrow_one
             ),
         ),
     )
-    report = run(wrong, narrow, same, hashed)
+    derived = _staging(
+        "stg_erp_dbo_derived",
+        columns=(
+            _typed(
+                "placed",
+                ts,
+                {"type": "integer"},
+                mappings=(MappingFact(None, "derived", "1"),),
+            ),
+        ),
+    )
+    report = run(wrong, narrow, same, hashed, derived)
     failed = result(report, "types_hold_source", name="stg_erp_dbo_wrong")
     assert not failed.passed and failed.severity == "error"
     assert "stg_erp_dbo_wrong.placed: integer can't hold timestamp values" in failed.message
@@ -799,6 +810,7 @@ def test_a_staging_type_that_cannot_hold_the_source_is_an_error_and_a_narrow_one
     assert "varchar(50) is shorter than the source's varchar(200)" in failed.message
     assert result(report, "types_hold_source", name="stg_erp_dbo_same").passed
     assert result(report, "types_hold_source", name="stg_erp_dbo_hashed").passed
+    assert result(report, "types_hold_source", name="stg_erp_dbo_derived").passed
 
 
 # --- staging -------------------------------------------------------------------------

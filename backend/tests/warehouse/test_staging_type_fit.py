@@ -44,8 +44,6 @@ def test_a_type_that_holds_every_source_value_is_fine(source, target):
     [
         (t("timestamp"), t("integer"), "integer can't hold timestamp values from the source."),
         (t("integer"), t("timestamp"), "timestamp can't hold integer values from the source."),
-        (t("integer"), t("boolean"), "boolean can't hold integer values"),
-        (t("boolean"), t("integer"), "integer can't hold boolean values"),
         (t("string", 20), t("integer"), "integer can't hold varchar values"),
         (t("text"), t("date"), "date can't hold text values"),
         (t("date"), t("integer"), "integer can't hold date values"),
@@ -70,6 +68,8 @@ def test_a_different_family_is_incompatible(source, target, message):
         ),
         (t("text"), t("string", 255), "varchar(255) is shorter than the source's text"),
         (t("string", 10), t("char", 5), "char(5) is shorter than the source's varchar(10)"),
+        (t("integer"), t("boolean"), "boolean is narrower than the source's integer"),
+        (t("boolean"), t("integer"), "integer is narrower than the source's boolean"),
         (t("bigint"), t("integer"), "integer is narrower than the source's bigint"),
         (t("integer"), t("smallint"), "smallint is narrower than the source's integer"),
         (

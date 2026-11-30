@@ -132,6 +132,12 @@ export function misfit(
   if (TEXT.includes(s)) {
     return incompatible;
   }
+  if (
+    (s === "boolean" && t in INTEGER_RANK) ||
+    (s in INTEGER_RANK && t === "boolean")
+  ) {
+    return narrower(tLabel, sLabel);
+  }
   if (NUMBER.includes(s)) {
     if (!NUMBER.includes(t)) {
       return incompatible;

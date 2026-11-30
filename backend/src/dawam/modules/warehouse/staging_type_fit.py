@@ -103,6 +103,8 @@ def misfit(source: Mapping[str, Any], target: Mapping[str, Any]) -> Misfit | Non
         return None if _fits_text(source, target) else _narrower(t_label, s_label)
     if s in _TEXT:
         return incompatible
+    if (s == "boolean" and t in _INTEGER_RANK) or (s in _INTEGER_RANK and t == "boolean"):
+        return _narrower(t_label, s_label)
     if s in _NUMBER:
         if t not in _NUMBER:
             return incompatible

@@ -568,11 +568,15 @@ class ScoreService:
         db: Session, platform: str, columns: Iterable[DwColumnRecord]
     ) -> dict[uuid.UUID, dict]:
         """Each staging column's source type, translated for the platform."""
-        by_source = {c.source_column_id: c.id for c in columns if c.source_column_id}
+        by_source: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        for c in columns:
+            if c.source_column_id:
+                by_source[c.source_column_id].append(c.id)
         found = source_column_types(db, by_source)
         return {
-            by_source[source_id]: translate_type(platform, text, engine=engine).data_type  # type: ignore[arg-type]
+            column_id: translate_type(platform, text, engine=engine).data_type  # type: ignore[arg-type]
             for source_id, (text, engine) in found.items()
+            for column_id in by_source[source_id]
         }
 
     def _store(self, db: Session, warehouse_id: uuid.UUID, report: ScoreReport) -> None:

@@ -38,7 +38,6 @@ describe("misfit", () => {
       t("timestamp"),
       "timestamp can't hold integer values from the source.",
     ],
-    [t("boolean"), t("integer"), "integer can't hold boolean values"],
     [t("string", 20), t("integer"), "integer can't hold varchar values"],
     [t("date"), t("time"), "time can't hold date values"],
     [t("binary"), t("text"), "text can't hold binary values"],
@@ -58,6 +57,16 @@ describe("misfit", () => {
       t("text"),
       t("string", 255),
       "varchar(255) is shorter than the source's text",
+    ],
+    [
+      t("integer"),
+      t("boolean"),
+      "boolean is narrower than the source's integer",
+    ],
+    [
+      t("boolean"),
+      t("integer"),
+      "integer is narrower than the source's boolean",
     ],
     [t("bigint"), t("integer"), "integer is narrower than the source's bigint"],
     [
