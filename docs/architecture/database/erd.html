@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "b7d2f4a9c613"
+  "c5a9d3e7b184"
  ],
  "modules": [
   {
@@ -5113,6 +5113,36 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "version",
      "app_default": null,
      "description": "Starts at 1 and goes up by one on every edit (optimistic concurrency, spec §8.3).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "score_failed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "score_failed_at",
+     "app_default": null,
+     "description": "When the latest scoring run failed; ``None`` once a later run succeeds. Written by a\nplain UPDATE, so recording it is not itself a design change that rescores.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "score_failure_reason",
+     "type": "character varying(300)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "score_failure_reason",
+     "app_default": null,
+     "description": "A short reason for that failure (the error's type and first line, never a stack trace).",
      "pk": false,
      "fk": []
     }

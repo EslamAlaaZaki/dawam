@@ -125,7 +125,6 @@ describe("the folder tree", () => {
       "Retail DW",
       "Systems",
       "Data Warehouse",
-      "KPIs",
       "Staging",
       "Mappings",
       "Evaluation",
@@ -137,6 +136,7 @@ describe("the folder tree", () => {
       "Model",
       "Mappings",
       "Evaluation",
+      "KPIs",
       "Lineage",
       "Score",
       "Files",
@@ -179,8 +179,8 @@ describe("the folder tree", () => {
     press("Systems", "ArrowDown");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "ArrowDown");
-    expect(item("KPIs")).toHaveFocus();
-    press("KPIs", "ArrowUp");
+    expect(item("Staging")).toHaveFocus();
+    press("Staging", "ArrowUp");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "End");
     expect(item("Document index")).toHaveFocus();
@@ -205,7 +205,7 @@ describe("the folder tree", () => {
     expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "true");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "ArrowRight");
-    expect(item("KPIs")).toHaveFocus();
+    expect(item("Staging")).toHaveFocus();
   });
 
   it("keeps a tab stop and focus when a mouse collapse hides the selected folder", async () => {

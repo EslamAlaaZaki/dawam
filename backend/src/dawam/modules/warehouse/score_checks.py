@@ -37,7 +37,8 @@ from .scoring import (
     fail,
     finding,
 )
-from .staging_naming import TYPE_FLAGS
+from .staging_naming import open_flags
+from .staging_type_fit import misfit
 
 MODEL = ("core", "mart")
 STAGING = ("staging",)
@@ -677,12 +678,8 @@ def no_source_removed_inputs(table: DesignTable, design: Design) -> Outcome | No
 
 def _open_flags(flags, edited_fields) -> list[str]:
     """The flags not yet resolved: a flag is resolved once the user overrides the field it
-    is about."""
-    return [
-        str(f.get("message") or f.get("code"))
-        for f in flags
-        if ("data_type" if f.get("code") in TYPE_FLAGS else "name") not in edited_fields
-    ]
+    is about, or marks it reviewed."""
+    return [str(f.get("message") or f.get("code")) for f in open_flags(flags, edited_fields)]
 
 
 @registry.table_check(
@@ -703,6 +700,37 @@ def review_flags_resolved(table: DesignTable, design: Design) -> Outcome:
         for m in _open_flags(c.review_flags, c.edited_fields)
     ]
     return fail(" ".join(open_flags)) if open_flags else PASS
+
+
+@registry.table_check(
+    "types_hold_source",
+    category="traceability",
+    severity="error",
+    layers=STAGING,
+    hint=(
+        "Pick a Staging type that can hold every source value: the same family and at least "
+        "the source's size, or keep the generated type."
+    ),
+    title="Staging types can hold the source values",
+)
+def types_hold_source(table: DesignTable, design: Design) -> Outcome:
+    errors: list[str] = []
+    warnings: list[str] = []
+    for c in table.columns:
+        if c.source_type is None or c.needs_no_mapping or c.is_system:
+            continue
+        if any(m.mapping_type != "direct" for m in c.mappings):
+            continue  # hashed, derived or constant: its value is not the source value
+        found = misfit(c.source_type, c.data_type)
+        if found:
+            (errors if found.kind == "incompatible" else warnings).append(
+                f"{table.name}.{c.name}: {found.message}"
+            )
+    if errors:
+        return fail(" ".join(errors + warnings), severity="error")
+    if warnings:
+        return fail(" ".join(warnings), severity="warning")
+    return PASS
 
 
 # --- documentation -------------------------------------------------------------------

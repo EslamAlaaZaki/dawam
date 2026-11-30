@@ -343,3 +343,27 @@ def workspace_source_table_names(
         f"{code}.{schema}.{table}".lower(): (f"{code}.{schema}.{table}", system_id)
         for system_id, code, schema, table in rows
     }
+
+
+def source_column_types(
+    db: Session, column_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, tuple[str, str | None]]:
+    """Each source column's data type text and its Source System's engine, in the caller's
+    session (no permission check): what a Staging column's type is compared with."""
+    ids = list(column_ids)
+    if not ids:
+        return {}
+    rows = db.execute(
+        sa.select(SrcColumnRecord.id, SrcColumnRecord.current_definition, ConnectionRecord.engine)
+        .join(SrcTableRecord, SrcTableRecord.id == SrcColumnRecord.table_id)
+        .join(SrcDbSchemaRecord, SrcDbSchemaRecord.id == SrcTableRecord.db_schema_id)
+        .outerjoin(
+            ConnectionRecord,
+            ConnectionRecord.source_system_id == SrcDbSchemaRecord.source_system_id,
+        )
+        .where(SrcColumnRecord.id.in_(ids))
+    )
+    return {
+        column_id: (str((definition or {}).get("data_type") or ""), engine)
+        for column_id, definition, engine in rows
+    }

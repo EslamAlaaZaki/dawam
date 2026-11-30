@@ -16,7 +16,7 @@ audit columns the naming rules name (``is_system``, role ``audit``).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -40,6 +40,7 @@ from .pii_propagation import propagate_pii
 from .platforms import SAFE_IDENTIFIER, is_reserved_word, max_identifier_length
 from .propagation import StructuralChange, StructuralChangeHook, notify_structural_change
 from .service import NamingRules
+from .staging_naming import mark_reviewed
 from .tables import (
     ADDITIVITIES,
     COLUMN_NAME_UNIQUE,
@@ -616,17 +617,20 @@ class ModelService:
         *,
         version: int,
         changes: Mapping[str, Any],
+        keep_flags: Sequence[str] = (),
     ) -> ModelTable:
         """Change a table; ``changes`` holds only the fields to change (``name``,
         ``description``, ``grain``, ``fact_type``, ``is_aggregate``, ``scd_type``,
-        ``is_conformed``, ``unknown_member_defaults``). A stale ``version`` is 409
-        ``version_conflict``."""
+        ``is_conformed``, ``unknown_member_defaults``). ``keep_flags``: the codes of review
+        flags on a Staging Table to mark reviewed (keep the generated value). A stale
+        ``version`` is 409 ``version_conflict``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         try:
             with Session(self._engine) as db, db.begin():
                 warehouse = self._warehouse(db, workspace_id)
                 assert warehouse is not None
                 table = self._table(db, warehouse, table_id, lock=True)
+                _check_keep_flags(table, keep_flags)
                 if table.version != version:
                     raise _conflict(table.version)
                 before = _table_snapshot(table)
@@ -637,6 +641,9 @@ class ModelService:
                 mark_edited(table, before, _table_snapshot(table), GENERATED_TABLE_FIELDS)
                 self._sync_scd2(db, user, workspace_id, table, now)
                 self._finish_table_edit(db, user, workspace_id, table, before, now)
+                self._keep_flags(
+                    db, user, workspace_id, table, keep_flags, version, "dw_table", now
+                )
                 view = _table_view(table, self._columns(db, table.id), _rules(warehouse))
         except IntegrityError as exc:
             raise self._integrity(exc) from None
@@ -758,8 +765,11 @@ class ModelService:
         *,
         version: int,
         changes: Mapping[str, Any],
+        keep_flags: Sequence[str] = (),
     ) -> ModelColumn:
-        """Change a column; ``changes`` holds only the fields to change. A ``pii_note`` (the
+        """Change a column; ``changes`` holds only the fields to change. ``keep_flags``: the
+        codes of review flags on a Staging column to mark reviewed (keep the generated
+        value), also on a hashed column. A ``pii_note`` (the
         handling note) is set only on a PII-derived column, else 422; null clears it. A stale
         ``version`` is 409 ``version_conflict``; a housekeeping column is 422
         ``system_column``."""
@@ -774,6 +784,7 @@ class ModelService:
                     raise _system_column()
                 if column.version != version:
                     raise _conflict(column.version)
+                _check_keep_flags(column, keep_flags, layer=table.layer)
                 if (
                     table.layer == "staging"
                     and "data_type" in changes
@@ -834,6 +845,9 @@ class ModelService:
                     self._sync_scd2(db, user, workspace_id, table, now)
                     self._finish_table_edit(db, user, workspace_id, table, before_table, now)
                     structural = _structural(column.id, before, after)
+                self._keep_flags(
+                    db, user, workspace_id, column, keep_flags, version, "dw_column", now, table
+                )
                 view = _column_view(column, table.layer, _rules(warehouse))
         except IntegrityError as exc:
             raise self._integrity(exc) from None
@@ -1171,6 +1185,49 @@ class ModelService:
         if new is not None:
             defaults[new] = value
         table.unknown_member = {**member, "defaults": defaults}
+
+    def _keep_flags(
+        self,
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        record: DwTableRecord | DwColumnRecord,
+        codes: Sequence[str],
+        version: int,
+        entity_type: str,
+        now: datetime,
+        table: DwTableRecord | None = None,
+    ) -> None:
+        """Mark the flags with these ``codes`` reviewed and audit the decision; the object's
+        version goes up once, whether or not a field changed with it."""
+        if not codes:
+            return
+        record.review_flags = mark_reviewed(
+            record.review_flags, codes, str(user.id), now.isoformat()
+        )
+        if record.version == version:
+            record.version += 1
+            record.updated_at = now
+        db.flush()
+        record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type=entity_type,
+            entity_id=record.id,
+            old={"kept_flags": []},
+            new={"kept_flags": sorted(set(codes))},
+            at=now,
+        )
+        self._activity(
+            db,
+            user,
+            workspace_id,
+            f"{entity_type}.updated",
+            record,
+            table=table,
+            details={"fields": ["review_flags"]},
+        )
 
     def _finish_table_edit(
         self,
@@ -1608,6 +1665,20 @@ def mark_edited(
     changed = [f for f in fields if before[f] != after[f]]
     if changed:
         record.edited_fields = sorted({*record.edited_fields, *changed})
+
+
+def _check_keep_flags(
+    record: DwTableRecord | DwColumnRecord, codes: Sequence[str], *, layer: str | None = None
+) -> None:
+    """Only a Staging object's flags can be kept, and only ones it has and nobody reviewed."""
+    if not codes:
+        return
+    if (layer or getattr(record, "layer", None)) != "staging":
+        raise _invalid("keep_flags", "Only a Staging object's review flags can be kept.")
+    open_codes = {f.get("code") for f in record.review_flags or () if not f.get("reviewed_at")}
+    missing = sorted(set(codes) - open_codes)
+    if missing:
+        raise _invalid("keep_flags", f"Nothing to keep: no open {', '.join(missing)} flag.")
 
 
 def _system_column() -> ApiError:

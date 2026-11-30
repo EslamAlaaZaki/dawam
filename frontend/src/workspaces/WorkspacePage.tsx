@@ -50,6 +50,7 @@ import { SourceSchemaPanel } from "./SourceSchemaPanel";
 import { PiiPanel } from "./PiiPanel";
 import { ProfilingPanel } from "./ProfilingPanel";
 import { LayerMappingsPanel } from "./LayerMappingsPanel";
+import { StagingEvaluationPanel } from "./StagingEvaluationPanel";
 import { StagingMappingsPanel } from "./StagingMappingsPanel";
 import { LayerOverviewPanel } from "./LayerOverviewPanel";
 import { StagingOverviewPanel } from "./StagingOverviewPanel";
@@ -145,7 +146,7 @@ function ChatResizer({
  */
 export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const workspace = useWorkspace(workspaceId);
-  const { folder, wanted, table, select, warehouse, systems, systemList } =
+  const { folder, wanted, table, column, rename, select, warehouse, systems, systemList } =
     useWorkspaceFolders(workspaceId, workspace.data?.name ?? "");
   const [assistantOpen, setAssistantOpen] = useState(false);
   // The chat's width once the member has dragged it; null keeps the default. Not kept
@@ -434,7 +435,21 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               onOpen={(child) => select(`dw/staging/${child}`)}
             />
           ) : folder.id === "dw/staging/mappings" ? (
-            <StagingMappingsPanel workspace={workspace.data} />
+            <StagingMappingsPanel
+              // A link from the Evaluation page opens with a column or table ready to fix.
+              key={`${table ?? ""}:${column ?? ""}:${rename}`}
+              workspace={workspace.data}
+              initialTableId={table}
+              initialColumnId={column}
+              initialRename={rename}
+            />
+          ) : folder.id === "dw/staging/evaluation" ? (
+            <StagingEvaluationPanel
+              workspace={workspace.data}
+              onOpenMappings={(tableId, open) =>
+                select("dw/staging/mappings", tableId, open)
+              }
+            />
           ) : mappingsLayer ? (
             <LayerMappingsPanel
               // Another Layer starts with its own table selected.

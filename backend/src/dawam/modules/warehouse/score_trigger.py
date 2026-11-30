@@ -36,13 +36,26 @@ _HINTS = "dawam.score.touched"
 Hint = tuple[str, uuid.UUID]
 
 
+def failure_reason(exc: BaseException) -> str:
+    """A short, safe reason for a failed run: the error's type and first line."""
+    first = (str(exc).strip().splitlines() or [""])[0]
+    return f"{type(exc).__name__}: {first}"[:300] if first else type(exc).__name__
+
+
 class ScoreScheduler:
     """Scores a Data Warehouse ``debounce_seconds`` after the first change of a burst."""
 
     def __init__(
-        self, recalculate: Callable[[uuid.UUID], object], *, debounce_seconds: float
+        self,
+        recalculate: Callable[[uuid.UUID], object],
+        *,
+        debounce_seconds: float,
+        on_failure: Callable[[uuid.UUID, str], object] | None = None,
     ) -> None:
+        """``on_failure`` is told when a run fails (the Data Warehouse and a short reason),
+        so the failure can be shown rather than only logged."""
         self._recalculate = recalculate
+        self._on_failure = on_failure
         self._debounce = debounce_seconds
         self._lock = threading.Lock()
         self._timers: dict[uuid.UUID, threading.Timer] = {}
@@ -74,11 +87,16 @@ class ScoreScheduler:
     def _run(self, data_warehouse_id: uuid.UUID) -> None:
         try:
             self._recalculate(data_warehouse_id)
-        except Exception:
+        except Exception as exc:
             # A failed score must never fail the change that asked for it.
             logger.exception(
                 "score recalculation failed", extra={"data_warehouse": str(data_warehouse_id)}
             )
+            if self._on_failure is not None:
+                try:
+                    self._on_failure(data_warehouse_id, failure_reason(exc))
+                except Exception:
+                    logger.exception("could not record the failed score run")
 
 
 _SCHEDULERS: weakref.WeakKeyDictionary[sa.Engine, ScoreScheduler] = weakref.WeakKeyDictionary()

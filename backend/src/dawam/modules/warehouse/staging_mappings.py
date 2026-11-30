@@ -21,7 +21,8 @@ from dawam.modules.workspaces import Action, WorkspaceService
 
 from .naming import NamingViolation, check_staging_name
 from .platforms import max_identifier_length
-from .staging_naming import TYPE_FLAGS
+from .staging_naming import open_flags
+from .staging_types import translate_type
 from .tables import (
     DELETED,
     ColumnMappingRecord,
@@ -47,6 +48,9 @@ class StagingMappingColumn:
     sql_expression: str
     source_column_name: str | None
     source_data_type: str | None
+    source_type: dict[str, Any] | None = None
+    """The source column's type translated for the platform (what the generated type is
+    from); what the Staging type is compared with."""
     is_pii: bool = False
     """Its source column is accepted PII, so it can be hashed."""
     mapping_version: int | None = None
@@ -112,12 +116,12 @@ class StagingMappingsService:
         Empty before the Data Warehouse is set up."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         origins: dict[uuid.UUID, tuple[Any, Any]] = {}
-        source_columns: dict[uuid.UUID, tuple[str, str]] = {}
+        source_columns: dict[uuid.UUID, tuple[str, str, str | None]] = {}
         for system in self._sources.read(workspace_id, include_removed=True):
             for table in system.tables:
                 origins[table.id] = (system, table)
                 for column in table.columns:
-                    source_columns[column.id] = (column.name, column.data_type)
+                    source_columns[column.id] = (column.name, column.data_type, system.engine)
         with Session(self._engine) as db:
             platform = db.scalar(
                 sa.select(DataWarehouseRecord.target_platform).where(
@@ -169,6 +173,11 @@ class StagingMappingsService:
                         sql_expression=mapping.sql_expression if mapping else "",
                         source_column_name=source[0] if source else None,
                         source_data_type=source[1] if source else None,
+                        source_type=(
+                            translate_type(platform, source[1], engine=source[2]).data_type
+                            if source and platform
+                            else None
+                        ),
                         is_pii=column.source_column_id in pii,
                         mapping_version=mapping.version if mapping else None,
                         is_nullable=column.is_nullable,
@@ -213,12 +222,8 @@ def _is_audit(column: DwColumnRecord) -> bool:
 
 def _open_flags(column: StagingMappingColumn) -> list[dict[str, Any]]:
     """The flags the user has not resolved: setting the type (or the name) resolves a type
-    (or name) flag."""
-    return [
-        f
-        for f in column.review_flags
-        if ("data_type" if f.get("code") in TYPE_FLAGS else "name") not in column.edited_fields
-    ]
+    (or name) flag, and so does marking it reviewed."""
+    return [dict(f) for f in open_flags(column.review_flags, column.edited_fields)]
 
 
 def _totals(tables: list[StagingMappingTable], limit: int) -> StagingMappingTotals:

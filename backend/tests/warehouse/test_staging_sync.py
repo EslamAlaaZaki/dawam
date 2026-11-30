@@ -258,6 +258,34 @@ def test_a_user_override_is_a_conflict_not_overwritten(warehouse: RoleClients):
     assert sync(warehouse, system)["items"] == 0
 
 
+def test_a_sync_that_raises_a_flag_again_brings_it_back_unreviewed(warehouse: RoleClients):
+    system = add_system(warehouse)
+    ids = staged(warehouse, system, {"payments": [("id", "integer"), ("amount", "decimal(50,2)")]})
+    table = staging_tables(warehouse)["stg_crm_public_payments"]
+    column = columns_of(warehouse, table)["amount"]
+    assert [f["code"] for f in column["review_flags"]] == ["lossy_type"]
+    kept = warehouse.client("editor").patch(
+        f"{base(warehouse)}/tables/{table['id']}/columns/{column['id']}",
+        json={"version": column["version"], "keep_flags": ["lossy_type"]},
+    )
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["review_flags"][0]["reviewed_at"]
+    run(
+        warehouse,
+        "update src_columns set current_definition = cast(:d as json) where id = :id",
+        d='{"data_type": "decimal(50,4)", "is_nullable": true}',
+        id=ids["payments"]["columns"]["amount"],
+    )
+
+    # A new scale is a new translation (numeric(38,4)), still lossy: the flag is raised again.
+    proposed = sync(warehouse, system)
+    accept(warehouse, proposed["change_set_id"])
+
+    [flag] = columns_of(warehouse, table)["amount"]["review_flags"]
+    assert flag["code"] == "lossy_type"
+    assert not flag.get("reviewed_at")
+
+
 def test_a_removed_source_table_is_kept_and_flagged(warehouse: RoleClients):
     system = add_system(warehouse)
     ids = staged(warehouse, system, {"customers": CUSTOMER, "orders": [("id", "integer")]})

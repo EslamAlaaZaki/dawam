@@ -27,7 +27,11 @@ const SYSTEM_FOLDERS = [
     "Source schema",
     "The Source Schema will appear here once metadata is loaded.",
   ],
-  ["er-diagram", "ER diagram", "The ER diagram will appear here once metadata is loaded."],
+  [
+    "er-diagram",
+    "ER diagram",
+    "The ER diagram will appear here once metadata is loaded.",
+  ],
   [
     "profiling",
     "Profiling",
@@ -56,6 +60,15 @@ function systemFolder(system: SystemFolderInfo): Folder {
     })),
   };
 }
+
+/** The Data Warehouse's KPIs: after the Layers once it is set up, under Set up before. */
+const kpisFolder: Folder = {
+  id: "dw/kpis",
+  label: "KPIs",
+  children: [],
+  empty:
+    "No KPIs yet. Business metrics for the Data Warehouse will be listed here.",
+};
 
 const LAYER_FOLDERS = ["Model", "Mappings", "Evaluation"] as const;
 
@@ -115,19 +128,14 @@ export function workspaceFolders(
                   children: [],
                   empty: "",
                 },
+                kpisFolder,
               ]),
-          {
-            id: "dw/kpis",
-            label: "KPIs",
-            children: [],
-            empty:
-              "No KPIs yet. Business metrics for the Data Warehouse will be listed here.",
-          },
           ...(dwSetUp
             ? [
                 layer("staging", "Staging", STAGING_FOLDERS),
                 layer("core", "Core"),
                 layer("mart", "Mart"),
+                kpisFolder,
                 {
                   id: "dw/lineage",
                   label: "Lineage",

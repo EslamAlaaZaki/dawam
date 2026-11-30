@@ -42,6 +42,12 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
     assert amount["mapping_type"] == "direct"
     assert amount["source_column_name"] == "amount"
     assert amount["source_data_type"] == "numeric(12,2)"
+    assert amount["source_type"] == {
+        "type": "decimal",
+        "length": None,
+        "precision": 12,
+        "scale": 2,
+    }
     assert amount["data_type"]["type"] == "decimal"
     assert amount["is_system"] is False
     assert amount["status"] == "present"
@@ -52,6 +58,7 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
         assert c["mapping_type"] == "system"
         assert c["source_column_name"] is None
         assert c["source_data_type"] is None
+        assert c["source_type"] is None
     assert body["totals"].pop("identifier_limit") > 0
     assert body["totals"] == {
         "tables": 1,
@@ -98,7 +105,9 @@ def test_review_flags_and_removed_sources_count_as_to_review(graph, roles):
     [table] = body["tables"]
     assert table["status"] == "source_removed"
     columns = {c["column_name"]: c for c in table["columns"]}
-    assert columns["amount"]["review_flags"] == [{"code": "lossy_type", "message": "m"}]
+    assert columns["amount"]["review_flags"] == [
+        {"code": "lossy_type", "message": "m", "reviewed_by": None, "reviewed_at": None}
+    ]
     assert columns["status"]["status"] == "source_removed"
     assert body["totals"]["to_review"] == 2
 
@@ -228,3 +237,156 @@ def test_an_edit_resolves_the_flag_so_it_no_longer_counts_as_to_review(graph, ro
     assert body["totals"]["to_review"] == 0
     amount = {c["column_name"]: c for c in body["tables"][0]["columns"]}["amount"]
     assert amount["edited_fields"] == ["data_type"]
+
+
+# --- keep as generated ---------------------------------------------------------------
+
+LOSSY = '[{"code": "lossy_type", "message": "m"}]'
+
+
+def flag_column(roles: RoleClients, column_id: str, flags: str = LOSSY) -> None:
+    run(
+        roles,
+        f"update dw_columns set review_flags = cast('{flags}' as json) where id = '{column_id}'",
+    )
+
+
+def amount_of(roles: RoleClients) -> dict:
+    return {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+
+
+def column_url(roles: RoleClients, graph: dict, column_id: str) -> str:
+    return f"{dw(roles)}/tables/{graph['stg']['id']}/columns/{column_id}"
+
+
+def test_keeping_a_flag_resolves_it_without_changing_the_value(graph, roles):
+    flag_column(roles, graph["stg_amount"])
+    column = amount_of(roles)
+
+    kept = ok(
+        roles.client("editor").patch(
+            column_url(roles, graph, graph["stg_amount"]),
+            json={"version": column["version"], "keep_flags": ["lossy_type"]},
+        )
+    )
+
+    assert kept["version"] == column["version"] + 1
+    assert kept["data_type"] == column["data_type"]
+    [flag] = kept["review_flags"]
+    assert flag["reviewed_at"] and flag["reviewed_by"] == str(roles.user("editor").id)
+    body = listing(roles)
+    assert body["totals"]["to_review"] == 0
+    after = {c["column_name"]: c for c in body["tables"][0]["columns"]}["amount"]
+    assert after["edited_fields"] == []  # kept, not overridden
+    assert after["review_flags"][0]["reviewed_at"]
+
+
+def test_keeping_a_flag_is_audited(graph, roles):
+    flag_column(roles, graph["stg_amount"])
+    column = amount_of(roles)
+    ok(
+        roles.client("editor").patch(
+            column_url(roles, graph, graph["stg_amount"]),
+            json={"version": column["version"], "keep_flags": ["lossy_type"]},
+        )
+    )
+
+    with roles.app.state.engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "select old, new from audit_entries"
+                " where entity_type = 'dw_column' and entity_id = :id"
+            ),
+            {"id": graph["stg_amount"]},
+        ).all()
+
+    assert [(r.old, r.new) for r in rows] == [({"kept_flags": []}, {"kept_flags": ["lossy_type"]})]
+
+
+def test_a_hashed_column_can_keep_its_type_flag(graph, roles):
+    accept_pii(roles, graph["src_amount"])
+    hash_column(roles, graph["stg_amount"])
+    flag_column(roles, graph["stg_amount"])
+    column = amount_of(roles)
+    assert column["mapping_type"] == "hashed"
+
+    kept = ok(
+        roles.client("editor").patch(
+            column_url(roles, graph, graph["stg_amount"]),
+            json={"version": column["version"], "keep_flags": ["lossy_type"]},
+        )
+    )
+
+    assert kept["data_type"]["length"] == 64
+    assert listing(roles)["totals"]["to_review"] == 0
+
+
+def test_keeping_a_flag_together_with_an_edit_bumps_the_version_once(graph, roles):
+    flag_column(roles, graph["stg_amount"])
+    column = amount_of(roles)
+
+    kept = ok(
+        roles.client("editor").patch(
+            column_url(roles, graph, graph["stg_amount"]),
+            json={
+                "version": column["version"],
+                "is_nullable": False,
+                "keep_flags": ["lossy_type"],
+            },
+        )
+    )
+
+    assert kept["version"] == column["version"] + 1
+    assert kept["is_nullable"] is False and kept["review_flags"][0]["reviewed_at"]
+
+
+def test_a_table_flag_can_be_kept(graph, roles):
+    table_id = graph["stg"]["id"]
+    run(
+        roles,
+        'update dw_tables set review_flags = cast(\'[{"code": "placeholder",'
+        f' "message": "m"}}]\' as json) where id = \'{table_id}\'',
+    )
+    table = listing(roles)["tables"][0]
+    assert table["review_flags"][0].get("reviewed_at") is None
+
+    kept = ok(
+        roles.client("editor").patch(
+            f"{dw(roles)}/tables/{table_id}",
+            json={"version": table["version"], "keep_flags": ["placeholder"]},
+        )
+    )
+
+    assert kept["version"] == table["version"] + 1
+    assert kept["review_flags"][0]["reviewed_at"]
+    assert listing(roles)["tables"][0]["review_flags"][0]["reviewed_at"]
+
+
+def test_only_open_flags_of_a_staging_object_can_be_kept(graph, roles):
+    flag_column(roles, graph["stg_amount"])
+    column = amount_of(roles)
+    url = column_url(roles, graph, graph["stg_amount"])
+
+    unknown = roles.client("editor").patch(
+        url, json={"version": column["version"], "keep_flags": ["placeholder"]}
+    )
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["error"]["code"] == "invalid_model"
+    core = roles.client("editor").patch(
+        f"{dw(roles)}/tables/{graph['core']}",
+        json={"version": 1, "keep_flags": ["placeholder"]},
+    )
+    assert core.status_code == 422, core.text
+    assert amount_of(roles)["version"] == column["version"]  # nothing was half-applied
+
+
+def test_a_viewer_cannot_keep_a_flag(graph, roles):
+    flag_column(roles, graph["stg_amount"])
+    column = amount_of(roles)
+
+    response = roles.client("viewer").patch(
+        column_url(roles, graph, graph["stg_amount"]),
+        json={"version": column["version"], "keep_flags": ["lossy_type"]},
+    )
+
+    assert response.status_code == 403, response.text

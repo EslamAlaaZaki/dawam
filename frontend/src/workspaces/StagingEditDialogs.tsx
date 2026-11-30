@@ -31,8 +31,77 @@ import { toast } from "../components/ui/sonner";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
 import { Callout, ErrorText, Hint, labelClasses, monoClasses } from "./parts";
 import { flagLabel, isTypeFlag, openFlags } from "./stagingReview";
+import { misfit } from "./stagingTypeFit";
 
 type DataType = StagingMappingColumn["data_type"];
+
+/** The flag callouts of an object, each with its "keep as generated" tick. */
+function FlagCallouts({
+  flags,
+  kept,
+  onKeep,
+  lockedType,
+}: {
+  flags: ReturnType<typeof openFlags>;
+  kept: Set<string>;
+  onKeep: (code: string, on: boolean) => void;
+  /** A hashed column: its type flags cannot be fixed by editing the type. */
+  lockedType: boolean;
+}) {
+  return (
+    <>
+      {flags.map((flag) => {
+        const type = isTypeFlag(flag.code);
+        const id = `keep-flag-${flag.code}`;
+        return (
+          <Callout
+            key={flag.code}
+            tone="warning"
+            icon={<TriangleAlert aria-hidden />}
+          >
+            <span>
+              <b className="font-medium text-warning-strong">
+                {flagLabel(flag.code)}
+              </b>{" "}
+              {flag.message}{" "}
+              {type && lockedType
+                ? "The column is hashed, so its type stays char(64)."
+                : `Change the ${type ? "type" : "name"} below, or keep the generated one.`}
+            </span>
+            <span className="flex items-center gap-2">
+              <Checkbox
+                id={id}
+                checked={kept.has(flag.code)}
+                onCheckedChange={(checked) =>
+                  onKeep(flag.code, checked === true)
+                }
+              />
+              <Label htmlFor={id} className="font-medium">
+                Keep as generated: I checked it
+              </Label>
+            </span>
+          </Callout>
+        );
+      })}
+    </>
+  );
+}
+
+/** The codes ticked so far, and a way to tick one. */
+function useKept() {
+  const [kept, setKept] = useState<Set<string>>(new Set());
+  const keep = (code: string, on: boolean) =>
+    setKept((current) => {
+      const next = new Set(current);
+      if (on) {
+        next.add(code);
+      } else {
+        next.delete(code);
+      }
+      return next;
+    });
+  return [kept, keep] as const;
+}
 
 /** Two spellings of one type (a missing number or null) compare equal. */
 const same = (a: DataType, b: DataType) =>
@@ -65,7 +134,7 @@ function problem(error: Error | null) {
 const isConflict = (error: Error) =>
   error instanceof ApiError && error.code === "version_conflict";
 
-/** Edit a Staging column's name, data type and nullability; an edit resolves its review flags. */
+/** Edit a Staging column's name, data type and nullability; an edit, or keeping the generated value, resolves its review flags. */
 export function EditColumnDialog({
   workspaceId,
   table,
@@ -123,7 +192,9 @@ function ColumnForm({
   const [name, setName] = useState(column.column_name);
   const [type, setType] = useState(column.data_type.type);
   const [notNull, setNotNull] = useState(!column.is_nullable);
+  const [typed, setTyped] = useState<DataType>(column.data_type);
   const flags = openFlags(column);
+  const [kept, keep] = useKept();
   const source = [
     table.source_db_schema,
     table.source_table_name,
@@ -132,6 +203,10 @@ function ColumnForm({
     .filter(Boolean)
     .join(".");
   const shown = problem(update.error);
+  const fit =
+    column.mapping_type === "direct" && column.source_type
+      ? misfit(column.source_type, typed)
+      : null;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -149,6 +224,9 @@ function ColumnForm({
     if (notNull === column.is_nullable) {
       body.is_nullable = !notNull;
     }
+    if (kept.size > 0) {
+      body.keep_flags = [...kept];
+    }
     update.mutate(
       { columnId: column.column_id, body },
       {
@@ -162,7 +240,14 @@ function ColumnForm({
   }
 
   return (
-    <form className="flex flex-col gap-3.5" onSubmit={onSubmit}>
+    <form
+      className="flex flex-col gap-3.5"
+      onSubmit={onSubmit}
+      onChange={(event) => {
+        const data = new FormData(event.currentTarget);
+        setTyped(readDataType(data, String(data.get("data_type") ?? type)));
+      }}
+    >
       <DialogHeader>
         <DialogTitle>Edit column</DialogTitle>
         <DialogDescription className={monoClasses}>
@@ -179,21 +264,12 @@ function ColumnForm({
           <Badge variant="danger">Hashed · type fixed at char(64)</Badge>
         )}
       </div>
-      {flags.map((flag) => (
-        <Callout
-          key={flag.code}
-          tone="warning"
-          icon={<TriangleAlert aria-hidden />}
-        >
-          <span>
-            <b className="font-medium text-warning-strong">
-              {flagLabel(flag.code)}
-            </b>{" "}
-            {flag.message} Saving your {isTypeFlag(flag.code) ? "type" : "name"}{" "}
-            resolves this.
-          </span>
-        </Callout>
-      ))}
+      <FlagCallouts
+        flags={flags}
+        kept={kept}
+        onKeep={keep}
+        lockedType={hashed}
+      />
       <label className={labelClasses}>
         Name
         <Input
@@ -216,6 +292,16 @@ function ColumnForm({
         disabled={hashed}
         inline
       />
+      {fit && (
+        <p
+          role="alert"
+          className={`text-sm ${fit.kind === "incompatible" ? "text-danger-strong" : "text-warning-strong"}`}
+        >
+          {fit.kind === "incompatible"
+            ? fit.message.replace(/\.$/, "; the load would fail.")
+            : fit.message}
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <Checkbox
           id="staging-not-null"
@@ -297,6 +383,8 @@ function TableForm({
 }) {
   const update = useUpdateDwTable(workspaceId, table.table_id);
   const [name, setName] = useState(table.table_name);
+  const flags = openFlags(table);
+  const [kept, keep] = useKept();
   const source = [table.source_db_schema, table.source_table_name]
     .filter(Boolean)
     .join(".");
@@ -304,8 +392,13 @@ function TableForm({
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const renamed = name.trim() !== table.table_name;
     update.mutate(
-      { version: table.version, name: name.trim() },
+      {
+        version: table.version,
+        ...(renamed ? { name: name.trim() } : {}),
+        ...(kept.size > 0 ? { keep_flags: [...kept] } : {}),
+      },
       {
         onSuccess: () => {
           toast.success("Saved.");
@@ -330,6 +423,12 @@ function TableForm({
           )}
         </DialogDescription>
       </DialogHeader>
+      <FlagCallouts
+        flags={flags}
+        kept={kept}
+        onKeep={keep}
+        lockedType={false}
+      />
       <label className={labelClasses}>
         Name
         <Input
@@ -361,7 +460,7 @@ function TableForm({
           disabled={
             update.isPending ||
             name.trim() === "" ||
-            name.trim() === table.table_name
+            (name.trim() === table.table_name && kept.size === 0)
           }
         >
           Save

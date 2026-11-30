@@ -751,6 +751,68 @@ def test_review_flags_are_resolved_by_overriding_the_flagged_field():
     assert not result(report, "review_flags_resolved", name="stg_erp_dbo_tbl_007").passed
 
 
+def test_a_reviewed_flag_counts_as_resolved_without_an_override():
+    lossy = {
+        "code": "lossy_type",
+        "message": "NUMBER without precision became numeric(38,10).",
+        "reviewed_by": "someone",
+        "reviewed_at": "2026-01-01T00:00:00+00:00",
+    }
+    kept = _staging("stg_erp_dbo_kept", columns=(col("total", review_flags=(lossy,)),))
+    table_kept = _staging("stg_erp_dbo_tbl_007", review_flags=(lossy | {"code": "placeholder"},))
+    report = run(kept, table_kept)
+    assert result(report, "review_flags_resolved", name="stg_erp_dbo_kept").passed
+    assert result(report, "review_flags_resolved", name="stg_erp_dbo_tbl_007").passed
+
+
+def _typed(name, source, target, **kw):
+    return col(name, data_type=target, source_type=source, **kw)
+
+
+def test_a_staging_type_that_cannot_hold_the_source_is_an_error_and_a_narrow_one_a_warning():
+    ts = {"type": "timestamp"}
+    wrong = _staging("stg_erp_dbo_wrong", columns=(_typed("placed", ts, {"type": "integer"}),))
+    narrow = _staging(
+        "stg_erp_dbo_narrow",
+        columns=(
+            _typed("name", {"type": "string", "length": 200}, {"type": "string", "length": 50}),
+        ),
+    )
+    same = _staging("stg_erp_dbo_same", columns=(_typed("placed", ts, ts), col("plain")))
+    hashed = _staging(
+        "stg_erp_dbo_hashed",
+        columns=(
+            _typed(
+                "email",
+                {"type": "string", "length": 200},
+                {"type": "char", "length": 64},
+                mappings=(MappingFact(None, "hashed", "sha256(...)"),),
+            ),
+        ),
+    )
+    derived = _staging(
+        "stg_erp_dbo_derived",
+        columns=(
+            _typed(
+                "placed",
+                ts,
+                {"type": "integer"},
+                mappings=(MappingFact(None, "derived", "1"),),
+            ),
+        ),
+    )
+    report = run(wrong, narrow, same, hashed, derived)
+    failed = result(report, "types_hold_source", name="stg_erp_dbo_wrong")
+    assert not failed.passed and failed.severity == "error"
+    assert "stg_erp_dbo_wrong.placed: integer can't hold timestamp values" in failed.message
+    failed = result(report, "types_hold_source", name="stg_erp_dbo_narrow")
+    assert not failed.passed and failed.severity == "warning"
+    assert "varchar(50) is shorter than the source's varchar(200)" in failed.message
+    assert result(report, "types_hold_source", name="stg_erp_dbo_same").passed
+    assert result(report, "types_hold_source", name="stg_erp_dbo_hashed").passed
+    assert result(report, "types_hold_source", name="stg_erp_dbo_derived").passed
+
+
 # --- staging -------------------------------------------------------------------------
 
 
@@ -964,6 +1026,7 @@ def test_every_check_in_the_spec_table_is_registered_with_its_layers_and_severit
         "inputs_exist": ("error", ("staging", "core", "mart")),
         "no_source_removed_inputs": ("error", ("staging", "core", "mart")),
         "review_flags_resolved": ("warning", ("staging",)),
+        "types_hold_source": ("error", ("staging",)),
         "table_has_description": ("info", ("core", "mart")),
         "measure_has_description": ("info", ("core", "mart")),
         "surrogate_key_integer": ("warning", ("core", "mart")),

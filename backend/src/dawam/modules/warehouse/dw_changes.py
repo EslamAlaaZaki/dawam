@@ -269,7 +269,8 @@ def _retype_staging(
         translated = translate_type(target, source.data_type, engine=system.engine)
         flags = [f for f in column.review_flags if f.get("code") not in TYPE_FLAGS]
         flags += _dicts(translated.flags)
-        if same_type(translated.data_type, column.data_type) and flags == column.review_flags:
+        unchanged = [_unreviewed(f) for f in flags] == [_unreviewed(f) for f in column.review_flags]
+        if same_type(translated.data_type, column.data_type) and unchanged:
             continue
         plan.items.append(
             ProposedItem(
@@ -283,6 +284,11 @@ def _retype_staging(
                 is_conflict="data_type" in (column.edited_fields or []),
             )
         )
+
+
+def _unreviewed(flag: dict) -> dict:
+    """A flag as generation writes it: without who reviewed it, and when."""
+    return {k: v for k, v in flag.items() if k not in ("reviewed_by", "reviewed_at")}
 
 
 def _flag_names(

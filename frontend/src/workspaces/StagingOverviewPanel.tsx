@@ -76,15 +76,19 @@ export function StagingOverviewPanel({
   const progress = useStageProgress(workspace.id);
   const score = useScore(workspace.id);
 
-  const status = progress.data?.dw_modeling.find((l) => l.layer === "staging")
-    ?.status;
+  const status = progress.data?.dw_modeling.find(
+    (l) => l.layer === "staging",
+  )?.status;
 
   const header = (summary?: string) => (
     <header className="flex flex-col gap-2 border-b border-border pb-5 sm:flex-row sm:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <h3
           id="folder-title"
-          className={cn(h3Classes, "flex flex-wrap items-center gap-x-2 gap-y-1")}
+          className={cn(
+            h3Classes,
+            "flex flex-wrap items-center gap-x-2 gap-y-1",
+          )}
         >
           Staging Layer
           {status && (
@@ -208,30 +212,23 @@ export function StagingOverviewPanel({
           Could not refresh the Staging Layer: {tables.error.message}
         </ErrorText>
       )}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Card
-          name="Tables"
-          label={`Tables: ${tableData.length} Staging Tables`}
+          name="Mappings"
+          label={`Mappings: ${tableData.length} Staging Tables, ${columns} columns`}
           folder="dw/staging/mappings"
           onOpen={() => onOpen("mappings")}
         >
           <Big value={tableData.length} unit="Staging Tables" />
+          <span className="text-sm text-muted-foreground tabular-nums">
+            {plural(columns, "column", "columns")}, generated 1:1 from the
+            source
+          </span>
           {withIssues > 0 && (
             <Badge variant="warning" dot className="self-start">
               {withIssues} with naming issues
             </Badge>
           )}
-        </Card>
-        <Card
-          name="Mappings"
-          label={`Mappings: ${columns} columns`}
-          folder="dw/staging/mappings"
-          onOpen={() => onOpen("mappings")}
-        >
-          <Big value={columns} unit="columns" />
-          <span className="text-sm text-muted-foreground">
-            generated 1:1 from the source
-          </span>
         </Card>
         <Card
           name="Evaluation"
@@ -298,7 +295,10 @@ export function StagingOverviewPanel({
                     {row.name}
                     {row.code && (
                       <span
-                        className={cn(monoClasses, "ms-2 text-muted-foreground")}
+                        className={cn(
+                          monoClasses,
+                          "ms-2 text-muted-foreground",
+                        )}
                       >
                         {row.code}
                       </span>
@@ -314,10 +314,7 @@ export function StagingOverviewPanel({
                     {row.items.reduce((n, t) => n + t.column_count, 0)}
                   </TableCell>
                   <TableCell className="text-end tabular-nums">
-                    {
-                      row.items.filter((t) => misnamed.has(t.id))
-                        .length
-                    }
+                    {row.items.filter((t) => misnamed.has(t.id)).length}
                   </TableCell>
                 </TableRow>
               ))}

@@ -8,6 +8,7 @@ change is triggered by ``score_trigger``, debounced.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
@@ -18,7 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
-from dawam.modules.sources import accepted_pii_column_ids
+from dawam.modules.sources import accepted_pii_column_ids, source_column_types
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -27,6 +28,7 @@ from .mapping_service import SYSTEM_ROLES
 from .pii_propagation import propagate_pii
 from .score_checks import is_date_dimension
 from .score_checks import registry as default_registry
+from .score_trigger import failure_reason
 from .scoring import (
     ALL_LAYERS,
     SEVERITY_WEIGHTS,
@@ -42,6 +44,7 @@ from .scoring import (
     grade_of,
 )
 from .service import NamingRules
+from .staging_types import translate_type
 from .tables import (
     ColumnMappingRecord,
     DataWarehouseRecord,
@@ -54,10 +57,21 @@ from .tables import (
     TableMappingRecord,
 )
 
+logger = logging.getLogger("dawam.score")
+
 HISTORY_LIMIT = 100
 KEPT_RUNS = 1000
 """Summary rows kept per Data Warehouse; the oldest go first."""
 MESSAGE_MAX_LENGTH = 1000
+STAGING_TITLES = {
+    "naming_conventions": "Names follow the Staging rules",
+    "types_hold_source": "Types can hold the source values",
+    "no_source_removed_inputs": "Every column still exists in the source",
+    "review_flags_resolved": "Generated names and types are reviewed",
+    "mapping_parses": "Generated SQL is valid",
+}
+"""A check's title where the Staging Layer words it differently: its SQL is DAWAM's, not
+the user's."""
 
 
 @dataclass(frozen=True)
@@ -124,6 +138,8 @@ class Score:
     checks_passed: int
     checks_failed: int
     disabled_checks: list[DisabledCheck] = field(default_factory=list)
+    last_failure_at: datetime | None = None
+    """The latest scoring run failed at this time (what is shown is the score before it)."""
 
 
 @dataclass(frozen=True)
@@ -247,7 +263,45 @@ class ScoreService:
                 )
             )
             disabled = self.disabled_checks(db, warehouse_id)
-        return replace(self._view(run, rows), disabled_checks=disabled)
+            warehouse = db.get(DataWarehouseRecord, warehouse_id)
+            assert warehouse is not None
+            failed_at = warehouse.score_failed_at
+        return replace(
+            self._view(run, rows),
+            disabled_checks=disabled,
+            last_failure_at=failed_at,
+        )
+
+    def recalculate_now(self, user: User, workspace_id: uuid.UUID) -> Score:
+        """Score the Data Warehouse now (owners and editors) and return the new score: the
+        retry after a failed run. A run that fails again is recorded and is 500
+        ``score_failed``. 404 ``not_found`` before set up."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse_id = self._warehouse_id(db, workspace_id)
+        if warehouse_id is None:
+            raise _not_set_up()
+        try:
+            self.recalculate(warehouse_id)
+        except Exception as exc:
+            try:
+                self.record_failure(warehouse_id, failure_reason(exc))
+            except Exception:
+                logger.exception("could not record the failed score run")
+            raise ApiError(
+                500, "score_failed", "Scoring failed again. The score shown is the last good one."
+            ) from exc
+        return self.current(user, workspace_id)
+
+    def record_failure(self, data_warehouse_id: uuid.UUID, reason: str) -> None:
+        """Remember that a run failed, with a short reason, until a run succeeds. A plain
+        UPDATE: it is not a design change, so it does not trigger another run."""
+        with Session(self._engine) as db, db.begin():
+            db.execute(
+                sa.update(DataWarehouseRecord)
+                .where(DataWarehouseRecord.id == data_warehouse_id)
+                .values(score_failed_at=self._clock(), score_failure_reason=reason[:300])
+            )
 
     def disabled_checks(self, db: Session, warehouse_id: uuid.UUID) -> list[DisabledCheck]:
         """The checks switched off for the Data Warehouse, with their reasons, by code."""
@@ -379,6 +433,12 @@ class ScoreService:
             )
             report = evaluate(self._design(db, warehouse), self._registry, disabled=switched_off)
             self._store(db, warehouse.id, report)
+            if warehouse.score_failed_at is not None:
+                db.execute(
+                    sa.update(DataWarehouseRecord)
+                    .where(DataWarehouseRecord.id == warehouse.id)
+                    .values(score_failed_at=None, score_failure_reason=None)
+                )
             return report
 
     # --- internals -------------------------------------------------------------------
@@ -460,6 +520,9 @@ class ScoreService:
             if with_pii
             else frozenset()
         )
+        source_types = self._source_types(
+            db, warehouse.target_platform, [c for cs in columns.values() for c in cs]
+        )
         return Design(
             platform=warehouse.target_platform,
             naming_rules=NamingRules(**warehouse.naming_rules),
@@ -496,6 +559,7 @@ class ScoreService:
                             review_flags=tuple(c.review_flags or ()),
                             edited_fields=tuple(c.edited_fields or ()),
                             pii_derived=c.id in pii_derived,
+                            source_type=source_types.get(c.id),
                         )
                         for c in columns.get(t.id, ())
                     ),
@@ -504,6 +568,22 @@ class ScoreService:
                 for t in tables
             ),
         )
+
+    @staticmethod
+    def _source_types(
+        db: Session, platform: str, columns: Iterable[DwColumnRecord]
+    ) -> dict[uuid.UUID, dict]:
+        """Each staging column's source type, translated for the platform."""
+        by_source: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        for c in columns:
+            if c.source_column_id:
+                by_source[c.source_column_id].append(c.id)
+        found = source_column_types(db, by_source)
+        return {
+            column_id: translate_type(platform, text, engine=engine).data_type  # type: ignore[arg-type]
+            for source_id, (text, engine) in found.items()
+            for column_id in by_source[source_id]
+        }
 
     def _store(self, db: Session, warehouse_id: uuid.UUID, report: ScoreReport) -> None:
         now = self._clock()
@@ -594,9 +674,10 @@ class ScoreService:
 
     def _failed(self, row: ScoreCheckResultRecord) -> FailedCheck:
         spec = self._registry.spec(row.check_code)
+        title = STAGING_TITLES.get(row.check_code) if row.layer == "staging" else None
         return FailedCheck(
             check_code=row.check_code,
-            title=spec.title if spec else row.check_code,
+            title=title or (spec.title if spec else row.check_code),
             category=spec.category if spec else "",
             severity=row.severity,
             layer=row.layer,

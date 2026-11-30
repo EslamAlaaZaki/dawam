@@ -110,6 +110,9 @@ class DesignColumn:
     """The fields a user overrode (a staging column)."""
     pii_derived: bool = False
     """Fed by an accepted PII source column through value edges (spec §6.12)."""
+    source_type: Mapping[str, Any] | None = None
+    """A staging column's source type, translated for the platform; None when it has no
+    source column (or is not staging)."""
 
 
 @dataclass(frozen=True)

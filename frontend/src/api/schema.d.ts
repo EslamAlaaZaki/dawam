@@ -1050,6 +1050,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/recalculate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recalculate Score
+         * @description Score the Data Warehouse now and return the new score (owners and editors): the retry
+         *     after a failed run. A successful run clears `last_failure_at`; one that fails again is
+         *     500 `score_failed`. 404 before the Data Warehouse is set up.
+         */
+        post: operations["recalculateScore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/score/history": {
         parameters: {
             query?: never;
@@ -10749,6 +10771,16 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+            /**
+             * Reviewed By
+             * @description Who kept the generated value (marked the flag reviewed).
+             */
+            reviewed_by?: string | null;
+            /**
+             * Reviewed At
+             * @description When it was marked reviewed; a reviewed flag counts as resolved. A sync that raises the flag again for a new source change brings it back unreviewed.
+             */
+            reviewed_at?: string | null;
         };
         /** RoutineChange */
         RoutineChange: {
@@ -11034,6 +11066,11 @@ export interface components {
              * @description Left out of the score, with the owner's reason.
              */
             disabled_checks: components["schemas"]["DisabledCheck"][];
+            /**
+             * Last Failure At
+             * @description The latest scoring run failed at this time and no run has succeeded since, so the score shown is the one from before (`calculated_at`). Null: the latest run succeeded.
+             */
+            last_failure_at?: string | null;
         };
         /** ScoreGate */
         ScoreGate: {
@@ -12071,6 +12108,8 @@ export interface components {
              * @description The source column's data type as extracted; null for an audit column.
              */
             source_data_type: string | null;
+            /** @description The source column's type translated for the platform: what the Staging type must be able to hold; null for an audit column. */
+            source_type: components["schemas"]["DwDataType"] | null;
             /**
              * Is Pii
              * @description Its source column is accepted PII: it can be switched between `direct` and `hashed` (`PUT .../staging/columns/{id}/mapping`).
@@ -12857,6 +12896,11 @@ export interface components {
              * @description A handling note; only on a PII-derived column. Null clears it.
              */
             pii_note?: string | null;
+            /**
+             * Keep Flags
+             * @description Staging only: the codes of review flags to mark reviewed without changing the value (keep the generated one). Works on a hashed column too.
+             */
+            keep_flags?: string[] | null;
         };
         /** UpdateDwTableRequest */
         UpdateDwTableRequest: {
@@ -12889,6 +12933,11 @@ export interface components {
             unknown_member_defaults?: {
                 [key: string]: string | number | boolean | null;
             } | null;
+            /**
+             * Keep Flags
+             * @description Staging only: the codes of review flags to mark reviewed without changing the value (keep the generated one). Works on a hashed column too.
+             */
+            keep_flags?: string[] | null;
         };
         /** UpdateKpiRequest */
         UpdateKpiRequest: {
@@ -15982,6 +16031,46 @@ export interface operations {
         };
     };
     getScore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Score"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    recalculateScore: {
         parameters: {
             query?: never;
             header?: never;
