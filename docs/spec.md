@@ -49,7 +49,7 @@ Workspaces/
     │       └── Outputs / Files          ← e.g. optional gaps & enhancements report
     └── Data Warehouse/
         ├── KPIs                         ← KPIs that span systems
-        ├── Staging/   Model · Mappings (source → staging, generated) · Evaluation
+        ├── Staging/   Mappings (source → staging, generated; also its tables) · Evaluation
         ├── Core/      Model · Mappings (staging → core) · Evaluation
         ├── Mart/      Model · Mappings (core → mart) · Evaluation
         └── Lineage · Overall score · DDL
@@ -206,7 +206,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 
 27. As a user, I want to create a Workspace with a name, description and business domain, so that I can start a DW initiative.
 28. As a user, I want to see a list of Workspaces I am a member of, with my role in each, so that I can navigate my work.
-29. As a member, I want to navigate a Workspace as a folder tree (Systems / each Source System / its contents, and Data Warehouse / KPIs / each Layer / Model, Mappings, Evaluation), so that I always know where an Asset lives.
+29. As a member, I want to navigate a Workspace as a folder tree (Systems / each Source System / its contents, and Data Warehouse / KPIs / each Layer / Model, Mappings, Evaluation; Staging has Mappings and Evaluation only), so that I always know where an Asset lives.
 30. As an owner, I want to add an existing user to my Workspace by email with a role, so that colleagues can collaborate.
 31. As an owner, I want to invite someone who has no account yet by email, so that they join the installation and the Workspace in one step (only if I am permitted to invite: admin, or self-registration enabled).
 32. As an owner, I want to change a member's role, so that access matches responsibility.
@@ -506,6 +506,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 - **Columns:** same columns as the source, with types translated through a per-target-platform translation table with explicit fallbacks (e.g. string or JSON for `sql_variant`/`XMLTYPE`, `NUMERIC(38,10)` for `NUMBER` without precision); untranslatable or lossy columns are flagged. Plus audit columns (`load_ts`, `source_system`, configurable).
 - **Mappings:** source → staging mappings are generated as `direct`, except a column whose source column is accepted PII, which is generated `hashed` with type `char(64)` (§6.12). Sync proposes new columns the same way.
 - **Sync:** each new Snapshot produces an alert and a **sync** Change Set touching staging only: new tables and columns are created, changed columns updated, tables and columns dropped in the source kept and flagged `source_removed`. Nothing changes until the user confirms. Once the sync is applied, DAWAM computes the propagation Change Set for Core, Mart and KPIs from what was actually accepted (§6.10).
+- **Where staging is shown and fixed:** the Staging Layer has no Model page. Its **Mappings** page lists every Staging Table and column (type, nullability, source column, `direct` or `hashed`), generates the Layer, and shows the naming issues and review flags. Owners and editors override exactly the fields the model accepts for a Staging object: a table's name, and a column's name, data type and nullability. A column's data type is fixed at `char(64)` while its mapping is `hashed`. An override resolves the matching review flag (a type flag by a type edit, a name flag by a name edit) and is kept as a conflict on the next sync.
 - **User edits win:** sync never re-proposes a staging object the owner deleted (a tombstone is kept), and a field the user overrode (e.g. a column type) appears as a conflict in the Change Set instead of being overwritten.
 - **Retiring:** a "drop removed" Change Set (owner-only items) deletes `source_removed` staging objects that nothing downstream uses.
 - **Platform or System Code change:** owner-only; produces one rename/retype Change Set covering every affected Staging Table and its dependents.
