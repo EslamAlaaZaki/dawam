@@ -53,25 +53,7 @@ The AI steps (descriptions, KPI suggestions, Core and Mart generation, mappings,
 
 ## Demo script
 
-Each step says where it happens: in the **UI**, by asking the **Assistant** (the **Assistant** button at the top of every Workspace page), or through the **API** for the few features that have no button yet. Long-running work shows up under **Background jobs** in the header, and every AI change arrives as a **Change Set** you review with **Accept selected**, **Accept all**, **Reject selected** or **Reject all**.
-
-**API steps.** Sign in, open the Workspace, and paste this once into the browser's developer console. It calls the API as you, with your session and CSRF cookie. `sys` is the Source System whose folder is open: open that system's folder first, and run the `sys = ...` line again when you switch systems.
-
-```js
-const ws = location.pathname.split("/")[2];
-let sys = new URLSearchParams(location.search).get("folder")?.split("/")[1];
-async function api(method, path, body) {
-  const csrf = document.cookie.split("; ").find((c) => c.startsWith("dawam_csrf="))?.slice(11) ?? "";
-  const res = await fetch(`/api/v1/workspaces/${ws}${path}`, {
-    method,
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = res.status === 204 ? null : await res.json();
-  if (!res.ok) throw new Error(`${res.status}: ${JSON.stringify(data)}`);
-  return data;
-}
-```
+Each step says where it happens: in the **UI**, or by asking the **Assistant** (the **Assistant** button at the top of every Workspace page). Long-running work shows up under **Background jobs** in the header, and every AI change arrives as a **Change Set** you review with **Accept selected**, **Accept all**, **Reject selected** or **Reject all**.
 
 1. **Workspace (UI).** On **Workspaces**, create a Workspace named "Najd National Bank" with business domain "Retail banking", and pick the models. *Point out:* the Workspace holds the source systems, the warehouse and everyone's work; the stepper at the top tracks Source Analysis, KPIs and DW Modeling.
 
@@ -101,17 +83,7 @@ async function api(method, path, body) {
 
 10. **Data catalog (UI or Assistant).** In Core Banking's **Source schema**, press **Suggest catalog entries**, or ask the Assistant "Suggest catalog entries for Core Banking". When the job finishes, open the **Data catalog** tab and accept the suggestions, then do the same for CRM. *Point out:* `customers`, `accounts` and `contacts` are master data, `transactions`, `campaign_responses` and `complaints` transactional, and the code tables reference data. Nothing changes until you accept, and a second run only fills gaps.
 
-11. **Documents (UI, API and Assistant).** In each system's **Documents** folder, use **Upload a document**: `SAD-CoreBanking.docx`, `data-dictionary.xlsx`, `operations-runbook.pdf` and `glossary.md` under Core Banking, `SAD-CRM.docx` under CRM. The **Status** column moves to **Indexed** (with the caption "Text extracted") once the background job has read each file. To link a document to a table (there is no button yet), with Core Banking's folder open:
-
-    ```js
-    var files = (await api("GET", `/systems/${sys}/files`)).items;
-    var tables = (await api("GET", `/systems/${sys}/schema`)).tables;
-    var fileId = files.find((f) => f.name === "SAD-CoreBanking.docx").id;
-    var tableId = tables.find((t) => t.name === "accounts").id;
-    await api("POST", `/files/${fileId}/object-links`, { object_type: "table", object_id: tableId });
-    ```
-
-    Then ask the Assistant: "What counts as a dormant account?", "When does the dormancy job run?" and "What is the SLA for ATM complaints?". *Point out:* the answers come from the documents (12 months without a customer-initiated transaction, 24 for Youth Savings; DORM-01 at 02:30; 2 days).
+11. **Documents (UI and Assistant).** In each system's **Documents** folder, use **Upload a document**: `SAD-CoreBanking.docx`, `data-dictionary.xlsx`, `operations-runbook.pdf` and `glossary.md` under Core Banking, `SAD-CRM.docx` under CRM. The **Status** column moves to **Indexed** (with the caption "Text extracted") once the background job has read each file. Then ask the Assistant: "What counts as a dormant account?", "When does the dormancy job run?" and "What is the SLA for ATM complaints?". *Point out:* the answers come from the documents (12 months without a customer-initiated transaction, 24 for Youth Savings; DORM-01 at 02:30; 2 days).
 
 12. **KPIs (UI and Assistant).** Enter the KPIs in [`kpis.md`](kpis.md): **+ Add KPI** in each system's **KPIs** folder, and **+ Add cross-system KPI** in **Data Warehouse > KPIs**. Then press **Suggest KPIs** on the CRM **KPIs** page (or ask the Assistant: "Suggest KPIs for CRM"), and **Suggest cross-system KPIs** on **Data Warehouse > KPIs**. *Point out:* suggestions wait in the **Suggested** tab with the AI's rationale (open one to see the tables it is **based on**); accept or reject each one. Deleting an accepted suggestion moves it to **Rejected**. Only the **KPIs** tab (added by hand plus accepted) feeds the warehouse design. **Data Warehouse > KPIs** lists every KPI with where it is documented. Until the warehouse exists a KPI has only its formula in words.
 
