@@ -273,10 +273,11 @@ def test_a_sync_that_raises_a_flag_again_brings_it_back_unreviewed(warehouse: Ro
     run(
         warehouse,
         "update src_columns set current_definition = cast(:d as json) where id = :id",
-        d='{"data_type": "decimal(60,2)", "is_nullable": true}',
+        d='{"data_type": "decimal(50,4)", "is_nullable": true}',
         id=ids["payments"]["columns"]["amount"],
     )
 
+    # A new scale is a new translation (numeric(38,4)), still lossy: the flag is raised again.
     proposed = sync(warehouse, system)
     accept(warehouse, proposed["change_set_id"])
 

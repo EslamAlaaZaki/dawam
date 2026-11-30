@@ -1149,6 +1149,13 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=True),
         setup=_set_up_data_warehouse,
     ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/score/recalculate",
+        "Edit KPIs, DW Schema, mappings (score the Data Warehouse again)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=_set_up_data_warehouse,
+    ),
     # Disabled checks and the approval gate (stories 119, 120).
     Row(
         "GET",
