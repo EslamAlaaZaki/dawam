@@ -34778,12 +34778,17 @@
           "to_review": {
             "type": "integer",
             "title": "To Review",
-            "description": "Columns with at least one review flag, a naming violation, or `source_removed`."
+            "description": "Columns with at least one review flag, a naming violation, or `source_removed`, plus tables with a naming violation."
           },
           "pii": {
             "type": "integer",
             "title": "Pii",
             "description": "Columns whose source column is accepted PII."
+          },
+          "identifier_limit": {
+            "type": "integer",
+            "title": "Identifier Limit",
+            "description": "The longest table or column name, in bytes, on the target platform."
           }
         },
         "type": "object",
@@ -34794,7 +34799,8 @@
           "hashed",
           "audit",
           "to_review",
-          "pii"
+          "pii",
+          "identifier_limit"
         ],
         "title": "StagingMappingTotals"
       },

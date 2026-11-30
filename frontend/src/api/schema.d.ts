@@ -12166,7 +12166,7 @@ export interface components {
             audit: number;
             /**
              * To Review
-             * @description Columns with at least one review flag, a naming violation, or `source_removed`.
+             * @description Columns with at least one review flag, a naming violation, or `source_removed`, plus tables with a naming violation.
              */
             to_review: number;
             /**
@@ -12174,6 +12174,11 @@ export interface components {
              * @description Columns whose source column is accepted PII.
              */
             pii: number;
+            /**
+             * Identifier Limit
+             * @description The longest table or column name, in bytes, on the target platform.
+             */
+            identifier_limit: number;
         };
         /** StagingResult */
         StagingResult: {

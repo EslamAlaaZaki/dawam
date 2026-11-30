@@ -279,9 +279,12 @@ class StagingMappingTotals(BaseModel):
     audit: int
     to_review: int = Field(
         description="Columns with at least one review flag, a naming violation, or "
-        "`source_removed`."
+        "`source_removed`, plus tables with a naming violation."
     )
     pii: int = Field(description="Columns whose source column is accepted PII.")
+    identifier_limit: int = Field(
+        description="The longest table or column name, in bytes, on the target platform."
+    )
 
 
 class StagingMappingList(BaseModel):

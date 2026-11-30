@@ -84,6 +84,8 @@ class StagingMappingTotals:
     audit: int
     to_review: int
     pii: int = 0
+    identifier_limit: int = 0
+    """The longest table or column name, in bytes, on the target platform."""
 
 
 @dataclass(frozen=True)
@@ -201,14 +203,14 @@ class StagingMappingsService:
                         ),
                     )
                 )
-        return StagingMappings(result, _totals(result))
+        return StagingMappings(result, _totals(result, limit))
 
 
 def _is_audit(column: DwColumnRecord) -> bool:
     return column.role == "audit" or column.is_system
 
 
-def _totals(tables: list[StagingMappingTable]) -> StagingMappingTotals:
+def _totals(tables: list[StagingMappingTable], limit: int) -> StagingMappingTotals:
     columns = [c for t in tables for c in t.columns]
     return StagingMappingTotals(
         tables=len(tables),
@@ -220,6 +222,8 @@ def _totals(tables: list[StagingMappingTable]) -> StagingMappingTotals:
             1
             for c in columns
             if c.review_flags or c.status == SOURCE_REMOVED or c.naming_violations
-        ),
+        )
+        + sum(1 for t in tables if t.naming_violations),
         pii=sum(1 for c in columns if c.is_pii),
+        identifier_limit=limit,
     )

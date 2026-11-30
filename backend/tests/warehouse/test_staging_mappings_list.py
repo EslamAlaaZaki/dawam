@@ -52,6 +52,7 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
         assert c["mapping_type"] == "system"
         assert c["source_column_name"] is None
         assert c["source_data_type"] is None
+    assert body["totals"].pop("identifier_limit") > 0
     assert body["totals"] == {
         "tables": 1,
         "columns": 4,
@@ -126,7 +127,8 @@ def test_naming_violations_are_listed_and_count_as_to_review(graph, roles):
     columns = {c["column_name"]: c for c in table["columns"]}
     assert [v["code"] for v in columns["Amount"]["naming_violations"]] == ["case_style"]
     assert all(c["naming_violations"] == [] for c in table["columns"] if c["is_system"])
-    assert body["totals"]["to_review"] == 1
+    # The misnamed column and the misnamed table.
+    assert body["totals"]["to_review"] == 2
 
 
 def test_an_edit_is_listed_as_edited(graph, roles):
