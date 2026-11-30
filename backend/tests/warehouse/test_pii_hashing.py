@@ -142,11 +142,11 @@ def test_a_hashed_column_refuses_a_type_change(graph, roles):
     assert refused.status_code == 422, refused.text
     assert refused.json()["error"]["code"] == "hashed_column_type"
     # Its name and nullability stay editable.
-    renamed = roles.client("editor").patch(
+    edited = roles.client("editor").patch(
         url, json={"version": column["version"], "is_nullable": False}
     )
-    assert renamed.status_code == 200, renamed.text
-    assert renamed.json()["data_type"]["length"] == 64
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["data_type"]["length"] == 64
 
 
 def test_a_stale_version_is_a_conflict(graph, roles):

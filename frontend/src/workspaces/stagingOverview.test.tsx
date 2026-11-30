@@ -145,6 +145,17 @@ function backend(tables: DwTableSummary[], score: object | null = SCORE) {
         });
       case `GET ${API}/systems`:
         return json({ items: SYSTEMS, next_cursor: null });
+      case `GET ${API}/data-warehouse/staging/mappings`:
+        return json({
+          tables: tables.map((t) => ({
+            table_id: t.id,
+            naming_violations:
+              t.naming_violation_count > 0
+                ? [{ code: "prefix", message: "m", expected: "stg_" }]
+                : [],
+            columns: [],
+          })),
+        });
       case `GET ${API}/data-warehouse/tables`:
         return json({ items: r.query.layer === "staging" ? tables : [] });
       case `GET ${API}/data-warehouse/score`:

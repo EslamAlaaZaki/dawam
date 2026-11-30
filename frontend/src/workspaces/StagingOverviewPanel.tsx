@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 
 import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
 import { useDwTables } from "../api/dwModel";
+import { useStagingMappings } from "../api/mappings";
 import { useScore } from "../api/score";
 import { useSourceSystems } from "../api/systems";
 import {
@@ -69,6 +70,7 @@ export function StagingOverviewPanel({
   onOpen: (folder: string) => void;
 }) {
   const tables = useDwTables(workspace.id, "staging");
+  const mappings = useStagingMappings(workspace.id);
   const systems = useSourceSystems(workspace.id);
   const warehouse = useDataWarehouse(workspace.id);
   const progress = useStageProgress(workspace.id);
@@ -153,9 +155,17 @@ export function StagingOverviewPanel({
 
   const { groups, other } = groupTables(tableData, systems.data);
   const columns = tableData.reduce((sum, t) => sum + t.column_count, 0);
-  const withIssues = tableData.filter(
-    (t) => t.naming_violation_count > 0,
-  ).length;
+  // The table list does not carry Staging naming issues; the mappings do.
+  const misnamed = new Set(
+    (mappings.data?.tables ?? [])
+      .filter(
+        (t) =>
+          t.naming_violations.length > 0 ||
+          t.columns.some((c) => c.naming_violations.length > 0),
+      )
+      .map((t) => t.table_id),
+  );
+  const withIssues = tableData.filter((t) => misnamed.has(t.id)).length;
   const platform = warehouse.data?.target_platform
     ? PLATFORM_LABELS[warehouse.data.target_platform]
     : null;
@@ -305,7 +315,7 @@ export function StagingOverviewPanel({
                   </TableCell>
                   <TableCell className="text-end tabular-nums">
                     {
-                      row.items.filter((t) => t.naming_violation_count > 0)
+                      row.items.filter((t) => misnamed.has(t.id))
                         .length
                     }
                   </TableCell>
