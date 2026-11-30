@@ -7,7 +7,6 @@ import {
   ADDITIVITY_LABELS,
   COLUMN_ROLE_LABELS,
   FACT_TYPE_LABELS,
-  NEUTRAL_TYPES,
   useCreateDwColumn,
   useCreateDwTable,
   useDeleteDwColumn,
@@ -38,10 +37,10 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
+import { DataTypeFields, readDataType } from "./DataTypeFields";
 import { StarPanel } from "../diagrams/StarPanel";
 import { Loading } from "../shell/Loading";
 import { PiiIcon } from "./mappingParts";
-import { StagingModelPanel } from "./StagingModelPanel";
 import {
   Actions,
   DetailList,
@@ -87,8 +86,6 @@ const ROLE_LABELS: Record<DwColumn["role"], string> = {
   row_hash: "Row hash",
 };
 
-const LENGTH_TYPES = ["char", "string", "binary"];
-
 type Reference = Pick<DwTableSummary, "id" | "name" | "layer">;
 
 function tableDetail(
@@ -103,15 +100,10 @@ function tableDetail(
   return "—";
 }
 
-function whole(value: FormDataEntryValue | null): number | undefined {
-  const text = String(value ?? "").trim();
-  return text === "" ? undefined : Number(text);
-}
-
 /**
  * The Model folder of a Layer (spec stories 89-93a): its tables, one open at a time, and
- * for owners and editors forms to add and change tables and their columns. Staging Tables
- * come from the Source Schema, so that Layer's model is read-only.
+ * for owners and editors forms to add and change tables and their columns. The Staging
+ * Layer has no Model page: its tables are generated and edited on its Mappings page.
  */
 export function ModelPanel({
   workspace,
@@ -119,7 +111,7 @@ export function ModelPanel({
   onOpenMappings,
 }: {
   workspace: Workspace;
-  layer: DwLayer;
+  layer: Exclude<DwLayer, "staging">;
   /** Opens the Layer's Mappings page with this table selected. */
   onOpenMappings: (tableId: string) => void;
 }) {
@@ -128,27 +120,7 @@ export function ModelPanel({
   const core = useDwTables(workspace.id, "core");
   const [openId, setOpenId] = useState<string | null>(null);
   const label = LAYER_LABELS[layer];
-  const editable = layer !== "staging" && allows(workspace, "dw_schema.edit");
-
-  if (layer === "staging") {
-    return (
-      <StagingModelPanel
-        workspace={workspace}
-        renderDetails={(tableId, onClose) => (
-          <TableDetails
-            // Another table starts with fresh forms.
-            key={tableId}
-            workspace={workspace}
-            tableId={tableId}
-            references={[]}
-            editable={false}
-            onOpenMappings={onOpenMappings}
-            onClose={onClose}
-          />
-        )}
-      />
-    );
-  }
+  const editable = allows(workspace, "dw_schema.edit");
 
   if (tables.isPending) {
     return <Loading />;
@@ -787,14 +759,10 @@ function AddColumnForm({
     const form = event.currentTarget;
     const data = new FormData(form);
     const get = (name: string) => String(data.get(name) ?? "").trim();
-    const type: CreateDwColumnRequest["data_type"] = { type: dataType };
-    if (LENGTH_TYPES.includes(dataType)) {
-      type.length = whole(data.get("length"));
-    }
-    if (dataType === "decimal") {
-      type.precision = whole(data.get("precision"));
-      type.scale = whole(data.get("scale"));
-    }
+    const type: CreateDwColumnRequest["data_type"] = readDataType(
+      data,
+      dataType,
+    );
     const body: CreateDwColumnRequest = {
       name: get("name"),
       data_type: type,
@@ -832,38 +800,7 @@ function AddColumnForm({
         Name
         <Input name="name" required maxLength={128} />
       </label>
-      <label className={labelClasses}>
-        Data type
-        <NativeSelect
-          name="data_type"
-          value={dataType}
-          onChange={(e) => setDataType(e.target.value)}
-        >
-          {NEUTRAL_TYPES.map((type) => (
-            <option key={type} value={type}>
-              {type}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      {LENGTH_TYPES.includes(dataType) && (
-        <label className={labelClasses}>
-          Length
-          <Input name="length" type="number" min={1} />
-        </label>
-      )}
-      {dataType === "decimal" && (
-        <>
-          <label className={labelClasses}>
-            Precision
-            <Input name="precision" type="number" min={1} max={38} />
-          </label>
-          <label className={labelClasses}>
-            Scale
-            <Input name="scale" type="number" min={0} max={38} />
-          </label>
-        </>
-      )}
+      <DataTypeFields type={dataType} onTypeChange={setDataType} />
       <label className={labelClasses}>
         Role
         <NativeSelect

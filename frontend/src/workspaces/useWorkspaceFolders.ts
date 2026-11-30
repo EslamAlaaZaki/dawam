@@ -29,8 +29,13 @@ export function useWorkspaceFolders(
   const requested = searchParams.get("folder") ?? "";
   // The setup step becomes the Data Warehouse folder itself once it is done, so a
   // link (or the page right after saving) to it still lands in the Data Warehouse.
+  // Staging's Model page was merged into its Mappings page: old links open that.
   const wanted =
-    warehouse.data?.set_up && requested === "dw/setup" ? "dw" : requested;
+    warehouse.data?.set_up && requested === "dw/setup"
+      ? "dw"
+      : requested === "dw/staging/model"
+        ? "dw/staging/mappings"
+        : requested;
   const folder = findFolder(root, wanted) ?? root;
 
   // A table the folder opens with (the Model page links to a Mappings page with one).

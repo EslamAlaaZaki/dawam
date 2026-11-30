@@ -25,7 +25,7 @@ import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { Big, Card } from "./overviewParts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
-import { groupTables } from "./StagingModelPanel";
+import { groupTables } from "./stagingParts";
 
 const STATUS_LABELS: Record<StageStatus, string> = {
   not_started: "Not started",
@@ -57,9 +57,9 @@ const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
 /**
- * The Staging Layer's root page: what the Layer holds, in three cards that open its Model,
- * Mappings and Evaluation folders, and the Staging Tables per Source System. `onOpen` takes
- * the folder's last path segment.
+ * The Staging Layer's root page: what the Layer holds, in three cards (Tables and Mappings
+ * both open its Mappings folder, the third its Evaluation), and the Staging Tables per
+ * Source System. `onOpen` takes the folder's last path segment.
  */
 export function StagingOverviewPanel({
   workspace,
@@ -124,11 +124,11 @@ export function StagingOverviewPanel({
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
         {header()}
         <EmptyState title="No Staging Tables yet">
-          Generate the Staging Layer on the Model page. Its mappings and
+          Generate the Staging Layer on the Mappings page. Its tables and
           evaluation show here once it exists.
           <span className="mt-3 block">
-            <Button type="button" onClick={() => onOpen("model")}>
-              Open Model
+            <Button type="button" onClick={() => onOpen("mappings")}>
+              Open Mappings
               <ArrowRight aria-hidden />
             </Button>
           </span>
@@ -200,10 +200,10 @@ export function StagingOverviewPanel({
       )}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Card
-          name="Model"
-          label={`Model: ${tableData.length} Staging Tables`}
-          folder="dw/staging/model"
-          onOpen={() => onOpen("model")}
+          name="Tables"
+          label={`Tables: ${tableData.length} Staging Tables`}
+          folder="dw/staging/mappings"
+          onOpen={() => onOpen("mappings")}
         >
           <Big value={tableData.length} unit="Staging Tables" />
           {withIssues > 0 && (

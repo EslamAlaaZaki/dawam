@@ -206,3 +206,25 @@ def test_the_default_sheet_still_leaves_staging_out(graph, roles):
     rows = book(roles.client("viewer").get(f"{dw(roles)}/mapping-sheet").content)["Mapping"]
 
     assert {r["layer"] for r in rows} == {"core", "mart"}
+
+
+def test_an_edit_resolves_the_flag_so_it_no_longer_counts_as_to_review(graph, roles):
+    run(
+        roles,
+        'update dw_columns set review_flags = cast(\'[{"code": "lossy_type",'
+        ' "message": "m"}]\' as json) where id = \'' + graph["stg_amount"] + "'",
+    )
+    assert listing(roles)["totals"]["to_review"] == 1
+    column = {c["column_name"]: c for c in listing(roles)["tables"][0]["columns"]}["amount"]
+
+    ok(
+        roles.client("editor").patch(
+            f"{dw(roles)}/tables/{graph['stg']['id']}/columns/{column['column_id']}",
+            json={"version": column["version"], "data_type": {"type": "text"}},
+        )
+    )
+
+    body = listing(roles)
+    assert body["totals"]["to_review"] == 0
+    amount = {c["column_name"]: c for c in body["tables"][0]["columns"]}["amount"]
+    assert amount["edited_fields"] == ["data_type"]

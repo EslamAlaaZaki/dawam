@@ -12166,7 +12166,7 @@ export interface components {
             audit: number;
             /**
              * To Review
-             * @description Columns with at least one review flag, a naming violation, or `source_removed`, plus tables with a naming violation.
+             * @description Columns with an unresolved review flag (editing the flagged field resolves it), a naming violation, or `source_removed`, plus tables with a naming violation.
              */
             to_review: number;
             /**

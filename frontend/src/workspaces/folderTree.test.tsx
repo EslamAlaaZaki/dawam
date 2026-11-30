@@ -127,7 +127,6 @@ describe("the folder tree", () => {
       "Data Warehouse",
       "KPIs",
       "Staging",
-      "Model",
       "Mappings",
       "Evaluation",
       "Core",
@@ -210,7 +209,7 @@ describe("the folder tree", () => {
   });
 
   it("keeps a tab stop and focus when a mouse collapse hides the selected folder", async () => {
-    open("owner", "?folder=dw/staging/model");
+    open("owner", "?folder=dw/staging/mappings");
     await tree();
 
     fireEvent.click(

@@ -11,6 +11,7 @@ export type DwColumn = components["schemas"]["DwColumn"];
 export type StagingResult = components["schemas"]["StagingResult"];
 export type DwLayer = DwTable["layer"];
 export type CreateDwTableRequest = components["schemas"]["CreateDwTableRequest"];
+export type UpdateDwColumnRequest = components["schemas"]["UpdateDwColumnRequest"];
 export type UpdateDwTableRequest = components["schemas"]["UpdateDwTableRequest"];
 export type CreateDwColumnRequest = components["schemas"]["CreateDwColumnRequest"];
 
@@ -104,7 +105,14 @@ export function useDwTable(workspaceId: string, tableId: string | null) {
 /** Anything in the model may change what a table or the lists show: refetch them all. */
 function useRefreshModel(workspaceId: string) {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: root(workspaceId) });
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: root(workspaceId) }),
+      // The Staging Mappings page lists the same tables and columns.
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", workspaceId, "dw-staging-mappings"],
+      }),
+    ]);
 }
 
 /** Create a Core or Mart table; fails with `invalid_model` (422) or `name_taken` (409). */
@@ -154,6 +162,36 @@ export function useUpdateDwTable(workspaceId: string, tableId: string) {
       const { data, error, response } = await client.PATCH(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
         { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } }, body },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    onSuccess: refresh,
+  });
+}
+
+/** Edit a column; a stale `version` fails with `ApiError` 409 `version_conflict`. */
+export function useUpdateDwColumn(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  const refresh = useRefreshModel(workspaceId);
+  return useMutation({
+    mutationFn: async ({
+      columnId,
+      body,
+    }: {
+      columnId: string;
+      body: UpdateDwColumnRequest;
+    }) => {
+      const { data, error, response } = await client.PATCH(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}",
+        {
+          params: {
+            path: { workspace_id: workspaceId, dw_table_id: tableId, dw_column_id: columnId },
+          },
+          body,
+        },
       );
       if (error) {
         throw new ApiError(response.status, error.error);

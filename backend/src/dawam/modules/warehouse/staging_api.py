@@ -278,8 +278,9 @@ class StagingMappingTotals(BaseModel):
     hashed: int
     audit: int
     to_review: int = Field(
-        description="Columns with at least one review flag, a naming violation, or "
-        "`source_removed`, plus tables with a naming violation."
+        description="Columns with an unresolved review flag (editing the flagged field "
+        "resolves it), a naming violation, or `source_removed`, plus tables with a naming "
+        "violation."
     )
     pii: int = Field(description="Columns whose source column is accepted PII.")
     identifier_limit: int = Field(

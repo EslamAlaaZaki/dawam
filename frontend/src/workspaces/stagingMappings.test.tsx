@@ -2,7 +2,6 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openMenu } from "../test/menus";
-import { currentLocation } from "../test/navigation";
 import {
   json,
   renderApp,
@@ -58,6 +57,10 @@ function column(
     source_data_type: mapping_type === "system" ? null : "varchar(40)",
     is_pii: mapping_type === "hashed",
     mapping_version: mapping_type === "system" ? null : 1,
+    is_nullable: true,
+    version: 1,
+    edited_fields: [],
+    naming_violations: [],
     ...extra,
   };
 }
@@ -74,6 +77,9 @@ const MAPPINGS = {
       system_code: "cbs",
       source_db_schema: "dbo",
       source_table_name: "customers",
+      version: 3,
+      edited_fields: [],
+      naming_violations: [],
       columns: [
         column("customer_id", "direct"),
         column("email", "hashed"),
@@ -95,6 +101,9 @@ const MAPPINGS = {
       system_code: "cbs",
       source_db_schema: "dbo",
       source_table_name: "accounts",
+      version: 1,
+      edited_fields: [],
+      naming_violations: [],
       columns: [column("account_id", "direct"), column("_loaded_at", "system")],
     },
   ],
@@ -106,11 +115,20 @@ const MAPPINGS = {
     audit: 2,
     to_review: 1,
     pii: 2,
+    identifier_limit: 63,
   },
 };
 
 function backend(mappings: object, role: "viewer" | "editor" = "viewer") {
   return (r: ApiRequest) => {
+    if (r.method === "PATCH" || r.path.endsWith("/staging/generate")) {
+      return json({
+        tables_created: 1,
+        columns_created: 9,
+        tables_existing: 11,
+        flags: [],
+      });
+    }
     if (
       r.method === "PUT" &&
       r.path.startsWith(`${API}/data-warehouse/staging/columns/`)
@@ -391,28 +409,193 @@ describe("the Staging Mappings page", () => {
     ).toBe(`${API}/data-warehouse/mapping-sheet?layer=staging&format=csv`);
   });
 
-  it("explains an empty Layer and opens the Model page", async () => {
+  it("explains an empty Layer, with the Generate button in it for an editor", async () => {
+    const empty = {
+      tables: [],
+      totals: {
+        tables: 0,
+        columns: 0,
+        direct: 0,
+        hashed: 0,
+        audit: 0,
+        to_review: 0,
+        pii: 0,
+        identifier_limit: 63,
+      },
+    };
+    const requests = renderApp(backend(empty, "editor"), PATH);
+
+    expect(
+      await screen.findByText("No Staging Tables yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Open Model/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Generate Staging Layer" }),
+    );
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "POST")).toBe(true),
+    );
+    expect(
+      await screen.findByRole("status", { name: "Generation result" }),
+    ).toHaveTextContent("1 Staging Table and 9 columns created.");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(
+      screen.queryByRole("status", { name: "Generation result" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Generate and the edit buttons from a viewer", async () => {
+    renderApp(backend(MAPPINGS), PATH);
+
+    await screen.findByRole("region", {
+      name: "Mappings of stg_cbs_customers",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Generate Staging Layer" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Edit customer_id" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Rename stg_cbs_customers" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the facts line, nullability, edits and naming issues", async () => {
+    const naming = [
+      { code: "case_style", message: "m", expected: "lower" },
+      { code: "length", message: "m", expected: "63" },
+    ];
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.naming_violations = [
+      { code: "prefix", message: "m", expected: "stg_" },
+    ] as never;
+    mappings.tables[0]!.columns[0] = {
+      ...mappings.tables[0]!.columns[0]!,
+      is_nullable: false,
+      edited_fields: ["name"],
+      naming_violations: naming,
+    } as never;
+    renderApp(backend(mappings), PATH);
+
+    const region = await screen.findByRole("region", {
+      name: "Mappings of stg_cbs_customers",
+    });
+    expect(
+      screen.getByText("2 tables · 6 columns · 1 Source System · PostgreSQL"),
+    ).toBeInTheDocument();
+    expect(within(region).getByText("string(40) not null")).toBeInTheDocument();
+    expect(within(region).getByText("Edited")).toBeInTheDocument();
+    expect(within(region).getByText("No stg_ prefix")).toBeInTheDocument();
+    expect(within(region).getByText("Not lower case")).toBeInTheDocument();
+    expect(within(region).getByText("Over 63 bytes")).toBeInTheDocument();
+    // customer_id (two naming issues) and full_name (truncated) are the columns to review.
+    expect(within(region).getByText("2 to review")).toBeInTheDocument();
+  });
+
+  it("edits a column: sends only what changed, with the version", async () => {
+    const mappings = structuredClone(MAPPINGS);
+    mappings.tables[0]!.columns[0] = {
+      ...mappings.tables[0]!.columns[0]!,
+      column_name: "CustomerID",
+      version: 4,
+      review_flags: [{ code: "placeholder", message: "Not Latin." }] as never,
+    };
+    const requests = renderApp(backend(mappings, "editor"), PATH);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit CustomerID" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Edit column")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("stg_cbs_customers.CustomerID"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("dbo.customers.customer_id"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Saving your name resolves this/),
+    ).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "customer_id" },
+    });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Not null" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+    );
+    const patch = requests.find((r) => r.method === "PATCH")!;
+    expect(patch.path).toBe(
+      `${API}/data-warehouse/tables/${MAPPINGS.tables[0]!.table_id}/columns/${mappings.tables[0]!.columns[0]!.column_id}`,
+    );
+    expect(patch.body).toEqual({
+      version: 4,
+      name: "customer_id",
+      is_nullable: false,
+    });
+  });
+
+  it("fixes the type of a hashed column: the type control is disabled", async () => {
+    renderApp(backend(MAPPINGS, "editor"), PATH);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit email" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Hashed · type fixed at char(64)"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Data type")).toBeDisabled();
+  });
+
+  it("has no edit button on an audit column", async () => {
+    renderApp(backend(MAPPINGS, "editor"), PATH);
+
+    await screen.findByRole("button", { name: "Edit email" });
+    expect(
+      screen.queryByRole("button", { name: "Edit _loaded_at" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renames a table with its version", async () => {
+    const requests = renderApp(backend(MAPPINGS, "editor"), PATH);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Rename stg_cbs_customers" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Rename table")).toBeInTheDocument();
+    expect(within(dialog).getByText("dbo.customers")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Starts with stg_, lower case, up to 63 bytes."),
+    ).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "stg_cbs_clients" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+    );
+    expect(requests.find((r) => r.method === "PATCH")!.body).toEqual({
+      version: 3,
+      name: "stg_cbs_clients",
+    });
+  });
+
+  it("opens the Mappings page for an old Staging Model link", async () => {
     renderApp(
-      backend({
-        tables: [],
-        totals: {
-          tables: 0,
-          columns: 0,
-          direct: 0,
-          hashed: 0,
-          audit: 0,
-          to_review: 0,
-        },
-      }),
-      PATH,
+      backend(MAPPINGS),
+      `/workspaces/${WORKSPACE_ID}?folder=dw/staging/model`,
     );
 
     expect(
-      await screen.findByText("No staging mappings yet"),
+      await screen.findByRole("heading", { name: /Staging mappings/ }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Open Model/ }));
-    expect(currentLocation()).toBe(
-      `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmodel`,
-    );
   });
 });
