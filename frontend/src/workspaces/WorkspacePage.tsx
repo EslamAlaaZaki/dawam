@@ -278,10 +278,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <div
-        style={chatStyle}
-        className={`flex flex-col gap-5 ${assistantOpen ? "lg:mr-[calc(var(--chat-width,min(680px,55vw)))]" : ""}`}
-      >
+      <div className="flex flex-col gap-5">
         <PageHeader
           title={workspace.data.name}
           description={<RoleBadge role={workspace.data.role} />}
@@ -534,7 +531,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
           }
         }}
         style={chatStyle}
-        className="dawam-ui fixed top-12 right-0 bottom-0 z-20 w-[min(680px,100vw)] overflow-hidden border-l border-border bg-background shadow-lg outline-none lg:w-[var(--chat-width,min(680px,55vw))] lg:shadow-none"
+        className="dawam-ui fixed top-12 right-0 bottom-0 z-20 w-[min(680px,100vw)] overflow-hidden border-l border-border bg-background shadow-lg outline-none lg:w-[var(--chat-width,min(680px,55vw))]"
       >
         <ChatResizer width={chatWidth} onResize={resizeChat} />
         {assistantUsed && (
