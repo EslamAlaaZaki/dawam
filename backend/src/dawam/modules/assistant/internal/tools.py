@@ -4833,35 +4833,26 @@ class BoundTools:
         """Make the changes a job collected into one Change Set; how many items it has (0:
         none were proposed, so there is no Change Set)."""
         proposals = self._ctx.proposals
-        if proposals is not None and proposals.generation is not None:
-            plan = proposals.generation
-            if not plan.items:
-                return 0
-            detail = self._ctx.services.change_sets.propose(
-                self._ctx.user,
-                self._ctx.workspace_id,
-                origin=plan.origin,
-                scope=plan.scope,
-                title=title,
-                conversation_id=self._ctx.conversation_id,
-                items=plan.items,
-            )
-            return len(detail.items)
-        if proposals is not None and proposals.mapping_tables:
-            draft = proposals.mapping_draft()
-            if not draft.items:
-                return 0
-            detail = self._ctx.services.change_sets.propose(
-                self._ctx.user,
-                self._ctx.workspace_id,
-                origin=draft.origin,
-                scope=draft.scope,
-                title=title,
-                conversation_id=self._ctx.conversation_id,
-                items=draft.items,
-            )
-            return len(detail.items)
-        return 0
+        if proposals is None:
+            return 0
+        if proposals.generation is not None:
+            plan: GenerationPlan | MappingDraftPlan = proposals.generation
+        elif proposals.mapping_tables:
+            plan = proposals.mapping_draft()
+        else:
+            return 0
+        if not plan.items:
+            return 0
+        detail = self._ctx.services.change_sets.propose(
+            self._ctx.user,
+            self._ctx.workspace_id,
+            origin=plan.origin,
+            scope=plan.scope,
+            title=title,
+            conversation_id=self._ctx.conversation_id,
+            items=plan.items,
+        )
+        return len(detail.items)
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
         """Whether this call saves nothing, so it may run beside other reads of its turn. By

@@ -310,7 +310,7 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
     assert change_sets(roles) == []
 
 
-def test_a_job_started_by_a_viewer_cannot_propose_changes(roles, model, fake_llm):
+def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
     staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),

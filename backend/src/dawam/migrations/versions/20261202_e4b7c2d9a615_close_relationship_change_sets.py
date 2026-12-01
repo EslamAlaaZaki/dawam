@@ -49,7 +49,8 @@ def upgrade() -> None:
                 WHERE i.change_set_id = cs.id AND i.status <> 'accepted'
             ) THEN 'applied'
             ELSE 'partially_applied'
-        END
+        END,
+        applied_at = now()
         WHERE cs.status = 'pending'
         AND EXISTS (
             SELECT 1 FROM change_set_items i
