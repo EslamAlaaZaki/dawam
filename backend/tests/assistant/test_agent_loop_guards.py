@@ -167,3 +167,64 @@ def test_a_limited_mode_model_gets_the_same_recovery_after_the_cap():
     assert isinstance(finished, Finished)
     assert finished.status == "tool_limit" and finished.text == "It is in orders.id"
     assert all("<tool_call>" not in e.text for e in events if isinstance(e, Text))
+
+
+ADD_COLUMN = ToolSpec("add_column", "Add it.", {"type": "object", "properties": {}})
+RENAME = ToolSpec("rename", "Rename it.", {"type": "object", "properties": {}})
+
+
+class Writes:
+    """Two write tools: ``add_column`` fails until ``rename`` has run."""
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    def specs(self) -> Sequence[ToolSpec]:
+        return [ADD_COLUMN, RENAME]
+
+    def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
+        return False
+
+    def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
+        self.ran.append(name)
+        if name == "add_column" and "rename" not in self.ran:
+            return ToolOutcome("the table is missing", "error")
+        return ToolOutcome("done", "ok")
+
+
+def test_a_successful_write_lets_a_call_that_failed_twice_run_again():
+    add = {"name": "x"}
+    adapter = FakeAdapter().script(
+        Reply(tool_calls=(ToolCall("c1", "add_column", add),)),
+        Reply(tool_calls=(ToolCall("c2", "add_column", add),)),
+        Reply(tool_calls=(ToolCall("c3", "rename", {}),)),
+        Reply(tool_calls=(ToolCall("c4", "add_column", add),)),
+        Reply(text="Added"),
+    )
+    tools = Writes()
+
+    events = run(adapter, tools)
+
+    assert tools.ran == ["add_column", "add_column", "rename", "add_column"]
+    assert [c.status for c in events[-1].tool_calls] == ["error", "error", "ok", "ok"]
+
+
+def test_an_answer_that_only_quotes_a_tool_call_after_the_cap_is_kept():
+    quoted = f"The model replied with this text:\n\n```\n{TEXT_CALL}\n```\n\nso it was not run."
+    adapter = FakeAdapter().script(Reply(tool_calls=(call(1, id=1),)), Reply(text=quoted))
+
+    events = run(adapter, Tools(ToolOutcome("found it", "ok")), max_tool_calls=1)
+
+    assert len(adapter.calls) == 2 and events[-1].text == quoted
+
+
+def test_a_bracketed_tool_call_prefix_after_the_cap_is_a_written_call():
+    adapter = FakeAdapter().script(
+        Reply(tool_calls=(call(1, id=1),)),
+        Reply(text='  [TOOL_CALLS] [{"name": "lookup", "arguments": {"id": 2}}]'),
+        Reply(text="It is in orders.id"),
+    )
+
+    events = run(adapter, Tools(ToolOutcome("found it", "ok")), max_tool_calls=1)
+
+    assert len(adapter.calls) == 3 and events[-1].text == "It is in orders.id"

@@ -119,26 +119,34 @@ REPEATED_FAILURE_MESSAGE = (
     "arguments, another tool, or answer with what you have."
 )
 _TEXT_TOOL_CALL = re.compile(
-    r"<\s*(?:tool_call|function_calls?|invoke)\b|<function="
-    r"|\{\s*\"(?:name|tool)\"\s*:\s*\"[^\"]*\"\s*,\s*\"(?:arguments|parameters)\"\s*:",
+    r"(?:<\|tool_call\|>|\[TOOL_CALLS\]|<\s*(?:tool_call|function_calls?|invoke)\b|<function="
+    r"|\{\s*\"(?:name|tool)\"\s*:\s*\"[^\"]*\"\s*,\s*\"(?:arguments|parameters)\"\s*:)",
     re.IGNORECASE,
 )
 
 
 def _written_tool_call(text: str) -> bool:
-    """Whether ``text`` looks like a tool call written as text (a ``<tool_call>`` or
-    ``<function=...>`` tag, a JSON ``{"name": ..., "arguments": ...}``)."""
-    return bool(_TEXT_TOOL_CALL.search(text))
+    """Whether ``text`` is a tool call written as text: it starts with a ``<tool_call>``,
+    ``<function=...>``, ``<|tool_call|>`` or ``[TOOL_CALLS]`` tag, or a JSON
+    ``{"name": ..., "arguments": ...}``. An answer that only quotes one (after prose, in a
+    code fence) is an answer."""
+    return bool(_TEXT_TOOL_CALL.match(text.strip()))
 
 
-def _failed_twice(call: ToolCall, calls: Sequence[ToolCallRecord]) -> bool:
+def _failed_twice(
+    call: ToolCall,
+    calls: Sequence[ToolCallRecord],
+    is_read: Callable[[str, dict[str, Any]], bool] | None,
+) -> bool:
     """Whether this exact call (same tool, same arguments) already failed
-    ``REPEAT_FAILURES`` times in the run."""
-    failures = sum(
-        1
-        for c in calls
-        if c.status == "error" and c.name == call.name and c.arguments == call.arguments
-    )
+    ``REPEAT_FAILURES`` times since the run's last successful write: a write changes the
+    state, so the same call may work again (without ``is_read``, any ok call resets)."""
+    failures = 0
+    for c in calls:
+        if c.status == "ok" and (is_read is None or not is_read(c.name, c.arguments)):
+            failures = 0
+        elif c.status == "error" and c.name == call.name and c.arguments == call.arguments:
+            failures += 1
     return failures >= REPEAT_FAILURES
 
 
@@ -933,7 +941,9 @@ def run_agent(
                             if (
                                 c.name not in specs
                                 or c.name == ASK_MEMBER  # waits for a person: never in a batch
-                                or _failed_twice(c, run.calls)  # the guard answers it alone
+                                or _failed_twice(
+                                    c, run.calls, is_read
+                                )  # the guard answers it alone
                                 or (approval is not None and approval(c.name, c.arguments))
                                 or not is_read(c.name, c.arguments)
                             ):
@@ -950,7 +960,7 @@ def run_agent(
                     if executed >= max_tool_calls:
                         limit_hit = True
                         outcome, duration = ToolOutcome(LIMIT_MESSAGE, "skipped"), 0
-                    elif _failed_twice(call, run.calls):  # not run; counts toward the cap
+                    elif _failed_twice(call, run.calls, is_read):  # not run; counts toward the cap
                         outcome, duration = ToolOutcome(REPEATED_FAILURE_MESSAGE, "error"), 0
                         executed += 1
                     elif call.name == ASK_MEMBER and call.name in known_tools:
