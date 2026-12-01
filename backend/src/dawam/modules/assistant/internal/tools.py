@@ -2871,6 +2871,10 @@ ACTIVITY_OPENABLE = frozenset({"kpi", "dw_table", "dw_column", "source_table", "
 """Activity object types whose ``object_id`` is an id ``get_object`` reads."""
 
 
+ACTIVITY_GONE = (".deleted", ".purged", ".removed", ".rejected")
+"""Verbs after which the object no longer exists (or never joined the catalogue): no ``open``."""
+
+
 def _activity_detail(details: dict[str, Any] | None) -> str | None:
     """The event's details as one short line: ``key: value`` pairs, redacted, then cut."""
     if not details:
@@ -2883,7 +2887,11 @@ def _activity_detail(details: dict[str, Any] | None) -> str | None:
 
 
 def _activity_row(item: Any) -> dict[str, Any]:
-    openable = item.object_type in ACTIVITY_OPENABLE and _is_uuid_text(item.object_id)
+    openable = (
+        item.object_type in ACTIVITY_OPENABLE
+        and _is_uuid_text(item.object_id)
+        and not item.verb.endswith(ACTIVITY_GONE)
+    )
     return _without_none(
         {
             "at": item.created_at,

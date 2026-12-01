@@ -295,7 +295,7 @@ class ActivityService:
                 groups.append(
                     ActivityCount(
                         key=str(k) if k is not None else "",
-                        label=user.display_name if user else "(a removed member)",
+                        label=user.display_name if user else "(no member)",
                         count=count,
                     )
                 )

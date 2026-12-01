@@ -126,3 +126,11 @@ def test_a_viewer_can_read_activity(roles: RoleClients, model, fake_llm):
     seed(roles)
     status, seen = use(roles, fake_llm, "get_activity", as_role="viewer", object_type="file")
     assert status == "ok" and len(payload(seen)["events"]) == 1
+
+
+def test_no_open_hint_for_an_object_that_was_deleted(roles: RoleClients, model, fake_llm):
+    record(roles, "editor", "kpi.deleted", "kpi", "Old", object_id=uuid.uuid4())
+
+    [row] = payload(use(roles, fake_llm, "get_activity", verb="kpi.deleted")[1])["events"]
+
+    assert "open" not in row
