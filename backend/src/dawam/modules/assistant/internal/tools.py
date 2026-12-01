@@ -370,10 +370,19 @@ class _ExploreGraph(BaseModel):
         default=None,
         description="The Source System's id, to include its source columns' relationships.",
     )
+    mode: Literal["graph", "trace"] = Field(
+        default="graph",
+        description="graph: the neighbours up to `depth` hops; trace: full lineage paths from "
+        "source to KPI, each step with its mapping type and expression (`depth` is ignored).",
+    )
 
 
 GRAPH_NODE_LIMIT = 100
 """The most nodes an ``explore_graph`` result names; the rest are counted."""
+TRACE_PATH_LIMIT = 20
+"""The most paths an ``explore_graph`` trace returns."""
+TRACE_STEP_LIMIT = 12
+"""The most steps (nodes) one trace path has; a longer chain is cut and flagged."""
 GRAPH_DOCUMENT_LIMIT = 5
 GRAPH_PASSAGE_CHARS = 500
 
@@ -1947,9 +1956,145 @@ def _get_pii_findings(ctx: ToolContext, args: _GetPiiFindings) -> Any:
     ]
 
 
+class _TraceMappings:
+    """A DW column's mapping type and SQL expression, read once per table from
+    ``StagingMappingsService`` (Staging) or ``MappingService`` (Core, Mart)."""
+
+    def __init__(self, ctx: ToolContext) -> None:
+        self._ctx = ctx
+        self._staging: dict[uuid.UUID, Any] | None = None
+        self._tables: dict[uuid.UUID, Any] = {}
+        self._columns: dict[uuid.UUID, dict[uuid.UUID, Any]] = {}
+
+    def of(self, column_id: uuid.UUID) -> dict[str, Any]:
+        ctx = self._ctx
+        table = self._tables.get(column_id)
+        if table is None:
+            table = ctx.services.model.find_table(ctx.user, ctx.workspace_id, column_id)
+            if table is None:
+                return {}
+            for c in table.columns:
+                self._tables[c.id] = table
+        if table.id not in self._columns:
+            if table.layer == "staging":
+                if self._staging is None:
+                    read = ctx.services.staging_mappings.read(ctx.user, ctx.workspace_id)
+                    self._staging = {t.table_id: t for t in read.tables}
+                source = self._staging.get(table.id)
+            else:
+                source = ctx.services.mappings.get_mapping(ctx.user, ctx.workspace_id, table.id)
+            self._columns[table.id] = {c.column_id: c for c in source.columns} if source else {}
+        found = self._columns[table.id].get(column_id)
+        if found is None:
+            return {"mapping_type": "unmapped"}
+        return _without_none(
+            {"mapping_type": found.mapping_type, "sql_expression": found.sql_expression or None}
+        )
+
+
+def _trace_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
+    """Flat lineage paths through the start, source first: every chain upstream joined
+    to every chain downstream, over value and kpi edges, capped in count and length."""
+    lineage = ctx.services.lineage
+    mappings = _TraceMappings(ctx)
+    around: dict[tuple[uuid.UUID, str], Any] = {}
+
+    def near(node_id: uuid.UUID, direction: str) -> Any:
+        if (node_id, direction) not in around:
+            around[(node_id, direction)] = lineage.graph(
+                ctx.user, ctx.workspace_id, node_id, direction, 1
+            )
+        return around[(node_id, direction)]
+
+    start = near(args.object_id, "both").start
+    cut = {"steps": False, "paths": False}
+
+    def chains(direction: str) -> list[list[Any]]:
+        """Chains from the start outward (the start first), each ending at a root or leaf."""
+        found: list[list[Any]] = []
+
+        def walk(chain: list[Any]) -> None:
+            if len(found) >= TRACE_PATH_LIMIT:
+                cut["paths"] = True
+                return
+            step = near(chain[-1].id, direction)
+            by_id = {n.id: n for n in step.nodes}
+            seen = {n.id for n in chain}
+            nexts = []
+            for e in step.edges:
+                if e.kind not in ("value", "kpi"):
+                    continue
+                here, there = (
+                    (e.to_id, e.from_id) if direction == "upstream" else (e.from_id, e.to_id)
+                )
+                if here == chain[-1].id and there in by_id and there not in seen:
+                    nexts.append(by_id[there])
+            if not nexts:
+                found.append(chain)
+            elif len(chain) >= TRACE_STEP_LIMIT:
+                cut["steps"] = True
+                found.append(chain)
+            else:
+                for n in nexts:
+                    walk([*chain, n])
+
+        walk([start])
+        return found
+
+    up = chains("upstream") if args.direction in ("upstream", "both") else [[start]]
+    down = chains("downstream") if args.direction in ("downstream", "both") else [[start]]
+    paths: list[list[Any]] = []
+    for u in up:
+        for d in down:
+            if len(paths) >= TRACE_PATH_LIMIT:
+                cut["paths"] = True
+                break
+            paths.append([*reversed(u), *d[1:]])
+
+    def step(n: Any) -> dict[str, Any]:
+        found = mappings.of(n.id) if n.type == "dw_column" else {}
+        return {"id": n.id, "type": n.type, "label": n.label, "layer": n.layer, **found}
+
+    def readable(steps: list[dict[str, Any]]) -> str:
+        return " -> ".join(
+            f"{s['label']} ({s['layer']}"
+            + (f", {s['mapping_type']}" if "mapping_type" in s else "")
+            + (f": {s['sql_expression']}" if "sql_expression" in s else "")
+            + ")"
+            for s in steps
+        )
+
+    shown = []
+    for p in paths:
+        steps = [step(n) for n in p]
+        shown.append({"path": readable(steps), "steps": steps})
+    notes = ["Paths run source first; a step's mapping type and expression say how it is built."]
+    if cut["paths"]:
+        notes.append(f"Only the first {TRACE_PATH_LIMIT} paths are shown.")
+    if cut["steps"]:
+        notes.append(f"A path longer than {TRACE_STEP_LIMIT} steps is cut there.")
+    return _without_none(
+        {
+            "mode": "trace",
+            "start": {
+                "id": start.id,
+                "type": start.type,
+                "label": start.label,
+                "layer": start.layer,
+            },
+            "direction": args.direction,
+            "paths": shown,
+            "truncated": cut["paths"] or cut["steps"],
+            "note": " ".join(notes),
+        }
+    )
+
+
 def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
     """A breadth-first walk where one hop is a lineage step (KPI links included) or an
     accepted or suggested relationship; each service call authorizes as the member."""
+    if args.mode == "trace":
+        return _trace_graph(ctx, args)
     lineage = ctx.services.lineage
     around: dict[uuid.UUID, Any] = {}
 
@@ -3510,7 +3655,10 @@ TOOLS: tuple[Tool, ...] = (
         "away (default 1), in one call: column-level lineage upstream (where it comes from), "
         "downstream (what depends on it) or both (`direction`), KPI links, a source column's "
         "relationships (give system_id) and the documents that mention it (when the Workspace "
-        "shares documents). Edge kinds: value (feeds the value), uses (a join, filter or "
+        'shares documents). `mode: "trace"` instead follows lineage all the way and returns flat '
+        "paths from source to KPI, each step with its layer, mapping type and expression "
+        '("where does this come from and which KPIs use it?"). Edge kinds: value (feeds the value), '
+        "uses (a join, filter or "
         "GROUP BY steers the table), lookup (fact key to dimension), kpi, relationship.",
         _ExploreGraph,
         "read",

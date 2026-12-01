@@ -175,3 +175,59 @@ def test_an_unknown_object_is_not_found(roles, model, fake_llm, world):
     status, seen = use(roles, fake_llm, "explore_graph", object_id=str(uuid.uuid4()))
 
     assert status == "error" and "not_found" in seen
+
+
+def trace(roles, fake_llm, **args) -> dict:
+    return payload(use(roles, fake_llm, "explore_graph", mode="trace", **args)[1])
+
+
+def test_trace_returns_one_flat_path_from_source_to_kpi_with_mapping_types(
+    roles, model, fake_llm, world
+):
+    result = trace(roles, fake_llm, object_id=world["amount_c"])
+
+    [path] = result["paths"]
+    assert result["truncated"] is False and result["mode"] == "trace"
+    assert [s["layer"] for s in path["steps"]] == ["source", "staging", "core", "mart", "kpi"]
+    assert path["steps"][0]["label"] == "crm.dbo.orders.amount"
+    assert path["steps"][-1]["label"] == "Revenue"
+    assert path["steps"][2]["mapping_type"] == "direct"
+    assert path["steps"][3]["mapping_type"] == "direct"
+    assert "mapping_type" not in path["steps"][0]
+    assert path["path"].startswith("crm.dbo.orders.amount (source) -> ")
+    assert path["path"].endswith("Revenue (kpi)")
+
+
+def test_trace_direction_limits_it_to_one_side_of_the_start(roles, model, fake_llm, world):
+    up = trace(roles, fake_llm, object_id=world["kpi"], direction="upstream")
+    [path] = up["paths"]
+    assert path["steps"][0]["layer"] == "source"
+    assert path["steps"][-1]["label"] == "Revenue"
+
+    down = trace(roles, fake_llm, object_id=world["amount_c"], direction="downstream")
+    [path] = down["paths"]
+    assert [s["label"] for s in path["steps"]] == [
+        "fact_orders.amount_c",
+        "mart_orders.amount_m",
+        "Revenue",
+    ]
+
+
+def test_trace_caps_the_path_length_and_reports_it(roles, model, fake_llm, world, monkeypatch):
+    from dawam.modules.assistant.internal import tools
+
+    monkeypatch.setattr(tools, "TRACE_STEP_LIMIT", 3)
+    result = trace(roles, fake_llm, object_id=world["kpi"], direction="upstream")
+
+    assert result["truncated"] is True and "longer than 3 steps" in result["note"]
+    assert all(len(p["steps"]) <= 3 for p in result["paths"])
+
+
+def test_trace_caps_the_path_count_and_reports_it(roles, model, fake_llm, world, monkeypatch):
+    from dawam.modules.assistant.internal import tools
+
+    monkeypatch.setattr(tools, "TRACE_PATH_LIMIT", 0)
+    result = trace(roles, fake_llm, object_id=world["amount_c"])
+
+    assert result["truncated"] is True and "paths are shown" in result["note"]
+    assert result["paths"] == []

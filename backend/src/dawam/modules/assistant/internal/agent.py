@@ -219,7 +219,7 @@ NAME_WEIGHT = 3
 """A query word found in a tool's name counts this many times a hit in its description."""
 
 TOOL_KEYWORDS: dict[str, str] = {
-    "explore_graph": "lineage upstream downstream",
+    "explore_graph": "lineage upstream downstream trace path",
     "evaluate_dw": "design review",
     "run_validation": "validate check",
     "recall": "memory",
