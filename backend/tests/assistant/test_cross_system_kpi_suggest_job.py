@@ -212,7 +212,7 @@ def test_the_scope_is_pinned_and_one_system_suggestions_are_dropped_and_counted(
     assert kpi["based_on"] == [CBS, CRM]
     offered = {t.name: t for t in fake_llm.calls[0].tools}
     assert "system_id" not in offered["suggest_kpis"].parameters["properties"]
-    assert {"search_catalog", "get_relationships", "workspace_overview"} <= set(offered)
+    assert {"search_workspace", "get_relationships", "workspace_overview"} <= set(offered)
 
 
 def test_without_a_dw_model_suggestions_are_words_only(roles, model, fake_llm: FakeAdapter):

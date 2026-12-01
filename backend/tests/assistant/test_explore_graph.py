@@ -76,13 +76,44 @@ def test_a_kpi_reaches_its_linked_columns_and_what_feeds_them_within_two_hops(
     assert result["nodes_left_out"] == 0
 
 
-def test_depth_is_capped_at_two(roles, model, fake_llm, world):
-    status, seen = use(roles, fake_llm, "explore_graph", object_id=world["kpi"], depth=3)
+def test_depth_is_capped_at_ten_and_defaults_to_one(roles, model, fake_llm, world):
+    status, seen = use(roles, fake_llm, "explore_graph", object_id=world["kpi"], depth=11)
 
     assert status == "error" and "depth" in seen
     one = payload(use(roles, fake_llm, "explore_graph", object_id=world["kpi"])[1])
     assert one["depth"] == 1
     assert labels(one) == {"Revenue", "mart_orders.amount_m"}
+
+
+def test_direction_walks_up_or_down_the_lineage_and_names_each_node(roles, model, fake_llm, world):
+    up = payload(
+        use(
+            roles,
+            fake_llm,
+            "explore_graph",
+            object_id=world["kpi"],
+            direction="upstream",
+            depth=10,
+        )[1]
+    )
+    assert up["start"]["layer"] == "kpi" and up["nodes_left_out"] == 0
+    assert {"Revenue", "mart_orders.amount_m", "fact_orders.amount_c"} <= labels(up)
+    assert {"kind": "value", "from": "crm.dbo.orders.amount (source)"}.items() <= next(
+        e for e in up["edges"] if e["from"] == "crm.dbo.orders.amount (source)"
+    ).items()
+    assert {"id", "type", "label", "layer", "distance"} <= set(up["nodes"][0])
+
+    down = payload(
+        use(
+            roles,
+            fake_llm,
+            "explore_graph",
+            object_id=world["amount_c"],
+            direction="downstream",
+            depth=10,
+        )[1]
+    )
+    assert labels(down) == {"fact_orders.amount_c", "mart_orders.amount_m", "Revenue"}
 
 
 def test_relationships_and_lineage_combine_across_hops(roles, model, fake_llm, world):

@@ -53,17 +53,16 @@ KPI_SUGGEST_JOB = "kpi_suggest"
 MAX_TOOL_CALLS = 40
 """A suggestion job reads a few tables and suggests once: far below an assistant job's cap."""
 MAX_LISTED_TABLES = 300
-"""Tables named in the task; the model finds the others with ``search_catalog``."""
+"""Tables named in the task; the model finds the others with ``search_workspace``."""
 ACTIVE = ("queued", "running", "paused")
 STOP_POLL_SECONDS = 1.0
 
 LOOKUPS = frozenset(
-    {"search_catalog", "get_object", "get_profile", "get_relationships", "search_documents"}
+    {"search_workspace", "get_object", "get_profile", "get_relationships", "search_documents"}
 )
 DW_LOOKUPS = frozenset(
     {
         "workspace_overview",
-        "search_catalog",
         "search_workspace",
         "get_object",
         "get_relationships",
@@ -93,9 +92,9 @@ DW_JOB_PROMPT = """\
 Background job, cross-system KPI suggestions:
 - You suggest KPIs for the Data Warehouse: only KPIs that need two or more Source Systems, \
 or the DW model. suggest_kpis documents them under the Data Warehouse.
-- Read a summary of each Source System named in the task (search_catalog, and get_object for \
-a table's description and classification; not every column) and the relationships within \
-and between them (get_relationships; shared keys such as a customer id).
+- Read a summary of each Source System named in the task (search_workspace with a system_id, and \
+get_object for a table's description and classification; not every column) and the \
+relationships within and between them (get_relationships; shared keys such as a customer id).
 - Then call suggest_kpis once with your suggestions, each with a short rationale and the \
 tables it is based on (and formula_sql when the task shows a DW model).
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
@@ -143,6 +142,8 @@ class ScopedKpiTools:
             pinned = {k: v for k, v in arguments.items() if k != "system_id"}
         else:
             pinned = arguments
+        if name == "search_workspace" and self._system_id is not None:
+            pinned = {**pinned, "kinds": ["source"]}  # this system's objects, nothing else
         if name == "get_object":  # source objects only, whatever kind the id is
             pinned = {**pinned, "sources_only": True}
         outcome = self._tools.execute(name, pinned)  # as the member, authorised again
@@ -163,6 +164,8 @@ def _unscoped(spec: ToolSpec, *, keep_system: bool = False) -> ToolSpec:
     if not keep_system:
         parameters.get("properties", {}).pop("system_id", None)
         required = [r for r in required if r != "system_id"]
+    if spec.name == "search_workspace" and not keep_system:
+        parameters["properties"].pop("kinds", None)  # the job searches its own system only
     if spec.name == "get_object":
         kind = parameters["properties"]["kind"]
         parameters["properties"]["kind"] = {
@@ -413,7 +416,7 @@ def _task(system: str, tables: Sequence[str], existing: Sequence[Any]) -> str:
     listed = "\n".join(tables[:MAX_LISTED_TABLES]) or "(no Snapshot yet)"
     if len(tables) > MAX_LISTED_TABLES:
         more = len(tables) - MAX_LISTED_TABLES
-        listed += f"\n... and {more} more: find them with search_catalog."
+        listed += f"\n... and {more} more: find them with search_workspace."
     return (
         "Suggest KPIs for the Source System named below, from its own data only.\n\n"
         + quote_data("source system", system)

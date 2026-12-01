@@ -1053,8 +1053,8 @@ def test_exact_names_come_first_in_the_order_given_then_the_scored_matches():
 
 def test_common_words_do_not_outrank_the_meaningful_ones():
     for query, first in [
-        ("lineage", "get_lineage"),
-        ("the and for lineage of the and for", "get_lineage"),
+        ("lineage", "explore_graph"),
+        ("the and for lineage of the and for", "explore_graph"),
         ("the and for the and for pii findings", "get_pii_findings"),
         ("for the and a tool to see the and for snapshot diff", "get_snapshot_diff"),
     ]:

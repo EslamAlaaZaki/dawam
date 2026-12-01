@@ -8,6 +8,7 @@ Source System is the seeded sample source; ``national_id`` is one of its Protect
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 import pytest
@@ -104,14 +105,21 @@ def everything_the_model_saw(fake_llm: FakeAdapter) -> str:
     return " ".join(m.content or "" for call in fake_llm.calls for m in call.messages)
 
 
-# -- search_catalog and get_object ---------------------------------------------------------
+# -- search_workspace (one system) and get_object ------------------------------------------
 
 
-def test_search_catalog_finds_objects_and_links_to_them(roles, model, fake_llm, source):
-    status, seen = use(roles, fake_llm, "search_catalog", system_id=system_id(source), query="cust")
+def test_search_workspace_in_one_system_finds_objects_and_links_to_them(
+    roles, model, fake_llm, source
+):
+    status, seen = use(
+        roles, fake_llm, "search_workspace", system_id=system_id(source), query="cust", limit=20
+    )
 
     assert status == "ok"
-    hits = payload(seen)
+    found = payload(seen)
+    assert set(found) == {"source"}  # a system_id narrows the search to that system
+    hits = found["source"]
+    assert {h["system_id"] for h in hits} == {system_id(source)}
     customers = table_of(roles, source)
     [table_hit] = [h for h in hits if h["kind"] == "table" and h["name"] == "customers"]
     assert table_hit["id"] == customers["id"]
@@ -556,6 +564,42 @@ def test_search_workspace_withholds_documents_below_the_documents_level(
     assert "Customer data lives" not in seen and found["source"]
 
 
+def test_search_workspace_system_id_keeps_views_routines_open_calls_and_protected_types(
+    roles, model, fake_llm, source
+):
+    level(roles, "samples")
+    sid = system_id(source)
+
+    def hits(query: str) -> list[dict]:
+        _, seen = use(roles, fake_llm, "search_workspace", system_id=sid, query=query, limit=20)
+        return payload(seen)["source"]
+
+    [routine] = [h for h in hits("account_turnover") if h["kind"] == "routine"]
+    assert routine["open"]["id"] == routine["id"] and routine["system_id"] == sid
+    [view] = [h for h in hits("leaky") if h["name"] == "leaky"]
+    assert view["kind"] == "view" and view["open"]["id"] == view["id"]
+    [protected] = hits("national_id")
+    assert protected["is_protected"] is True and "data_type" not in protected
+    assert any("data_type" in h for h in hits("cust") if h["kind"] == "column")
+
+
+def test_search_workspace_with_an_unknown_system_id_is_refused(roles, model, fake_llm, source):
+    status, _ = use(roles, fake_llm, "search_workspace", system_id=str(uuid.uuid4()), query="cust")
+
+    assert status == "error"
+
+
+def test_the_tools_that_were_merged_are_gone_and_reindexing_is_not_a_chat_tool(
+    roles, model, fake_llm
+):
+    owner = roles.client("owner")
+    fake_llm.script(Reply(text="hi"))
+    ask(owner, roles, conversation(owner, roles), "hello")
+
+    offered = tool_names(fake_llm)
+    assert not offered & {"search_catalog", "get_lineage", "reindex_documents"}
+
+
 def test_search_workspace_never_shows_a_protected_columns_value(roles, model, fake_llm, source):
     level(roles, "samples")
 
@@ -585,7 +629,6 @@ def test_read_file_returns_the_document_text_at_the_documents_level(roles, model
 # -- every tool, every role, every level ---------------------------------------------------
 
 METADATA_TOOLS = {
-    "search_catalog",
     "search_workspace",
     "find_columns",
     "get_object",
@@ -596,7 +639,6 @@ METADATA_TOOLS = {
     "get_score",
     "evaluate_dw",
     "explain_check",
-    "get_lineage",
     "explore_graph",
     "render_diagram",
     "get_relationships",

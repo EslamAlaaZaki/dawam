@@ -234,12 +234,6 @@ def _drop_titles(node: Any) -> None:
         _drop_titles(node.get(key))
 
 
-class _SearchCatalog(BaseModel):
-    system_id: uuid.UUID = Field(description=SYSTEM_ID)
-    query: str = Field(min_length=1, max_length=200, description="Part of an object's name.")
-    limit: int = Field(default=20, ge=1, le=50)
-
-
 SearchKind = Literal["source", "dw", "kpi", "document"]
 
 
@@ -248,9 +242,14 @@ class _SearchWorkspace(BaseModel):
     kinds: list[SearchKind] | None = Field(
         default=None,
         description="Where to look: source (Source System tables, views, columns, routines), "
-        "dw (Data Warehouse tables and columns), kpi, document. Leave out to search all.",
+        "dw (Data Warehouse tables and columns), kpi, document. Leave out to search all "
+        "(only source when system_id is given).",
     )
-    limit: int = Field(default=5, ge=1, le=20, description="At most this many per kind.")
+    system_id: uuid.UUID | None = Field(
+        default=None,
+        description="Look only in this Source System's tables, views, columns and routines.",
+    )
+    limit: int = Field(default=5, ge=1, le=50, description="At most this many per kind.")
 
 
 FindLayer = Literal["source", "staging", "core", "mart"]
@@ -358,26 +357,15 @@ class _GetPiiFindings(BaseModel):
     status: Literal["suggested", "accepted", "rejected"] | None = None
 
 
-class _GetLineage(BaseModel):
-    node_id: uuid.UUID = Field(
-        description="A source column, DW column, DW table or KPI id to start from."
-    )
-    direction: Literal["upstream", "downstream", "both"] = Field(
-        default="upstream",
-        description="upstream: where it comes from; downstream: what depends on it.",
-    )
-    depth: int = Field(default=64, ge=1, le=64, description="At most this many edges away.")
-
-
-LINEAGE_NODE_LIMIT = 200
-"""The most nodes a ``get_lineage`` result names; the rest are counted."""
-
-
 class _ExploreGraph(BaseModel):
     object_id: uuid.UUID = Field(
         description="A source column, DW column, DW table or KPI id to start from."
     )
-    depth: int = Field(default=1, ge=1, le=2, description="At most this many hops away (1 or 2).")
+    depth: int = Field(default=1, ge=1, le=10, description="At most this many hops away.")
+    direction: Literal["upstream", "downstream", "both"] = Field(
+        default="both",
+        description="upstream: where it comes from; downstream: what depends on it.",
+    )
     system_id: uuid.UUID | None = Field(
         default=None,
         description="The Source System's id, to include its source columns' relationships.",
@@ -1349,7 +1337,7 @@ def _source_only(read: Any) -> Any:
                         "not_a_source_object",
                         f"`{name}` is {_NOT_SOURCE[found['object']]}, not a Source System "
                         "object. This tool reads source objects only: read it with "
-                        "get_object, or trace it with get_lineage.",
+                        "get_object, or trace it with explore_graph.",
                     ) from exc
             raise
 
@@ -1749,14 +1737,15 @@ def _mapping_view(mapping: Any) -> dict[str, Any]:
     )
 
 
-def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
+def _search_source(ctx: ToolContext, system_id: uuid.UUID, query: str, limit: int) -> Any:
+    """A Source System's tables, views, columns and routines whose name matches."""
     snapshots = ctx.services.snapshots
-    hits = snapshots.search(ctx.user, ctx.workspace_id, args.system_id, args.query, args.limit)
+    hits = snapshots.search(ctx.user, ctx.workspace_id, system_id, query, limit)
     protected: set[uuid.UUID] = set()
     tables: dict[tuple[str | None, str], uuid.UUID] = {}
     types: dict[uuid.UUID, str] = {}
     if any(hit.kind == "column" for hit in hits):
-        content = snapshots.source_schema(ctx.user, ctx.workspace_id, args.system_id).content
+        content = snapshots.source_schema(ctx.user, ctx.workspace_id, system_id).content
         for table in content.tables:
             tables[(table.db_schema, table.name)] = table.id
             protected.update(c.id for c in table.columns if c.is_protected)
@@ -1779,7 +1768,7 @@ def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
                     "status": hit.status,
                     "is_protected": True if hit.id in protected else None,
                     "open": _open(hit.id),
-                    "link": _link(args.system_id, kind, hit.id, table_id)
+                    "link": _link(system_id, kind, hit.id, table_id)
                     if kind in ("table", "column", "routine")
                     else None,
                 }
@@ -1958,24 +1947,6 @@ def _get_pii_findings(ctx: ToolContext, args: _GetPiiFindings) -> Any:
     ]
 
 
-def _get_lineage(ctx: ToolContext, args: _GetLineage) -> Any:
-    graph = ctx.services.lineage.graph(
-        ctx.user, ctx.workspace_id, args.node_id, args.direction, args.depth
-    )
-    nodes = graph.nodes[:LINEAGE_NODE_LIMIT]
-    named = {n.id: f"{n.label} ({n.layer})" for n in nodes}
-    return {
-        "start": named.get(graph.start.id, graph.start.label),
-        "nodes": [{"id": n.id, "type": n.type, "label": n.label, "layer": n.layer} for n in nodes],
-        "edges": [
-            {"kind": e.kind, "from": named[e.from_id], "to": named[e.to_id]}
-            for e in graph.edges
-            if e.from_id in named and e.to_id in named
-        ],
-        "nodes_left_out": len(graph.nodes) - len(nodes),
-    }
-
-
 def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
     """A breadth-first walk where one hop is a lineage step (KPI links included) or an
     accepted or suggested relationship; each service call authorizes as the member."""
@@ -1984,7 +1955,7 @@ def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
 
     def near(node_id: uuid.UUID) -> Any:
         if node_id not in around:
-            around[node_id] = lineage.graph(ctx.user, ctx.workspace_id, node_id, "both", 1)
+            around[node_id] = lineage.graph(ctx.user, ctx.workspace_id, node_id, args.direction, 1)
         return around[node_id]
 
     related: dict[uuid.UUID, list[Any]] = {}
@@ -2037,7 +2008,7 @@ def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
     named = {i: f"{n.label} ({n.layer})" for i, (n, _) in nodes.items()}
     note = (
         "Edge kinds: value, uses and lookup (lineage), kpi (a KPI links the column), "
-        "relationship (between source columns). More with get_lineage, get_relationships "
+        "relationship (between source columns). More with get_relationships "
         "and search_documents."
     )
     if args.system_id is None:
@@ -2298,19 +2269,24 @@ def _search_documents(ctx: ToolContext, args: _SearchDocuments) -> Any:
 
 
 def _search_workspace(ctx: ToolContext, args: _SearchWorkspace) -> Any:
-    kinds = set(args.kinds or ("source", "dw", "kpi", "document"))
+    default = ("source",) if args.system_id else ("source", "dw", "kpi", "document")
+    kinds = set(args.kinds or default)
     services = ctx.services
     needle = args.query.strip().lower()
     found: dict[str, Any] = {}
     if "source" in kinds:
         hits: list[Any] = []
-        page = services.systems.list(ctx.user, ctx.workspace_id)
-        for system in page.items:
+        systems = services.systems.list(ctx.user, ctx.workspace_id).items
+        if args.system_id is not None:
+            systems = [s for s in systems if s.id == args.system_id]
+            if not systems:
+                raise _not_found("Source System")
+        for system in systems:
             try:
-                results = _search_catalog(
-                    ctx, _SearchCatalog(system_id=system.id, query=args.query, limit=args.limit)
-                )
+                results = _search_source(ctx, system.id, args.query, args.limit)
             except ApiError:
+                if args.system_id is not None:
+                    raise
                 continue  # no Snapshot yet
             hits.extend({"system_id": system.id, "system": system.name, **r} for r in results)
         found["source"] = hits[: args.limit]
@@ -3475,16 +3451,6 @@ def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
 
 TOOLS: tuple[Tool, ...] = (
     Tool(
-        "search_catalog",
-        "Find tables, views, columns and routines of one Source System by part of their name "
-        "(source objects only; search_workspace also covers the Data Warehouse and KPIs). "
-        "Each match carries an `open` call (get_object).",
-        _SearchCatalog,
-        "read",
-        Action.VIEW_WORKSPACE,
-        _search_catalog,
-    ),
-    Tool(
         "get_object",
         "Read objects by id, one or up to 20 (`ids`), any kind (found from the id): a "
         "Source System's table, column or routine; a DW table (with every column's mapping "
@@ -3537,21 +3503,15 @@ TOOLS: tuple[Tool, ...] = (
         _get_pii_findings,
     ),
     Tool(
-        "get_lineage",
-        "Column-level lineage of a node (source column, DW column or table, KPI): the nodes "
-        "and edges upstream (where it comes from) or downstream (what depends on it). Edge "
-        "kinds: value (feeds the value), uses (a join, filter or GROUP BY steers the table), "
-        "lookup (fact key to dimension), kpi (column a KPI links).",
-        _GetLineage,
-        "read",
-        Action.VIEW_WORKSPACE,
-        _get_lineage,
-    ),
-    Tool(
         "explore_graph",
-        "An object's neighbours (source column, DW column or table, KPI) at most 2 hops "
-        "away, in one call: lineage, KPI links, a source column's relationships (give "
-        "system_id) and the documents that mention it (when the Workspace shares documents).",
+        "Lineage graph of a column, table or KPI: the neighbours of an object (source column, DW "
+        "column or table, KPI) up to "
+        "`depth` hops "
+        "away (default 1), in one call: column-level lineage upstream (where it comes from), "
+        "downstream (what depends on it) or both (`direction`), KPI links, a source column's "
+        "relationships (give system_id) and the documents that mention it (when the Workspace "
+        "shares documents). Edge kinds: value (feeds the value), uses (a join, filter or "
+        "GROUP BY steers the table), lookup (fact key to dimension), kpi, relationship.",
         _ExploreGraph,
         "read",
         Action.VIEW_WORKSPACE,
@@ -3607,7 +3567,8 @@ TOOLS: tuple[Tool, ...] = (
         "search_workspace",
         "Find things by name across the Workspace in one call: Source System tables, views, "
         "columns and routines (source), Data Warehouse tables and columns (dw), KPIs (kpi) "
-        "and uploaded documents (document, when the Workspace shares them). Each match "
+        "and uploaded documents (document, when the Workspace shares them). Give system_id to "
+        "look only in one Source System. Each match "
         "carries its layer, table and type, and an `open` call that reads it (get_object for "
         "source, dw and kpi matches; read_file for a document).",
         _SearchWorkspace,
@@ -3973,7 +3934,6 @@ def _shrink(data: Any) -> bool:
 
 BASE_TOOLS = frozenset(
     {
-        "search_catalog",
         "get_object",
         "workspace_overview",
         "search_workspace",
@@ -4011,7 +3971,7 @@ System open), ``failed_check`` (a failed check's panel) and ``folder`` (see ``FO
 
 FOLDER_TOOLS: dict[str, frozenset[str]] = {
     "kpis": _KPI_TOOLS,
-    "lineage": frozenset({"get_lineage", "explore_graph"}),
+    "lineage": frozenset({"explore_graph"}),
     "score": _SCORE_TOOLS,
     "files": _FILE_TOOLS,
     "document-index": _FILE_TOOLS,

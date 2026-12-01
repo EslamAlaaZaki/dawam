@@ -100,7 +100,7 @@ def test_the_scope_is_pinned_and_out_of_scope_suggestions_are_dropped_and_counte
     assert kpis(roles, crm) == []
     offered = {t.name: t for t in fake_llm.calls[0].tools}
     # Profiles and documents are offered too when the Workspace shares them with the AI.
-    lookups = {"search_catalog", "get_object", "get_relationships", "suggest_kpis"}
+    lookups = {"search_workspace", "get_object", "get_relationships", "suggest_kpis"}
     assert lookups <= set(offered) <= lookups | {"get_profile", "search_documents"}
     assert all("system_id" not in t.parameters["properties"] for t in offered.values())
 
@@ -112,7 +112,7 @@ def test_a_lookup_reads_the_jobs_system_whatever_the_model_names(
     crm = other_system(roles)
     fake_llm.calls.clear()
     fake_llm.script(
-        Reply(tool_calls=(tool("search_catalog", query="accounts", system_id=crm),)),
+        Reply(tool_calls=(tool("search_workspace", query="accounts", system_id=crm),)),
         Reply(text="Nothing new."),
     )
 

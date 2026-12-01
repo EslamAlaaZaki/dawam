@@ -64,12 +64,12 @@ def test_source_and_document_matches_open_with_the_tool_that_reads_them(
     assert "Customer data lives here" in str(follow(roles, fake_llm, passage))
 
 
-def test_search_catalog_and_find_columns_rows_open_for_source_and_dw(
+def test_search_workspace_and_find_columns_rows_open_for_source_and_dw(
     roles, model, fake_llm, source
 ):
     hits = payload(
-        use(roles, fake_llm, "search_catalog", system_id=system_id(source), query="cust")[1]
-    )
+        use(roles, fake_llm, "search_workspace", system_id=system_id(source), query="cust")[1]
+    )["source"]
     assert hits and follow(roles, fake_llm, hits[0])["id"] == hits[0]["id"]
 
     rows = payload(use(roles, fake_llm, "find_columns", layer="source", name_like="email")[1])

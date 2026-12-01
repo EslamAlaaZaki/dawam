@@ -129,7 +129,7 @@ def test_over_the_threshold_a_chat_sends_a_short_list_plus_find_tools(
     ask(owner, roles, cid, "What is Net Revenue?")
 
     names = tool_names(fake_llm)
-    assert "find_tools" in names and "search_catalog" in names
+    assert "find_tools" in names and "search_workspace" in names
     assert "generate_dw_schema" not in names
 
 
@@ -187,7 +187,7 @@ def test_the_page_decides_which_tools_are_sent_up_front(roles, model, fake_llm, 
 
     assert "suggest_kpis" in tool_names(fake_llm, 0)
     assert "suggest_kpis" not in tool_names(fake_llm, 1)
-    assert "get_lineage" in tool_names(fake_llm, 1)
+    assert "explore_graph" in tool_names(fake_llm, 1)
 
 
 def test_the_answer_streams_over_sse_and_is_saved(roles, model, fake_llm):
@@ -348,13 +348,11 @@ def test_a_viewer_can_still_use_read_tools(roles, model, fake_llm):
         "get_score",
         "evaluate_dw",
         "explain_check",
-        "get_lineage",
         "explore_graph",
         "render_diagram",
         "get_relationships",
         "list_files",
         "workspace_overview",
-        "search_catalog",
         "get_snapshot_diff",
         "start_job",  # every member may hand the assistant a long task
         "run_validation",
