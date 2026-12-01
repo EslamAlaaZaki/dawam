@@ -22,6 +22,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -376,6 +377,19 @@ class _ListKpis(BaseModel):
         default=None, description="true: only KPIs linked to DW columns; false: only unlinked."
     )
     name_contains: str | None = Field(default=None, max_length=200)
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
+class _GetJobs(BaseModel):
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="A job's id: its detail (plan, result, log tail, attempts). Leave out to "
+        "list jobs.",
+    )
+    status: Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"] | None = None
+    type: str | None = Field(default=None, max_length=64, description="A job type, e.g. `extract`.")
+    since: datetime | None = Field(default=None, description="Only jobs created at or after this.")
+    started_by_me: bool = Field(default=False, description="Only jobs the member started.")
     cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
 
 
@@ -2608,6 +2622,74 @@ def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
     return _without_none({"kpis": rows, "total": page.total, "next_cursor": page.next_cursor})
 
 
+JOBS_PAGE = 25
+JOB_LOG_LINES = 20
+JOB_LOG_LINE_CHARS = 300
+
+
+def _job_times(job: Any) -> dict[str, Any]:
+    return {
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+    }
+
+
+def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
+    """Background jobs of the Workspace, as the Jobs page shows them to any member: a page of
+    rows, or one job's detail. Never the job's params or checkpoint; the log is its tail."""
+    jobs = ctx.services.jobs
+    if args.id is not None:
+        job = jobs.get(ctx.user, args.id)
+        if job.workspace_id != ctx.workspace_id:
+            raise _not_found("The job")
+        tail = [
+            redact_text(line[:JOB_LOG_LINE_CHARS]) for line in job.log.splitlines()[-JOB_LOG_LINES:]
+        ]
+        return _without_none(
+            {
+                "id": job.id,
+                "type": job.type,
+                "title": job.title,
+                "status": job.status,
+                "progress": job.progress,
+                **_job_times(job),
+                "attempts": job.attempts,
+                "error": redact_text(job.error) if job.error else None,
+                "question": redact_text(job.question) if job.question else None,
+                "plan": job.plan,
+                "result": _redacted(job.result),
+                "log_tail": tail,
+            }
+        )
+    page = jobs.list(
+        ctx.user,
+        ctx.workspace_id,
+        limit=JOBS_PAGE,
+        cursor=args.cursor,
+        status=args.status,
+        job_type=args.type,
+        since=args.since,
+        created_by=ctx.user.id if args.started_by_me else None,
+    )
+    rows = [
+        _without_none(
+            {
+                "id": j.id,
+                "type": j.type,
+                "title": j.title,
+                "status": j.status,
+                "progress": j.progress,
+                **_job_times(j),
+                "error": redact_text(j.error) if j.error else None,
+                "open": {"tool": "get_jobs", "id": j.id},
+            }
+        )
+        for j in page.items
+    ]
+    return _without_none({"jobs": rows, "next_cursor": page.next_cursor})
+
+
 def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
     """Columns by structured filters (all optional, ANDed) over the Source Schemas and the
     DW model. A filter a column cannot answer (a DW role on a source column) excludes it."""
@@ -3834,6 +3916,21 @@ TOOLS: tuple[Tool, ...] = (
         _list_kpis,
     ),
     Tool(
+        "get_jobs",
+        "Check on background jobs (extracts, profiling, exports, assistant tasks), newest "
+        "first, 25 a page: filters status, type, since (a timestamp), started_by_me. Each row "
+        "carries id, type, title, status, progress, created/started/finished times, the error "
+        "if it failed, and an `open` call. With `id` (a job's id) you get its detail: plan "
+        "steps and their status, result, a question if it is paused, attempt count and the "
+        "last 20 log lines. Read-only: it cannot cancel or retry. `next_cursor` (pass it as "
+        '`cursor`) gets the next page. "Is my catalog job done?" is started_by_me; "why did '
+        'it fail?" is its id.',
+        _GetJobs,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_jobs,
+    ),
+    Tool(
         "describe_image",
         "Look at an uploaded image (an ERD, a diagram, a report mock-up) and get a text "
         "description of it. Use a file_id from search_documents or list_files.",
@@ -4179,6 +4276,7 @@ BASE_TOOLS = frozenset(
         "search_workspace",
         "find_columns",
         "list_kpis",
+        "get_jobs",
         "search_documents",
         "propose_changes",
         "suggest_catalog_entries",
