@@ -337,6 +337,14 @@ class _GetObject(BaseModel):
     """Set by a KPI suggestion job, never by the model: only source objects are read."""
 
 
+class _CompareObjects(BaseModel):
+    a: uuid.UUID = Field(description="The first table's or column's id.")
+    b: uuid.UUID = Field(description="The second, of the same kind (two tables or two columns).")
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Optional: look for source objects in this Source System only."
+    )
+
+
 class _GetProfile(BaseModel):
     system_id: uuid.UUID = Field(description=SYSTEM_ID)
     table_id: uuid.UUID
@@ -1764,6 +1772,145 @@ class _ObjectReader:
                 "resolved_threads": (len(threads) - len(open_threads)) or None,
             }
         )
+
+
+COMPARE_NAMES_MAX = 200
+_TABLE_FIELDS = ("layer", "kind", "fact_type", "grain", "scd_type", "row_estimate", "description")
+_COLUMN_FIELDS = (
+    "data_type",
+    "nullable",
+    "role",
+    "semantic_type",
+    "mapping_type",
+    "description",
+    "pii",
+)
+_PROTECTED_FIELDS = ("pii", "mapping_type")
+"""The only fields compared on a pair with a Protected Column: what ``get_object`` shows."""
+
+
+def _compare_objects(ctx: ToolContext, args: _CompareObjects) -> Any:
+    """Two tables or two columns side by side, from the ``get_object`` views: for tables the
+    columns only in one, only in the other and in both (with the fields that differ) and the
+    table-level differences; for columns the fields that differ."""
+    reader = _ObjectReader(
+        ctx, _GetObject(id=args.a, system_id=args.system_id, include_mapping=False)
+    )
+    one, other = reader.read(args.a), reader.read(args.b)
+    kinds = {one["object"].rsplit("_", 1)[-1], other["object"].rsplit("_", 1)[-1]}
+    if not kinds <= {"table", "column"}:
+        raise ApiError(422, "not_comparable", "compare_objects compares two tables or two columns.")
+    if len(kinds) > 1:
+        raise ApiError(
+            422,
+            "kind_mismatch",
+            f"Compare two of the same kind: the first is a {one['object'].replace('_', ' ')}, "
+            f"the second a {other['object'].replace('_', ' ')}.",
+        )
+    if kinds == {"column"}:
+        return {
+            "a": _compared_ref(one),
+            "b": _compared_ref(other),
+            "differences": _compared(one, other),
+        }
+    return _compare_tables(one, other)
+
+
+def _compared_ref(found: dict[str, Any]) -> dict[str, Any]:
+    table = found.get("table")
+    in_dw = isinstance(table, dict)
+    return _without_none(
+        {
+            "object": found["object"],
+            "id": found["id"],
+            "name": found["name"],
+            "table": table["name"] if in_dw else table,
+            "layer": table.get("layer") if in_dw else found.get("layer"),
+            "db_schema": found.get("db_schema"),
+        }
+    )
+
+
+def _compared_column(column: dict[str, Any], *, protected: bool = False) -> dict[str, Any]:
+    """A column's comparable fields, whichever view it came from; with a Protected Column on
+    either side only the PII status and the mapping type are compared."""
+    fields = {
+        "data_type": column.get("data_type"),
+        "nullable": column.get("is_nullable", column.get("nullable")),
+        "role": column.get("role"),
+        "semantic_type": column.get("semantic_type"),
+        "mapping_type": column.get("mapping_type"),
+        "description": column.get("description"),
+        "pii": bool(column.get("pii_category") or column.get("is_pii")),
+    }
+    return {k: v for k, v in fields.items() if not protected or k in _PROTECTED_FIELDS}
+
+
+def _compared(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    protected = one.get("is_protected") is True or other.get("is_protected") is True
+    return _differences(
+        _compared_column(one, protected=protected), _compared_column(other, protected=protected)
+    )
+
+
+def _differences(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    empty = (None, False)
+    return {
+        k: {"a": one.get(k), "b": other.get(k)}
+        for k in _COLUMN_FIELDS
+        if one.get(k) != other.get(k) and not (one.get(k) in empty and other.get(k) in empty)
+    }
+
+
+def _table_value(found: dict[str, Any], field: str) -> Any:
+    if found["object"] == "source_table":
+        if field == "layer":
+            return "source"
+        if field == "scd_type":
+            return found.get("scd_hint")
+    return found.get(field)
+
+
+def _compare_tables(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    # A Staging column pairs with the source column it is built from (its
+    # ``source_column_id``, shown as ``source_column``), so a renamed one still pairs.
+    across = {one["object"], other["object"]} == {"source_table", "dw_table"}
+
+    def keyed(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {
+            (c.get("source_column") if across and c.get("source_column") else c["name"]): c
+            for c in found["columns"]
+        }
+
+    left, right = keyed(one), keyed(other)
+    table_differences = {
+        field: {"a": _table_value(one, field), "b": _table_value(other, field)}
+        for field in _TABLE_FIELDS
+        if _table_value(one, field) != _table_value(other, field)
+    }
+    in_both = []
+    for key in left.keys() & right.keys():
+        differences = _compared(left[key], right[key])
+        if differences:
+            names = {"a": left[key]["name"], "b": right[key]["name"]}
+            renamed = {"names": names} if names["a"] != names["b"] else {}
+            in_both.append({"name": key, **renamed, "differences": differences})
+    in_both.sort(key=lambda d: d["name"].lower())
+    only_a = sorted((left[k]["name"] for k in left.keys() - right.keys()), key=str.lower)
+    only_b = sorted((right[k]["name"] for k in right.keys() - left.keys()), key=str.lower)
+    cut = max(len(only_a), len(only_b), len(in_both)) > COMPARE_NAMES_MAX
+    return _without_none(
+        {
+            "a": _compared_ref(one),
+            "b": _compared_ref(other),
+            "table_differences": table_differences,
+            "only_in_a": only_a[:COMPARE_NAMES_MAX],
+            "only_in_b": only_b[:COMPARE_NAMES_MAX],
+            "columns_in_both": len(left.keys() & right.keys()),
+            "columns_with_differences": in_both[:COMPARE_NAMES_MAX],
+            "note": f"Lists are cut at {COMPARE_NAMES_MAX}." if cut else None,
+        }
+    )
 
 
 def _routine_view(system_id: uuid.UUID, routine: Any, definitions: bool) -> dict[str, Any]:
@@ -4043,6 +4190,20 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.VIEW_WORKSPACE,
         _get_object,
+    ),
+    Tool(
+        "compare_objects",
+        "Compare two tables or two columns of the same kind side by side (a source table "
+        "and its staging table, a staging and a core table, two columns). Tables: the "
+        "table-level differences (layer, kind, grain, SCD type, row estimate), columns "
+        "only in the first, only in the second, and for shared columns the fields that "
+        "differ (type, nullability, role, mapping type, description, PII). A staging "
+        "column pairs with its source column even when renamed. Use it instead of reading "
+        "both with get_object and diffing them yourself.",
+        _CompareObjects,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _compare_objects,
     ),
     Tool(
         "get_profile",
