@@ -334,10 +334,13 @@ loop:
       Done           → add token usage
       (the stop flag is polled at most once per second while text streams)
   prompted mode: parse_reply(buffer) → call | answer | invalid (retry up to 2 times with a correction)
-  if no pending calls → Finished("completed" | "tool_limit")
+  past the cap, a tool call written as text (<tool_call>, <function=, {"name", "arguments"}) →
+      asked once for a plain answer; again → the fixed LIMIT_REACHED_ANSWER is saved instead
+  if no pending calls → Finished("completed" | "tool_limit" when tools were withdrawn at the cap)
   append the assistant message (with its tool calls)
   for each call:
       if executed >= cap → result "The tool-call limit ... Answer with what you have", status skipped
+      elif the same tool with the same arguments failed twice → not run, an error saying to change approach
       else outcome = tools.execute(name, args); time it
       yield ToolFinished
       append a tool message: quote_data("tool:<name>", shorten_result(outcome.content))
@@ -347,7 +350,8 @@ LlmError / ApiError → Finished("failed", code, message)
 
 Key behaviours:
 
-- **Tool-call cap:** 25 per chat message (`DAWAM_ASSISTANT_MAX_TOOL_CALLS`), 150 per background job (`DAWAM_ASSISTANT_JOB_MAX_TOOL_CALLS`). When the cap is hit, the next model call is offered **no tools**, so the model has to answer with what it has; the run ends as `tool_limit`.
+- **Tool-call cap:** 25 per chat message (`DAWAM_ASSISTANT_MAX_TOOL_CALLS`), 150 per background job (`DAWAM_ASSISTANT_JOB_MAX_TOOL_CALLS`). When the cap is hit, the next model call is offered **no tools**, so the model has to answer with what it has; the run ends as `tool_limit`, for native and limited-mode models alike (#667). A model that then writes a tool call as text (a `<tool_call>` or `<function=...>` tag, a JSON `{"name": ..., "arguments": ...}`) is asked once (`PLAIN_ANSWER_REQUEST`) for a plain answer; if it does so again, the fixed `LIMIT_REACHED_ANSWER` is saved, never the raw text. Text already streamed is dropped from the run, so the saved message (which replaces the draft when the run ends) holds only the answer.
+- **Repeat guard** (#667): a call whose exact tool and arguments already failed (`error`) twice in the run is not run a third time; it gets an `error` result telling the model to change approach (`REPEATED_FAILURE_MESSAGE`) and still counts against the cap.
 - **Parallel tool calls** (#407): in a turn's pending calls, each leading run of consecutive read tools runs in a thread pool (`MAX_PARALLEL_READS = 8`). Writes and `find_tools` are barriers, so call order is kept and a read after a write sees the write. Results are recorded in asked order, each worker runs in a copied context (request id in logs), and a failing worker becomes an `error` outcome without dropping the others. Unknown, invalid, refused and over-cap calls get their status without running. Source queries still run one after another (`QueryBudget` holds a lock per query). Every call counts against the cap.
 - **Cancellation:** the member presses Stop → `cancel_requested=true` on the run row; the loop checks it before each model call, before each tool call, and (rate-limited) while text streams. If the browser disconnects, the run is saved as `cancelled`.
 - **Tool results are untrusted:** each one is wrapped in `<data source="tool:...">…</data>` (§7.1).

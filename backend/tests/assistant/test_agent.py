@@ -639,7 +639,7 @@ def test_a_resumed_run_keeps_the_tool_call_cap_of_the_whole_run():
     events = run(adapter, tools, resume=saved[-1], max_tool_calls=2)
 
     assert tools.ran == [] and adapter.calls[0].tools == ()
-    assert events[-1].status == "completed"
+    assert events[-1].status == "tool_limit"
 
 
 def test_a_checkpoint_of_another_version_is_not_resumed():
@@ -870,7 +870,7 @@ def test_the_checks_do_not_count_against_the_tool_call_cap():
     tools = Verifying()
     adapter = FakeAdapter().script(written(1), Reply(text="a"), written(2), Reply(text="Fixed."))
 
-    events, _ = verified(adapter, tools, ["bad"], [], max_tool_calls=2)
+    events, _ = verified(adapter, tools, ["bad"], [], max_tool_calls=3)
 
     final = events[-1]
     assert final.status == "completed" and "Verification:" in final.text

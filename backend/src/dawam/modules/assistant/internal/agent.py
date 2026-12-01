@@ -102,6 +102,44 @@ ASK_MEMBER = "ask_member"
 LIMIT_MESSAGE = (
     "The tool-call limit for this request is used up. Answer with what you have already found."
 )
+PLAIN_ANSWER_REQUEST = (
+    "You have no tools left: a tool call written as text is not run. Answer the member now, "
+    "in plain text, with what you have already found."
+)
+"""Sent once when, after the cap, the model writes a tool call as text instead (#667)."""
+LIMIT_REACHED_ANSWER = (
+    "The tool-call limit for this request was reached before the assistant could finish. "
+    "Ask again, or narrow the question."
+)
+"""Saved instead of the raw text when the model writes a tool call as text a second time."""
+REPEAT_FAILURES = 2
+"""Failures of one call (same tool, same arguments) after which it is not run again."""
+REPEATED_FAILURE_MESSAGE = (
+    "This exact call already failed twice, so it was not run again. Change approach: other "
+    "arguments, another tool, or answer with what you have."
+)
+_TEXT_TOOL_CALL = re.compile(
+    r"<\s*(?:tool_call|function_calls?|invoke)\b|<function="
+    r"|\{\s*\"(?:name|tool)\"\s*:\s*\"[^\"]*\"\s*,\s*\"(?:arguments|parameters)\"\s*:",
+    re.IGNORECASE,
+)
+
+
+def _written_tool_call(text: str) -> bool:
+    """Whether ``text`` looks like a tool call written as text (a ``<tool_call>`` or
+    ``<function=...>`` tag, a JSON ``{"name": ..., "arguments": ...}``)."""
+    return bool(_TEXT_TOOL_CALL.search(text))
+
+
+def _failed_twice(call: ToolCall, calls: Sequence[ToolCallRecord]) -> bool:
+    """Whether this exact call (same tool, same arguments) already failed
+    ``REPEAT_FAILURES`` times in the run."""
+    failures = sum(
+        1
+        for c in calls
+        if c.status == "error" and c.name == call.name and c.arguments == call.arguments
+    )
+    return failures >= REPEAT_FAILURES
 
 
 TOOL_SEARCH_THRESHOLD = 30
@@ -764,6 +802,8 @@ def run_agent(
     rejections = 0
     """Tool calls the provider refused in a row."""
     empty_retried = False
+    plain_asked = False
+    """Whether a tool call written as text after the cap was answered with a plain request."""
     compaction_tried = summarize is None
     last_poll = timer()
     hand_over: Callable[[LlmError], None] | None = getattr(gateway, "fall_back_from", None)
@@ -893,6 +933,7 @@ def run_agent(
                             if (
                                 c.name not in specs
                                 or c.name == ASK_MEMBER  # waits for a person: never in a batch
+                                or _failed_twice(c, run.calls)  # the guard answers it alone
                                 or (approval is not None and approval(c.name, c.arguments))
                                 or not is_read(c.name, c.arguments)
                             ):
@@ -909,6 +950,9 @@ def run_agent(
                     if executed >= max_tool_calls:
                         limit_hit = True
                         outcome, duration = ToolOutcome(LIMIT_MESSAGE, "skipped"), 0
+                    elif _failed_twice(call, run.calls):  # not run; counts toward the cap
+                        outcome, duration = ToolOutcome(REPEATED_FAILURE_MESSAGE, "error"), 0
+                        executed += 1
                     elif call.name == ASK_MEMBER and call.name in known_tools:
                         question = str(call.arguments.get("question", "")).strip()
                         if member_answer is None and question:
@@ -1082,6 +1126,20 @@ def run_agent(
                 empty_retried = True
                 continue
             empty_retried = False
+            if not under_cap and _written_tool_call("".join(answer)):
+                # Tools withdrawn at the cap, yet the model wrote a call as text: never the
+                # answer. Asked once for a plain one; a second time, a fixed message instead.
+                del run.text[streamed:]  # what streamed is replaced by the saved answer
+                if not plain_asked:
+                    plain_asked = True
+                    messages.append(Message("assistant", "".join(answer)))
+                    messages.append(Message("user", PLAIN_ANSWER_REQUEST))
+                    save()
+                    continue
+                answer[:] = [LIMIT_REACHED_ANSWER]
+                if not prompted:  # limited mode adds the answer below
+                    run.text.append(LIMIT_REACHED_ANSWER)
+                    yield Text(LIMIT_REACHED_ANSWER)
             if prompted:
                 reply = "".join(answer)
                 verdict = parse_reply(reply, specs) if offered else None
@@ -1179,7 +1237,8 @@ def run_agent(
                         run.text.append(line)
                         yield Text(line)
                         save()
-                yield run.finish("tool_limit" if capped else "completed")
+                # Tools withdrawn at the cap end it too, for a native model as well (#667).
+                yield run.finish("tool_limit" if capped or not under_cap else "completed")
                 return
             if prompted:
                 messages.append(Message("assistant", "".join(answer)))
