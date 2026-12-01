@@ -398,6 +398,25 @@ def test_a_view_definition_is_withheld_below_the_samples_level(
     assert "secret.example" in payload(shown)["view_definition"]
 
 
+def test_search_workspace_with_a_system_id_finds_a_view(roles, model, fake_llm, scratch_source):
+    scratch_source["run"](
+        "CREATE TABLE people (id integer PRIMARY KEY, email text);"
+        "CREATE VIEW leaky AS SELECT id FROM people;"
+    )
+    system = add_system(roles)
+    connect(roles, system, scratch_source["body"]())
+    extract(roles, system)
+    [view] = [t for t in schema(roles, system)["tables"] if t["name"] == "leaky"]
+
+    status, seen = use(
+        roles, fake_llm, "search_workspace", system_id=system_id(system), query="leaky"
+    )
+
+    assert status == "ok"
+    [hit] = [h for h in payload(seen)["source"] if h["name"] == "leaky"]
+    assert hit["id"] == view["id"] and hit["system_id"] == system_id(system)
+
+
 def test_a_routine_definition_is_withheld_below_the_samples_level(roles, model, fake_llm, source):
     [routine] = [r for r in schema(roles, source)["routines"] if r["name"] == "account_turnover"]
     ask_for = {"system_id": system_id(source), "id": routine["id"], "kind": "routine"}
