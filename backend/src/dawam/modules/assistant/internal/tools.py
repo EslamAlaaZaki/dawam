@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import functools
 import itertools
 import json
 import logging
@@ -1303,9 +1304,56 @@ def _table_view(system_id: uuid.UUID, table: Any, definitions: bool) -> dict[str
 
 def _source_tables(ctx: ToolContext, system_id: uuid.UUID | None) -> tuple[uuid.UUID, Any]:
     if system_id is None:
-        raise ApiError(422, "system_required", "Give the Source System's `system_id`.")
+        raise ApiError(
+            422,
+            "system_required",
+            "Give the Source System's `system_id` (a source object's search match carries it). "
+            "A Data Warehouse table or column needs none: read it with get_object.",
+        )
     schema = ctx.services.snapshots.source_schema(ctx.user, ctx.workspace_id, system_id)
     return system_id, schema.content
+
+
+def _open(object_id: uuid.UUID) -> dict[str, Any]:
+    """The call that reads a search match: ``get_object`` reads every object kind."""
+    return {"tool": "get_object", "id": object_id}
+
+
+_NOT_SOURCE = {
+    "dw_table": "a Data Warehouse table",
+    "dw_column": "a Data Warehouse column",
+    "kpi": "a KPI",
+}
+
+
+def _source_only(read: Any) -> Any:
+    """A tool that reads a Source System's data only: when it fails on an id that is really a
+    DW object or a KPI, the error says which tool reads that (a bare 404 sent the model
+    looping)."""
+
+    @functools.wraps(read)
+    def wrapped(ctx: ToolContext, args: Any) -> Any:
+        try:
+            return read(ctx, args)
+        except ApiError as exc:
+            if exc.status_code not in (404, 422):
+                raise
+            for name in ("system_id", "table_id", "column_id"):
+                given = getattr(args, name, None)
+                found = given and _ObjectReader(ctx, _GetObject(id=given))._find(
+                    given, kpi_first=False
+                )
+                if found and found["object"] in _NOT_SOURCE:
+                    raise ApiError(
+                        422,
+                        "not_a_source_object",
+                        f"`{name}` is {_NOT_SOURCE[found['object']]}, not a Source System "
+                        "object. This tool reads source objects only: read it with "
+                        "get_object, or trace it with get_lineage.",
+                    ) from exc
+            raise
+
+    return wrapped
 
 
 def _not_found(what: str) -> ApiError:
@@ -1706,11 +1754,13 @@ def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
     hits = snapshots.search(ctx.user, ctx.workspace_id, args.system_id, args.query, args.limit)
     protected: set[uuid.UUID] = set()
     tables: dict[tuple[str | None, str], uuid.UUID] = {}
+    types: dict[uuid.UUID, str] = {}
     if any(hit.kind == "column" for hit in hits):
         content = snapshots.source_schema(ctx.user, ctx.workspace_id, args.system_id).content
         for table in content.tables:
             tables[(table.db_schema, table.name)] = table.id
             protected.update(c.id for c in table.columns if c.is_protected)
+            types.update((c.id, c.data_type) for c in table.columns if not c.is_protected)
     results = []
     for hit in hits:
         table_id = tables.get((hit.db_schema, hit.table or "")) if hit.kind == "column" else None
@@ -1723,8 +1773,12 @@ def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
                     "name": hit.name,
                     "db_schema": hit.db_schema,
                     "table": hit.table,
+                    "table_id": table_id,
+                    "layer": "source",
+                    "data_type": types.get(hit.id),
                     "status": hit.status,
                     "is_protected": True if hit.id in protected else None,
+                    "open": _open(hit.id),
                     "link": _link(args.system_id, kind, hit.id, table_id)
                     if kind in ("table", "column", "routine")
                     else None,
@@ -1739,6 +1793,7 @@ def _protected_categories(ctx: ToolContext, system_id: uuid.UUID) -> dict[uuid.U
     return {c.id: c for t in content.tables for c in t.columns if c.is_protected}
 
 
+@_source_only
 def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
     services = ctx.services
     table = services.profiling.table_profile(
@@ -1848,6 +1903,7 @@ def _withhold_definitions(fields: list[dict[str, Any]], shown: bool) -> None:
             change["note"] = WITHHELD
 
 
+@_source_only
 def _get_relationships(ctx: ToolContext, args: _GetRelationships) -> Any:
     found = ctx.services.relationships.list_relationships(
         ctx.user, ctx.workspace_id, args.system_id, status=args.status
@@ -1879,6 +1935,7 @@ def _get_relationships(ctx: ToolContext, args: _GetRelationships) -> Any:
     }
 
 
+@_source_only
 def _get_pii_findings(ctx: ToolContext, args: _GetPiiFindings) -> Any:
     findings = ctx.services.pii.list_findings(
         ctx.user, ctx.workspace_id, args.system_id, status=args.status
@@ -2271,6 +2328,7 @@ def _search_workspace(ctx: ToolContext, args: _SearchWorkspace) -> Any:
                     "definition": k.definition,
                     "source_system_id": k.source_system_id,
                     "link": f"/workspaces/{ctx.workspace_id}/kpis",
+                    "open": _open(k.id),
                 }
                 for k in kpis.items
                 if needle in k.name.lower() or needle in k.definition.lower()
@@ -2281,9 +2339,12 @@ def _search_workspace(ctx: ToolContext, args: _SearchWorkspace) -> Any:
         found["kpi"] = matches[: args.limit]
     if "document" in kinds:
         if ctx.policy.allows(DataSharingLevel.DOCUMENTS):
-            found["document"] = _search_documents(
-                ctx, _SearchDocuments(query=args.query, limit=args.limit)
-            )["passages"]
+            passages = _search_documents(ctx, _SearchDocuments(query=args.query, limit=args.limit))[
+                "passages"
+            ]
+            found["document"] = [
+                {**p, "open": {"tool": "read_file", "file_id": p["file_id"]}} for p in passages
+            ]
         else:
             found["document"] = []
             found["document_note"] = (
@@ -2308,7 +2369,9 @@ def _search_dw(ctx: ToolContext, needle: str, limit: int) -> list[dict[str, Any]
                     "id": summary.id,
                     "name": summary.name,
                     "layer": summary.layer,
+                    "table_type": summary.kind,
                     "link": link,
+                    "open": _open(summary.id),
                 }
             )
             continue
@@ -2323,7 +2386,10 @@ def _search_dw(ctx: ToolContext, needle: str, limit: int) -> list[dict[str, Any]
                         "table": summary.name,
                         "table_id": summary.id,
                         "layer": summary.layer,
+                        "data_type": _type_text(column.data_type),
+                        "role": column.role,
                         "link": link,
+                        "open": _open(column.id),
                     }
                 )
     return out
@@ -2414,6 +2480,7 @@ def _find_source_row(
         "system": system.name,
         "system_id": system.id,
         "link": _link(system.id, "column", column.id, table.id),
+        "open": _open(column.id),
     }
     if column.is_protected:
         # Name and PII category only: a type, nullability or description could hint at values.
@@ -2508,6 +2575,7 @@ def _find_dw_columns(ctx: ToolContext, args: _FindColumns, layer: str) -> list[d
                         "mapping_type": mapping_type,
                         "sql_expression": sql or None,
                         "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
+                        "open": _open(column.id),
                     }
                 )
             )
@@ -3408,7 +3476,9 @@ def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
 TOOLS: tuple[Tool, ...] = (
     Tool(
         "search_catalog",
-        "Find tables, views, columns and routines of a Source System by part of their name.",
+        "Find tables, views, columns and routines of one Source System by part of their name "
+        "(source objects only; search_workspace also covers the Data Warehouse and KPIs). "
+        "Each match carries an `open` call (get_object).",
         _SearchCatalog,
         "read",
         Action.VIEW_WORKSPACE,
@@ -3428,7 +3498,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_profile",
-        "Read a table's or column's profile statistics (null share, distinct count, lengths, "
+        "Read a source table's or column's profile statistics (source objects only; get_object "
+        "reads Data Warehouse objects) (null share, distinct count, lengths, "
         "patterns). Most frequent values, min and max come only when the Workspace shares "
         "samples. A Protected Column is given by name and PII category only.",
         _GetProfile,
@@ -3448,7 +3519,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_relationships",
-        "List a Source System's inferred relationships (default: the suggested ones) with "
+        "List a Source System's inferred relationships (source objects only; DW tables: "
+        "get_object) (default: the suggested ones) with "
         "their confidence and evidence, to confirm or reject them.",
         _GetRelationships,
         "read",
@@ -3457,8 +3529,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_pii_findings",
-        "List a Source System's PII findings: columns that look personal, with category and "
-        "status. Never values.",
+        "List a Source System's PII findings (source objects only): columns that look personal, "
+        "with category and status. Never values.",
         _GetPiiFindings,
         "read",
         Action.REVIEW_PII,
@@ -3536,7 +3608,8 @@ TOOLS: tuple[Tool, ...] = (
         "Find things by name across the Workspace in one call: Source System tables, views, "
         "columns and routines (source), Data Warehouse tables and columns (dw), KPIs (kpi) "
         "and uploaded documents (document, when the Workspace shares them). Each match "
-        "carries its id; open it with get_object.",
+        "carries its layer, table and type, and an `open` call that reads it (get_object for "
+        "source, dw and kpi matches; read_file for a document).",
         _SearchWorkspace,
         "read",
         Action.VIEW_WORKSPACE,
@@ -3551,7 +3624,8 @@ TOOLS: tuple[Tool, ...] = (
         "type, role, description and PII status, and for DW columns its mapping type and SQL "
         "expression (`:pii_salt` is a bind parameter, never a value). Prefer it to "
         "search_workspace when the question is about what columns are (hashed, PII, nullable, "
-        "undescribed, of a type) rather than what they are called. Never returns values. "
+        "undescribed, of a type) rather than what they are called. Never returns values. Each "
+        "row carries an `open` call (get_object reads it, source or DW). "
         "At most `limit` rows (default 50, max 200); `total` and `truncated` say if more match.",
         _FindColumns,
         "read",
