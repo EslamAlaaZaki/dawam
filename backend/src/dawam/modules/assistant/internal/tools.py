@@ -66,8 +66,10 @@ from dawam.modules.warehouse import (
     MappingDraftPlan,
     MappingDraftService,
     MappingExportService,
+    MappingService,
     ModelService,
     ScoreService,
+    StagingMappingsService,
     ValidationService,
 )
 from dawam.modules.web import WebService
@@ -115,6 +117,8 @@ class ToolServices:
     systems: SourceSystemService
     connections: ConnectionService
     model: ModelService
+    mappings: MappingService
+    staging_mappings: StagingMappingsService
     catalog_suggestions: CatalogSuggestionService
     web: WebService | None = None
     """Web search and web fetch (ADR 0008); ``None``: the web tools are never offered."""
@@ -243,6 +247,59 @@ class _SearchWorkspace(BaseModel):
         "dw (Data Warehouse tables and columns), kpi, document. Leave out to search all.",
     )
     limit: int = Field(default=5, ge=1, le=20, description="At most this many per kind.")
+
+
+FindLayer = Literal["source", "staging", "core", "mart"]
+FindMappingType = Literal["direct", "hashed", "derived", "constant", "lookup"]
+FindRole = Literal[
+    "sk",
+    "nk",
+    "fk",
+    "measure",
+    "attribute",
+    "degenerate_dimension",
+    "audit",
+    "scd_valid_from",
+    "scd_valid_to",
+    "scd_current_flag",
+    "row_hash",
+]
+FindClassification = Literal["master", "transactional", "reference", "log", "landing"]
+FIND_COLUMNS_MAX = 200
+
+
+class _FindColumns(BaseModel):
+    layer: FindLayer | None = Field(
+        default=None,
+        description="source (Source System columns), or the DW Layer staging, core or mart.",
+    )
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Only this Source System's columns (staging: its origin)."
+    )
+    table_id: uuid.UUID | None = Field(default=None, description="Only this table's columns.")
+    table_name: str | None = Field(
+        default=None, min_length=1, max_length=200, description="Table name contains this."
+    )
+    name_like: str | None = Field(
+        default=None, min_length=1, max_length=200, description="Column name contains this."
+    )
+    data_type: str | None = Field(
+        default=None, min_length=1, max_length=100, description="Data type contains this."
+    )
+    role: FindRole | None = Field(default=None, description="DW columns only.")
+    mapping_type: FindMappingType | None = Field(
+        default=None, description="DW columns only: how the column is filled from the Layer below."
+    )
+    is_pii: bool | None = Field(default=None, description="Personal data (PII) or not.")
+    nullable: bool | None = Field(default=None, description="Allows NULL or not.")
+    has_description: bool | None = Field(default=None, description="Has a description or not.")
+    classification: FindClassification | None = Field(
+        default=None, description="Source columns only: the table's classification."
+    )
+    semantic_type: str | None = Field(
+        default=None, min_length=1, max_length=64, description="DW columns only."
+    )
+    limit: int = Field(default=50, ge=1, le=FIND_COLUMNS_MAX)
 
 
 class _GetObject(BaseModel):
@@ -1887,6 +1944,183 @@ def _search_dw(ctx: ToolContext, needle: str, limit: int) -> list[dict[str, Any]
     return out
 
 
+def _type_text(data_type: Any) -> str:
+    if not isinstance(data_type, dict):
+        return str(data_type or "")
+    kind = str(data_type.get("type", ""))
+    if data_type.get("length"):
+        return f"{kind}({data_type['length']})"
+    if kind == "decimal" and data_type.get("precision") is not None:
+        return f"decimal({data_type['precision']},{data_type.get('scale') or 0})"
+    return kind
+
+
+def _contains(text: str | None, needle: str | None) -> bool:
+    return needle is None or needle.lower() in (text or "").lower()
+
+
+def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
+    """Columns by structured filters (all optional, ANDed) over the Source Schemas and the
+    DW model. A filter a column cannot answer (a DW role on a source column) excludes it."""
+    rows: list[dict[str, Any]] = []
+    if args.layer in (None, "source"):
+        rows.extend(_find_source_columns(ctx, args))
+    if args.layer != "source":
+        for layer in [args.layer] if args.layer else ["staging", "core", "mart"]:
+            rows.extend(_find_dw_columns(ctx, args, layer))
+    rows.sort(key=lambda r: (r["layer"], r["table"].lower(), r["name"].lower()))
+    page = rows[: args.limit]
+    return {"columns": page, "total": len(rows), "truncated": len(rows) > len(page)}
+
+
+def _find_source_columns(ctx: ToolContext, args: _FindColumns) -> list[dict[str, Any]]:
+    if args.role or args.mapping_type or args.semantic_type:
+        return []
+    out: list[dict[str, Any]] = []
+    cursor = None
+    while True:
+        page = ctx.services.systems.list(
+            ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor
+        )
+        for system in page.items:
+            if args.system_id not in (None, system.id):
+                continue
+            try:
+                content = ctx.services.snapshots.source_schema(
+                    ctx.user, ctx.workspace_id, system.id
+                ).content
+            except ApiError:
+                continue  # no Snapshot yet
+            for table in content.tables:
+                if args.table_id not in (None, table.id) or not _contains(
+                    table.name, args.table_name
+                ):
+                    continue
+                if args.classification not in (None, table.classification):
+                    continue
+                for column in table.columns:
+                    row = _find_source_row(system, table, column, args)
+                    if row is not None:
+                        out.append(row)
+        cursor = page.next_cursor
+        if cursor is None:
+            return out
+
+
+def _find_source_row(
+    system: Any, table: Any, column: Any, args: _FindColumns
+) -> dict[str, Any] | None:
+    if not _contains(column.name, args.name_like):
+        return None
+    base = {
+        "id": column.id,
+        "name": column.name,
+        "table": table.name,
+        "table_id": table.id,
+        "layer": "source",
+        "system": system.name,
+        "system_id": system.id,
+        "link": _link(system.id, "column", column.id, table.id),
+    }
+    if column.is_protected:
+        # Name and PII category only: a type, nullability or description could hint at values.
+        if args.data_type or args.nullable is not None or args.has_description is not None:
+            return None
+        if args.is_pii is False:
+            return None
+        return {**base, "is_pii": True, "pii_category": column.pii_category}
+    if args.is_pii:
+        return None
+    if args.data_type and not _contains(column.data_type, args.data_type):
+        return None
+    if args.nullable is not None and column.is_nullable != args.nullable:
+        return None
+    if args.has_description is not None and bool(column.description) != args.has_description:
+        return None
+    return _without_none(
+        {
+            **base,
+            "data_type": column.data_type,
+            "nullable": column.is_nullable,
+            "description": column.description,
+            "is_pii": False,
+            "classification": table.classification,
+        }
+    )
+
+
+def _find_dw_columns(ctx: ToolContext, args: _FindColumns, layer: str) -> list[dict[str, Any]]:
+    if args.classification:
+        return []
+    services = ctx.services
+    tables = [
+        t
+        for t in services.model.list_tables(ctx.user, ctx.workspace_id, layer=layer)
+        if args.table_id in (None, t.id) and _contains(t.name, args.table_name)
+    ]
+    if not tables:
+        return []
+    mapped: dict[uuid.UUID, tuple[str, str]] = {}
+    origin: dict[uuid.UUID, tuple[Any, Any]] = {}
+    staging_pii: dict[uuid.UUID, bool] = {}
+    if layer == "staging":
+        for t in services.staging_mappings.read(ctx.user, ctx.workspace_id).tables:
+            origin[t.table_id] = (t.system_id, t.system_name)
+            for c in t.columns:
+                mapped[c.column_id] = (c.mapping_type, c.sql_expression)
+                staging_pii[c.column_id] = c.is_pii
+        if args.system_id is not None:
+            tables = [t for t in tables if origin.get(t.id, (None, None))[0] == args.system_id]
+    else:
+        if args.system_id is not None:
+            return []
+        for view in services.mappings.table_views(ctx.workspace_id):
+            for c in view.columns:
+                mapped[c.column_id] = (c.mapping_type, c.sql_expression)
+    out: list[dict[str, Any]] = []
+    for summary in tables:
+        table = services.model.get_table(ctx.user, ctx.workspace_id, summary.id)
+        for column in table.columns:
+            mapping_type, sql = mapped.get(column.id, ("unmapped", ""))
+            is_pii = staging_pii.get(column.id, False) or column.pii_note is not None
+            data_type = _type_text(column.data_type)
+            if (
+                not _contains(column.name, args.name_like)
+                or not _contains(data_type, args.data_type)
+                or args.role not in (None, column.role)
+                or args.mapping_type not in (None, mapping_type)
+                or args.is_pii not in (None, is_pii)
+                or args.nullable not in (None, column.is_nullable)
+                or args.has_description not in (None, bool(column.description))
+                or (args.semantic_type and column.semantic_type != args.semantic_type)
+            ):
+                continue
+            system_id, system_name = origin.get(table.id, (None, None))
+            out.append(
+                _without_none(
+                    {
+                        "id": column.id,
+                        "name": column.name,
+                        "table": table.name,
+                        "table_id": table.id,
+                        "layer": layer,
+                        "system": system_name,
+                        "system_id": system_id,
+                        "data_type": data_type,
+                        "nullable": column.is_nullable,
+                        "role": column.role,
+                        "semantic_type": column.semantic_type,
+                        "description": column.description or None,
+                        "is_pii": is_pii,
+                        "mapping_type": mapping_type,
+                        "sql_expression": sql or None,
+                        "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
+                    }
+                )
+            )
+    return out
+
+
 def _describe_image(ctx: ToolContext, args: _DescribeImage) -> Any:
     image = ctx.services.documents.describe_image(ctx.user, ctx.workspace_id, args.file_id)
     return {"file_id": image.file_id, "name": image.name, "description": image.description}
@@ -2913,6 +3147,22 @@ TOOLS: tuple[Tool, ...] = (
         _search_workspace,
     ),
     Tool(
+        "find_columns",
+        "Find columns by structured filters, all optional and combined with AND: layer "
+        "(source, staging, core, mart), system_id, table_id, table_name, name_like, data_type, "
+        "role, mapping_type (direct, hashed, derived, constant, lookup), is_pii, nullable, "
+        "has_description, classification, semantic_type. Each row carries the column's table, "
+        "type, role, description and PII status, and for DW columns its mapping type and SQL "
+        "expression (`:pii_salt` is a bind parameter, never a value). Prefer it to "
+        "search_workspace when the question is about what columns are (hashed, PII, nullable, "
+        "undescribed, of a type) rather than what they are called. Never returns values. "
+        "At most `limit` rows (default 50, max 200); `total` and `truncated` say if more match.",
+        _FindColumns,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _find_columns,
+    ),
+    Tool(
         "describe_image",
         "Look at an uploaded image (an ERD, a diagram, a report mock-up) and get a text "
         "description of it. Use a file_id from search_documents or list_files.",
@@ -3257,6 +3507,7 @@ BASE_TOOLS = frozenset(
         "get_object",
         "workspace_overview",
         "search_workspace",
+        "find_columns",
         "search_documents",
         "propose_changes",
         "suggest_catalog_entries",

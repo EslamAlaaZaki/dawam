@@ -38,6 +38,7 @@ from dawam.modules.warehouse import (
     MappingService,
     ModelService,
     ScoreService,
+    StagingMappingsService,
     ValidationService,
 )
 from dawam.modules.web import Network, WebService
@@ -158,6 +159,8 @@ def build_assistant_service(
                 engine, workspaces=workspaces, encryption_key=encryption_key, clock=clock
             ),
             model=model,
+            mappings=MappingService(engine, workspaces=workspaces, clock=clock),
+            staging_mappings=StagingMappingsService(engine, workspaces=workspaces),
             catalog_suggestions=CatalogSuggestionService(
                 engine, workspaces=workspaces, jobs=jobs, clock=clock
             ),

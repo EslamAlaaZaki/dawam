@@ -269,6 +269,7 @@ from .scoring import DesignKpi
 from .service import DataWarehouse, DataWarehouseService, DateDimension, LayerSchemas, NamingRules
 from .sql_transpile import Transpiled
 from .sql_transpile import transpile as transpile_sql
+from .staging_mappings import StagingMappingsService
 from .staging_service import StagingFlag, StagingResult, StagingService
 from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
@@ -361,6 +362,7 @@ __all__ = [
     "StagingColumnHandler",
     "StagingDeletion",
     "StagingFlag",
+    "StagingMappingsService",
     "StagingResult",
     "StagingService",
     "StagingTableHandler",

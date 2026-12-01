@@ -344,6 +344,7 @@ def test_a_viewer_can_still_use_read_tools(roles, model, fake_llm):
     assert tool_names(fake_llm) == {
         "get_object",
         "search_workspace",
+        "find_columns",
         "get_score",
         "evaluate_dw",
         "explain_check",

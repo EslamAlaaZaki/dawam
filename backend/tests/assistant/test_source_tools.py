@@ -587,6 +587,7 @@ def test_read_file_returns_the_document_text_at_the_documents_level(roles, model
 METADATA_TOOLS = {
     "search_catalog",
     "search_workspace",
+    "find_columns",
     "get_object",
     "get_snapshot_diff",
     "list_files",

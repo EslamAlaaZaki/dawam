@@ -500,9 +500,9 @@ flowchart TD
 
 - A `ToolContext` per run holds the user, Workspace, services, data-sharing policy, a **source-query time budget** (default 120 s per run), proposal collection for jobs, and the run's count-query evidence.
 
-### 6.2 The tool catalogue (36 tools)
+### 6.2 The tool catalogue (37 tools)
 
-There are 36 tools.
+There are 37 tools.
 
 **Read: catalog, profiling, lineage, scoring**
 
@@ -524,6 +524,7 @@ There are 36 tools.
 | `workspace_overview` | The Workspace at a glance, with ids and links: Source Systems (name, engine, Connection and Snapshot status, file count), DW tables per Layer, KPI count, file areas. The place to start when a tool needs an id (#395) | view |
 | `recall` | Look up the Workspace's approved memory by query (§6.4); result quoted as data (#413) | view |
 | `search_workspace` | One name search across Source System tables, views, columns and routines, DW tables and columns, KPIs and documents (`kinds` narrows it, `limit` caps each kind at 20). Reuses `search_catalog` and `search_documents`; documents only at `documents` (#396) | view |
+| `find_columns` | Columns by structured filters, all optional and ANDed: `layer` (`source`, `staging`, `core`, `mart`), `system_id`, `table_id`, `table_name` and `name_like` (contain, case-insensitive), `data_type` (contains), `role`, `mapping_type` (`direct`, `hashed`, `derived`, `constant`, `lookup`), `is_pii`, `nullable`, `has_description`, `classification` (Source tables), `semantic_type`. One call answers "which staging columns are hashed?". Each row has the column id and name, table name and id, layer (and the Source System for source and staging rows), type, nullability, role, description and PII status; DW rows add `mapping_type` and `sql_expression` from `StagingMappingsService` (Staging) and `MappingService.table_views` (Core, Mart). Expressions are metadata, always shared, and the PII salt is the `:pii_salt` bind parameter, never a value. A filter a column cannot answer (a `role` on a source column) excludes it; a Protected source column is a name, `is_pii` and PII category only, and never matches a type, nullability or description filter. `limit` 50 (max 200); returns `total` and `truncated`; an unknown enum value is a validation error. In `BASE_TOOLS`. Prefer it to `search_workspace` for questions about what columns are rather than what they are called (#663) | view |
 | `render_diagram` | A Mermaid diagram built from DAWAM's own model, not from the model's memory: `star_schema` (facts and their dimensions, optionally one Layer or table) or `lineage` (around a node, up- or downstream). Capped at 30 tables, 15 columns per table and 60 lineage nodes; names are stripped to safe characters. The model repeats the returned text in a `mermaid` block and the chat draws it (§10) (#399) | view |
 
 **Read: RAG and files**
