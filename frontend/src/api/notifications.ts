@@ -9,9 +9,9 @@ export type Notification = components["schemas"]["Notification"];
 type NotificationPage = components["schemas"]["NotificationPage"];
 
 const notificationsKey = ["notifications"] as const;
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 10_000;
 
-/** The notifications, newest first a page at a time, refreshed every minute. */
+/** The notifications, newest first a page at a time, refreshed every 10 seconds. */
 export function useNotifications(enabled = true) {
   const client = useApiClient();
   return useInfiniteQuery({

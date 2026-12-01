@@ -91,7 +91,13 @@ function JobsPopover({ workspace }: { workspace: Workspace }) {
   }
 
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (open) {
+          void jobs.refetch();
+        }
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           variant="ghost"

@@ -200,7 +200,8 @@ describe("the notification bell in the header", () => {
 
       expect(await screen.findByText(third.message)).toBeInTheDocument();
       expect(screen.getByText("No older notifications")).toBeInTheDocument();
-      expect(visited).toHaveLength(2);
+      // The first page, its refresh when the bell opened, then the older page.
+      expect(visited).toHaveLength(3);
     });
   });
 });
