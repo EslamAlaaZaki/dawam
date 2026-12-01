@@ -1587,6 +1587,12 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=True),
     ),
     Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/files/search",
+        "Open Workspace content (find files to mention)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
         "POST",
         "/api/v1/workspaces/{workspace_id}/documents/reindex",
         "Upload, edit, delete Workspace files (re-index documents)",
