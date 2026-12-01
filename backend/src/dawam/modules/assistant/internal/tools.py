@@ -1775,6 +1775,7 @@ class _ObjectReader:
 
 
 COMPARE_NAMES_MAX = 200
+COMPARE_TEXT_CHARS = 300
 _TABLE_FIELDS = ("layer", "kind", "fact_type", "grain", "scd_type", "row_estimate", "description")
 _COLUMN_FIELDS = (
     "data_type",
@@ -1839,7 +1840,9 @@ def _compared_column(column: dict[str, Any], *, protected: bool = False) -> dict
         "nullable": column.get("is_nullable", column.get("nullable")),
         "role": column.get("role"),
         "semantic_type": column.get("semantic_type"),
-        "mapping_type": column.get("mapping_type"),
+        # a source column is loaded as it is: "direct", whatever a Staging column then does
+        "mapping_type": column.get("mapping_type")
+        or ("direct" if "is_protected" in column else None),
         "description": column.get("description"),
         "pii": bool(column.get("pii_category") or column.get("is_pii")),
     }
@@ -1848,15 +1851,25 @@ def _compared_column(column: dict[str, Any], *, protected: bool = False) -> dict
 
 def _compared(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
     protected = one.get("is_protected") is True or other.get("is_protected") is True
-    return _differences(
+    found = _differences(
         _compared_column(one, protected=protected), _compared_column(other, protected=protected)
     )
+    if "is_protected" in one or "is_protected" in other:
+        # a source view has no role or semantic type: that is not a difference
+        found.pop("role", None)
+        found.pop("semantic_type", None)
+    return found
+
+
+def _short(value: Any) -> Any:
+    """A text value redacted, then cut."""
+    return _clip(redact_text(value), COMPARE_TEXT_CHARS) if isinstance(value, str) else value
 
 
 def _differences(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
     empty = (None, False)
     return {
-        k: {"a": one.get(k), "b": other.get(k)}
+        k: {"a": _short(one.get(k)), "b": _short(other.get(k))}
         for k in _COLUMN_FIELDS
         if one.get(k) != other.get(k) and not (one.get(k) in empty and other.get(k) in empty)
     }
@@ -1876,29 +1889,47 @@ def _compare_tables(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any
     # ``source_column_id``, shown as ``source_column``), so a renamed one still pairs.
     across = {one["object"], other["object"]} == {"source_table", "dw_table"}
 
-    def keyed(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        return {
-            (c.get("source_column") if across and c.get("source_column") else c["name"]): c
-            for c in found["columns"]
-        }
+    def keyed(found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+        columns: dict[str, list[dict[str, Any]]] = {}
+        for c in found["columns"]:
+            key = c.get("source_column") if across and c.get("source_column") else c["name"]
+            columns.setdefault(key.lower(), []).append(c)
+        return columns
 
     left, right = keyed(one), keyed(other)
     table_differences = {
-        field: {"a": _table_value(one, field), "b": _table_value(other, field)}
+        field: {"a": _short(_table_value(one, field)), "b": _short(_table_value(other, field))}
         for field in _TABLE_FIELDS
         if _table_value(one, field) != _table_value(other, field)
     }
     in_both = []
+    ambiguous: list[str] = []
     for key in left.keys() & right.keys():
-        differences = _compared(left[key], right[key])
+        if len(left[key]) > 1 or len(right[key]) > 1:  # names that differ only by case
+            ambiguous.append(key)
+            continue
+        [mine], [theirs] = left[key], right[key]
+        differences = _compared(mine, theirs)
         if differences:
-            names = {"a": left[key]["name"], "b": right[key]["name"]}
+            names = {"a": mine["name"], "b": theirs["name"]}
             renamed = {"names": names} if names["a"] != names["b"] else {}
-            in_both.append({"name": key, **renamed, "differences": differences})
+            in_both.append({"name": mine["name"], **renamed, "differences": differences})
     in_both.sort(key=lambda d: d["name"].lower())
-    only_a = sorted((left[k]["name"] for k in left.keys() - right.keys()), key=str.lower)
-    only_b = sorted((right[k]["name"] for k in right.keys() - left.keys()), key=str.lower)
+
+    def only(mine: dict[str, list[dict[str, Any]]], theirs: dict[str, Any]) -> list[str]:
+        names = (c["name"] for k in mine.keys() - theirs.keys() for c in mine[k])
+        return sorted(names, key=str.lower)
+
+    only_a, only_b = only(left, right), only(right, left)
     cut = max(len(only_a), len(only_b), len(in_both)) > COMPARE_NAMES_MAX
+    notes = [
+        *([f"Lists are cut at {COMPARE_NAMES_MAX}."] if cut else []),
+        *(
+            [f"Not paired, several columns share a name apart from case: {sorted(ambiguous)}."]
+            if ambiguous
+            else []
+        ),
+    ]
     return _without_none(
         {
             "a": _compared_ref(one),
@@ -1906,9 +1937,9 @@ def _compare_tables(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any
             "table_differences": table_differences,
             "only_in_a": only_a[:COMPARE_NAMES_MAX],
             "only_in_b": only_b[:COMPARE_NAMES_MAX],
-            "columns_in_both": len(left.keys() & right.keys()),
+            "columns_in_both": len(left.keys() & right.keys()) - len(ambiguous),
             "columns_with_differences": in_both[:COMPARE_NAMES_MAX],
-            "note": f"Lists are cut at {COMPARE_NAMES_MAX}." if cut else None,
+            "note": " ".join(notes) or None,
         }
     )
 

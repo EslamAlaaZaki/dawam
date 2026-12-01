@@ -39,9 +39,9 @@ def test_a_source_table_and_its_staging_table_pair_by_source_column(
     assert status == "ok", result
     assert result["table_differences"]["layer"] == {"a": "source", "b": "staging"}
     assert result["a"]["name"] == "customers" and result["b"]["layer"] == "staging"
-    hashed = [c for c in result["columns_with_differences"] if c["differences"].get("mapping_type")]
-    [national] = [c for c in hashed if c["name"] == "national_id"]
-    assert national["differences"]["mapping_type"] == {"a": None, "b": "hashed"}
+    [national] = result["columns_with_differences"]  # only the real difference
+    assert national["name"] == "national_id"
+    assert national["differences"] == {"mapping_type": {"a": "direct", "b": "hashed"}}
     assert "cust_no" not in result["only_in_a"] and renamed["name"] not in result["only_in_b"]
     assert result["columns_in_both"] >= 1
     # a Protected Column shows its PII status and mapping type only, never its type or role
@@ -69,8 +69,20 @@ def test_a_renamed_staging_column_still_pairs_with_its_source_column():
         "name": "orders",
         "kind": "table",
         "columns": [
-            {"id": "1", "name": "cust_no", "data_type": "int", "is_nullable": False},
-            {"id": "2", "name": "legacy", "data_type": "int", "is_nullable": True},
+            {
+                "id": "1",
+                "name": "cust_no",
+                "data_type": "int",
+                "is_nullable": False,
+                "is_protected": False,
+            },
+            {
+                "id": "2",
+                "name": "legacy",
+                "data_type": "int",
+                "is_nullable": True,
+                "is_protected": False,
+            },
         ],
     }
     staging = {
@@ -98,4 +110,48 @@ def test_a_renamed_staging_column_still_pairs_with_its_source_column():
     [paired] = result["columns_with_differences"]
     assert paired["name"] == "cust_no"
     assert paired["names"] == {"a": "cust_no", "b": "customer_number"}
-    assert set(paired["differences"]) == {"data_type", "mapping_type"}
+    assert set(paired["differences"]) == {"data_type"}  # direct is what a source column is
+
+
+def test_names_differing_by_case_pair_and_a_collision_is_noted_not_dropped():
+    def table(object_kind: str, names: list[str]) -> dict:
+        return {
+            "object": object_kind,
+            "id": "x",
+            "name": "t",
+            "columns": [
+                {
+                    "id": n,
+                    "name": n,
+                    "data_type": "int",
+                    "nullable": True,
+                    "description": "",
+                }
+                for n in names
+            ],
+        }
+
+    result = _compare_tables(table("dw_table", ["Id", "a", "A"]), table("dw_table", ["ID", "a"]))
+
+    assert result["columns_in_both"] == 1
+    assert "a" in result["note"] and True
+    assert result["only_in_a"] == [] and result["only_in_b"] == []
+
+
+def test_a_long_description_difference_is_cut():
+    one = {
+        "object": "dw_table",
+        "id": "x",
+        "name": "t",
+        "columns": [{"id": "1", "name": "c", "description": "x" * 900}],
+    }
+    two = {
+        "object": "dw_table",
+        "id": "y",
+        "name": "t",
+        "columns": [{"id": "2", "name": "c", "description": "short"}],
+    }
+
+    [column] = _compare_tables(one, two)["columns_with_differences"]
+
+    assert len(column["differences"]["description"]["a"]) == 300
