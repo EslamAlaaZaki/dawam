@@ -108,3 +108,23 @@ def test_list_kpis_answers_the_filter_questions_in_one_call(
 def test_list_kpis_hides_suggested_kpis_from_a_viewer(roles: RoleClients, model, fake_llm):
     status, _ = use(roles, fake_llm, "list_kpis", review_state="suggested")
     assert status == "refused"
+
+
+def test_list_kpis_gives_each_kpi_its_own_links_when_they_share_a_column(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    amount, rate = warehouse["amount"]["id"], warehouse["rate"]["id"]
+    total = created(roles, name="Total loans")
+    mix = created(roles, name="Loan mix")
+    created(roles, name="Unlinked")
+    assert test_kpi_links.put_links(roles, total, [amount]).status_code == 200
+    assert test_kpi_links.put_links(roles, mix, [rate, amount]).status_code == 200
+
+    body = payload(use(roles, fake_llm, "list_kpis")[1])
+
+    links = {k["name"]: [c["column"] for c in k["linked_columns"]] for k in body["kpis"]}
+    assert links == {
+        "Loan mix": ["fact_loan.amount", "fact_loan.rate"],
+        "Total loans": ["fact_loan.amount"],
+        "Unlinked": [],
+    }

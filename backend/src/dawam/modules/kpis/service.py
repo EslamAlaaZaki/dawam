@@ -38,6 +38,7 @@ from dawam.platform.pii_validators import redact_text
 from .links import (
     check_links,
     described,
+    described_many,
     drop_links,
     link_ids,
     restore_links,
@@ -1120,6 +1121,31 @@ class KpiService:
             return KpiLinks(
                 record.version, [_link_view(c) for c in described(db, workspace_id, kpi_id)]
             )
+
+    def links_of(
+        self, user: User, workspace_id: uuid.UUID, kpi_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[KpiLink]]:
+        """``links`` for many KPIs at once (any member): each KPI's linked DW columns, in
+        the same order. KPIs of another Workspace, and suggested or rejected ones without
+        ``kpi.view_review``, are left out, as are KPIs without links."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        if not kpi_ids:
+            return {}
+        with Session(self._engine) as db:
+            states = dict(
+                db.execute(
+                    sa.select(KpiRecord.id, KpiRecord.review_state).where(
+                        KpiRecord.id.in_(kpi_ids), KpiRecord.workspace_id == workspace_id
+                    )
+                ).all()
+            )
+            if any(state not in CATALOG_STATES for state in states.values()):
+                try:
+                    self._workspaces.authorize(user, Action.VIEW_KPI_REVIEW, workspace_id)
+                except ApiError:
+                    states = {k: v for k, v in states.items() if v in CATALOG_STATES}
+            found = described_many(db, workspace_id, list(states))
+            return {kpi_id: [_link_view(c) for c in cols] for kpi_id, cols in found.items()}
 
     def set_links(
         self,

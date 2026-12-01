@@ -2822,9 +2822,12 @@ def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
         cursor=args.cursor,
     )
     names = {s.id: s.name for s in services.systems.list(ctx.user, ctx.workspace_id).items}
+    linked = services.kpis.links_of(
+        ctx.user, ctx.workspace_id, [k.id for k in page.items if k.link_count]
+    )
     rows = []
     for k in page.items:
-        links = services.kpis.links(ctx.user, ctx.workspace_id, k.id).items if k.link_count else []
+        links = linked.get(k.id, [])
         rows.append(
             {
                 "id": k.id,

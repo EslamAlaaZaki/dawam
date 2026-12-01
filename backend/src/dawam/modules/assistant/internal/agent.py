@@ -150,8 +150,9 @@ def _failed_twice(
     return failures >= REPEAT_FAILURES
 
 
-TOOL_SEARCH_THRESHOLD = 30
-"""Above this many tools, only the relevant ones are sent, plus ``find_tools``."""
+TOOL_SEARCH_THRESHOLD = 50
+"""Above this many tools, only the relevant ones are sent, plus ``find_tools``. Above the
+chat's full set (42), so a chat sends every tool up front: no ``find_tools`` call first."""
 FIND_TOOLS_LIMIT = 5
 ALWAYS_SENT = frozenset({"web_search", "web_fetch", "write_plan", "update_plan"})
 """Sent up front whenever they are offered, even with tool search on: a model asked about
