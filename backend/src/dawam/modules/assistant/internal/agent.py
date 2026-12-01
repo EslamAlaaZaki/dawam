@@ -225,6 +225,7 @@ TOOL_KEYWORDS: dict[str, str] = {
     "recall": "memory",
     "search_documents": "documents policy",
     "list_change_sets": "pending proposals review change set",
+    "get_activity": "activity history who changed edited recently",
 }
 """Words a tool answers to besides its name (what it replaced, how members call it); scored
 like name words."""

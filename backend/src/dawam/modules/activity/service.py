@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -102,6 +102,53 @@ def record_activity(
     )
 
 
+@dataclass(frozen=True)
+class ActivityCount:
+    key: str
+    """The day (``YYYY-MM-DD``, UTC), the actor's id or the object type."""
+    label: str
+    """The actor's current display name; the key itself for a day or an object type."""
+    count: int
+
+
+@dataclass(frozen=True)
+class ActivityCounts:
+    groups: list[ActivityCount]
+    """Days newest first; actors and object types by count, most first."""
+    total: int
+    """Events matching the filters, whatever the cap on ``groups``."""
+
+
+GROUP_BY = ("day", "actor", "object_type")
+MAX_GROUPS = 60
+
+
+def _filters(
+    workspace_id: uuid.UUID,
+    *,
+    since: datetime | None,
+    until: datetime | None,
+    object_id: str | None,
+    object_type: str | None,
+    actor_id: uuid.UUID | None,
+    verb: str | None,
+) -> list[Any]:
+    conditions: list[Any] = [ActivityEventRecord.workspace_id == workspace_id]
+    if since is not None:
+        conditions.append(ActivityEventRecord.created_at >= since)
+    if until is not None:
+        conditions.append(ActivityEventRecord.created_at <= until)
+    if object_id is not None:
+        conditions.append(ActivityEventRecord.object_id == object_id)
+    if object_type is not None:
+        conditions.append(ActivityEventRecord.object_type == object_type)
+    if actor_id is not None:
+        conditions.append(ActivityEventRecord.actor_id == actor_id)
+    if verb is not None:
+        conditions.append(ActivityEventRecord.verb == verb)
+    return conditions
+
+
 class ActivityService:
     """Reads the activity feed. Does not authorize: the caller checks the user may
     view the Workspace first (``WorkspaceService.authorize``)."""
@@ -116,12 +163,29 @@ class ActivityService:
         *,
         limit: int = DEFAULT_PAGE_SIZE,
         cursor: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        object_id: str | None = None,
+        object_type: str | None = None,
+        actor_id: uuid.UUID | None = None,
+        verb: str | None = None,
     ) -> ActivityPage:
-        """The Workspace's events, newest first. Raises ``ApiError`` 422
+        """The Workspace's events, newest first, optionally narrowed (``since`` and
+        ``until`` are aware datetimes, both inclusive). Raises ``ApiError`` 422
         ``invalid_cursor`` for a cursor this method did not return."""
         query = (
             sa.select(ActivityEventRecord)
-            .where(ActivityEventRecord.workspace_id == workspace_id)
+            .where(
+                *_filters(
+                    workspace_id,
+                    since=since,
+                    until=until,
+                    object_id=object_id,
+                    object_type=object_type,
+                    actor_id=actor_id,
+                    verb=verb,
+                )
+            )
             .order_by(ActivityEventRecord.created_at.desc(), ActivityEventRecord.id.desc())
             .limit(limit + 1)
         )
@@ -157,6 +221,88 @@ class ActivityService:
             last = page[-1]
             next_cursor = encode_cursor(last.created_at.isoformat(), str(last.id))
         return ActivityPage(items=items, next_cursor=next_cursor)
+
+    def find_actor(self, workspace_id: uuid.UUID, text: str) -> list[ActivityActor]:
+        """The users with events in the Workspace whose display name contains ``text``
+        (any case), by name: who "Maya" or "maya k" may mean."""
+        with Session(self._engine) as db:
+            ids = set(
+                db.scalars(
+                    sa.select(ActivityEventRecord.actor_id)
+                    .where(
+                        ActivityEventRecord.workspace_id == workspace_id,
+                        ActivityEventRecord.actor_id.is_not(None),
+                    )
+                    .distinct()
+                )
+            )
+        needle = text.casefold()
+        found = [
+            ActivityActor(user_id=u.id, display_name=u.display_name)
+            for u in self._auth.users_by_id({i for i in ids if i is not None}).values()
+            if needle in u.display_name.casefold()
+        ]
+        return sorted(found, key=lambda a: a.display_name.casefold())
+
+    def count(
+        self,
+        workspace_id: uuid.UUID,
+        group_by: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        object_id: str | None = None,
+        object_type: str | None = None,
+        actor_id: uuid.UUID | None = None,
+        verb: str | None = None,
+    ) -> ActivityCounts:
+        """Events per ``day`` (UTC), ``actor`` or ``object_type`` (``GROUP_BY``), with the
+        same filters as ``list``; one ``GROUP BY`` query, no rows loaded. At most
+        ``MAX_GROUPS`` groups: the newest days, the busiest actors and types."""
+        where = _filters(
+            workspace_id,
+            since=since,
+            until=until,
+            object_id=object_id,
+            object_type=object_type,
+            actor_id=actor_id,
+            verb=verb,
+        )
+        key: Any
+        if group_by == "day":
+            key = sa.cast(sa.func.timezone("UTC", ActivityEventRecord.created_at), sa.Date)
+        elif group_by == "actor":
+            key = ActivityEventRecord.actor_id
+        elif group_by == "object_type":
+            key = ActivityEventRecord.object_type
+        else:
+            raise ValueError(f"group_by must be one of {GROUP_BY}")
+        n = sa.func.count().label("n")
+        order = [key.desc()] if group_by == "day" else [n.desc(), key.asc().nulls_last()]
+        query = (sa.select(key.label("k"), n).where(*where).group_by(key).order_by(*order)).limit(
+            MAX_GROUPS
+        )
+        with Session(self._engine) as db:
+            rows = list(db.execute(query))
+            total = db.scalar(sa.select(sa.func.count()).where(*where)) or 0
+        users: Mapping[uuid.UUID, User] = {}
+        if group_by == "actor":
+            users = self._auth.users_by_id({k for k, _ in rows if k is not None})
+        groups = []
+        for k, count in rows:
+            if group_by == "actor":
+                user = users.get(k) if k is not None else None
+                groups.append(
+                    ActivityCount(
+                        key=str(k) if k is not None else "",
+                        label=user.display_name if user else "(a removed member)",
+                        count=count,
+                    )
+                )
+            else:
+                text = k.isoformat() if isinstance(k, date) else str(k)
+                groups.append(ActivityCount(key=text, label=text, count=count))
+        return ActivityCounts(groups=groups, total=total)
 
 
 def _is_uuid(value: str | None) -> bool:

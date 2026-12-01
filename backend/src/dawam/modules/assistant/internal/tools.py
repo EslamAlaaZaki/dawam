@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
+from dawam.modules.activity import ActivityService
 from dawam.modules.auth import User
 from dawam.modules.changesets import ChangeSetService, ProposedItem
 from dawam.modules.collaboration import CommentService
@@ -125,6 +126,7 @@ class ToolServices:
     staging_mappings: StagingMappingsService
     catalog_suggestions: CatalogSuggestionService
     comments: CommentService
+    activity: ActivityService
     web: WebService | None = None
     """Web search and web fetch (ADR 0008); ``None``: the web tools are never offered."""
     memory: MemoryService | None = None
@@ -414,6 +416,31 @@ class _ListChangeSets(BaseModel):
         default=False,
         description="Put each Change Set's items in the list (5 a page), for \"what did my "
         'last proposal change?" in one call.',
+    )
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
+class _GetActivity(BaseModel):
+    since: datetime | None = Field(default=None, description="Only events at or after this.")
+    until: datetime | None = Field(default=None, description="Only events at or before this.")
+    object_id: str | None = Field(
+        default=None, max_length=64, description="Only events on this object (its id)."
+    )
+    object_type: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Only events on this kind of object, e.g. `kpi`, `dw_table`, `file`.",
+    )
+    actor: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Only events by this member: their id, or part of their name.",
+    )
+    verb: str | None = Field(
+        default=None, max_length=64, description="Only this verb, e.g. `kpi.updated`."
+    )
+    group_by: Literal["day", "actor", "object_type"] | None = Field(
+        default=None, description="Count the events per day, member or object type, not list them."
     )
     cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
 
@@ -2838,6 +2865,101 @@ def _list_change_sets(ctx: ToolContext, args: _ListChangeSets) -> Any:
     return _without_none({"change_sets": rows, "next_cursor": page.next_cursor})
 
 
+ACTIVITY_PAGE = 50
+ACTIVITY_DETAIL_CHARS = 200
+ACTIVITY_OPENABLE = frozenset({"kpi", "dw_table", "dw_column", "source_table", "source_column"})
+"""Activity object types whose ``object_id`` is an id ``get_object`` reads."""
+
+
+def _activity_detail(details: dict[str, Any] | None) -> str | None:
+    """The event's details as one short line: ``key: value`` pairs, redacted, then cut."""
+    if not details:
+        return None
+    safe = _redacted(details)
+    line = "; ".join(
+        f"{k}: {json.dumps(v, default=str, ensure_ascii=False)}" for k, v in safe.items()
+    )
+    return _clip(line, ACTIVITY_DETAIL_CHARS)
+
+
+def _activity_row(item: Any) -> dict[str, Any]:
+    openable = item.object_type in ACTIVITY_OPENABLE and _is_uuid_text(item.object_id)
+    return _without_none(
+        {
+            "at": item.created_at,
+            "by": item.actor.display_name if item.actor else None,
+            "by_id": item.actor.user_id if item.actor else None,
+            "verb": item.verb,
+            "object_type": item.object_type,
+            "object_id": item.object_id,
+            "object": _clip(redact_text(item.object_label), 120) if item.object_label else None,
+            "detail": _activity_detail(item.details),
+            "open": {"tool": "get_object", "id": item.object_id} if openable else None,
+        }
+    )
+
+
+def _is_uuid_text(value: str | None) -> bool:
+    try:
+        uuid.UUID(value or "")
+    except ValueError:
+        return False
+    return True
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value and not value.tzinfo else value
+
+
+def _get_activity(ctx: ToolContext, args: _GetActivity) -> Any:
+    """The Workspace activity feed (the Workspace page's: every member sees all of it),
+    never the admin audit log. Read-only."""
+    service = ctx.services.activity
+    actor_id: uuid.UUID | None = None
+    if args.actor is not None:
+        if _is_uuid_text(args.actor):
+            actor_id = uuid.UUID(args.actor)
+        else:
+            found = service.find_actor(ctx.workspace_id, args.actor)
+            if not found:
+                return {"events": [], "note": f"No member named like `{args.actor}` has activity."}
+            if len(found) > 1:
+                return {
+                    "events": [],
+                    "note": "More than one member matches; repeat with an id as `actor`.",
+                    "matches": [{"id": a.user_id, "name": a.display_name} for a in found[:10]],
+                }
+            actor_id = found[0].user_id
+    filters: dict[str, Any] = {
+        "since": _aware(args.since),
+        "until": _aware(args.until),
+        "object_id": args.object_id,
+        "object_type": args.object_type,
+        "actor_id": actor_id,
+        "verb": args.verb,
+    }
+    if args.group_by is not None:
+        counts = service.count(ctx.workspace_id, args.group_by, **filters)
+        return {
+            "group_by": args.group_by,
+            "groups": [
+                _without_none(
+                    {
+                        args.group_by: g.label if args.group_by == "actor" else g.key,
+                        "id": g.key if args.group_by == "actor" and g.key else None,
+                        "count": g.count,
+                    }
+                )
+                for g in counts.groups
+            ],
+            "total": counts.total,
+        }
+    page = service.list(ctx.workspace_id, limit=ACTIVITY_PAGE, cursor=args.cursor, **filters)
+    return _without_none(
+        {"events": [_activity_row(i) for i in page.items], "next_cursor": page.next_cursor}
+    )
+
+
 def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
     """Columns by structured filters (all optional, ANDed) over the Source Schemas and the
     DW model. A filter a column cannot answer (a DW role on a source column) excludes it."""
@@ -4093,6 +4215,21 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.VIEW_WORKSPACE,
         _list_change_sets,
+    ),
+    Tool(
+        "get_activity",
+        "Read the Workspace activity log: who changed what and when, newest first, 50 a page. "
+        "Filters: since, until (timestamps), object_id, object_type (kpi, dw_table, dw_column, "
+        "file, ...), actor (a member's id or part of their name), verb (e.g. kpi.updated). "
+        "Each row: when, who, verb, object type, id and name, a short detail line, and an "
+        "`open` call when get_object reads that object. `group_by` (day, actor, object_type) "
+        "returns counts instead of rows. Not the admin audit log. `next_cursor` (pass it as "
+        '`cursor`) gets the next page. "What changed this week?" is since; "who edited '
+        'dim_customer?" is object_id.',
+        _GetActivity,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_activity,
     ),
     Tool(
         "describe_image",

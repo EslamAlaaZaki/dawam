@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
+from dawam.modules.activity import ActivityService
 from dawam.modules.auth import AuthService
 from dawam.modules.changesets import ChangeSetService, ObjectHandlers
 from dawam.modules.collaboration import CommentService
@@ -172,6 +173,7 @@ def build_assistant_service(
                 notifications=NotificationService(engine, clock=clock),
                 clock=clock,
             ),
+            activity=ActivityService(engine, auth=AuthService(engine, settings, clock=clock)),
             web=WebService(
                 engine,
                 encryption_key=encryption_key,
