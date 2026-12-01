@@ -43,7 +43,7 @@ PLAN_TOOLS = frozenset({"write_plan", "update_plan"})
 SUPERVISOR_TOOLS = PLAN_TOOLS | {ASK_MEMBER, *VERIFY_TOOLS}
 """The supervisor's own tools besides ``delegate``; the checks are for self-verification."""
 
-_LOOKUP = frozenset({"search_catalog", "get_object", "workspace_overview", "search_workspace"})
+_LOOKUP = frozenset({"get_object", "workspace_overview", "search_workspace"})
 
 
 @dataclass(frozen=True)
@@ -68,7 +68,6 @@ SPECIALISTS: Mapping[str, Specialist] = {
                 "get_snapshot_diff",
                 "get_relationships",
                 "get_pii_findings",
-                "get_lineage",
                 "explore_graph",
                 "search_documents",
                 "list_files",
@@ -87,7 +86,6 @@ SPECIALISTS: Mapping[str, Specialist] = {
             _LOOKUP
             | {
                 "get_relationships",
-                "get_lineage",
                 "explore_graph",
                 "get_score",
                 "explain_check",
@@ -104,7 +102,6 @@ SPECIALISTS: Mapping[str, Specialist] = {
             | {
                 "get_profile",
                 "get_relationships",
-                "get_lineage",
                 "explore_graph",
                 "run_validation",
                 "draft_mappings",
@@ -115,7 +112,7 @@ SPECIALISTS: Mapping[str, Specialist] = {
             "the KPI analyst: reads and suggests KPIs and links them to the DW",
             _LOOKUP
             | {
-                "get_lineage",
+                "explore_graph",
                 "search_documents",
                 "suggest_kpis",
                 "get_kpi_link_candidates",

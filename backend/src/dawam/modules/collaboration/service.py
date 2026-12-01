@@ -188,6 +188,21 @@ class CommentService:
             for root in roots
         ]
 
+    def open_thread_count(self, user: User, workspace_id: uuid.UUID) -> int:
+        """How many threads of the Workspace are unresolved (any member)."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            return (
+                db.scalar(
+                    sa.select(sa.func.count()).where(
+                        CommentRecord.workspace_id == workspace_id,
+                        CommentRecord.parent_id.is_(None),
+                        CommentRecord.resolved_at.is_(None),
+                    )
+                )
+                or 0
+            )
+
     def resolve(self, user: User, workspace_id: uuid.UUID, comment_id: uuid.UUID) -> Comment:
         """Mark a thread resolved (any member; idempotent). 404 if the comment is not in
         the Workspace; 422 if it is a reply."""

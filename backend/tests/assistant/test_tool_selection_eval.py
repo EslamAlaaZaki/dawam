@@ -53,7 +53,7 @@ def test_recorded_fakes_score_above_the_pass_mark_and_report_the_prompt_version(
 def test_the_runner_tells_a_wrong_tool_from_wrong_arguments():
     base = {
         **cases()[0],
-        "expected": {"tool": "search_catalog", "arguments": {"query": "customer"}},
+        "expected": {"tool": "search_workspace", "arguments": {"query": "customer"}},
     }
 
     def outcome(tool: str, arguments: dict[str, Any]) -> tuple[bool, bool]:
@@ -61,5 +61,5 @@ def test_the_runner_tells_a_wrong_tool_from_wrong_arguments():
         return result.right_tool, result.right_arguments
 
     assert outcome("get_score", {}) == (False, False)
-    assert outcome("search_catalog", {"query": "x"}) == (True, False)
-    assert outcome("search_catalog", {"query": "customer", "limit": 5}) == (True, True)
+    assert outcome("search_workspace", {"query": "x"}) == (True, False)
+    assert outcome("search_workspace", {"query": "customer", "limit": 5}) == (True, True)

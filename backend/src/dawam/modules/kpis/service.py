@@ -38,6 +38,7 @@ from dawam.platform.pii_validators import redact_text
 from .links import (
     check_links,
     described,
+    described_many,
     drop_links,
     link_ids,
     restore_links,
@@ -143,6 +144,8 @@ class KpiPage:
     next_cursor: str | None
     rule_suggestions: list[RuleSuggestion] = field(default_factory=list)
     """Open rule-based suggestions (first page, when asked for)."""
+    total: int | None = None
+    """How many KPIs match all the filters (only when ``count_total`` is asked for)."""
     rejected_rule_suggestions: list[RejectedRuleSuggestion] = field(default_factory=list)
     """Dismissed rule-based suggestions (first page, when asked for)."""
 
@@ -839,6 +842,12 @@ class KpiService:
         data_warehouse: bool = False,
         review: str = "catalog",
         rule_suggestions: bool = False,
+        status: str | None = None,
+        review_state: str | None = None,
+        has_formula_sql: bool | None = None,
+        has_links: bool | None = None,
+        name_contains: str | None = None,
+        count_total: bool = False,
         limit: int = DEFAULT_PAGE_SIZE,
         cursor: str | None = None,
     ) -> KpiPage:
@@ -848,7 +857,10 @@ class KpiService:
         ``rule_suggestions`` (with ``review`` ``all``) adds the open and the dismissed
         rule-based suggestions to the first page, so the Data Warehouse page needs one
         request. 422 ``invalid_filter`` if both scopes are asked for, or the suggestions
-        without ``review`` ``all``."""
+        without ``review`` ``all``. The optional filters (all ANDed): ``status``,
+        ``review_state`` (``suggested`` and ``rejected`` need ``review`` ``all``),
+        ``has_formula_sql``, ``has_links`` and ``name_contains`` (case-insensitive);
+        ``count_total`` adds the number of matches to the page."""
         self._workspaces.authorize(
             user,
             Action.VIEW_KPI_REVIEW if review == "all" else Action.VIEW_WORKSPACE,
@@ -864,18 +876,26 @@ class KpiService:
             )
         if source_system_id is not None:
             self._systems.get(user, workspace_id, source_system_id)
-        query = (
-            sa.select(KpiRecord)
-            .where(KpiRecord.workspace_id == workspace_id)
-            .order_by(KpiRecord.name, KpiRecord.id)
-            .limit(limit + 1)
-        )
+        base = sa.select(KpiRecord).where(KpiRecord.workspace_id == workspace_id)
         if review != "all":
-            query = query.where(KpiRecord.review_state.in_(CATALOG_STATES))
+            base = base.where(KpiRecord.review_state.in_(CATALOG_STATES))
         if source_system_id is not None:
-            query = query.where(KpiRecord.source_system_id == source_system_id)
+            base = base.where(KpiRecord.source_system_id == source_system_id)
         elif data_warehouse:
-            query = query.where(KpiRecord.source_system_id.is_(None))
+            base = base.where(KpiRecord.source_system_id.is_(None))
+        if status is not None:
+            base = base.where(KpiRecord.status == status)
+        if review_state is not None:
+            base = base.where(KpiRecord.review_state == review_state)
+        if has_formula_sql is not None:
+            sql = KpiRecord.formula_sql
+            base = base.where(sql.is_not(None) if has_formula_sql else sql.is_(None))
+        if has_links is not None:
+            linked = sa.exists().where(KpiLinkRecord.kpi_id == KpiRecord.id)
+            base = base.where(linked if has_links else ~linked)
+        if name_contains:
+            base = base.where(KpiRecord.name.icontains(name_contains, autoescape=True))
+        query = base.order_by(KpiRecord.name, KpiRecord.id).limit(limit + 1)
         if cursor is not None:
             after_name, after_id = decode_cursor(cursor, 2)
             try:
@@ -889,6 +909,11 @@ class KpiService:
             records = list(db.scalars(query))
             page = records[:limit]
             items = _views(db, workspace_id, page)
+            total = (
+                db.scalar(sa.select(sa.func.count()).select_from(base.subquery()))
+                if count_total
+                else None
+            )
             open_ones: list[RuleSuggestion] = []
             rejected: list[RejectedRuleSuggestion] = []
             if rule_suggestions and cursor is None:
@@ -900,6 +925,7 @@ class KpiService:
         return KpiPage(
             items=items,
             next_cursor=next_cursor,
+            total=total,
             rule_suggestions=open_ones,
             rejected_rule_suggestions=rejected,
         )
@@ -1095,6 +1121,31 @@ class KpiService:
             return KpiLinks(
                 record.version, [_link_view(c) for c in described(db, workspace_id, kpi_id)]
             )
+
+    def links_of(
+        self, user: User, workspace_id: uuid.UUID, kpi_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[KpiLink]]:
+        """``links`` for many KPIs at once (any member): each KPI's linked DW columns, in
+        the same order. KPIs of another Workspace, and suggested or rejected ones without
+        ``kpi.view_review``, are left out, as are KPIs without links."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        if not kpi_ids:
+            return {}
+        with Session(self._engine) as db:
+            states = dict(
+                db.execute(
+                    sa.select(KpiRecord.id, KpiRecord.review_state).where(
+                        KpiRecord.id.in_(kpi_ids), KpiRecord.workspace_id == workspace_id
+                    )
+                ).all()
+            )
+            if any(state not in CATALOG_STATES for state in states.values()):
+                try:
+                    self._workspaces.authorize(user, Action.VIEW_KPI_REVIEW, workspace_id)
+                except ApiError:
+                    states = {k: v for k, v in states.items() if v in CATALOG_STATES}
+            found = described_many(db, workspace_id, list(states))
+            return {kpi_id: [_link_view(c) for c in cols] for kpi_id, cols in found.items()}
 
     def set_links(
         self,

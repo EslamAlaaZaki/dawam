@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import functools
 import itertools
 import json
 import logging
@@ -21,13 +22,17 @@ import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
+from dawam.modules.activity import ActivityService
 from dawam.modules.auth import User
 from dawam.modules.changesets import ChangeSetService, ProposedItem
+from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService, Passage, PassageFilters
 from dawam.modules.jobs import PRIORITY_CHAT, JobService
 from dawam.modules.kpis import KpiService, KpiSuggestion
@@ -66,8 +71,10 @@ from dawam.modules.warehouse import (
     MappingDraftPlan,
     MappingDraftService,
     MappingExportService,
+    MappingService,
     ModelService,
     ScoreService,
+    StagingMappingsService,
     ValidationService,
 )
 from dawam.modules.web import WebService
@@ -115,7 +122,11 @@ class ToolServices:
     systems: SourceSystemService
     connections: ConnectionService
     model: ModelService
+    mappings: MappingService
+    staging_mappings: StagingMappingsService
     catalog_suggestions: CatalogSuggestionService
+    comments: CommentService
+    activity: ActivityService
     web: WebService | None = None
     """Web search and web fetch (ADR 0008); ``None``: the web tools are never offered."""
     memory: MemoryService | None = None
@@ -226,12 +237,6 @@ def _drop_titles(node: Any) -> None:
         _drop_titles(node.get(key))
 
 
-class _SearchCatalog(BaseModel):
-    system_id: uuid.UUID = Field(description=SYSTEM_ID)
-    query: str = Field(min_length=1, max_length=200, description="Part of an object's name.")
-    limit: int = Field(default=20, ge=1, le=50)
-
-
 SearchKind = Literal["source", "dw", "kpi", "document"]
 
 
@@ -240,16 +245,103 @@ class _SearchWorkspace(BaseModel):
     kinds: list[SearchKind] | None = Field(
         default=None,
         description="Where to look: source (Source System tables, views, columns, routines), "
-        "dw (Data Warehouse tables and columns), kpi, document. Leave out to search all.",
+        "dw (Data Warehouse tables and columns), kpi, document. Leave out to search all "
+        "(only source when system_id is given).",
     )
-    limit: int = Field(default=5, ge=1, le=20, description="At most this many per kind.")
+    system_id: uuid.UUID | None = Field(
+        default=None,
+        description="Look only in this Source System's tables, views, columns and routines.",
+    )
+    limit: int = Field(default=5, ge=1, le=50, description="At most this many per kind.")
+
+
+FindLayer = Literal["source", "staging", "core", "mart"]
+FindMappingType = Literal["direct", "hashed", "derived", "constant", "lookup"]
+FindRole = Literal[
+    "sk",
+    "nk",
+    "fk",
+    "measure",
+    "attribute",
+    "degenerate_dimension",
+    "audit",
+    "scd_valid_from",
+    "scd_valid_to",
+    "scd_current_flag",
+    "row_hash",
+]
+FindClassification = Literal["master", "transactional", "reference", "log", "landing"]
+FIND_COLUMNS_MAX = 200
+
+
+class _FindColumns(BaseModel):
+    layer: FindLayer | None = Field(
+        default=None,
+        description="source (Source System columns), or the DW Layer staging, core or mart.",
+    )
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Only this Source System's columns (staging: its origin)."
+    )
+    table_id: uuid.UUID | None = Field(default=None, description="Only this table's columns.")
+    table_name: str | None = Field(
+        default=None, min_length=1, max_length=200, description="Table name contains this."
+    )
+    name_like: str | None = Field(
+        default=None, min_length=1, max_length=200, description="Column name contains this."
+    )
+    data_type: str | None = Field(
+        default=None, min_length=1, max_length=100, description="Data type contains this."
+    )
+    role: FindRole | None = Field(default=None, description="DW columns only.")
+    mapping_type: FindMappingType | None = Field(
+        default=None, description="DW columns only: how the column is filled from the Layer below."
+    )
+    is_pii: bool | None = Field(default=None, description="Personal data (PII) or not.")
+    nullable: bool | None = Field(default=None, description="Allows NULL or not.")
+    has_description: bool | None = Field(default=None, description="Has a description or not.")
+    classification: FindClassification | None = Field(
+        default=None, description="Source columns only: the table's classification."
+    )
+    semantic_type: str | None = Field(
+        default=None, min_length=1, max_length=64, description="DW columns only."
+    )
+    limit: int = Field(default=50, ge=1, le=FIND_COLUMNS_MAX)
+
+
+GET_OBJECT_MAX = 20
+MAX_BRANCH_TEXT = 2_000
+"""A mapping branch's clause longer than this is cut, with a note."""
 
 
 class _GetObject(BaseModel):
-    kind: Literal["kpi", "table", "column", "routine"] = Field(description="The kind of object.")
-    id: uuid.UUID = Field(description="The object's id.")
+    id: uuid.UUID | None = Field(default=None, description="The object's id.")
+    ids: list[uuid.UUID] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=GET_OBJECT_MAX,
+        description="Several objects' ids, of any kinds: the result is a list in this order, "
+        "each with its own error when not found.",
+    )
+    kind: Literal["kpi", "table", "column", "routine"] | None = Field(
+        default=None, description="Optional: the kind is found from the id."
+    )
     system_id: uuid.UUID | None = Field(
-        default=None, description="The Source System's id; needed for a table, column or routine."
+        default=None, description="Optional: look for source objects in this Source System only."
+    )
+    include_mapping: bool = Field(
+        default=True,
+        description="A Core or Mart table's full mapping: integration rule, match keys, "
+        "branches (driving input, joins, filters, GROUP BY, HAVING) and validation errors.",
+    )
+    sources_only: SkipJsonSchema[bool] = False
+    """Set by a KPI suggestion job, never by the model: only source objects are read."""
+
+
+class _CompareObjects(BaseModel):
+    a: uuid.UUID = Field(description="The first table's or column's id.")
+    b: uuid.UUID = Field(description="The second, of the same kind (two tables or two columns).")
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Optional: look for source objects in this Source System only."
     )
 
 
@@ -271,39 +363,127 @@ class _GetSnapshotDiff(BaseModel):
     )
 
 
+LIST_KPIS_PAGE = 50
+
+
+class _ListKpis(BaseModel):
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Only this Source System's KPIs (not with `cross_system`)."
+    )
+    cross_system: bool = Field(
+        default=False,
+        description="Only the cross-system KPIs, documented under the Data Warehouse.",
+    )
+    status: Literal["draft", "in_review", "approved"] | None = None
+    review_state: Literal["live", "accepted", "suggested", "rejected"] | None = Field(
+        default=None,
+        description="Leave out for the KPIs tab (live and accepted). suggested and rejected "
+        "need an owner or editor.",
+    )
+    has_formula_sql: bool | None = Field(
+        default=None, description="true: only KPIs with formula SQL; false: only those without."
+    )
+    has_links: bool | None = Field(
+        default=None, description="true: only KPIs linked to DW columns; false: only unlinked."
+    )
+    name_contains: str | None = Field(default=None, max_length=200)
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
+class _GetJobs(BaseModel):
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="A job's id: its detail (plan, result, log tail, attempts). Leave out to "
+        "list jobs.",
+    )
+    status: Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"] | None = None
+    type: str | None = Field(default=None, max_length=64, description="A job type, e.g. `extract`.")
+    since: datetime | None = Field(default=None, description="Only jobs created at or after this.")
+    started_by_me: bool = Field(default=False, description="Only jobs the member started.")
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
+class _ListChangeSets(BaseModel):
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="A Change Set's id: its items with before and after values. Leave out to "
+        "list Change Sets.",
+    )
+    status: Literal["pending", "applied", "partially_applied", "rejected", "superseded"] | None = (
+        None
+    )
+    origin: str | None = Field(
+        default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
+    )
+    scope: str | None = Field(
+        default=None, max_length=64, description="A scope kind, e.g. `file`, `kpi_links`."
+    )
+    this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
+    since: datetime | None = Field(default=None, description="Only those created at or after this.")
+    with_items: bool = Field(
+        default=False,
+        description="Put each Change Set's items in the list (5 a page), for \"what did my "
+        'last proposal change?" in one call.',
+    )
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
+class _GetActivity(BaseModel):
+    since: datetime | None = Field(default=None, description="Only events at or after this.")
+    until: datetime | None = Field(default=None, description="Only events at or before this.")
+    object_id: str | None = Field(
+        default=None, max_length=64, description="Only events on this object (its id)."
+    )
+    object_type: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Only events on this kind of object, e.g. `kpi`, `dw_table`, `file`.",
+    )
+    actor: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Only events by this member: their id, or part of their name.",
+    )
+    verb: str | None = Field(
+        default=None, max_length=64, description="Only this verb, e.g. `kpi.updated`."
+    )
+    group_by: Literal["day", "actor", "object_type"] | None = Field(
+        default=None, description="Count the events per day, member or object type, not list them."
+    )
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
 class _GetPiiFindings(BaseModel):
     system_id: uuid.UUID = Field(description=SYSTEM_ID)
     status: Literal["suggested", "accepted", "rejected"] | None = None
-
-
-class _GetLineage(BaseModel):
-    node_id: uuid.UUID = Field(
-        description="A source column, DW column, DW table or KPI id to start from."
-    )
-    direction: Literal["upstream", "downstream", "both"] = Field(
-        default="upstream",
-        description="upstream: where it comes from; downstream: what depends on it.",
-    )
-    depth: int = Field(default=64, ge=1, le=64, description="At most this many edges away.")
-
-
-LINEAGE_NODE_LIMIT = 200
-"""The most nodes a ``get_lineage`` result names; the rest are counted."""
 
 
 class _ExploreGraph(BaseModel):
     object_id: uuid.UUID = Field(
         description="A source column, DW column, DW table or KPI id to start from."
     )
-    depth: int = Field(default=1, ge=1, le=2, description="At most this many hops away (1 or 2).")
+    depth: int = Field(default=1, ge=1, le=10, description="At most this many hops away.")
+    direction: Literal["upstream", "downstream", "both"] = Field(
+        default="both",
+        description="upstream: where it comes from; downstream: what depends on it.",
+    )
     system_id: uuid.UUID | None = Field(
         default=None,
         description="The Source System's id, to include its source columns' relationships.",
+    )
+    mode: Literal["graph", "trace"] = Field(
+        default="graph",
+        description="graph: the neighbours up to `depth` hops; trace: full lineage paths from "
+        "source to KPI, each step with its mapping type and expression (`depth` is ignored).",
     )
 
 
 GRAPH_NODE_LIMIT = 100
 """The most nodes an ``explore_graph`` result names; the rest are counted."""
+TRACE_PATH_LIMIT = 20
+"""The most paths an ``explore_graph`` trace returns."""
+TRACE_STEP_LIMIT = 12
+"""The most steps (nodes) one trace path has; a longer chain is cut and flagged."""
 GRAPH_DOCUMENT_LIMIT = 5
 GRAPH_PASSAGE_CHARS = 500
 
@@ -412,6 +592,14 @@ def _workspace_overview(ctx: ToolContext, args: _WorkspaceOverview) -> Any:
             connection = connections.get(system.id)
             snapshots = services.snapshots.list(ctx.user, ctx.workspace_id, system.id)
             files = services.files.list_for_system(ctx.user, ctx.workspace_id, system.id)
+            try:
+                pending = services.catalog_suggestions.pending_count(
+                    ctx.user, ctx.workspace_id, system.id
+                )
+            except ApiError as exc:  # a member who may not review suggestions sees no count
+                if exc.status_code != 403:
+                    raise
+                pending = 0
             systems.append(
                 {
                     "id": system.id,
@@ -428,6 +616,7 @@ def _workspace_overview(ctx: ToolContext, args: _WorkspaceOverview) -> Any:
                     else None,
                     "file_count": len(files.items),
                     "files_truncated": files.next_cursor is not None or None,
+                    "pending_suggestions": pending or None,
                     "link": f"{base}?folder=systems/{system.id}",
                 }
             )
@@ -453,21 +642,25 @@ def _workspace_overview(ctx: ToolContext, args: _WorkspaceOverview) -> Any:
         if exc.status_code != 404:
             raise
         warehouse_files = 0
-    return {
-        "source_systems": [_without_none(s) for s in systems],
-        "dw_layers": [
-            {
-                "layer": name,
-                "table_count": len(tables),
-                "tables": tables,
-                "link": f"{base}/data-warehouse",
-            }
-            for name, tables in layers.items()
-        ],
-        "kpi_count": kpi_count,
-        "data_warehouse_file_count": warehouse_files,
-        "link": base,
-    }
+    return _without_none(
+        {
+            "source_systems": [_without_none(s) for s in systems],
+            "dw_layers": [
+                {
+                    "layer": name,
+                    "table_count": len(tables),
+                    "tables": tables,
+                    "link": f"{base}/data-warehouse",
+                }
+                for name, tables in layers.items()
+            ],
+            "kpi_count": kpi_count,
+            "data_warehouse_file_count": warehouse_files,
+            "open_comment_threads": services.comments.open_thread_count(ctx.user, ctx.workspace_id)
+            or None,
+            "link": base,
+        }
+    )
 
 
 class _ReadFile(BaseModel):
@@ -1178,6 +1371,7 @@ def _column_view(system_id: uuid.UUID, table_id: uuid.UUID, column: Any) -> dict
             "description": column.description,
             "tags": column.tags or None,
             "is_protected": False,
+            "pii_category": column.pii_category,
             "link": _link(system_id, "column", column.id, table_id),
         }
     )
@@ -1208,9 +1402,56 @@ def _table_view(system_id: uuid.UUID, table: Any, definitions: bool) -> dict[str
 
 def _source_tables(ctx: ToolContext, system_id: uuid.UUID | None) -> tuple[uuid.UUID, Any]:
     if system_id is None:
-        raise ApiError(422, "system_required", "Give the Source System's `system_id`.")
+        raise ApiError(
+            422,
+            "system_required",
+            "Give the Source System's `system_id` (a source object's search match carries it). "
+            "A Data Warehouse table or column needs none: read it with get_object.",
+        )
     schema = ctx.services.snapshots.source_schema(ctx.user, ctx.workspace_id, system_id)
     return system_id, schema.content
+
+
+def _open(object_id: uuid.UUID) -> dict[str, Any]:
+    """The call that reads a search match: ``get_object`` reads every object kind."""
+    return {"tool": "get_object", "id": object_id}
+
+
+_NOT_SOURCE = {
+    "dw_table": "a Data Warehouse table",
+    "dw_column": "a Data Warehouse column",
+    "kpi": "a KPI",
+}
+
+
+def _source_only(read: Any) -> Any:
+    """A tool that reads a Source System's data only: when it fails on an id that is really a
+    DW object or a KPI, the error says which tool reads that (a bare 404 sent the model
+    looping)."""
+
+    @functools.wraps(read)
+    def wrapped(ctx: ToolContext, args: Any) -> Any:
+        try:
+            return read(ctx, args)
+        except ApiError as exc:
+            if exc.status_code not in (404, 422):
+                raise
+            for name in ("system_id", "table_id", "column_id"):
+                given = getattr(args, name, None)
+                found = given and _ObjectReader(ctx, _GetObject(id=given))._find(
+                    given, kpi_first=False
+                )
+                if found and found["object"] in _NOT_SOURCE:
+                    raise ApiError(
+                        422,
+                        "not_a_source_object",
+                        f"`{name}` is {_NOT_SOURCE[found['object']]}, not a Source System "
+                        "object. This tool reads source objects only: read it with "
+                        "get_object, or trace it with explore_graph.",
+                    ) from exc
+            raise
+
+    return wrapped
 
 
 def _not_found(what: str) -> ApiError:
@@ -1218,57 +1459,577 @@ def _not_found(what: str) -> ApiError:
 
 
 def _get_object(ctx: ToolContext, args: _GetObject) -> Any:
-    if args.kind == "kpi":
+    """Any object by id, its kind found from the id: a source table, column or routine, a DW
+    table or column, or a KPI. With ``ids``, a list in that order, each failure in place."""
+    reader = _ObjectReader(ctx, args)
+    if args.ids is None:
+        if args.id is None:
+            raise ApiError(422, "id_required", "Give the object's `id`, or several in `ids`.")
+        return reader.read(args.id)
+    results: list[Any] = []
+    for object_id in [*([args.id] if args.id else []), *args.ids]:
+        try:
+            results.append(reader.read(object_id))
+        except ApiError as exc:
+            results.append({"id": object_id, "error": {"code": exc.code, "message": exc.message}})
+        except Exception:  # one bad id never costs the others their answer
+            logger.exception("get_object could not read %s", object_id)
+            failed = {"code": "read_failed", "message": "This object could not be read."}
+            results.append({"id": object_id, "error": failed})
+    return results
+
+
+_KIND_NAMES = {"kpi": "KPI", "table": "Table", "column": "Column", "routine": "Routine"}
+KPIS_IN_TASK = "The KPIs of this scope are listed in the task."
+"""A KPI suggestion job's refusal of a KPI: its task lists them."""
+
+
+class _ObjectReader:
+    """``get_object``'s reads: each Source Schema, the Staging mappings and the DW table names
+    are loaded at most once per call, however many ids it asks for."""
+
+    def __init__(self, ctx: ToolContext, args: _GetObject) -> None:
+        self._ctx = ctx
+        self._args = args
+        self._schemas: list[tuple[uuid.UUID, Any]] | None = None
+        self._staging: list[Any] | None = None
+        self._dw_names: dict[uuid.UUID, str] | None = None
+
+    def read(self, object_id: uuid.UUID) -> Any:
+        """The object, refused when it is not of the asked ``kind`` (the error names what it
+        is) or, for a KPI suggestion job, not a source object."""
+        kind = self._args.kind
+        found = self._find(object_id, kpi_first=kind == "kpi")
+        if found is None:
+            raise _not_found(_KIND_NAMES.get(kind or "", "Object"))
+        actual = found["object"]
+        if self._args.sources_only and not actual.startswith("source_"):
+            message = KPIS_IN_TASK if actual == "kpi" else "Only source objects are read here."
+            raise ApiError(422, "out_of_scope", message)
+        if kind is not None and actual.rsplit("_", 1)[-1] != kind:
+            raise ApiError(
+                404,
+                "not_found",
+                f"{_KIND_NAMES[kind]} not found: this id is a {actual.replace('_', ' ')}.",
+            )
+        return found
+
+    def _find(self, object_id: uuid.UUID, *, kpi_first: bool) -> dict[str, Any] | None:
+        ctx = self._ctx
+        if kpi_first and (kpi := self._kpi_or_none(object_id)) is not None:
+            return kpi
+        table = ctx.services.model.find_table(ctx.user, ctx.workspace_id, object_id)
+        if table is not None:
+            return self._dw(table, object_id)
+        found = self._source(object_id)
+        if found is not None or kpi_first:
+            return found
+        return self._kpi_or_none(object_id)
+
+    def _kpi_or_none(self, kpi_id: uuid.UUID) -> dict[str, Any] | None:
+        try:
+            return self._kpi(kpi_id)
+        except ApiError as exc:
+            if exc.status_code != 404:
+                raise
+            return None
+
+    def _kpi(self, kpi_id: uuid.UUID) -> dict[str, Any]:
+        ctx = self._ctx
         # Suggested and rejected KPIs are not in the catalog the assistant reads.
-        return ctx.services.kpis.get(ctx.user, ctx.workspace_id, args.id, catalog_only=True)
-    system_id, content = _source_tables(ctx, args.system_id)
-    if args.kind == "table":
-        for table in content.tables:
-            if table.id == args.id:
-                return _table_view(system_id, table, ctx.policy.allows(DataSharingLevel.SAMPLES))
-        raise _not_found("Table")
-    if args.kind == "routine":
-        definitions = ctx.policy.allows(DataSharingLevel.SAMPLES)
-        for routine in content.routines:
-            if routine.id == args.id:
-                return _without_none(
-                    {
-                        "id": routine.id,
-                        "db_schema": routine.db_schema,
-                        "name": routine.name,
-                        "kind": routine.kind,
-                        "status": routine.status,
-                        "signature": routine.signature,
-                        "definition": routine.definition if definitions else None,
-                        "definition_note": WITHHELD
-                        if routine.definition and not definitions
-                        else None,
-                        "link": _link(system_id, "routine", routine.id),
-                    }
-                )
-        raise _not_found("Routine")
-    for table in content.tables:
-        for column in table.columns:
-            if column.id == args.id:
-                return {
-                    **_column_view(system_id, table.id, column),
-                    "table": table.name,
-                    "db_schema": table.db_schema,
-                    "table_link": _link(system_id, "table", table.id),
+        kpi = ctx.services.kpis.get(ctx.user, ctx.workspace_id, kpi_id, catalog_only=True)
+        return {"object": "kpi", **dataclasses.asdict(kpi), **self._threads("kpi", kpi_id)}
+
+    # --- source objects ----------------------------------------------------------------
+
+    def _source_schemas(self) -> list[tuple[uuid.UUID, Any]]:
+        if self._schemas is None:
+            if self._args.system_id is not None:
+                self._schemas = [_source_tables(self._ctx, self._args.system_id)]
+            else:
+                self._schemas = [(s.id, content) for s, content in _source_schemas(self._ctx)]
+        return self._schemas
+
+    def _source(self, object_id: uuid.UUID) -> dict[str, Any] | None:
+        definitions = self._ctx.policy.allows(DataSharingLevel.SAMPLES)
+        for system_id, content in self._source_schemas():
+            for table in content.tables:
+                if table.id == object_id:
+                    return self._source_table(system_id, table, definitions)
+                for column in table.columns:
+                    if column.id == object_id:
+                        return self._source_column(system_id, table, column)
+            for routine in content.routines:
+                if routine.id == object_id:
+                    view = _routine_view(system_id, routine, definitions)
+                    return {"object": "source_routine", **view}
+        return None
+
+    def _source_table(self, system_id: uuid.UUID, table: Any, definitions: bool) -> dict[str, Any]:
+        view = _table_view(system_id, table, definitions)
+        staged = self._staged(system_id, table)
+        suggestions = self._suggestions(system_id, table.id)
+        protected = {c.id for c in table.columns if c.is_protected}
+        for column in view["columns"]:
+            if column["id"] in protected:
+                continue  # name and PII category only
+            if staged is not None and column["name"] in staged[1]:
+                column["staging_column"] = staged[1][column["name"]].column_name
+            pending = [_suggestion(s) for s in suggestions if s.column_id == column["id"]]
+            if pending:
+                column["pending_suggestions"] = pending
+        pending = [_suggestion(s) for s in suggestions if s.column_id is None]
+        return _without_none(
+            {
+                "object": "source_table",
+                **view,
+                "staging_table": _staging_ref(self._ctx, staged[0]) if staged else None,
+                "pending_suggestions": pending or None,
+                **self._threads("source_table", table.id),
+            }
+        )
+
+    def _source_column(self, system_id: uuid.UUID, table: Any, column: Any) -> dict[str, Any]:
+        staged = self._staged(system_id, table)
+        staging_column = staged[1].get(column.name) if staged else None
+        pending = (
+            []
+            if column.is_protected  # a description could hint at its values
+            else [
+                _suggestion(s)
+                for s in self._suggestions(system_id, table.id)
+                if s.column_id == column.id
+            ]
+        )
+        return _without_none(
+            {
+                "object": "source_column",
+                **_column_view(system_id, table.id, column),
+                "table": table.name,
+                "db_schema": table.db_schema,
+                "table_link": _link(system_id, "table", table.id),
+                "staging_column": {
+                    **_staging_ref(self._ctx, staged[0]),
+                    "column": staging_column.column_name,
+                    "column_id": staging_column.column_id,
                 }
-    raise _not_found("Column")
+                if staged and staging_column
+                else None,
+                "pending_suggestions": pending or None,
+                **self._threads("source_column", column.id),
+            }
+        )
+
+    def _staging_tables(self) -> list[Any]:
+        if self._staging is None:
+            ctx = self._ctx
+            self._staging = ctx.services.staging_mappings.read(ctx.user, ctx.workspace_id).tables
+        return self._staging
+
+    def _staged(self, system_id: uuid.UUID, table: Any) -> tuple[Any, dict[str, Any]] | None:
+        """The Staging Table built from a source table, with its columns by source column."""
+        for staged in self._staging_tables():
+            if (staged.system_id, staged.source_db_schema, staged.source_table_name) == (
+                system_id,
+                table.db_schema,
+                table.name,
+            ):
+                columns = {c.source_column_name: c for c in staged.columns if c.source_column_name}
+                return staged, columns
+        return None
+
+    def _suggestions(self, system_id: uuid.UUID, table_id: uuid.UUID) -> list[Any]:
+        """The table's pending catalog suggestions; none for a member who may not review them."""
+        ctx = self._ctx
+        try:
+            return ctx.services.catalog_suggestions.list_suggestions(
+                ctx.user, ctx.workspace_id, system_id, table_id=table_id
+            ).items
+        except ApiError as exc:
+            if exc.status_code != 403:
+                raise
+            return []
+
+    # --- DW objects --------------------------------------------------------------------
+
+    def _dw(self, table: Any, object_id: uuid.UUID) -> dict[str, Any]:
+        ctx = self._ctx
+        staged = next((t for t in self._staging_tables() if t.table_id == table.id), None)
+        mapping = (
+            ctx.services.mappings.get_mapping(ctx.user, ctx.workspace_id, table.id)
+            if table.layer != "staging"
+            else None
+        )
+        columns = [self._dw_column(c, staged, mapping) for c in table.columns]
+        link = f"/workspaces/{ctx.workspace_id}/data-warehouse"
+        if object_id != table.id:
+            [column] = [c for c in columns if c["id"] == object_id]
+            return {
+                "object": "dw_column",
+                **column,
+                "table": {"id": table.id, "name": table.name, "layer": table.layer},
+                "link": link,
+                **self._threads("dw_column", object_id),
+            }
+        view: dict[str, Any] = {
+            "object": "dw_table",
+            "id": table.id,
+            "layer": table.layer,
+            "name": table.name,
+            "kind": table.kind,
+            "fact_type": table.fact_type,
+            "grain": table.grain,
+            "scd_type": table.scd_type,
+            "is_conformed": table.is_conformed,
+            "is_aggregate": table.is_aggregate,
+            "description": table.description or None,
+            "status": table.status,
+            "review_flags": table.review_flags or None,
+            "source_table": _without_none(
+                {
+                    "system_id": staged.system_id,
+                    "system": staged.system_name,
+                    "db_schema": staged.source_db_schema,
+                    "table": staged.source_table_name,
+                }
+            )
+            if staged and staged.source_table_name
+            else None,
+            "link": link,
+            "columns": columns,
+        }
+        if mapping is not None and self._args.include_mapping:
+            view["mapping"] = _mapping_view(mapping)
+        return _without_none({**view, **self._threads("dw_table", table.id)})
+
+    def _dw_column(self, column: Any, staged: Any, mapping: Any) -> dict[str, Any]:
+        found: dict[str, Any] = {"mapping_type": "unmapped"}
+        if staged is not None:
+            for c in staged.columns:
+                if c.column_id == column.id:
+                    found = {
+                        "mapping_type": c.mapping_type,
+                        "sql_expression": c.sql_expression or None,
+                        "source_column": c.source_column_name,
+                        "is_pii": c.is_pii or None,
+                    }
+        elif mapping is not None:
+            for c in mapping.columns:
+                if c.column_id == column.id:
+                    found = {
+                        "mapping_type": c.mapping_type,
+                        "sql_expression": c.sql_expression or None,
+                        "rule_text": c.rule_text or None,
+                        "mapping_errors": (c.validation or {}).get("errors") or None,
+                    }
+        references = None
+        if column.references_table_id is not None:
+            references = _without_none(
+                {
+                    "table_id": column.references_table_id,
+                    "table": self._dw_table_names().get(column.references_table_id),
+                    "role_name": column.role_name,
+                }
+            )
+        return _without_none(
+            {
+                "id": column.id,
+                "name": column.name,
+                "data_type": _type_text(column.data_type),
+                "nullable": column.is_nullable,
+                "role": column.role,
+                "references": references,
+                "semantic_type": column.semantic_type,
+                "description": column.description or None,
+                **found,
+                "pii_note": column.pii_note,
+                "review_flags": column.review_flags or None,
+                "status": column.status if column.status != "present" else None,
+            }
+        )
+
+    def _dw_table_names(self) -> dict[uuid.UUID, str]:
+        if self._dw_names is None:
+            ctx = self._ctx
+            tables = ctx.services.model.list_tables(ctx.user, ctx.workspace_id)
+            self._dw_names = {t.id: t.name for t in tables}
+        return self._dw_names
+
+    def _threads(self, object_type: str, object_id: uuid.UUID) -> dict[str, Any]:
+        """The object's open comment threads; resolved ones only as a count."""
+        ctx = self._ctx
+        threads = ctx.services.comments.threads(
+            ctx.user, ctx.workspace_id, object_type=object_type, object_id=object_id
+        )
+        open_threads = [t for t in threads if t.comment.resolved_at is None]
+        return _without_none(
+            {
+                "open_threads": [
+                    {**_comment(t.comment), "replies": [_comment(r) for r in t.replies]}
+                    for t in open_threads
+                ]
+                or None,
+                "resolved_threads": (len(threads) - len(open_threads)) or None,
+            }
+        )
 
 
-def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
+COMPARE_NAMES_MAX = 200
+COMPARE_TEXT_CHARS = 300
+_TABLE_FIELDS = ("layer", "kind", "fact_type", "grain", "scd_type", "row_estimate", "description")
+_COLUMN_FIELDS = (
+    "data_type",
+    "nullable",
+    "role",
+    "semantic_type",
+    "mapping_type",
+    "description",
+    "pii",
+)
+_PROTECTED_FIELDS = ("pii", "mapping_type")
+"""The only fields compared on a pair with a Protected Column: what ``get_object`` shows."""
+
+
+def _compare_objects(ctx: ToolContext, args: _CompareObjects) -> Any:
+    """Two tables or two columns side by side, from the ``get_object`` views: for tables the
+    columns only in one, only in the other and in both (with the fields that differ) and the
+    table-level differences; for columns the fields that differ."""
+    reader = _ObjectReader(
+        ctx, _GetObject(id=args.a, system_id=args.system_id, include_mapping=False)
+    )
+    one, other = reader.read(args.a), reader.read(args.b)
+    kinds = {one["object"].rsplit("_", 1)[-1], other["object"].rsplit("_", 1)[-1]}
+    if not kinds <= {"table", "column"}:
+        raise ApiError(422, "not_comparable", "compare_objects compares two tables or two columns.")
+    if len(kinds) > 1:
+        raise ApiError(
+            422,
+            "kind_mismatch",
+            f"Compare two of the same kind: the first is a {one['object'].replace('_', ' ')}, "
+            f"the second a {other['object'].replace('_', ' ')}.",
+        )
+    if kinds == {"column"}:
+        return {
+            "a": _compared_ref(one),
+            "b": _compared_ref(other),
+            "differences": _compared(one, other),
+        }
+    return _compare_tables(one, other)
+
+
+def _compared_ref(found: dict[str, Any]) -> dict[str, Any]:
+    table = found.get("table")
+    in_dw = isinstance(table, dict)
+    return _without_none(
+        {
+            "object": found["object"],
+            "id": found["id"],
+            "name": found["name"],
+            "table": table["name"] if in_dw else table,
+            "layer": table.get("layer") if in_dw else found.get("layer"),
+            "db_schema": found.get("db_schema"),
+        }
+    )
+
+
+def _compared_column(column: dict[str, Any], *, protected: bool = False) -> dict[str, Any]:
+    """A column's comparable fields, whichever view it came from; with a Protected Column on
+    either side only the PII status and the mapping type are compared."""
+    fields = {
+        "data_type": column.get("data_type"),
+        "nullable": column.get("is_nullable", column.get("nullable")),
+        "role": column.get("role"),
+        "semantic_type": column.get("semantic_type"),
+        # a source column is loaded as it is: "direct", whatever a Staging column then does
+        "mapping_type": column.get("mapping_type")
+        or ("direct" if "is_protected" in column else None),
+        "description": column.get("description"),
+        "pii": bool(column.get("pii_category") or column.get("is_pii")),
+    }
+    return {k: v for k, v in fields.items() if not protected or k in _PROTECTED_FIELDS}
+
+
+def _compared(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    protected = one.get("is_protected") is True or other.get("is_protected") is True
+    found = _differences(
+        _compared_column(one, protected=protected), _compared_column(other, protected=protected)
+    )
+    if "is_protected" in one or "is_protected" in other:
+        # a source view has no role or semantic type: that is not a difference
+        found.pop("role", None)
+        found.pop("semantic_type", None)
+    return found
+
+
+def _short(value: Any) -> Any:
+    """A text value redacted, then cut."""
+    return _clip(redact_text(value), COMPARE_TEXT_CHARS) if isinstance(value, str) else value
+
+
+def _differences(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    empty = (None, False)
+    return {
+        k: {"a": _short(one.get(k)), "b": _short(other.get(k))}
+        for k in _COLUMN_FIELDS
+        if one.get(k) != other.get(k) and not (one.get(k) in empty and other.get(k) in empty)
+    }
+
+
+def _table_value(found: dict[str, Any], field: str) -> Any:
+    if found["object"] == "source_table":
+        if field == "layer":
+            return "source"
+        if field == "scd_type":
+            return found.get("scd_hint")
+    return found.get(field)
+
+
+def _compare_tables(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    # A Staging column pairs with the source column it is built from (its
+    # ``source_column_id``, shown as ``source_column``), so a renamed one still pairs.
+    across = {one["object"], other["object"]} == {"source_table", "dw_table"}
+
+    def keyed(found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+        columns: dict[str, list[dict[str, Any]]] = {}
+        for c in found["columns"]:
+            key = c.get("source_column") if across and c.get("source_column") else c["name"]
+            columns.setdefault(key.lower(), []).append(c)
+        return columns
+
+    left, right = keyed(one), keyed(other)
+    table_differences = {
+        field: {"a": _short(_table_value(one, field)), "b": _short(_table_value(other, field))}
+        for field in _TABLE_FIELDS
+        if _table_value(one, field) != _table_value(other, field)
+    }
+    in_both = []
+    ambiguous: list[str] = []
+    for key in left.keys() & right.keys():
+        if len(left[key]) > 1 or len(right[key]) > 1:  # names that differ only by case
+            ambiguous.append(key)
+            continue
+        [mine], [theirs] = left[key], right[key]
+        differences = _compared(mine, theirs)
+        if differences:
+            names = {"a": mine["name"], "b": theirs["name"]}
+            renamed = {"names": names} if names["a"] != names["b"] else {}
+            in_both.append({"name": mine["name"], **renamed, "differences": differences})
+    in_both.sort(key=lambda d: d["name"].lower())
+
+    def only(mine: dict[str, list[dict[str, Any]]], theirs: dict[str, Any]) -> list[str]:
+        names = (c["name"] for k in mine.keys() - theirs.keys() for c in mine[k])
+        return sorted(names, key=str.lower)
+
+    only_a, only_b = only(left, right), only(right, left)
+    cut = max(len(only_a), len(only_b), len(in_both)) > COMPARE_NAMES_MAX
+    notes = [
+        *([f"Lists are cut at {COMPARE_NAMES_MAX}."] if cut else []),
+        *(
+            [f"Not paired, several columns share a name apart from case: {sorted(ambiguous)}."]
+            if ambiguous
+            else []
+        ),
+    ]
+    return _without_none(
+        {
+            "a": _compared_ref(one),
+            "b": _compared_ref(other),
+            "table_differences": table_differences,
+            "only_in_a": only_a[:COMPARE_NAMES_MAX],
+            "only_in_b": only_b[:COMPARE_NAMES_MAX],
+            "columns_in_both": len(left.keys() & right.keys()) - len(ambiguous),
+            "columns_with_differences": in_both[:COMPARE_NAMES_MAX],
+            "note": " ".join(notes) or None,
+        }
+    )
+
+
+def _routine_view(system_id: uuid.UUID, routine: Any, definitions: bool) -> dict[str, Any]:
+    return _without_none(
+        {
+            "id": routine.id,
+            "db_schema": routine.db_schema,
+            "name": routine.name,
+            "kind": routine.kind,
+            "status": routine.status,
+            "signature": routine.signature,
+            "definition": routine.definition if definitions else None,
+            "definition_note": WITHHELD if routine.definition and not definitions else None,
+            "link": _link(system_id, "routine", routine.id),
+        }
+    )
+
+
+def _staging_ref(ctx: ToolContext, staged: Any) -> dict[str, Any]:
+    return {
+        "id": staged.table_id,
+        "name": staged.table_name,
+        "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
+    }
+
+
+def _suggestion(suggestion: Any) -> dict[str, Any]:
+    return _without_none(
+        {
+            "field": suggestion.field,
+            "suggested": suggestion.value,
+            "current": suggestion.current_value,
+        }
+    )
+
+
+def _comment(comment: Any) -> dict[str, Any]:
+    return {
+        "author": comment.author.display_name if comment.author else None,
+        "at": comment.created_at.isoformat(),
+        "text": redact_text(comment.body),
+    }
+
+
+def _clause(text: str | None) -> tuple[str | None, bool]:
+    if text and len(text) > MAX_BRANCH_TEXT:
+        return text[:MAX_BRANCH_TEXT] + " [truncated]", True
+    return text or None, False
+
+
+def _mapping_view(mapping: Any) -> dict[str, Any]:
+    """A Core or Mart table's mapping: rule, match keys, notes and each branch, a very long
+    clause cut with a note."""
+    branches = []
+    for branch in mapping.branches:
+        view: dict[str, Any] = {"name": branch.name}
+        cut = False
+        for key in ("driving_input", "joins", "filters", "group_by", "having"):
+            view[key], was_cut = _clause(getattr(branch, key))
+            cut = cut or was_cut
+        view["errors"] = branch.errors or None
+        if cut:
+            view["note"] = f"Clauses over {MAX_BRANCH_TEXT} characters are cut."
+        branches.append(_without_none(view))
+    return _without_none(
+        {
+            "source_layer": mapping.source_layer,
+            "integration_rule": mapping.integration_rule,
+            "match_keys": mapping.match_keys or None,
+            "notes": mapping.notes or None,
+            "branches": branches,
+        }
+    )
+
+
+def _search_source(ctx: ToolContext, system_id: uuid.UUID, query: str, limit: int) -> Any:
+    """A Source System's tables, views, columns and routines whose name matches."""
     snapshots = ctx.services.snapshots
-    hits = snapshots.search(ctx.user, ctx.workspace_id, args.system_id, args.query, args.limit)
+    hits = snapshots.search(ctx.user, ctx.workspace_id, system_id, query, limit)
     protected: set[uuid.UUID] = set()
     tables: dict[tuple[str | None, str], uuid.UUID] = {}
+    types: dict[uuid.UUID, str] = {}
     if any(hit.kind == "column" for hit in hits):
-        content = snapshots.source_schema(ctx.user, ctx.workspace_id, args.system_id).content
+        content = snapshots.source_schema(ctx.user, ctx.workspace_id, system_id).content
         for table in content.tables:
             tables[(table.db_schema, table.name)] = table.id
             protected.update(c.id for c in table.columns if c.is_protected)
+            types.update((c.id, c.data_type) for c in table.columns if not c.is_protected)
     results = []
     for hit in hits:
         table_id = tables.get((hit.db_schema, hit.table or "")) if hit.kind == "column" else None
@@ -1281,9 +2042,13 @@ def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
                     "name": hit.name,
                     "db_schema": hit.db_schema,
                     "table": hit.table,
+                    "table_id": table_id,
+                    "layer": "source",
+                    "data_type": types.get(hit.id),
                     "status": hit.status,
                     "is_protected": True if hit.id in protected else None,
-                    "link": _link(args.system_id, kind, hit.id, table_id)
+                    "open": _open(hit.id),
+                    "link": _link(system_id, kind, hit.id, table_id)
                     if kind in ("table", "column", "routine")
                     else None,
                 }
@@ -1297,6 +2062,7 @@ def _protected_categories(ctx: ToolContext, system_id: uuid.UUID) -> dict[uuid.U
     return {c.id: c for t in content.tables for c in t.columns if c.is_protected}
 
 
+@_source_only
 def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
     services = ctx.services
     table = services.profiling.table_profile(
@@ -1406,6 +2172,7 @@ def _withhold_definitions(fields: list[dict[str, Any]], shown: bool) -> None:
             change["note"] = WITHHELD
 
 
+@_source_only
 def _get_relationships(ctx: ToolContext, args: _GetRelationships) -> Any:
     found = ctx.services.relationships.list_relationships(
         ctx.user, ctx.workspace_id, args.system_id, status=args.status
@@ -1437,6 +2204,7 @@ def _get_relationships(ctx: ToolContext, args: _GetRelationships) -> Any:
     }
 
 
+@_source_only
 def _get_pii_findings(ctx: ToolContext, args: _GetPiiFindings) -> Any:
     findings = ctx.services.pii.list_findings(
         ctx.user, ctx.workspace_id, args.system_id, status=args.status
@@ -1459,33 +2227,151 @@ def _get_pii_findings(ctx: ToolContext, args: _GetPiiFindings) -> Any:
     ]
 
 
-def _get_lineage(ctx: ToolContext, args: _GetLineage) -> Any:
-    graph = ctx.services.lineage.graph(
-        ctx.user, ctx.workspace_id, args.node_id, args.direction, args.depth
+class _TraceMappings:
+    """A DW column's mapping type and SQL expression, read once per table from
+    ``StagingMappingsService`` (Staging) or ``MappingService`` (Core, Mart)."""
+
+    def __init__(self, ctx: ToolContext) -> None:
+        self._ctx = ctx
+        self._staging: dict[uuid.UUID, Any] | None = None
+        self._tables: dict[uuid.UUID, Any] = {}
+        self._columns: dict[uuid.UUID, dict[uuid.UUID, Any]] = {}
+
+    def of(self, column_id: uuid.UUID) -> dict[str, Any]:
+        ctx = self._ctx
+        table = self._tables.get(column_id)
+        if table is None:
+            table = ctx.services.model.find_table(ctx.user, ctx.workspace_id, column_id)
+            if table is None:
+                return {}
+            for c in table.columns:
+                self._tables[c.id] = table
+        if table.id not in self._columns:
+            if table.layer == "staging":
+                if self._staging is None:
+                    read = ctx.services.staging_mappings.read(ctx.user, ctx.workspace_id)
+                    self._staging = {t.table_id: t for t in read.tables}
+                source = self._staging.get(table.id)
+            else:
+                source = ctx.services.mappings.get_mapping(ctx.user, ctx.workspace_id, table.id)
+            self._columns[table.id] = {c.column_id: c for c in source.columns} if source else {}
+        found = self._columns[table.id].get(column_id)
+        if found is None:
+            return {"mapping_type": "unmapped"}
+        return _without_none(
+            {"mapping_type": found.mapping_type, "sql_expression": found.sql_expression or None}
+        )
+
+
+def _trace_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
+    """Flat lineage paths through the start, source first: every chain upstream joined
+    to every chain downstream, over value and kpi edges, capped in count and length."""
+    lineage = ctx.services.lineage
+    mappings = _TraceMappings(ctx)
+    around: dict[tuple[uuid.UUID, str], Any] = {}
+
+    def near(node_id: uuid.UUID, direction: str) -> Any:
+        if (node_id, direction) not in around:
+            around[(node_id, direction)] = lineage.graph(
+                ctx.user, ctx.workspace_id, node_id, direction, 1
+            )
+        return around[(node_id, direction)]
+
+    start = near(args.object_id, "both").start
+    cut = {"steps": False, "paths": False}
+
+    def chains(direction: str) -> list[list[Any]]:
+        """Chains from the start outward (the start first), each ending at a root or leaf."""
+        found: list[list[Any]] = []
+
+        def walk(chain: list[Any]) -> None:
+            if len(found) >= TRACE_PATH_LIMIT:
+                cut["paths"] = True
+                return
+            step = near(chain[-1].id, direction)
+            by_id = {n.id: n for n in step.nodes}
+            seen = {n.id for n in chain}
+            nexts = []
+            for e in step.edges:
+                if e.kind not in ("value", "kpi"):
+                    continue
+                here, there = (
+                    (e.to_id, e.from_id) if direction == "upstream" else (e.from_id, e.to_id)
+                )
+                if here == chain[-1].id and there in by_id and there not in seen:
+                    nexts.append(by_id[there])
+            if not nexts:
+                found.append(chain)
+            elif len(chain) >= TRACE_STEP_LIMIT:
+                cut["steps"] = True
+                found.append(chain)
+            else:
+                for n in nexts:
+                    walk([*chain, n])
+
+        walk([start])
+        return found
+
+    up = chains("upstream") if args.direction in ("upstream", "both") else [[start]]
+    down = chains("downstream") if args.direction in ("downstream", "both") else [[start]]
+    paths: list[list[Any]] = []
+    for u in up:
+        for d in down:
+            if len(paths) >= TRACE_PATH_LIMIT:
+                cut["paths"] = True
+                break
+            paths.append([*reversed(u), *d[1:]])
+
+    def step(n: Any) -> dict[str, Any]:
+        found = mappings.of(n.id) if n.type == "dw_column" else {}
+        return {"id": n.id, "type": n.type, "label": n.label, "layer": n.layer, **found}
+
+    def readable(steps: list[dict[str, Any]]) -> str:
+        return " -> ".join(
+            f"{s['label']} ({s['layer']}"
+            + (f", {s['mapping_type']}" if "mapping_type" in s else "")
+            + (f": {s['sql_expression']}" if "sql_expression" in s else "")
+            + ")"
+            for s in steps
+        )
+
+    shown = []
+    for p in paths:
+        steps = [step(n) for n in p]
+        shown.append({"path": readable(steps), "steps": steps})
+    notes = ["Paths run source first; a step's mapping type and expression say how it is built."]
+    if cut["paths"]:
+        notes.append(f"Only the first {TRACE_PATH_LIMIT} paths are shown.")
+    if cut["steps"]:
+        notes.append(f"A path longer than {TRACE_STEP_LIMIT} steps is cut there.")
+    return _without_none(
+        {
+            "mode": "trace",
+            "start": {
+                "id": start.id,
+                "type": start.type,
+                "label": start.label,
+                "layer": start.layer,
+            },
+            "direction": args.direction,
+            "paths": shown,
+            "truncated": cut["paths"] or cut["steps"],
+            "note": " ".join(notes),
+        }
     )
-    nodes = graph.nodes[:LINEAGE_NODE_LIMIT]
-    named = {n.id: f"{n.label} ({n.layer})" for n in nodes}
-    return {
-        "start": named.get(graph.start.id, graph.start.label),
-        "nodes": [{"id": n.id, "type": n.type, "label": n.label, "layer": n.layer} for n in nodes],
-        "edges": [
-            {"kind": e.kind, "from": named[e.from_id], "to": named[e.to_id]}
-            for e in graph.edges
-            if e.from_id in named and e.to_id in named
-        ],
-        "nodes_left_out": len(graph.nodes) - len(nodes),
-    }
 
 
 def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
     """A breadth-first walk where one hop is a lineage step (KPI links included) or an
     accepted or suggested relationship; each service call authorizes as the member."""
+    if args.mode == "trace":
+        return _trace_graph(ctx, args)
     lineage = ctx.services.lineage
     around: dict[uuid.UUID, Any] = {}
 
     def near(node_id: uuid.UUID) -> Any:
         if node_id not in around:
-            around[node_id] = lineage.graph(ctx.user, ctx.workspace_id, node_id, "both", 1)
+            around[node_id] = lineage.graph(ctx.user, ctx.workspace_id, node_id, args.direction, 1)
         return around[node_id]
 
     related: dict[uuid.UUID, list[Any]] = {}
@@ -1538,7 +2424,7 @@ def _explore_graph(ctx: ToolContext, args: _ExploreGraph) -> Any:
     named = {i: f"{n.label} ({n.layer})" for i, (n, _) in nodes.items()}
     note = (
         "Edge kinds: value, uses and lookup (lineage), kpi (a KPI links the column), "
-        "relationship (between source columns). More with get_lineage, get_relationships "
+        "relationship (between source columns). More with get_relationships "
         "and search_documents."
     )
     if args.system_id is None:
@@ -1799,19 +2685,24 @@ def _search_documents(ctx: ToolContext, args: _SearchDocuments) -> Any:
 
 
 def _search_workspace(ctx: ToolContext, args: _SearchWorkspace) -> Any:
-    kinds = set(args.kinds or ("source", "dw", "kpi", "document"))
+    default = ("source",) if args.system_id else ("source", "dw", "kpi", "document")
+    kinds = set(args.kinds or default)
     services = ctx.services
     needle = args.query.strip().lower()
     found: dict[str, Any] = {}
     if "source" in kinds:
         hits: list[Any] = []
-        page = services.systems.list(ctx.user, ctx.workspace_id)
-        for system in page.items:
+        systems = services.systems.list(ctx.user, ctx.workspace_id).items
+        if args.system_id is not None:
+            systems = [s for s in systems if s.id == args.system_id]
+            if not systems:
+                raise _not_found("Source System")
+        for system in systems:
             try:
-                results = _search_catalog(
-                    ctx, _SearchCatalog(system_id=system.id, query=args.query, limit=args.limit)
-                )
+                results = _search_source(ctx, system.id, args.query, args.limit)
             except ApiError:
+                if args.system_id is not None:
+                    raise
                 continue  # no Snapshot yet
             hits.extend({"system_id": system.id, "system": system.name, **r} for r in results)
         found["source"] = hits[: args.limit]
@@ -1829,6 +2720,7 @@ def _search_workspace(ctx: ToolContext, args: _SearchWorkspace) -> Any:
                     "definition": k.definition,
                     "source_system_id": k.source_system_id,
                     "link": f"/workspaces/{ctx.workspace_id}/kpis",
+                    "open": _open(k.id),
                 }
                 for k in kpis.items
                 if needle in k.name.lower() or needle in k.definition.lower()
@@ -1839,9 +2731,12 @@ def _search_workspace(ctx: ToolContext, args: _SearchWorkspace) -> Any:
         found["kpi"] = matches[: args.limit]
     if "document" in kinds:
         if ctx.policy.allows(DataSharingLevel.DOCUMENTS):
-            found["document"] = _search_documents(
-                ctx, _SearchDocuments(query=args.query, limit=args.limit)
-            )["passages"]
+            passages = _search_documents(ctx, _SearchDocuments(query=args.query, limit=args.limit))[
+                "passages"
+            ]
+            found["document"] = [
+                {**p, "open": {"tool": "read_file", "file_id": p["file_id"]}} for p in passages
+            ]
         else:
             found["document"] = []
             found["document_note"] = (
@@ -1866,7 +2761,9 @@ def _search_dw(ctx: ToolContext, needle: str, limit: int) -> list[dict[str, Any]
                     "id": summary.id,
                     "name": summary.name,
                     "layer": summary.layer,
+                    "table_type": summary.kind,
                     "link": link,
+                    "open": _open(summary.id),
                 }
             )
             continue
@@ -1881,9 +2778,546 @@ def _search_dw(ctx: ToolContext, needle: str, limit: int) -> list[dict[str, Any]
                         "table": summary.name,
                         "table_id": summary.id,
                         "layer": summary.layer,
+                        "data_type": _type_text(column.data_type),
+                        "role": column.role,
                         "link": link,
+                        "open": _open(column.id),
                     }
                 )
+    return out
+
+
+def _type_text(data_type: Any) -> str:
+    if not isinstance(data_type, dict):
+        return str(data_type or "")
+    kind = str(data_type.get("type", ""))
+    if data_type.get("length"):
+        return f"{kind}({data_type['length']})"
+    if kind == "decimal" and data_type.get("precision") is not None:
+        return f"decimal({data_type['precision']},{data_type.get('scale') or 0})"
+    return kind
+
+
+def _contains(text: str | None, needle: str | None) -> bool:
+    return needle is None or needle.lower() in (text or "").lower()
+
+
+def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
+    """KPIs by filters (ANDed), 50 a page by name, each with its linked DW columns."""
+    services = ctx.services
+    needs_review = args.review_state in ("suggested", "rejected")
+    page = services.kpis.list(
+        ctx.user,
+        ctx.workspace_id,
+        source_system_id=args.system_id,
+        data_warehouse=args.cross_system,
+        review="all" if needs_review else "catalog",
+        status=args.status,
+        review_state=args.review_state,
+        has_formula_sql=args.has_formula_sql,
+        has_links=args.has_links,
+        name_contains=args.name_contains,
+        count_total=True,
+        limit=LIST_KPIS_PAGE,
+        cursor=args.cursor,
+    )
+    names = {s.id: s.name for s in services.systems.list(ctx.user, ctx.workspace_id).items}
+    linked = services.kpis.links_of(
+        ctx.user, ctx.workspace_id, [k.id for k in page.items if k.link_count]
+    )
+    rows = []
+    for k in page.items:
+        links = linked.get(k.id, [])
+        rows.append(
+            {
+                "id": k.id,
+                "name": k.name,
+                "scope": names.get(k.source_system_id, "Source System")
+                if k.source_system_id
+                else "cross-system",
+                "source_system_id": k.source_system_id,
+                "definition": k.definition,
+                "formula_text": k.formula_text,
+                "has_formula_sql": k.formula_sql is not None,
+                "unit": k.unit,
+                "aggregation": k.aggregation,
+                "owner": k.owner,
+                "refresh_frequency": k.refresh_frequency,
+                "status": k.status,
+                "review_state": k.review_state,
+                "linked_columns": [
+                    {"id": c.dw_column_id, "column": f"{c.table_name}.{c.column_name}"}
+                    for c in links
+                ],
+                "open": _open(k.id),
+            }
+        )
+    return _without_none({"kpis": rows, "total": page.total, "next_cursor": page.next_cursor})
+
+
+JOBS_PAGE = 25
+JOB_LOG_LINES = 20
+JOB_LOG_LINE_CHARS = 300
+JOB_TEXT_CHARS = 1000
+JOB_PLAN_STEPS = 50
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _job_times(job: Any) -> dict[str, Any]:
+    return {
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+    }
+
+
+def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
+    """Background jobs of the Workspace, as the Jobs page shows them to any member: a page of
+    rows, or one job's detail. Never the job's params or checkpoint; the log is its tail."""
+    jobs = ctx.services.jobs
+    if args.id is not None:
+        job = jobs.get(ctx.user, args.id)
+        if job.workspace_id != ctx.workspace_id:
+            raise _not_found("The job")
+        tail = [
+            redact_text(line[:JOB_LOG_LINE_CHARS]) for line in job.log.splitlines()[-JOB_LOG_LINES:]
+        ]
+        return _without_none(
+            {
+                "id": job.id,
+                "type": job.type,
+                "title": job.title,
+                "status": job.status,
+                "progress": job.progress,
+                **_job_times(job),
+                "attempts": job.attempts,
+                "error": _clip(redact_text(job.error), JOB_TEXT_CHARS) if job.error else None,
+                "question": (
+                    _clip(redact_text(job.question), JOB_TEXT_CHARS) if job.question else None
+                ),
+                "plan": [
+                    {**step, "text": _clip(redact_text(str(step.get("text", ""))), 300)}
+                    for step in (job.plan or [])[:JOB_PLAN_STEPS]
+                ]
+                or None,
+                "result": _redacted(job.result),
+                "log_tail": tail,
+            }
+        )
+    page = jobs.list(
+        ctx.user,
+        ctx.workspace_id,
+        limit=JOBS_PAGE,
+        cursor=args.cursor,
+        status=args.status,
+        job_type=args.type,
+        since=args.since.replace(tzinfo=UTC)
+        if args.since and not args.since.tzinfo
+        else args.since,
+        created_by=ctx.user.id if args.started_by_me else None,
+    )
+    rows = [
+        _without_none(
+            {
+                "id": j.id,
+                "type": j.type,
+                "title": j.title,
+                "status": j.status,
+                "progress": j.progress,
+                **_job_times(j),
+                "error": _clip(redact_text(j.error), JOB_TEXT_CHARS) if j.error else None,
+                "open": {"tool": "get_jobs", "id": j.id},
+            }
+        )
+        for j in page.items
+    ]
+    return _without_none({"jobs": rows, "next_cursor": page.next_cursor})
+
+
+CHANGE_SETS_PAGE = 25
+CHANGE_SETS_PAGE_WITH_ITEMS = 5
+CHANGE_SET_ITEMS = 100
+CHANGE_SET_TEXT_CHARS = 300
+CHANGE_SET_LIST_ITEMS = 20
+CHANGE_SET_VALUE_KEYS = 40
+
+
+def _capped(value: Any) -> Any:
+    """A before/after value cut down for the model: long text (a file's text diff) is
+    clipped with its length, long lists and objects are cut with a count. Text is redacted
+    first (``_redacted``), then cut."""
+    if isinstance(value, str):
+        if len(value) <= CHANGE_SET_TEXT_CHARS:
+            return value
+        return f"{value[: CHANGE_SET_TEXT_CHARS - 1]}… ({len(value)} characters)"
+    if isinstance(value, list):
+        rows = [_capped(v) for v in value[:CHANGE_SET_LIST_ITEMS]]
+        if len(value) > CHANGE_SET_LIST_ITEMS:
+            rows.append(f"… {len(value) - CHANGE_SET_LIST_ITEMS} more")
+        return rows
+    if isinstance(value, dict):
+        out = {k: _capped(v) for k, v in list(value.items())[:CHANGE_SET_VALUE_KEYS]}
+        if len(value) > CHANGE_SET_VALUE_KEYS:
+            out["…"] = f"{len(value) - CHANGE_SET_VALUE_KEYS} more fields"
+        return out
+    return value
+
+
+def _change_set_item(item: Any) -> dict[str, Any]:
+    return _without_none(
+        {
+            "id": item.id,
+            "object_type": item.object_type,
+            "object_id": item.object_id,
+            "name": redact_text(item.label) if item.label else None,
+            "operation": item.operation,
+            "before": _capped(_redacted(item.base_values)) if item.base_values else None,
+            "after": _capped(_redacted(item.payload)) if item.payload else None,
+            "required_role": item.required_role,
+            "is_conflict": item.is_conflict,
+            "status": item.status,
+            "status_reason": (
+                _clip(redact_text(item.status_reason), JOB_TEXT_CHARS)
+                if item.status_reason
+                else None
+            ),
+            "depends_on": item.depends_on or None,
+        }
+    )
+
+
+def _change_set_row(cs: Any) -> dict[str, Any]:
+    return _without_none(
+        {
+            "id": cs.id,
+            "title": redact_text(cs.title),
+            "origin": cs.origin,
+            "scope": cs.scope,
+            "status": cs.status,
+            "conversation_id": cs.conversation_id,
+            "created_by": cs.created_by,
+            "created_at": cs.created_at,
+            "applied_by": cs.applied_by,
+            "applied_at": cs.applied_at,
+            "item_counts": cs.item_counts,
+        }
+    )
+
+
+def _list_change_sets(ctx: ToolContext, args: _ListChangeSets) -> Any:
+    """The Workspace's Change Sets, with the visibility the Change Sets page gives the
+    member (the service hides those of a conversation they cannot read). Read-only."""
+    service = ctx.services.change_sets
+    if args.id is not None:
+        detail = service.get(ctx.user, ctx.workspace_id, args.id)
+        items = detail.items[:CHANGE_SET_ITEMS]
+        return _without_none(
+            {
+                **_change_set_row(detail.change_set),
+                "items": [_change_set_item(i) for i in items],
+                "items_omitted": len(detail.items) - len(items) or None,
+            }
+        )
+    if args.this_chat and ctx.conversation_id is None:
+        return {"change_sets": []}
+    page = service.list(
+        ctx.user,
+        ctx.workspace_id,
+        status=args.status,
+        conversation_id=ctx.conversation_id if args.this_chat else None,
+        origin=args.origin,
+        scope_kind=args.scope,
+        since=args.since.replace(tzinfo=UTC)
+        if args.since and not args.since.tzinfo
+        else args.since,
+        limit=CHANGE_SETS_PAGE_WITH_ITEMS if args.with_items else CHANGE_SETS_PAGE,
+        cursor=args.cursor,
+    )
+    rows = []
+    for cs in page.items:
+        row = {**_change_set_row(cs), "open": {"tool": "list_change_sets", "id": cs.id}}
+        if args.with_items:
+            items = service.get(ctx.user, ctx.workspace_id, cs.id).items
+            row["items"] = [_change_set_item(i) for i in items[:CHANGE_SET_ITEMS]]
+        rows.append(_without_none(row))
+    return _without_none({"change_sets": rows, "next_cursor": page.next_cursor})
+
+
+ACTIVITY_PAGE = 50
+ACTIVITY_DETAIL_CHARS = 200
+ACTIVITY_OPENABLE = frozenset({"kpi", "dw_table", "dw_column", "source_table", "source_column"})
+"""Activity object types whose ``object_id`` is an id ``get_object`` reads."""
+
+
+ACTIVITY_GONE = (".deleted", ".purged", ".removed", ".rejected")
+"""Verbs after which the object no longer exists (or never joined the catalogue): no ``open``."""
+
+
+def _activity_detail(details: dict[str, Any] | None) -> str | None:
+    """The event's details as one short line: ``key: value`` pairs, redacted, then cut."""
+    if not details:
+        return None
+    safe = _redacted(details)
+    line = "; ".join(
+        f"{k}: {json.dumps(v, default=str, ensure_ascii=False)}" for k, v in safe.items()
+    )
+    return _clip(line, ACTIVITY_DETAIL_CHARS)
+
+
+def _activity_row(item: Any) -> dict[str, Any]:
+    openable = (
+        item.object_type in ACTIVITY_OPENABLE
+        and _is_uuid_text(item.object_id)
+        and not item.verb.endswith(ACTIVITY_GONE)
+    )
+    return _without_none(
+        {
+            "at": item.created_at,
+            "by": item.actor.display_name if item.actor else None,
+            "by_id": item.actor.user_id if item.actor else None,
+            "verb": item.verb,
+            "object_type": item.object_type,
+            "object_id": item.object_id,
+            "object": _clip(redact_text(item.object_label), 120) if item.object_label else None,
+            "detail": _activity_detail(item.details),
+            "open": {"tool": "get_object", "id": item.object_id} if openable else None,
+        }
+    )
+
+
+def _is_uuid_text(value: str | None) -> bool:
+    try:
+        uuid.UUID(value or "")
+    except ValueError:
+        return False
+    return True
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value and not value.tzinfo else value
+
+
+def _get_activity(ctx: ToolContext, args: _GetActivity) -> Any:
+    """The Workspace activity feed (the Workspace page's: every member sees all of it),
+    never the admin audit log. Read-only."""
+    service = ctx.services.activity
+    actor_id: uuid.UUID | None = None
+    if args.actor is not None:
+        if _is_uuid_text(args.actor):
+            actor_id = uuid.UUID(args.actor)
+        else:
+            found = service.find_actor(ctx.workspace_id, args.actor)
+            if not found:
+                return {"events": [], "note": f"No member named like `{args.actor}` has activity."}
+            if len(found) > 1:
+                return {
+                    "events": [],
+                    "note": "More than one member matches; repeat with an id as `actor`.",
+                    "matches": [{"id": a.user_id, "name": a.display_name} for a in found[:10]],
+                }
+            actor_id = found[0].user_id
+    filters: dict[str, Any] = {
+        "since": _aware(args.since),
+        "until": _aware(args.until),
+        "object_id": args.object_id,
+        "object_type": args.object_type,
+        "actor_id": actor_id,
+        "verb": args.verb,
+    }
+    if args.group_by is not None:
+        counts = service.count(ctx.workspace_id, args.group_by, **filters)
+        return {
+            "group_by": args.group_by,
+            "groups": [
+                _without_none(
+                    {
+                        args.group_by: g.label if args.group_by == "actor" else g.key,
+                        "id": g.key if args.group_by == "actor" and g.key else None,
+                        "count": g.count,
+                    }
+                )
+                for g in counts.groups
+            ],
+            "total": counts.total,
+        }
+    page = service.list(ctx.workspace_id, limit=ACTIVITY_PAGE, cursor=args.cursor, **filters)
+    return _without_none(
+        {"events": [_activity_row(i) for i in page.items], "next_cursor": page.next_cursor}
+    )
+
+
+def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
+    """Columns by structured filters (all optional, ANDed) over the Source Schemas and the
+    DW model. A filter a column cannot answer (a DW role on a source column) excludes it."""
+    rows: list[dict[str, Any]] = []
+    if args.layer in (None, "source"):
+        rows.extend(_find_source_columns(ctx, args))
+    if args.layer != "source":
+        for layer in [args.layer] if args.layer else ["staging", "core", "mart"]:
+            rows.extend(_find_dw_columns(ctx, args, layer))
+    rows.sort(key=lambda r: (r["layer"], r["table"].lower(), r["name"].lower()))
+    page = rows[: args.limit]
+    return {"columns": page, "total": len(rows), "truncated": len(rows) > len(page)}
+
+
+def _find_source_columns(ctx: ToolContext, args: _FindColumns) -> list[dict[str, Any]]:
+    if args.role or args.mapping_type or args.semantic_type:
+        return []
+    out: list[dict[str, Any]] = []
+    for system, content in _source_schemas(ctx, args.system_id):
+        for table in content.tables:
+            if args.table_id not in (None, table.id) or not _contains(table.name, args.table_name):
+                continue
+            if args.classification not in (None, table.classification):
+                continue
+            for column in table.columns:
+                row = _find_source_row(system, table, column, args)
+                if row is not None:
+                    out.append(row)
+    return out
+
+
+def _source_schemas(
+    ctx: ToolContext, system_id: uuid.UUID | None = None
+) -> Iterator[tuple[Any, Any]]:
+    """Each Source System (only ``system_id`` when given) with a Snapshot, and its Source
+    Schema."""
+    cursor = None
+    while True:
+        page = ctx.services.systems.list(
+            ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor
+        )
+        for system in page.items:
+            if system_id not in (None, system.id):
+                continue
+            try:
+                content = ctx.services.snapshots.source_schema(
+                    ctx.user, ctx.workspace_id, system.id
+                ).content
+            except ApiError:
+                continue  # no Snapshot yet
+            yield system, content
+        cursor = page.next_cursor
+        if cursor is None:
+            return
+
+
+def _find_source_row(
+    system: Any, table: Any, column: Any, args: _FindColumns
+) -> dict[str, Any] | None:
+    if not _contains(column.name, args.name_like):
+        return None
+    base = {
+        "id": column.id,
+        "name": column.name,
+        "table": table.name,
+        "table_id": table.id,
+        "layer": "source",
+        "system": system.name,
+        "system_id": system.id,
+        "link": _link(system.id, "column", column.id, table.id),
+        "open": _open(column.id),
+    }
+    if column.is_protected:
+        # Name and PII category only: a type, nullability or description could hint at values.
+        if args.data_type or args.nullable is not None or args.has_description is not None:
+            return None
+        if args.is_pii is False:
+            return None
+        return {**base, "is_pii": True, "pii_category": column.pii_category}
+    if args.is_pii:
+        return None
+    if args.data_type and not _contains(column.data_type, args.data_type):
+        return None
+    if args.nullable is not None and column.is_nullable != args.nullable:
+        return None
+    if args.has_description is not None and bool(column.description) != args.has_description:
+        return None
+    return _without_none(
+        {
+            **base,
+            "data_type": column.data_type,
+            "nullable": column.is_nullable,
+            "description": column.description,
+            "is_pii": False,
+            "classification": table.classification,
+        }
+    )
+
+
+def _find_dw_columns(ctx: ToolContext, args: _FindColumns, layer: str) -> list[dict[str, Any]]:
+    if args.classification:
+        return []
+    services = ctx.services
+    tables = [
+        t
+        for t in services.model.list_tables(ctx.user, ctx.workspace_id, layer=layer)
+        if args.table_id in (None, t.id) and _contains(t.name, args.table_name)
+    ]
+    if not tables:
+        return []
+    mapped: dict[uuid.UUID, tuple[str, str]] = {}
+    origin: dict[uuid.UUID, tuple[Any, Any]] = {}
+    staging_pii: dict[uuid.UUID, bool] = {}
+    if layer == "staging":
+        for t in services.staging_mappings.read(ctx.user, ctx.workspace_id).tables:
+            origin[t.table_id] = (t.system_id, t.system_name)
+            for c in t.columns:
+                mapped[c.column_id] = (c.mapping_type, c.sql_expression)
+                staging_pii[c.column_id] = c.is_pii
+        if args.system_id is not None:
+            tables = [t for t in tables if origin.get(t.id, (None, None))[0] == args.system_id]
+    else:
+        if args.system_id is not None:
+            return []
+        for view in services.mappings.table_views(ctx.workspace_id):
+            for c in view.columns:
+                mapped[c.column_id] = (c.mapping_type, c.sql_expression)
+    out: list[dict[str, Any]] = []
+    for summary in tables:
+        table = services.model.get_table(ctx.user, ctx.workspace_id, summary.id)
+        for column in table.columns:
+            mapping_type, sql = mapped.get(column.id, ("unmapped", ""))
+            is_pii = staging_pii.get(column.id, False) or column.pii_note is not None
+            data_type = _type_text(column.data_type)
+            if (
+                not _contains(column.name, args.name_like)
+                or not _contains(data_type, args.data_type)
+                or args.role not in (None, column.role)
+                or args.mapping_type not in (None, mapping_type)
+                or args.is_pii not in (None, is_pii)
+                or args.nullable not in (None, column.is_nullable)
+                or args.has_description not in (None, bool(column.description))
+                or (args.semantic_type and column.semantic_type != args.semantic_type)
+            ):
+                continue
+            system_id, system_name = origin.get(table.id, (None, None))
+            out.append(
+                _without_none(
+                    {
+                        "id": column.id,
+                        "name": column.name,
+                        "table": table.name,
+                        "table_id": table.id,
+                        "layer": layer,
+                        "system": system_name,
+                        "system_id": system_id,
+                        "data_type": data_type,
+                        "nullable": column.is_nullable,
+                        "role": column.role,
+                        "semantic_type": column.semantic_type,
+                        "description": column.description or None,
+                        "is_pii": is_pii,
+                        "mapping_type": mapping_type,
+                        "sql_expression": sql or None,
+                        "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
+                        "open": _open(column.id),
+                    }
+                )
+            )
     return out
 
 
@@ -2780,25 +4214,35 @@ def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
 
 TOOLS: tuple[Tool, ...] = (
     Tool(
-        "search_catalog",
-        "Find tables, views, columns and routines of a Source System by part of their name.",
-        _SearchCatalog,
-        "read",
-        Action.VIEW_WORKSPACE,
-        _search_catalog,
-    ),
-    Tool(
         "get_object",
-        "Read an object with its details: a KPI, or a Source System's table (with its "
-        "columns), column or routine.",
+        "Read objects by id, one or up to 20 (`ids`), any kind (found from the id): a "
+        "Source System's table, column or routine; a DW table (with every column's mapping "
+        "type and SQL expression, and its full mapping) or column; a KPI. Shows pending "
+        "catalog suggestions, the Staging object built from a source one, and open comment "
+        "threads.",
         _GetObject,
         "read",
         Action.VIEW_WORKSPACE,
         _get_object,
     ),
     Tool(
+        "compare_objects",
+        "Compare two tables or two columns of the same kind side by side (a source table "
+        "and its staging table, a staging and a core table, two columns). Tables: the "
+        "table-level differences (layer, kind, grain, SCD type, row estimate), columns "
+        "only in the first, only in the second, and for shared columns the fields that "
+        "differ (type, nullability, role, mapping type, description, PII). A staging "
+        "column pairs with its source column even when renamed. Use it instead of reading "
+        "both with get_object and diffing them yourself.",
+        _CompareObjects,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _compare_objects,
+    ),
+    Tool(
         "get_profile",
-        "Read a table's or column's profile statistics (null share, distinct count, lengths, "
+        "Read a source table's or column's profile statistics (source objects only; get_object "
+        "reads Data Warehouse objects) (null share, distinct count, lengths, "
         "patterns). Most frequent values, min and max come only when the Workspace shares "
         "samples. A Protected Column is given by name and PII category only.",
         _GetProfile,
@@ -2818,7 +4262,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_relationships",
-        "List a Source System's inferred relationships (default: the suggested ones) with "
+        "List a Source System's inferred relationships (source objects only; DW tables: "
+        "get_object) (default: the suggested ones) with "
         "their confidence and evidence, to confirm or reject them.",
         _GetRelationships,
         "read",
@@ -2827,29 +4272,26 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_pii_findings",
-        "List a Source System's PII findings: columns that look personal, with category and "
-        "status. Never values.",
+        "List a Source System's PII findings (source objects only): columns that look personal, "
+        "with category and status. Never values.",
         _GetPiiFindings,
         "read",
         Action.REVIEW_PII,
         _get_pii_findings,
     ),
     Tool(
-        "get_lineage",
-        "Column-level lineage of a node (source column, DW column or table, KPI): the nodes "
-        "and edges upstream (where it comes from) or downstream (what depends on it). Edge "
-        "kinds: value (feeds the value), uses (a join, filter or GROUP BY steers the table), "
-        "lookup (fact key to dimension), kpi (column a KPI links).",
-        _GetLineage,
-        "read",
-        Action.VIEW_WORKSPACE,
-        _get_lineage,
-    ),
-    Tool(
         "explore_graph",
-        "An object's neighbours (source column, DW column or table, KPI) at most 2 hops "
-        "away, in one call: lineage, KPI links, a source column's relationships (give "
-        "system_id) and the documents that mention it (when the Workspace shares documents).",
+        "Lineage graph of a column, table or KPI: the neighbours of an object (source column, DW "
+        "column or table, KPI) up to "
+        "`depth` hops "
+        "away (default 1), in one call: column-level lineage upstream (where it comes from), "
+        "downstream (what depends on it) or both (`direction`), KPI links, a source column's "
+        "relationships (give system_id) and the documents that mention it (when the Workspace "
+        'shares documents). `mode: "trace"` instead follows lineage all the way and returns flat '
+        "paths from source to KPI, each step with its layer, mapping type and expression "
+        '("where does this come from and which KPIs use it?"). Edge kinds: value (feeds it), '
+        "uses (a join, filter or "
+        "GROUP BY steers the table), lookup (fact key to dimension), kpi, relationship.",
         _ExploreGraph,
         "read",
         Action.VIEW_WORKSPACE,
@@ -2905,12 +4347,92 @@ TOOLS: tuple[Tool, ...] = (
         "search_workspace",
         "Find things by name across the Workspace in one call: Source System tables, views, "
         "columns and routines (source), Data Warehouse tables and columns (dw), KPIs (kpi) "
-        "and uploaded documents (document, when the Workspace shares them). Each match "
-        "carries its id; open it with get_object.",
+        "and uploaded documents (document, when the Workspace shares them). Give system_id to "
+        "look only in one Source System. Each match "
+        "carries its layer, table and type, and an `open` call that reads it (get_object for "
+        "source, dw and kpi matches; read_file for a document).",
         _SearchWorkspace,
         "read",
         Action.VIEW_WORKSPACE,
         _search_workspace,
+    ),
+    Tool(
+        "find_columns",
+        "Find columns by structured filters, all optional and combined with AND: layer "
+        "(source, staging, core, mart), system_id, table_id, table_name, name_like, data_type, "
+        "role, mapping_type (direct, hashed, derived, constant, lookup), is_pii, nullable, "
+        "has_description, classification, semantic_type. Each row carries the column's table, "
+        "type, role, description and PII status, and for DW columns its mapping type and SQL "
+        "expression (`:pii_salt` is a bind parameter, never a value). Prefer it to "
+        "search_workspace when the question is about what columns are (hashed, PII, nullable, "
+        "undescribed, of a type) rather than what they are called. Never returns values. Each "
+        "row carries an `open` call (get_object reads it, source or DW). "
+        "At most `limit` rows (default 50, max 200); `total` and `truncated` say if more match.",
+        _FindColumns,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _find_columns,
+    ),
+    Tool(
+        "list_kpis",
+        "List KPIs by filters, all optional and combined with AND: system_id (one Source "
+        "System) or cross_system (the cross-system ones), status, review_state (default: the "
+        "KPIs tab; suggested and rejected need an owner or editor), has_formula_sql, has_links, "
+        "name_contains. Each row carries the definition, formula text, whether formula SQL "
+        "exists, unit, aggregation, owner, refresh frequency, status, review state, its scope "
+        "and its linked DW columns, plus an `open` call (get_object reads the formula SQL). "
+        "50 a page by name; `total` counts all matches, `next_cursor` (pass it as `cursor`) "
+        'gets the next page. "Which KPIs have no formula SQL?" is has_formula_sql: false.',
+        _ListKpis,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _list_kpis,
+    ),
+    Tool(
+        "get_jobs",
+        "Check on background jobs (extracts, profiling, exports, assistant tasks), newest "
+        "first, 25 a page: filters status, type, since (a timestamp), started_by_me. Each row "
+        "carries id, type, title, status, progress, created/started/finished times, the error "
+        "if it failed, and an `open` call. With `id` (a job's id) you get its detail: plan "
+        "steps and their status, result, a question if it is paused, attempt count and the "
+        "last 20 log lines. Read-only: it cannot cancel or retry. `next_cursor` (pass it as "
+        '`cursor`) gets the next page. "Is my catalog job done?" is started_by_me; "why did '
+        'it fail?" is its id.',
+        _GetJobs,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_jobs,
+    ),
+    Tool(
+        "list_change_sets",
+        "Read the Change Sets (proposals) and their review status, newest first, 25 a page: "
+        "filters status (pending, applied, partially_applied, rejected, superseded), origin, "
+        "scope (a kind), this_chat, since (a timestamp). Each row carries id, title, origin, "
+        "scope, status, who created and applied it and when, item counts by status and an "
+        "`open` call. With `id` you get its items: object type and name, operation, before "
+        "and after values (long text cut), required role, conflict flag, status and reason. "
+        "`with_items` puts the items in the list (5 a page). Read-only: it cannot accept or "
+        'reject. `next_cursor` (pass it as `cursor`) gets the next page. "What is pending?" '
+        'is status pending; "what did my last proposal change?" is this_chat with_items.',
+        _ListChangeSets,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _list_change_sets,
+    ),
+    Tool(
+        "get_activity",
+        "Read the Workspace activity log: who changed what and when, newest first, 50 a page. "
+        "Filters: since, until (timestamps), object_id, object_type (kpi, dw_table, dw_column, "
+        "file, ...), actor (a member's id or part of their name), verb (e.g. kpi.updated). "
+        "Each row: when, who, verb, object type, id and name, a short detail line, and an "
+        "`open` call when get_object reads that object. `group_by` (day, actor, object_type) "
+        "returns counts instead of rows. Not the admin audit log. `next_cursor` (pass it as "
+        '`cursor`) gets the next page. "What changed this week?" is since; "who edited '
+        'dim_customer?" is object_id.',
+        _GetActivity,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_activity,
     ),
     Tool(
         "describe_image",
@@ -3253,10 +4775,12 @@ def _shrink(data: Any) -> bool:
 
 BASE_TOOLS = frozenset(
     {
-        "search_catalog",
         "get_object",
         "workspace_overview",
         "search_workspace",
+        "find_columns",
+        "list_kpis",
+        "get_jobs",
         "search_documents",
         "propose_changes",
         "suggest_catalog_entries",
@@ -3290,7 +4814,7 @@ System open), ``failed_check`` (a failed check's panel) and ``folder`` (see ``FO
 
 FOLDER_TOOLS: dict[str, frozenset[str]] = {
     "kpis": _KPI_TOOLS,
-    "lineage": frozenset({"get_lineage", "explore_graph"}),
+    "lineage": frozenset({"explore_graph"}),
     "score": _SCORE_TOOLS,
     "files": _FILE_TOOLS,
     "document-index": _FILE_TOOLS,

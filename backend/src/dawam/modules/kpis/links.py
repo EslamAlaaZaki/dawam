@@ -176,6 +176,29 @@ def described(db: Session, workspace_id: uuid.UUID, kpi_id: uuid.UUID) -> list[S
     return describe_columns(db, workspace_id, link_ids(db, kpi_id))
 
 
+def described_many(
+    db: Session, workspace_id: uuid.UUID, kpi_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[SchemaColumn]]:
+    """``described`` for many KPIs in two queries: each given KPI's linked columns, in the
+    same order (KPIs without links are left out)."""
+    if not kpi_ids:
+        return {}
+    pairs = db.execute(
+        sa.select(KpiLinkRecord.kpi_id, KpiLinkRecord.dw_column_id).where(
+            KpiLinkRecord.kpi_id.in_(kpi_ids)
+        )
+    ).all()
+    columns = describe_columns(db, workspace_id, {column_id for _, column_id in pairs})
+    kpis_of: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for kpi_id, column_id in pairs:
+        kpis_of.setdefault(column_id, []).append(kpi_id)
+    result: dict[uuid.UUID, list[SchemaColumn]] = {}
+    for column in columns:
+        for kpi_id in kpis_of.get(column.id, ()):
+            result.setdefault(kpi_id, []).append(column)
+    return result
+
+
 def kpi_names(
     db: Session, workspace_id: uuid.UUID, kpi_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, str]:

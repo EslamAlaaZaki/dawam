@@ -76,13 +76,44 @@ def test_a_kpi_reaches_its_linked_columns_and_what_feeds_them_within_two_hops(
     assert result["nodes_left_out"] == 0
 
 
-def test_depth_is_capped_at_two(roles, model, fake_llm, world):
-    status, seen = use(roles, fake_llm, "explore_graph", object_id=world["kpi"], depth=3)
+def test_depth_is_capped_at_ten_and_defaults_to_one(roles, model, fake_llm, world):
+    status, seen = use(roles, fake_llm, "explore_graph", object_id=world["kpi"], depth=11)
 
     assert status == "error" and "depth" in seen
     one = payload(use(roles, fake_llm, "explore_graph", object_id=world["kpi"])[1])
     assert one["depth"] == 1
     assert labels(one) == {"Revenue", "mart_orders.amount_m"}
+
+
+def test_direction_walks_up_or_down_the_lineage_and_names_each_node(roles, model, fake_llm, world):
+    up = payload(
+        use(
+            roles,
+            fake_llm,
+            "explore_graph",
+            object_id=world["kpi"],
+            direction="upstream",
+            depth=10,
+        )[1]
+    )
+    assert up["start"]["layer"] == "kpi" and up["nodes_left_out"] == 0
+    assert {"Revenue", "mart_orders.amount_m", "fact_orders.amount_c"} <= labels(up)
+    assert {"kind": "value", "from": "crm.dbo.orders.amount (source)"}.items() <= next(
+        e for e in up["edges"] if e["from"] == "crm.dbo.orders.amount (source)"
+    ).items()
+    assert {"id", "type", "label", "layer", "distance"} <= set(up["nodes"][0])
+
+    down = payload(
+        use(
+            roles,
+            fake_llm,
+            "explore_graph",
+            object_id=world["amount_c"],
+            direction="downstream",
+            depth=10,
+        )[1]
+    )
+    assert labels(down) == {"fact_orders.amount_c", "mart_orders.amount_m", "Revenue"}
 
 
 def test_relationships_and_lineage_combine_across_hops(roles, model, fake_llm, world):
@@ -144,3 +175,59 @@ def test_an_unknown_object_is_not_found(roles, model, fake_llm, world):
     status, seen = use(roles, fake_llm, "explore_graph", object_id=str(uuid.uuid4()))
 
     assert status == "error" and "not_found" in seen
+
+
+def trace(roles, fake_llm, **args) -> dict:
+    return payload(use(roles, fake_llm, "explore_graph", mode="trace", **args)[1])
+
+
+def test_trace_returns_one_flat_path_from_source_to_kpi_with_mapping_types(
+    roles, model, fake_llm, world
+):
+    result = trace(roles, fake_llm, object_id=world["amount_c"])
+
+    [path] = result["paths"]
+    assert result["truncated"] is False and result["mode"] == "trace"
+    assert [s["layer"] for s in path["steps"]] == ["source", "staging", "core", "mart", "kpi"]
+    assert path["steps"][0]["label"] == "crm.dbo.orders.amount"
+    assert path["steps"][-1]["label"] == "Revenue"
+    assert path["steps"][2]["mapping_type"] == "direct"
+    assert path["steps"][3]["mapping_type"] == "direct"
+    assert "mapping_type" not in path["steps"][0]
+    assert path["path"].startswith("crm.dbo.orders.amount (source) -> ")
+    assert path["path"].endswith("Revenue (kpi)")
+
+
+def test_trace_direction_limits_it_to_one_side_of_the_start(roles, model, fake_llm, world):
+    up = trace(roles, fake_llm, object_id=world["kpi"], direction="upstream")
+    [path] = up["paths"]
+    assert path["steps"][0]["layer"] == "source"
+    assert path["steps"][-1]["label"] == "Revenue"
+
+    down = trace(roles, fake_llm, object_id=world["amount_c"], direction="downstream")
+    [path] = down["paths"]
+    assert [s["label"] for s in path["steps"]] == [
+        "fact_orders.amount_c",
+        "mart_orders.amount_m",
+        "Revenue",
+    ]
+
+
+def test_trace_caps_the_path_length_and_reports_it(roles, model, fake_llm, world, monkeypatch):
+    from dawam.modules.assistant.internal import tools
+
+    monkeypatch.setattr(tools, "TRACE_STEP_LIMIT", 3)
+    result = trace(roles, fake_llm, object_id=world["kpi"], direction="upstream")
+
+    assert result["truncated"] is True and "longer than 3 steps" in result["note"]
+    assert all(len(p["steps"]) <= 3 for p in result["paths"])
+
+
+def test_trace_caps_the_path_count_and_reports_it(roles, model, fake_llm, world, monkeypatch):
+    from dawam.modules.assistant.internal import tools
+
+    monkeypatch.setattr(tools, "TRACE_PATH_LIMIT", 0)
+    result = trace(roles, fake_llm, object_id=world["amount_c"])
+
+    assert result["truncated"] is True and "paths are shown" in result["note"]
+    assert result["paths"] == []

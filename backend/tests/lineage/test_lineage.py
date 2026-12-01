@@ -270,11 +270,13 @@ def test_a_500_node_graph_is_served_quickly(graph, roles):
 
 
 def test_the_assistant_reads_a_kpis_lineage(graph, roles, model, fake_llm):
-    status, seen = use(roles, fake_llm, "get_lineage", node_id=graph["kpi"])
+    status, seen = use(
+        roles, fake_llm, "explore_graph", object_id=graph["kpi"], direction="upstream", depth=10
+    )
 
     assert status == "ok"
     result = payload(seen)
-    assert result["start"] == "Revenue (kpi)"
+    assert result["start"]["label"] == "Revenue" and result["start"]["layer"] == "kpi"
     assert {
         "kind": "value",
         "from": "crm.dbo.orders.amount (source)",

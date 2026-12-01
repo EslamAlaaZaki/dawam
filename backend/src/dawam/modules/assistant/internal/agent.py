@@ -102,10 +102,57 @@ ASK_MEMBER = "ask_member"
 LIMIT_MESSAGE = (
     "The tool-call limit for this request is used up. Answer with what you have already found."
 )
+PLAIN_ANSWER_REQUEST = (
+    "You have no tools left: a tool call written as text is not run. Answer the member now, "
+    "in plain text, with what you have already found."
+)
+"""Sent once when, after the cap, the model writes a tool call as text instead (#667)."""
+LIMIT_REACHED_ANSWER = (
+    "The tool-call limit for this request was reached before the assistant could finish. "
+    "Ask again, or narrow the question."
+)
+"""Saved instead of the raw text when the model writes a tool call as text a second time."""
+REPEAT_FAILURES = 2
+"""Failures of one call (same tool, same arguments) after which it is not run again."""
+REPEATED_FAILURE_MESSAGE = (
+    "This exact call already failed twice, so it was not run again. Change approach: other "
+    "arguments, another tool, or answer with what you have."
+)
+_TEXT_TOOL_CALL = re.compile(
+    r"(?:<\|tool_call\|>|\[TOOL_CALLS\]|<\s*(?:tool_call|function_calls?|invoke)\b|<function="
+    r"|\{\s*\"(?:name|tool)\"\s*:\s*\"[^\"]*\"\s*,\s*\"(?:arguments|parameters)\"\s*:)",
+    re.IGNORECASE,
+)
 
 
-TOOL_SEARCH_THRESHOLD = 30
-"""Above this many tools, only the relevant ones are sent, plus ``find_tools``."""
+def _written_tool_call(text: str) -> bool:
+    """Whether ``text`` is a tool call written as text: it starts with a ``<tool_call>``,
+    ``<function=...>``, ``<|tool_call|>`` or ``[TOOL_CALLS]`` tag, or a JSON
+    ``{"name": ..., "arguments": ...}``. An answer that only quotes one (after prose, in a
+    code fence) is an answer."""
+    return bool(_TEXT_TOOL_CALL.match(text.strip()))
+
+
+def _failed_twice(
+    call: ToolCall,
+    calls: Sequence[ToolCallRecord],
+    is_read: Callable[[str, dict[str, Any]], bool] | None,
+) -> bool:
+    """Whether this exact call (same tool, same arguments) already failed
+    ``REPEAT_FAILURES`` times since the run's last successful write: a write changes the
+    state, so the same call may work again (without ``is_read``, any ok call resets)."""
+    failures = 0
+    for c in calls:
+        if c.status == "ok" and (is_read is None or not is_read(c.name, c.arguments)):
+            failures = 0
+        elif c.status == "error" and c.name == call.name and c.arguments == call.arguments:
+            failures += 1
+    return failures >= REPEAT_FAILURES
+
+
+TOOL_SEARCH_THRESHOLD = 50
+"""Above this many tools, only the relevant ones are sent, plus ``find_tools``. Above the
+chat's full set (42), so a chat sends every tool up front: no ``find_tools`` call first."""
 FIND_TOOLS_LIMIT = 5
 ALWAYS_SENT = frozenset({"web_search", "web_fetch", "write_plan", "update_plan"})
 """Sent up front whenever they are offered, even with tool search on: a model asked about
@@ -172,6 +219,19 @@ def _words(text: str) -> set[str]:
 NAME_WEIGHT = 3
 """A query word found in a tool's name counts this many times a hit in its description."""
 
+TOOL_KEYWORDS: dict[str, str] = {
+    "explore_graph": "lineage upstream downstream trace path",
+    "evaluate_dw": "design review",
+    "run_validation": "validate check",
+    "recall": "memory",
+    "search_documents": "documents policy",
+    "list_change_sets": "pending proposals review change set",
+    "get_activity": "activity history who changed edited recently",
+    "compare_objects": "compare diff difference between two tables columns versus",
+}
+"""Words a tool answers to besides its name (what it replaced, how members call it); scored
+like name words."""
+
 
 def _score(query: str, specs: Sequence[ToolSpec]) -> list[tuple[float, ToolSpec]]:
     """Each of ``specs`` scored against ``query`` by an IDF-weighted word overlap (the
@@ -180,7 +240,7 @@ def _score(query: str, specs: Sequence[ToolSpec]) -> list[tuple[float, ToolSpec]
     saturation and length normalisation) scored worse on the retrieval set (#528): a tool
     description is a few words, not a document."""
     wanted = _words(query)
-    names = [_words(spec.name) for spec in specs]
+    names = [_words(f"{spec.name} {TOOL_KEYWORDS.get(spec.name, '')}") for spec in specs]
     descriptions = [_words(spec.description) for spec in specs]
     weight = {}
     for word in wanted:
@@ -764,6 +824,8 @@ def run_agent(
     rejections = 0
     """Tool calls the provider refused in a row."""
     empty_retried = False
+    plain_asked = False
+    """Whether a tool call written as text after the cap was answered with a plain request."""
     compaction_tried = summarize is None
     last_poll = timer()
     hand_over: Callable[[LlmError], None] | None = getattr(gateway, "fall_back_from", None)
@@ -893,6 +955,9 @@ def run_agent(
                             if (
                                 c.name not in specs
                                 or c.name == ASK_MEMBER  # waits for a person: never in a batch
+                                or _failed_twice(
+                                    c, run.calls, is_read
+                                )  # the guard answers it alone
                                 or (approval is not None and approval(c.name, c.arguments))
                                 or not is_read(c.name, c.arguments)
                             ):
@@ -909,6 +974,9 @@ def run_agent(
                     if executed >= max_tool_calls:
                         limit_hit = True
                         outcome, duration = ToolOutcome(LIMIT_MESSAGE, "skipped"), 0
+                    elif _failed_twice(call, run.calls, is_read):  # not run; counts toward the cap
+                        outcome, duration = ToolOutcome(REPEATED_FAILURE_MESSAGE, "error"), 0
+                        executed += 1
                     elif call.name == ASK_MEMBER and call.name in known_tools:
                         question = str(call.arguments.get("question", "")).strip()
                         if member_answer is None and question:
@@ -1082,6 +1150,20 @@ def run_agent(
                 empty_retried = True
                 continue
             empty_retried = False
+            if not under_cap and _written_tool_call("".join(answer)):
+                # Tools withdrawn at the cap, yet the model wrote a call as text: never the
+                # answer. Asked once for a plain one; a second time, a fixed message instead.
+                del run.text[streamed:]  # what streamed is replaced by the saved answer
+                if not plain_asked:
+                    plain_asked = True
+                    messages.append(Message("assistant", "".join(answer)))
+                    messages.append(Message("user", PLAIN_ANSWER_REQUEST))
+                    save()
+                    continue
+                answer[:] = [LIMIT_REACHED_ANSWER]
+                if not prompted:  # limited mode adds the answer below
+                    run.text.append(LIMIT_REACHED_ANSWER)
+                    yield Text(LIMIT_REACHED_ANSWER)
             if prompted:
                 reply = "".join(answer)
                 verdict = parse_reply(reply, specs) if offered else None
@@ -1179,7 +1261,8 @@ def run_agent(
                         run.text.append(line)
                         yield Text(line)
                         save()
-                yield run.finish("tool_limit" if capped else "completed")
+                # Tools withdrawn at the cap end it too, for a native model as well (#667).
+                yield run.finish("tool_limit" if capped or not under_cap else "completed")
                 return
             if prompted:
                 messages.append(Message("assistant", "".join(answer)))

@@ -31,9 +31,9 @@
   "group": "paraphrase",
   "query": "who uses this column downstream",
   "expected": [
-   "get_lineage"
+   "explore_graph"
   ],
-  "top1": "get_lineage"
+  "top1": "explore_graph"
  },
  {
   "id": "paraphrase-05",
@@ -175,9 +175,9 @@
   "group": "common_words",
   "query": "the lineage of the column for the data in the warehouse",
   "expected": [
-   "get_lineage"
+   "explore_graph"
   ],
-  "top1": "get_lineage"
+  "top1": "explore_graph"
  },
  {
   "id": "common_words-21",
@@ -191,11 +191,11 @@
  {
   "id": "exact_name-22",
   "group": "exact_name",
-  "query": "get_lineage",
+  "query": "explore_graph",
   "expected": [
-   "get_lineage"
+   "explore_graph"
   ],
-  "top1": "get_lineage"
+  "top1": "explore_graph"
  },
  {
   "id": "exact_name-23",
@@ -227,12 +227,12 @@
  {
   "id": "exact_names-26",
   "group": "exact_names",
-  "query": "get_lineage and evaluate_dw",
+  "query": "explore_graph and evaluate_dw",
   "expected": [
-   "get_lineage",
+   "explore_graph",
    "evaluate_dw"
   ],
-  "top1": "get_lineage"
+  "top1": "explore_graph"
  },
  {
   "id": "exact_names-27",

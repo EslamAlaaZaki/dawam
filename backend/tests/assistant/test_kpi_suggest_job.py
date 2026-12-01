@@ -20,6 +20,9 @@ from dawam.modules.workspaces import WorkspaceService
 from tests.assistant import test_chat
 from tests.assistant.test_chat import tool
 from tests.authz.matrix import snapshot_id, system_id
+from tests.kpis.test_kpis import created
+from tests.lineage.test_lineage import dw
+from tests.lineage.test_lineage import table as dw_table
 from tests.roles import RoleClients
 
 model = test_chat.model
@@ -97,7 +100,7 @@ def test_the_scope_is_pinned_and_out_of_scope_suggestions_are_dropped_and_counte
     assert kpis(roles, crm) == []
     offered = {t.name: t for t in fake_llm.calls[0].tools}
     # Profiles and documents are offered too when the Workspace shares them with the AI.
-    lookups = {"search_catalog", "get_object", "get_relationships", "suggest_kpis"}
+    lookups = {"search_workspace", "get_object", "get_relationships", "suggest_kpis"}
     assert lookups <= set(offered) <= lookups | {"get_profile", "search_documents"}
     assert all("system_id" not in t.parameters["properties"] for t in offered.values())
 
@@ -109,7 +112,7 @@ def test_a_lookup_reads_the_jobs_system_whatever_the_model_names(
     crm = other_system(roles)
     fake_llm.calls.clear()
     fake_llm.script(
-        Reply(tool_calls=(tool("search_catalog", query="accounts", system_id=crm),)),
+        Reply(tool_calls=(tool("search_workspace", query="accounts", system_id=crm),)),
         Reply(text="Nothing new."),
     )
 
@@ -217,3 +220,28 @@ def test_a_job_that_fails_reports_why_and_counts_nothing(roles, fake_llm: FakeAd
 
     assert job["status"] == "failed" and job["error"]
     assert job["created"] is None and kpis(roles, system) == []
+
+
+def test_get_object_reads_only_source_objects_whatever_the_id(roles, model, fake_llm: FakeAdapter):
+    system = scoped_system(roles)
+    setup = roles.client("editor").post(dw(roles), json={"target_platform": "postgresql"})
+    assert setup.status_code == 201, setup.text
+    core = dw_table(roles, "fact_orders", "core")
+    kpi = created(roles, name="Revenue")
+    fake_llm.calls.clear()
+    fake_llm.script(
+        Reply(
+            tool_calls=(
+                tool("get_object", id=core["id"]),
+                tool("get_object", id=kpi["id"], kind="table"),
+            )
+        ),
+        Reply(text="Nothing new."),
+    )
+
+    run(roles, system)
+
+    results = " ".join(m.content or "" for m in fake_llm.calls[1].messages[-2:])
+    assert "Only source objects are read here." in results
+    assert "The KPIs of this scope are listed in the task." in results
+    assert "fact_orders" not in results and "Revenue" not in results

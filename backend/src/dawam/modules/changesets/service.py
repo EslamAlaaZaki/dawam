@@ -530,11 +530,15 @@ class ChangeSetService:
         *,
         status: str | None = None,
         conversation_id: uuid.UUID | None = None,
+        origin: str | None = None,
+        scope_kind: str | None = None,
+        since: datetime | None = None,
         limit: int = DEFAULT_PAGE_SIZE,
         cursor: str | None = None,
     ) -> ChangeSetPage:
-        """The Workspace's Change Sets, newest first, optionally of one status or from one
-        assistant conversation (any member)."""
+        """The Workspace's Change Sets, newest first, optionally of one status, origin or
+        scope kind, from one assistant conversation, or created at or after ``since``
+        (any member)."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         if status is not None and status not in CHANGE_SET_STATUSES:
             raise ApiError(422, "invalid_filter", f"Unknown status `{status}`.")
@@ -564,6 +568,12 @@ class ChangeSetService:
             query = query.where(ChangeSetRecord.status == status)
         if conversation_id is not None:
             query = query.where(ChangeSetRecord.conversation_id == conversation_id)
+        if origin is not None:
+            query = query.where(ChangeSetRecord.origin == origin)
+        if scope_kind is not None:
+            query = query.where(ChangeSetRecord.scope["kind"].astext == scope_kind)
+        if since is not None:
+            query = query.where(ChangeSetRecord.created_at >= since)
         if cursor is not None:
             after_at, after_id = decode_cursor(cursor, 2)
             try:

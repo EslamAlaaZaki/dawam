@@ -471,8 +471,13 @@ class JobService:
         *,
         limit: int = DEFAULT_PAGE_SIZE,
         cursor: str | None = None,
+        status: str | None = None,
+        job_type: str | None = None,
+        since: datetime | None = None,
+        created_by: uuid.UUID | None = None,
     ) -> JobPage:
-        """The Workspace's jobs, newest first, for any member."""
+        """The Workspace's jobs, newest first, for any member; optionally only those with
+        this ``status`` or ``job_type``, created at or after ``since``, or by ``created_by``."""
         self._workspaces().authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         query = (
             sa.select(JobRecord)
@@ -487,6 +492,14 @@ class JobService:
             except ValueError:
                 raise ApiError(422, "invalid_cursor", "The cursor is not valid.") from None
             query = query.where(sa.tuple_(JobRecord.created_at, JobRecord.id) < sa.tuple_(*key))
+        if status is not None:
+            query = query.where(JobRecord.status == status)
+        if job_type is not None:
+            query = query.where(JobRecord.type == job_type)
+        if since is not None:
+            query = query.where(JobRecord.created_at >= since)
+        if created_by is not None:
+            query = query.where(JobRecord.created_by == created_by)
         with Session(self._engine) as db:
             records = list(db.scalars(query))
         last = records[limit - 1] if len(records) > limit else None
