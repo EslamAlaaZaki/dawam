@@ -16,6 +16,18 @@ from ..gateway import ChatEvent, Message, ReasoningSettings, ToolCall, ToolSpec
 from .fake import FakeAdapter, Reply
 
 TOOL = "generate_dw_schema"
+FIND_TOOLS = "find_tools"
+
+
+def _answers(messages: Sequence[Message], name: str) -> bool:
+    """Whether the last message is the result of a call to ``name``."""
+    call_id = messages[-1].tool_call_id
+    return any(
+        call.id == call_id and call.name == name
+        for m in messages
+        if m.role == "assistant"
+        for call in m.tool_calls or ()
+    )
 
 
 def _staging_names(content: str | None) -> dict[str, str]:
@@ -123,9 +135,20 @@ class E2eAdapter(FakeAdapter):
 
     @staticmethod
     def _reply(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> Reply | None:
-        if not messages or TOOL not in {t.name for t in tools}:
+        if not messages:
             return None
+        names = {t.name for t in tools}
         last = messages[-1]
+        found = last.role == "tool" and _answers(messages, FIND_TOOLS)
+        if TOOL not in names:
+            # With tool search on, the generator is hidden behind ``find_tools``: ask for it
+            # by name, as a real model would.
+            asked = last.role == "user" and "generate" in (last.content or "").lower()
+            if asked and FIND_TOOLS in names and not found:
+                return Reply(tool_calls=(ToolCall("find", FIND_TOOLS, {"query": TOOL}),))
+            return None
+        if found:  # the generator is loaded now: answer the member's message
+            last = next(m for m in reversed(messages) if m.role == "user")
         if last.role == "user":
             text = (last.content or "").lower()
             if "without `tables`" in text:  # the job: read the inputs first

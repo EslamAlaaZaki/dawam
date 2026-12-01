@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from dawam.modules.assistant.internal import agent
 from dawam.modules.assistant.internal.tools import MAX_RESULT_CHARS, _json
 from dawam.modules.llm import FakeAdapter, Reply
 from tests.assistant import test_chat
@@ -90,7 +91,11 @@ def use(
     fake_llm.calls.clear()
     fake_llm.script(Reply(tool_calls=(tool(name, **arguments),)), Reply(text="ok"))
     client = roles.client(as_role)
-    events = ask(client, roles, conversation(client, roles), "Look")
+    with pytest.MonkeyPatch.context() as patch:
+        # Every tool sent, also for callers outside tests/assistant (tool search has its own
+        # tests): the chat offers more tools than the threshold.
+        patch.setattr(agent, "TOOL_SEARCH_THRESHOLD", 1_000)
+        events = ask(client, roles, conversation(client, roles), "Look")
     [(_, shown)] = [e for e in events if e[0] == "tool"]
     return shown["status"], fake_llm.calls[1].messages[-1].content or ""
 
@@ -660,6 +665,11 @@ METADATA_TOOLS = {
     "render_diagram",
     "get_relationships",
     "recall",
+    "list_kpis",
+    "get_jobs",
+    "list_change_sets",
+    "get_activity",
+    "compare_objects",
 }
 DOCUMENT_TOOLS = {"get_profile", "search_documents", "read_file", "describe_image", "query_file"}
 LEVELS = [

@@ -33,6 +33,25 @@ def test_the_chat_hands_generation_over_the_job_reads_then_writes_the_model():
     assert [t.name for t in tables] == ["dim_customer", "fact_sales"]
 
 
+def test_with_tool_search_on_the_chat_first_loads_the_generator_by_name():
+    finder = [ToolSpec("find_tools", "", {"type": "object"})]
+    ask = Message("user", "Generate the core layer")
+    [find] = [
+        e.call
+        for e in E2eAdapter().chat("m", [ask], finder, False, None)
+        if isinstance(e, ToolCallEvent)
+    ]
+    found = (
+        ask,
+        Message("assistant", None, tool_calls=(find,)),
+        Message("tool", "generate_dw_schema is loaded", tool_call_id=find.id),
+    )
+    [start] = calls(*found)
+
+    assert find.name == "find_tools" and find.arguments == {"query": "generate_dw_schema"}
+    assert start.name == "generate_dw_schema" and start.arguments == {}
+
+
 def test_a_tool_result_that_is_not_the_inputs_ends_the_turn_with_text():
     events = list(
         E2eAdapter().chat(
