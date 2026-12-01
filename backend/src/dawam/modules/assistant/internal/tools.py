@@ -393,6 +393,31 @@ class _GetJobs(BaseModel):
     cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
 
 
+class _ListChangeSets(BaseModel):
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="A Change Set's id: its items with before and after values. Leave out to "
+        "list Change Sets.",
+    )
+    status: Literal["pending", "applied", "partially_applied", "rejected", "superseded"] | None = (
+        None
+    )
+    origin: str | None = Field(
+        default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
+    )
+    scope: str | None = Field(
+        default=None, max_length=64, description="A scope kind, e.g. `file`, `kpi_links`."
+    )
+    this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
+    since: datetime | None = Field(default=None, description="Only those created at or after this.")
+    with_items: bool = Field(
+        default=False,
+        description="Put each Change Set's items in the list (5 a page), for \"what did my "
+        'last proposal change?" in one call.',
+    )
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
 class _GetPiiFindings(BaseModel):
     system_id: uuid.UUID = Field(description=SYSTEM_ID)
     status: Literal["suggested", "accepted", "rejected"] | None = None
@@ -2704,6 +2729,115 @@ def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
     return _without_none({"jobs": rows, "next_cursor": page.next_cursor})
 
 
+CHANGE_SETS_PAGE = 25
+CHANGE_SETS_PAGE_WITH_ITEMS = 5
+CHANGE_SET_ITEMS = 100
+CHANGE_SET_TEXT_CHARS = 300
+CHANGE_SET_LIST_ITEMS = 20
+CHANGE_SET_VALUE_KEYS = 40
+
+
+def _capped(value: Any) -> Any:
+    """A before/after value cut down for the model: long text (a file's text diff) is
+    clipped with its length, long lists and objects are cut with a count. Text is redacted
+    first (``_redacted``), then cut."""
+    if isinstance(value, str):
+        if len(value) <= CHANGE_SET_TEXT_CHARS:
+            return value
+        return f"{value[: CHANGE_SET_TEXT_CHARS - 1]}… ({len(value)} characters)"
+    if isinstance(value, list):
+        rows = [_capped(v) for v in value[:CHANGE_SET_LIST_ITEMS]]
+        if len(value) > CHANGE_SET_LIST_ITEMS:
+            rows.append(f"… {len(value) - CHANGE_SET_LIST_ITEMS} more")
+        return rows
+    if isinstance(value, dict):
+        out = {k: _capped(v) for k, v in list(value.items())[:CHANGE_SET_VALUE_KEYS]}
+        if len(value) > CHANGE_SET_VALUE_KEYS:
+            out["…"] = f"{len(value) - CHANGE_SET_VALUE_KEYS} more fields"
+        return out
+    return value
+
+
+def _change_set_item(item: Any) -> dict[str, Any]:
+    return _without_none(
+        {
+            "id": item.id,
+            "object_type": item.object_type,
+            "object_id": item.object_id,
+            "name": redact_text(item.label) if item.label else None,
+            "operation": item.operation,
+            "before": _capped(_redacted(item.base_values)) if item.base_values else None,
+            "after": _capped(_redacted(item.payload)) if item.payload else None,
+            "required_role": item.required_role,
+            "is_conflict": item.is_conflict,
+            "status": item.status,
+            "status_reason": (
+                _clip(redact_text(item.status_reason), JOB_TEXT_CHARS)
+                if item.status_reason
+                else None
+            ),
+            "depends_on": item.depends_on or None,
+        }
+    )
+
+
+def _change_set_row(cs: Any) -> dict[str, Any]:
+    return _without_none(
+        {
+            "id": cs.id,
+            "title": redact_text(cs.title),
+            "origin": cs.origin,
+            "scope": cs.scope,
+            "status": cs.status,
+            "conversation_id": cs.conversation_id,
+            "created_by": cs.created_by,
+            "created_at": cs.created_at,
+            "applied_by": cs.applied_by,
+            "applied_at": cs.applied_at,
+            "item_counts": cs.item_counts,
+        }
+    )
+
+
+def _list_change_sets(ctx: ToolContext, args: _ListChangeSets) -> Any:
+    """The Workspace's Change Sets, with the visibility the Change Sets page gives the
+    member (the service hides those of a conversation they cannot read). Read-only."""
+    service = ctx.services.change_sets
+    if args.id is not None:
+        detail = service.get(ctx.user, ctx.workspace_id, args.id)
+        items = detail.items[:CHANGE_SET_ITEMS]
+        return _without_none(
+            {
+                **_change_set_row(detail.change_set),
+                "items": [_change_set_item(i) for i in items],
+                "items_omitted": len(detail.items) - len(items) or None,
+            }
+        )
+    if args.this_chat and ctx.conversation_id is None:
+        return {"change_sets": []}
+    page = service.list(
+        ctx.user,
+        ctx.workspace_id,
+        status=args.status,
+        conversation_id=ctx.conversation_id if args.this_chat else None,
+        origin=args.origin,
+        scope_kind=args.scope,
+        since=args.since.replace(tzinfo=UTC)
+        if args.since and not args.since.tzinfo
+        else args.since,
+        limit=CHANGE_SETS_PAGE_WITH_ITEMS if args.with_items else CHANGE_SETS_PAGE,
+        cursor=args.cursor,
+    )
+    rows = []
+    for cs in page.items:
+        row = {**_change_set_row(cs), "open": {"tool": "list_change_sets", "id": cs.id}}
+        if args.with_items:
+            items = service.get(ctx.user, ctx.workspace_id, cs.id).items
+            row["items"] = [_change_set_item(i) for i in items[:CHANGE_SET_ITEMS]]
+        rows.append(_without_none(row))
+    return _without_none({"change_sets": rows, "next_cursor": page.next_cursor})
+
+
 def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
     """Columns by structured filters (all optional, ANDed) over the Source Schemas and the
     DW model. A filter a column cannot answer (a DW role on a source column) excludes it."""
@@ -3943,6 +4077,22 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.VIEW_WORKSPACE,
         _get_jobs,
+    ),
+    Tool(
+        "list_change_sets",
+        "Read the Change Sets (proposals) and their review status, newest first, 25 a page: "
+        "filters status (pending, applied, partially_applied, rejected, superseded), origin, "
+        "scope (a kind), this_chat, since (a timestamp). Each row carries id, title, origin, "
+        "scope, status, who created and applied it and when, item counts by status and an "
+        "`open` call. With `id` you get its items: object type and name, operation, before "
+        "and after values (long text cut), required role, conflict flag, status and reason. "
+        "`with_items` puts the items in the list (5 a page). Read-only: it cannot accept or "
+        'reject. `next_cursor` (pass it as `cursor`) gets the next page. "What is pending?" '
+        'is status pending; "what did my last proposal change?" is this_chat with_items.',
+        _ListChangeSets,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _list_change_sets,
     ),
     Tool(
         "describe_image",

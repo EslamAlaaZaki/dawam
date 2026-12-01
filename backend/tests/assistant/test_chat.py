@@ -347,6 +347,7 @@ def test_a_viewer_can_still_use_read_tools(roles, model, fake_llm):
         "find_columns",
         "list_kpis",
         "get_jobs",
+        "list_change_sets",
         "get_score",
         "evaluate_dw",
         "explain_check",
