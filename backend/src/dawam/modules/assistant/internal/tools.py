@@ -22,7 +22,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -2625,6 +2625,12 @@ def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
 JOBS_PAGE = 25
 JOB_LOG_LINES = 20
 JOB_LOG_LINE_CHARS = 300
+JOB_TEXT_CHARS = 1000
+JOB_PLAN_STEPS = 50
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _job_times(job: Any) -> dict[str, Any]:
@@ -2655,9 +2661,15 @@ def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
                 "progress": job.progress,
                 **_job_times(job),
                 "attempts": job.attempts,
-                "error": redact_text(job.error) if job.error else None,
-                "question": redact_text(job.question) if job.question else None,
-                "plan": job.plan,
+                "error": _clip(redact_text(job.error), JOB_TEXT_CHARS) if job.error else None,
+                "question": (
+                    _clip(redact_text(job.question), JOB_TEXT_CHARS) if job.question else None
+                ),
+                "plan": [
+                    {**step, "text": _clip(redact_text(str(step.get("text", ""))), 300)}
+                    for step in (job.plan or [])[:JOB_PLAN_STEPS]
+                ]
+                or None,
                 "result": _redacted(job.result),
                 "log_tail": tail,
             }
@@ -2669,7 +2681,9 @@ def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
         cursor=args.cursor,
         status=args.status,
         job_type=args.type,
-        since=args.since,
+        since=args.since.replace(tzinfo=UTC)
+        if args.since and not args.since.tzinfo
+        else args.since,
         created_by=ctx.user.id if args.started_by_me else None,
     )
     rows = [
@@ -2681,7 +2695,7 @@ def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
                 "status": j.status,
                 "progress": j.progress,
                 **_job_times(j),
-                "error": redact_text(j.error) if j.error else None,
+                "error": _clip(redact_text(j.error), JOB_TEXT_CHARS) if j.error else None,
                 "open": {"tool": "get_jobs", "id": j.id},
             }
         )

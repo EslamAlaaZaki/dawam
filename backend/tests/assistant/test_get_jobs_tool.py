@@ -85,3 +85,26 @@ def test_an_unknown_job_is_reported_as_an_error(roles: RoleClients, model, fake_
     status, _ = use(roles, fake_llm, "get_jobs", id="00000000-0000-0000-0000-000000000000")
 
     assert status == "error"
+
+
+def test_a_naive_since_counts_as_utc(roles: RoleClients, model, fake_llm):
+    run_jobs(roles)
+
+    later = payload(use(roles, fake_llm, "get_jobs", since="2999-01-01T00:00:00")[1])
+    earlier = payload(use(roles, fake_llm, "get_jobs", since="2000-01-01T00:00:00")[1])
+
+    assert later == {"jobs": []} and len(earlier["jobs"]) == 2
+
+
+def test_a_long_log_line_is_redacted_before_it_is_cut(roles: RoleClients, model, fake_llm):
+    runner = InlineJobRunner()
+    email = "jane.doe@example.com"
+    runner.register("extract", lambda p, ctx: ctx.log("x" * 290 + " " + email))
+    state = roles.app.state
+    job = JobService(state.engine, runner=runner, clock=state.services.clock).submit(
+        roles.workspace_id, "extract", {}, title="T", created_by=roles.user("owner").id
+    )
+
+    seen = use(roles, fake_llm, "get_jobs", id=str(job.id))[1]
+
+    assert "jane" not in seen and "example.com" not in seen
