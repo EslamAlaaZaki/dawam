@@ -25,6 +25,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
 from dawam.modules.auth import User
 from dawam.modules.changesets import ChangeSetService, ProposedItem
@@ -329,6 +330,8 @@ class _GetObject(BaseModel):
         description="A Core or Mart table's full mapping: integration rule, match keys, "
         "branches (driving input, joins, filters, GROUP BY, HAVING) and validation errors.",
     )
+    sources_only: SkipJsonSchema[bool] = False
+    """Set by a KPI suggestion job, never by the model: only source objects are read."""
 
 
 class _GetProfile(BaseModel):
@@ -1305,15 +1308,21 @@ def _get_object(ctx: ToolContext, args: _GetObject) -> Any:
             raise ApiError(422, "id_required", "Give the object's `id`, or several in `ids`.")
         return reader.read(args.id)
     results: list[Any] = []
-    for object_id in dict.fromkeys([*([args.id] if args.id else []), *args.ids]):
+    for object_id in [*([args.id] if args.id else []), *args.ids]:
         try:
             results.append(reader.read(object_id))
         except ApiError as exc:
             results.append({"id": object_id, "error": {"code": exc.code, "message": exc.message}})
+        except Exception:  # one bad id never costs the others their answer
+            logger.exception("get_object could not read %s", object_id)
+            failed = {"code": "read_failed", "message": "This object could not be read."}
+            results.append({"id": object_id, "error": failed})
     return results
 
 
 _KIND_NAMES = {"kpi": "KPI", "table": "Table", "column": "Column", "routine": "Routine"}
+KPIS_IN_TASK = "The KPIs of this scope are listed in the task."
+"""A KPI suggestion job's refusal of a KPI: its task lists them."""
 
 
 class _ObjectReader:
@@ -1328,23 +1337,43 @@ class _ObjectReader:
         self._dw_names: dict[uuid.UUID, str] | None = None
 
     def read(self, object_id: uuid.UUID) -> Any:
-        ctx, kind = self._ctx, self._args.kind
-        if kind == "kpi":
-            return self._kpi(object_id)
-        if kind != "routine":
-            table = ctx.services.model.find_table(ctx.user, ctx.workspace_id, object_id)
-            if table is not None:
-                return self._dw(table, object_id)
+        """The object, refused when it is not of the asked ``kind`` (the error names what it
+        is) or, for a KPI suggestion job, not a source object."""
+        kind = self._args.kind
+        found = self._find(object_id, kpi_first=kind == "kpi")
+        if found is None:
+            raise _not_found(_KIND_NAMES.get(kind or "", "Object"))
+        actual = found["object"]
+        if self._args.sources_only and not actual.startswith("source_"):
+            message = KPIS_IN_TASK if actual == "kpi" else "Only source objects are read here."
+            raise ApiError(422, "out_of_scope", message)
+        if kind is not None and actual.rsplit("_", 1)[-1] != kind:
+            raise ApiError(
+                404,
+                "not_found",
+                f"{_KIND_NAMES[kind]} not found: this id is a {actual.replace('_', ' ')}.",
+            )
+        return found
+
+    def _find(self, object_id: uuid.UUID, *, kpi_first: bool) -> dict[str, Any] | None:
+        ctx = self._ctx
+        if kpi_first and (kpi := self._kpi_or_none(object_id)) is not None:
+            return kpi
+        table = ctx.services.model.find_table(ctx.user, ctx.workspace_id, object_id)
+        if table is not None:
+            return self._dw(table, object_id)
         found = self._source(object_id)
-        if found is not None:
+        if found is not None or kpi_first:
             return found
-        if kind is None:
-            try:
-                return self._kpi(object_id)
-            except ApiError as exc:
-                if exc.status_code != 404:
-                    raise
-        raise _not_found(_KIND_NAMES.get(kind or "", "Object"))
+        return self._kpi_or_none(object_id)
+
+    def _kpi_or_none(self, kpi_id: uuid.UUID) -> dict[str, Any] | None:
+        try:
+            return self._kpi(kpi_id)
+        except ApiError as exc:
+            if exc.status_code != 404:
+                raise
+            return None
 
     def _kpi(self, kpi_id: uuid.UUID) -> dict[str, Any]:
         ctx = self._ctx

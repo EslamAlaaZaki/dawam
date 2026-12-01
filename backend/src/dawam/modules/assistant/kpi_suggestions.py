@@ -42,7 +42,12 @@ from dawam.platform.pii_validators import redact_text
 
 from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
 from .internal.prompt import SYSTEM_PROMPT, quote_data, today_line
-from .internal.tools import CROSS_SYSTEM_KPI_RULES, KPI_SUGGESTION_RULES, ToolRegistry
+from .internal.tools import (
+    CROSS_SYSTEM_KPI_RULES,
+    KPI_SUGGESTION_RULES,
+    KPIS_IN_TASK,
+    ToolRegistry,
+)
 
 KPI_SUGGEST_JOB = "kpi_suggest"
 MAX_TOOL_CALLS = 40
@@ -131,13 +136,15 @@ class ScopedKpiTools:
         if name not in self._names:
             return ToolOutcome(f"There is no tool called `{name}`.", "error")
         if name == "get_object" and arguments.get("kind") == "kpi":
-            return ToolOutcome("The KPIs of this scope are listed in the task.", "error")
+            return ToolOutcome(KPIS_IN_TASK, "error")
         if self._system_id is not None:
             pinned = {**arguments, "system_id": str(self._system_id)}
         elif name == SUGGEST:  # the Data Warehouse, whatever the model names
             pinned = {k: v for k, v in arguments.items() if k != "system_id"}
         else:
             pinned = arguments
+        if name == "get_object":  # source objects only, whatever kind the id is
+            pinned = {**pinned, "sources_only": True}
         outcome = self._tools.execute(name, pinned)  # as the member, authorised again
         if name == SUGGEST and outcome.status == "ok" and arguments.get("suggestions"):
             result = json.loads(outcome.content)
@@ -149,7 +156,7 @@ class ScopedKpiTools:
 
 def _unscoped(spec: ToolSpec, *, keep_system: bool = False) -> ToolSpec:
     """The spec without ``system_id`` (the job sets it; ``keep_system``: the model chooses it,
-    at Data Warehouse scope); ``get_object`` takes no ``kind: kpi``, and ``suggest_kpis``
+    at Data Warehouse scope); ``get_object`` reads source objects only, and ``suggest_kpis``
     must be sent suggestions."""
     parameters = json.loads(json.dumps(spec.parameters))
     required = list(parameters.get("required", []))

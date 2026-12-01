@@ -230,3 +230,27 @@ def test_a_long_branch_clause_is_cut_with_a_note():
 
     assert view["joins"].endswith("[truncated]") and len(view["joins"]) < MAX_BRANCH_TEXT + 50
     assert "note" in view and view["driving_input"] == "stg_orders"
+
+
+def test_a_given_kind_returns_only_that_kind_and_names_what_the_id_is(
+    roles, model, fake_llm, graph
+):
+    assert get(roles, fake_llm, id=graph["core"], kind="table")["object"] == "dw_table"
+    assert get(roles, fake_llm, id=graph["amount_c"], kind="column")["object"] == "dw_column"
+    assert get(roles, fake_llm, id=graph["kpi"], kind="kpi")["object"] == "kpi"
+
+    for object_id, kind, actual in [
+        (graph["core"], "column", "dw table"),
+        (graph["amount_c"], "table", "dw column"),
+        (graph["kpi"], "table", "kpi"),
+        (graph["core"], "kpi", "dw table"),
+        (graph["core"], "routine", "dw table"),
+    ]:
+        status, seen = use(roles, fake_llm, "get_object", id=object_id, kind=kind)
+        assert status == "error" and f"this id is a {actual}" in seen, (kind, seen)
+
+
+def test_repeated_ids_come_back_one_for_one(roles, model, fake_llm, graph):
+    found = get(roles, fake_llm, id=graph["core"], ids=[graph["kpi"], graph["core"]])
+
+    assert [r["id"] for r in found] == [graph["core"], graph["kpi"], graph["core"]]
