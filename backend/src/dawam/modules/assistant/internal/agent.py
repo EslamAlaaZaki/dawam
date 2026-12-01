@@ -218,6 +218,16 @@ def _words(text: str) -> set[str]:
 NAME_WEIGHT = 3
 """A query word found in a tool's name counts this many times a hit in its description."""
 
+TOOL_KEYWORDS: dict[str, str] = {
+    "explore_graph": "lineage upstream downstream",
+    "evaluate_dw": "design review",
+    "run_validation": "validate check",
+    "recall": "memory",
+    "search_documents": "documents policy",
+}
+"""Words a tool answers to besides its name (what it replaced, how members call it); scored
+like name words."""
+
 
 def _score(query: str, specs: Sequence[ToolSpec]) -> list[tuple[float, ToolSpec]]:
     """Each of ``specs`` scored against ``query`` by an IDF-weighted word overlap (the
@@ -226,7 +236,7 @@ def _score(query: str, specs: Sequence[ToolSpec]) -> list[tuple[float, ToolSpec]
     saturation and length normalisation) scored worse on the retrieval set (#528): a tool
     description is a few words, not a document."""
     wanted = _words(query)
-    names = [_words(spec.name) for spec in specs]
+    names = [_words(f"{spec.name} {TOOL_KEYWORDS.get(spec.name, '')}") for spec in specs]
     descriptions = [_words(spec.description) for spec in specs]
     weight = {}
     for word in wanted:

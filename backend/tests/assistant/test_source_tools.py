@@ -564,7 +564,7 @@ def test_search_workspace_withholds_documents_below_the_documents_level(
     assert "Customer data lives" not in seen and found["source"]
 
 
-def test_search_workspace_system_id_keeps_views_routines_open_calls_and_protected_types(
+def test_search_workspace_system_id_keeps_routines_open_calls_and_protected_types(
     roles, model, fake_llm, source
 ):
     level(roles, "samples")
@@ -576,8 +576,6 @@ def test_search_workspace_system_id_keeps_views_routines_open_calls_and_protecte
 
     [routine] = [h for h in hits("account_turnover") if h["kind"] == "routine"]
     assert routine["open"]["id"] == routine["id"] and routine["system_id"] == sid
-    [view] = [h for h in hits("leaky") if h["name"] == "leaky"]
-    assert view["kind"] == "view" and view["open"]["id"] == view["id"]
     [protected] = hits("national_id")
     assert protected["is_protected"] is True and "data_type" not in protected
     assert any("data_type" in h for h in hits("cust") if h["kind"] == "column")

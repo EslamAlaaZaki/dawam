@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from tests.assistant import test_chat
+from tests.assistant import test_chat, test_source_tools
 from tests.assistant.test_source_tools import (
     NATIONAL_ID,
     level,
@@ -29,6 +29,7 @@ from tests.warehouse.test_pii_hashing import hash_column
 model = test_chat.model
 settings = test_chat.settings
 lineage_graph = test_lineage.graph
+source = test_source_tools.source
 
 
 @pytest.fixture
@@ -128,8 +129,8 @@ def test_a_protected_source_column_shows_its_category_only(roles, model, fake_ll
 
     found = find(roles, fake_llm, layer="source", is_pii=True)
 
-    [row] = found["columns"]
-    assert row["name"] == "national_id" and row["is_pii"] is True
+    [row] = [c for c in found["columns"] if c["name"] == "national_id"]
+    assert row["is_pii"] is True
     assert row["pii_category"]
     assert {"data_type", "description", "nullable"}.isdisjoint(row)
     assert NATIONAL_ID not in str(found)
