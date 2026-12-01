@@ -3475,8 +3475,7 @@ def _find_relationships(ctx: ToolContext, args: _FindRelationships) -> Any:
             "status": "already_running",
             "job_id": str(running.id),
             "note": "Relationships are already being found for this Source System; the "
-            "member reviews them in Source schema > Relationships > Suggested when it finishes. "
-            "Do not wait for it or poll get_jobs: answer now.",
+            "member reviews them in Source schema > Relationships > Suggested when it finishes.",
         }
     job = ctx.services.relationships.start_inference(ctx.user, ctx.workspace_id, args.system_id)
     return {
@@ -3485,9 +3484,7 @@ def _find_relationships(ctx: ToolContext, args: _FindRelationships) -> Any:
         "link": f"?folder=systems/{args.system_id}/source-schema&tab=relationships",
         "note": "A background job is finding the relationships of the whole Source System. "
         "Nothing has changed yet: the member accepts or rejects each suggestion in Source "
-        "schema > Relationships > Suggested. You never accept or reject one yourself. Do not "
-        "wait for the job, poll get_jobs or read the results: answer now, saying it started "
-        "and where to review.",
+        "schema > Relationships > Suggested.",
     }
 
 
@@ -4403,7 +4400,8 @@ TOOLS: tuple[Tool, ...] = (
         "Find relationships button). Use it when asked to find, infer, accept or reject "
         "relationships: the member accepts or rejects each suggestion in Source schema > "
         "Relationships > Suggested; you never do, and no Change Set is made. It returns at "
-        "once: answer then, without waiting for the job. If a run is already going it says so.",
+        "once: answer then, saying the job started and where to review, without waiting for "
+        "it, polling get_jobs or reading its results. If a run is already going it says so.",
         _FindRelationships,
         "write",
         Action.RUN_PROFILING,
