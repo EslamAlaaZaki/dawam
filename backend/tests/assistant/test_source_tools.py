@@ -697,8 +697,8 @@ def test_each_role_is_offered_the_tools_its_policy_and_the_level_allow(
     extra = (
         {
             "get_pii_findings",
-            "propose_changes",
             "suggest_catalog_entries",
+            "find_relationships",
             "get_kpi_link_candidates",
             "propose_kpi_links",
             "propose_check_fix",

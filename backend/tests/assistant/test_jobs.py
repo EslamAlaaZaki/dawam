@@ -85,53 +85,48 @@ def submit(
     )
 
 
-def propose(relationship: str, system: str, key: str, text: str = "x"):
-    """A ``propose_changes`` call that accepts one inferred relationship (``key`` is its
-    call id); table and column text is ``suggest_catalog_entries``', not a Change Set's."""
-    return tool(
-        "propose_changes",
-        key,
-        title=f"Decide {key}",
-        source_system_id=system,
-        relationships=[
-            {
-                "relationship_id": relationship,
-                "decision": "accept",
-                "reason": text,
-                "label": "orders -> customer",
-            }
-        ],
-    )
+CUSTOMER = {
+    "layer": "core",
+    "name": "dim_customer",
+    "kind": "dimension",
+    "scd_type": 2,
+    "is_conformed": True,
+    "description": "One row per customer version.",
+    "columns": [
+        {"name": "customer_no", "data_type": {"type": "string", "length": 20}, "role": "nk"},
+        {"name": "name", "data_type": {"type": "string", "length": 200}, "role": "attribute"},
+        {"name": "city", "data_type": {"type": "string", "length": 100}, "role": "attribute"},
+    ],
+}
+"""``test_generate_dw``'s customer dimension."""
 
 
-def schema_ids(roles: RoleClients) -> tuple[str, str]:
-    """The id of an inferred relationship, and its Source System's."""
-    system, first, _ = two_relationships(roles)
-    return first, system
+def propose(key: str, *, valid: bool = True):
+    """A ``generate_dw_schema`` call that collects one customer dimension for the job's
+    Change Set (``key`` is its call id); an invalid one names a table kind that does not
+    exist, so its arguments are refused."""
+    table = CUSTOMER if valid else CUSTOMER | {"kind": "lookup"}
+    return tool("generate_dw_schema", key, tables=[table])
 
 
-def two_relationships(roles: RoleClients) -> tuple[str, str, str]:
-    """A Source System from a Schema Import (no Connection) with two inferred relationships:
-    ``(system id, one relationship's id, the other's)``."""
-    from tests.sources.test_extraction import add_system
-    from tests.sources.test_relationship_inference import listed, run
-    from tests.sources.test_schema_import import COLUMNS, csvs, upload
+def staged(roles: RoleClients) -> None:
+    """A Data Warehouse with a customers Staging Table, so a job can generate from it."""
+    from tests.warehouse.test_staging_generation import add_system, seed
 
-    system = add_system(roles)
-    sheets = csvs(
-        tables="schema,table,kind,definition\n"
-        "sales,Customer,table,\nsales,Orders,table,\n"
-        "sales,Totals,view,SELECT 1 FROM sales.Orders o JOIN sales.Customer c ON o.cref = c.id\n",
-        columns=COLUMNS + "sales,Orders,id,integer\nsales,Orders,customer_id,integer\n"
-        "sales,Orders,cref,integer\nsales,Orders,note,text\nsales,Totals,x,integer\n",
-        constraints="schema,table,constraint,type,columns\n"
-        "sales,Customer,pk,pk,id\nsales,Orders,pk,pk,id\n",
-    )
-    assert upload(roles, system, sheets)["imported"]
-    run(roles, system)
-    found = [r["id"] for r in listed(roles, system)]
-    assert len(found) == 2, found
-    return system.rsplit("/", 1)[1], found[0], found[1]
+    editor = roles.client("editor")
+    dw = f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse"
+    created = editor.post(dw, json={"target_platform": "postgresql"})
+    assert created.status_code == 201, created.text
+    system = add_system(roles, "shop")
+    columns = [("customer_no", "varchar"), ("name", "varchar"), ("city", "varchar")]
+    seed(roles, system, "sales", {"customers": columns})
+    response = editor.post(f"{dw}/staging/generate")
+    assert response.status_code in (200, 201), response.text
+
+
+def pending(change_set: dict[str, Any]) -> bool:
+    """Every item of the Change Set waits for the member."""
+    return set(change_set["item_counts"]) == {"pending"}
 
 
 # -- handing a request to a job ------------------------------------------------------------
@@ -198,10 +193,11 @@ def test_a_job_has_a_higher_tool_call_cap_than_the_chat(app, services, roles, mo
 
 
 def test_a_job_ends_in_one_change_set_however_many_proposals_it_made(roles, model, fake_llm):
-    system, table, other = two_relationships(roles)
+    staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose(table, system, "a"), propose(other, system, "b"))),
+        Reply(tool_calls=(propose("a"),)),
+        Reply(tool_calls=(propose("b"),)),  # a later generation replaces the earlier one
         Reply(text="Proposed."),
         Reply(text="Started."),
     )
@@ -212,7 +208,7 @@ def test_a_job_ends_in_one_change_set_however_many_proposals_it_made(roles, mode
     assert [d["status"] for n, d in events if n == "tool"] == ["ok"]
     [created] = change_sets(roles)
     assert created["status"] == "pending" and created["origin"] == "ai"
-    assert created["item_counts"] == {"pending": 2}
+    assert pending(created)
     assert created["title"] == "Describe"
     assert jobs_of(roles)[0]["status"] == "succeeded"
 
@@ -237,10 +233,10 @@ def test_a_job_without_proposals_creates_no_change_set(roles, model, fake_llm):
 def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
     roles, model, fake_llm
 ):
-    table, system = schema_ids(roles)
+    staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(propose("a"),)),
         LlmError("auth", "The provider refused the API key."),
         Reply(text="The job failed."),
     )
@@ -252,7 +248,7 @@ def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
     [job] = jobs_of(roles)
     assert job["status"] == "failed"
     assert job["error"] == "The provider refused the API key."
-    assert "propose_changes ok" in job["log"]  # the log is kept
+    assert "generate_dw_schema ok" in job["log"]  # the log is kept
     assert change_sets(roles) == []
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job failed")]
@@ -292,7 +288,7 @@ class _CancellingAdapter(FakeAdapter):
 
 
 def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, model):
-    table, system = schema_ids(roles)
+    staged(roles)
     owner = roles.user("owner")
     service = job_service(app, services)
 
@@ -301,7 +297,7 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
         service.cancel(owner, running.id)
 
     adapter = _CancellingAdapter(press, at=2).script(
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="this answer is never used"),
     )
     services.llm_adapters = lambda kind, config: adapter
@@ -310,15 +306,15 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
 
     [job] = jobs_of(roles)
     assert job["status"] == "cancelled"
-    assert "propose_changes ok" in job["log"]
+    assert "generate_dw_schema ok" in job["log"]
     assert change_sets(roles) == []
 
 
-def test_a_job_started_by_a_viewer_cannot_propose_changes(roles, model, fake_llm):
-    table, system = schema_ids(roles)
+def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
+    staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="Refused."),
         Reply(text="Started."),
     )
@@ -327,19 +323,17 @@ def test_a_job_started_by_a_viewer_cannot_propose_changes(roles, model, fake_llm
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
     assert change_sets(roles) == []
-    assert "propose_changes refused" in jobs_of(roles, "viewer")[0]["log"]
+    assert "generate_dw_schema refused" in jobs_of(roles, "viewer")[0]["log"]
 
 
 def test_a_bad_proposal_is_reported_to_the_model_and_the_rest_still_make_the_change_set(
     roles, model, fake_llm
 ):
-    import uuid
-
-    table, system = schema_ids(roles)
+    staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose(str(uuid.uuid4()), system, "bad"),)),
-        Reply(tool_calls=(propose(table, system, "good"),)),
+        Reply(tool_calls=(propose("bad", valid=False),)),
+        Reply(tool_calls=(propose("good"),)),
         Reply(text="Proposed."),
         Reply(text="Started."),
     )
@@ -348,11 +342,9 @@ def test_a_bad_proposal_is_reported_to_the_model_and_the_rest_still_make_the_cha
     ask(owner, roles, conversation(owner, roles), "Describe")
 
     [created] = change_sets(roles)
-    assert created["item_counts"] == {"pending": 1}
+    assert pending(created)
     assert jobs_of(roles)[0]["status"] == "succeeded"
-    assert (
-        "propose_changes error" in jobs_of(roles)[0]["log"] or "refused" in jobs_of(roles)[0]["log"]
-    )
+    assert "generate_dw_schema error" in jobs_of(roles)[0]["log"]
 
 
 def test_a_job_aborts_when_its_requester_is_no_longer_a_member(
@@ -409,12 +401,12 @@ class _DyingAdapter(FakeAdapter):
 def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
     app, services, roles, model
 ):
-    system, table, other = two_relationships(roles)
+    staged(roles)
     kpi = add_kpi(roles)
     adapter = _DyingAdapter(at=3).script(
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(tool_calls=(tool("get_object", "c2", kind="kpi", id=kpi),)),
-        Reply(tool_calls=(propose(other, system, "b", "y"),)),  # after the restart
+        Reply(tool_calls=(tool("get_object", "c3", kind="kpi", id=kpi),)),  # after the restart
         Reply(text="Described both."),
     )
     services.llm_adapters = lambda kind, config: adapter
@@ -431,12 +423,12 @@ def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
 
     [resumed] = jobs_of(roles)
     assert resumed["id"] == str(job.id) and resumed["status"] == "succeeded"
-    assert resumed["log"].count("propose_changes ok") == 2
-    assert resumed["log"].count("get_object ok") == 1  # not run again
+    assert resumed["log"].count("generate_dw_schema ok") == 1  # not run again
+    assert resumed["log"].count("get_object ok") == 2
     sent = adapter.calls[-2].messages  # the first model call after the restart
     assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
     [created] = change_sets(roles)
-    assert created["item_counts"] == {"pending": 2}  # the proposal made before it died too
+    assert pending(created)  # the proposal made before it died
 
 
 def test_a_job_checkpoint_is_stored_redacted(app, services, roles, model):
@@ -711,9 +703,9 @@ def test_a_resumed_job_keeps_the_plan_it_wrote(app, services, roles, model):
 def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
     app, services, roles, model, fake_llm
 ):
-    table, system = schema_ids(roles)
+    staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="Described the table."),
     )
 
@@ -723,7 +715,7 @@ def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
 
     assert job.status == "succeeded"
     assert job.log.count("run_validation") == 1 and job.log.count("get_score") == 1
-    assert job.log.index("propose_changes") < job.log.index("validate_proposals")
+    assert job.log.index("generate_dw_schema") < job.log.index("validate_proposals")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
     assert "Verification: Proposed changes: 0 errors. Current warehouse: validation" in report
@@ -740,12 +732,10 @@ def test_a_job_that_wrote_nothing_runs_no_checks(app, services, roles, model, fa
 def test_a_proposal_the_real_validator_rejects_is_corrected_and_the_summary_reports_zero_errors(
     app, services, roles, model, fake_llm
 ):
-    import uuid
-
-    table, system = schema_ids(roles)
+    staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(propose(str(uuid.uuid4()), system, "a"),)),  # names no table
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(propose("a", valid=False),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="Described the table."),
     )
     owner = roles.client("owner")
@@ -754,11 +744,11 @@ def test_a_proposal_the_real_validator_rejects_is_corrected_and_the_summary_repo
     job = submit(app, services, roles, cid=cid)
 
     assert job.status == "succeeded"
-    assert job.log.index("propose_changes error") < job.log.index("propose_changes ok")
+    assert job.log.index("generate_dw_schema error") < job.log.index("generate_dw_schema ok")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
     assert "Proposed changes: 0 errors." in report
-    assert change_sets(roles)[0]["item_counts"] == {"pending": 1}
+    assert pending(change_sets(roles)[0])
 
 
 def test_a_blank_plan_step_is_refused(roles, model, fake_llm):

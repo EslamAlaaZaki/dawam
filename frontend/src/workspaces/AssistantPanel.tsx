@@ -1275,11 +1275,7 @@ export function AssistantPanel({
           </ol>
           {selected &&
             messages.some((m) =>
-              m.run?.tool_calls.some(
-                (t) =>
-                  t.name === "propose_changes" ||
-                  t.name === "propose_check_fix",
-              ),
+              m.run?.tool_calls.some((t) => t.name === "propose_check_fix"),
             ) && (
               <ConversationChangeSets
                 workspace={workspace}

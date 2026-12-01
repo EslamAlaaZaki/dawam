@@ -11,7 +11,7 @@ from typing import Any
 from dawam.modules.assistant.internal.tools import Proposals
 from dawam.modules.changesets import ProposedItem
 from dawam.modules.llm import Reply
-from dawam.modules.warehouse import MappingDraftPlan
+from dawam.modules.warehouse import GenerationPlan, MappingDraftPlan
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_generate_dw import (
     CUSTOMERS,
@@ -257,7 +257,7 @@ def test_a_job_does_not_mix_mapping_drafts_with_other_changes():
     proposals.add_mapping_draft(MappingDraftPlan([item(table)], [table]))
 
     try:
-        proposals.check(uuid.uuid4(), [item(table, "other")])
+        proposals.set_generation(GenerationPlan("ai", [item(table, "other")]))
     except Exception as exc:
         assert getattr(exc, "code", "") == "one_change_set"
     else:  # pragma: no cover

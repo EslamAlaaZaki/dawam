@@ -525,25 +525,6 @@ def test_a_spent_budget_aborts_generation_with_no_change_set(
     assert change_sets(staged) == []
 
 
-def test_a_job_cannot_mix_generation_with_source_changes(app, services, staged, model, fake_llm):
-    from tests.assistant.test_jobs import propose, schema_ids
-
-    table, system = schema_ids(staged)
-    fake_llm.script(
-        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer()]),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),
-        Reply(text="Done."),
-    )
-
-    job = submit(app, services, staged, task="Generate and describe")
-
-    assert job.status == "succeeded"
-    assert "one_change_set" in (fake_llm.calls[-1].messages[-1].content or "")
-    # the schema import behind the relationship made a sync Change Set; the job's is the AI's
-    [change_set] = [c for c in change_sets(staged) if c["origin"] == "ai"]
-    assert change_set["scope"] == {"kind": "dw_generation"}
-
-
 def test_a_viewer_cannot_generate(staged, model, fake_llm):
     fake_llm.script(Reply(tool_calls=(tool("generate_dw_schema"),)), Reply(text="ok"))
     viewer = staged.client("viewer")

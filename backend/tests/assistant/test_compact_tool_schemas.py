@@ -1,4 +1,7 @@
-from dawam.modules.assistant.internal.tools import TOOLS
+from pydantic import BaseModel, Field
+
+from dawam.modules.assistant.internal.tools import TOOLS, Tool
+from dawam.modules.workspaces import Action
 
 
 def _keywords(node):
@@ -18,11 +21,21 @@ def _keywords(node):
     return found
 
 
+class _Titled(BaseModel):
+    title: str = Field(description="A field that happens to be called title.")
+    items: list[int] = Field(default_factory=list)
+
+
 def test_compact_schemas_drop_generated_titles_but_keep_a_title_field():
-    spec = next(t for t in TOOLS if t.name == "propose_changes").spec
+    tool = Tool(
+        "titled", "", _Titled, "read", Action.VIEW_WORKSPACE, lambda ctx, a: a, compact=True
+    )
+    spec = tool.spec
     assert "title" in spec.parameters["properties"]
     assert _keywords(spec.parameters) == []
     assert "title" in spec.parameters["required"]
+    generate = next(t for t in TOOLS if t.name == "generate_dw_schema")
+    assert generate.compact and _keywords(generate.spec.parameters) == []
 
 
 def test_other_tools_keep_their_schema_unchanged():

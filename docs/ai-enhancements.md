@@ -316,7 +316,7 @@ Skipped: Brave (no free tier since February 2026), Tavily (small one-time free c
 | System prompt (`SYSTEM_PROMPT`, 1,186 chars; jobs add 405) | ~300 tokens | ~350 tokens (adds the date) |
 | Tool schemas (26 tools) | **~7,500 tokens** | **~10,500–11,000 tokens** (about 12 small new tools at roughly 200–300 tokens each) |
 
-The three largest schemas, `generate_dw_schema` (4,923 chars), `draft_mappings` (3,416) and `propose_changes` (3,267), are about a third of the total. The median tool is about 700 chars.
+The three largest schemas, `generate_dw_schema` (4,923 chars), `draft_mappings` (3,416) and `propose_changes` (3,267, since removed in #676), are about a third of the total. The median tool is about 700 chars.
 
 **Variable cost per answer:**
 - History: the last 30 messages, text only. Roughly 5K–30K tokens with normal answer lengths.

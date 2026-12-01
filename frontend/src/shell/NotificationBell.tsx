@@ -95,7 +95,13 @@ export function NotificationBell() {
   const today = items.filter((item) => isToday(item.created_at));
   const earlier = items.filter((item) => !isToday(item.created_at));
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (open) {
+          void notifications.refetch();
+        }
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
