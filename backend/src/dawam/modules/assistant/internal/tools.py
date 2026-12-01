@@ -352,6 +352,33 @@ class _GetSnapshotDiff(BaseModel):
     )
 
 
+LIST_KPIS_PAGE = 50
+
+
+class _ListKpis(BaseModel):
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Only this Source System's KPIs (not with `cross_system`)."
+    )
+    cross_system: bool = Field(
+        default=False,
+        description="Only the cross-system KPIs, documented under the Data Warehouse.",
+    )
+    status: Literal["draft", "in_review", "approved"] | None = None
+    review_state: Literal["live", "accepted", "suggested", "rejected"] | None = Field(
+        default=None,
+        description="Leave out for the KPIs tab (live and accepted). suggested and rejected "
+        "need an owner or editor.",
+    )
+    has_formula_sql: bool | None = Field(
+        default=None, description="true: only KPIs with formula SQL; false: only those without."
+    )
+    has_links: bool | None = Field(
+        default=None, description="true: only KPIs linked to DW columns; false: only unlinked."
+    )
+    name_contains: str | None = Field(default=None, max_length=200)
+    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+
+
 class _GetPiiFindings(BaseModel):
     system_id: uuid.UUID = Field(description=SYSTEM_ID)
     status: Literal["suggested", "accepted", "rejected"] | None = None
@@ -2531,6 +2558,56 @@ def _contains(text: str | None, needle: str | None) -> bool:
     return needle is None or needle.lower() in (text or "").lower()
 
 
+def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
+    """KPIs by filters (ANDed), 50 a page by name, each with its linked DW columns."""
+    services = ctx.services
+    needs_review = args.review_state in ("suggested", "rejected")
+    page = services.kpis.list(
+        ctx.user,
+        ctx.workspace_id,
+        source_system_id=args.system_id,
+        data_warehouse=args.cross_system,
+        review="all" if needs_review else "catalog",
+        status=args.status,
+        review_state=args.review_state,
+        has_formula_sql=args.has_formula_sql,
+        has_links=args.has_links,
+        name_contains=args.name_contains,
+        count_total=True,
+        limit=LIST_KPIS_PAGE,
+        cursor=args.cursor,
+    )
+    names = {s.id: s.name for s in services.systems.list(ctx.user, ctx.workspace_id).items}
+    rows = []
+    for k in page.items:
+        links = services.kpis.links(ctx.user, ctx.workspace_id, k.id).items if k.link_count else []
+        rows.append(
+            {
+                "id": k.id,
+                "name": k.name,
+                "scope": names.get(k.source_system_id, "Source System")
+                if k.source_system_id
+                else "cross-system",
+                "source_system_id": k.source_system_id,
+                "definition": k.definition,
+                "formula_text": k.formula_text,
+                "has_formula_sql": k.formula_sql is not None,
+                "unit": k.unit,
+                "aggregation": k.aggregation,
+                "owner": k.owner,
+                "refresh_frequency": k.refresh_frequency,
+                "status": k.status,
+                "review_state": k.review_state,
+                "linked_columns": [
+                    {"id": c.dw_column_id, "column": f"{c.table_name}.{c.column_name}"}
+                    for c in links
+                ],
+                "open": _open(k.id),
+            }
+        )
+    return _without_none({"kpis": rows, "total": page.total, "next_cursor": page.next_cursor})
+
+
 def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
     """Columns by structured filters (all optional, ANDed) over the Source Schemas and the
     DW model. A filter a column cannot answer (a DW role on a source column) excludes it."""
@@ -3742,6 +3819,21 @@ TOOLS: tuple[Tool, ...] = (
         _find_columns,
     ),
     Tool(
+        "list_kpis",
+        "List KPIs by filters, all optional and combined with AND: system_id (one Source "
+        "System) or cross_system (the cross-system ones), status, review_state (default: the "
+        "KPIs tab; suggested and rejected need an owner or editor), has_formula_sql, has_links, "
+        "name_contains. Each row carries the definition, formula text, whether formula SQL "
+        "exists, unit, aggregation, owner, refresh frequency, status, review state, its scope "
+        "and its linked DW columns, plus an `open` call (get_object reads the formula SQL). "
+        "50 a page by name; `total` counts all matches, `next_cursor` (pass it as `cursor`) "
+        'gets the next page. "Which KPIs have no formula SQL?" is has_formula_sql: false.',
+        _ListKpis,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _list_kpis,
+    ),
+    Tool(
         "describe_image",
         "Look at an uploaded image (an ERD, a diagram, a report mock-up) and get a text "
         "description of it. Use a file_id from search_documents or list_files.",
@@ -4086,6 +4178,7 @@ BASE_TOOLS = frozenset(
         "workspace_overview",
         "search_workspace",
         "find_columns",
+        "list_kpis",
         "search_documents",
         "propose_changes",
         "suggest_catalog_entries",

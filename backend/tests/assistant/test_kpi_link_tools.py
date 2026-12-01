@@ -6,7 +6,7 @@ from __future__ import annotations
 from tests.assistant import test_chat
 from tests.assistant.test_source_tools import payload, use
 from tests.kpis import test_kpi_links
-from tests.kpis.test_kpis import created
+from tests.kpis.test_kpis import a_system, created
 from tests.roles import RoleClients
 
 model = test_chat.model  # the assistant's model (a fixture)
@@ -73,3 +73,38 @@ def test_a_proposal_the_dw_schema_rejects_is_reported_to_the_model(
     )
 
     assert status == "error"
+
+
+def test_list_kpis_answers_the_filter_questions_in_one_call(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    system = a_system(roles)
+    plain = created(roles, name="Loan count", definition="How many loans", source_system_id=system)
+    done = created(roles, name="Total loans", formula_sql="SELECT SUM(amount) FROM fact_loan")
+    assert test_kpi_links.put_links(roles, done, [warehouse["amount"]["id"]]).status_code == 200
+
+    status, seen = use(roles, fake_llm, "list_kpis", has_formula_sql=False)
+    assert status == "ok"
+    body = payload(seen)
+    assert [k["id"] for k in body["kpis"]] == [plain["id"]] and body["total"] == 1
+    row = body["kpis"][0]
+    assert row["scope"] == "Core" and row["has_formula_sql"] is False
+    assert row["open"] == {"tool": "get_object", "id": plain["id"]}
+
+    body = payload(use(roles, fake_llm, "list_kpis", system_id=system)[1])
+    assert [k["id"] for k in body["kpis"]] == [plain["id"]]
+
+    body = payload(use(roles, fake_llm, "list_kpis", cross_system=True, has_links=True)[1])
+    [row] = body["kpis"]
+    assert row["id"] == done["id"] and row["scope"] == "cross-system"
+    assert row["linked_columns"] == [
+        {"id": warehouse["amount"]["id"], "column": "fact_loan.amount"}
+    ]
+
+    body = payload(use(roles, fake_llm, "list_kpis", name_contains="LOAN")[1])
+    assert body["total"] == 2 and "next_cursor" not in body
+
+
+def test_list_kpis_hides_suggested_kpis_from_a_viewer(roles: RoleClients, model, fake_llm):
+    status, _ = use(roles, fake_llm, "list_kpis", review_state="suggested")
+    assert status == "refused"
