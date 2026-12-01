@@ -374,6 +374,11 @@ class _SearchDocuments(BaseModel):
     page: int | None = Field(default=None, ge=1, description="Only this PDF page.")
     sheet: str | None = Field(default=None, description="Only this worksheet.")
     tag: str | None = Field(default=None, description="Only documents in this folder.")
+    file_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=50,
+        description="Only these files' passages (ids from list_files or the member's mentions).",
+    )
     limit: int = Field(default=5, ge=1, le=20)
 
 
@@ -1760,7 +1765,14 @@ def _search_documents(ctx: ToolContext, args: _SearchDocuments) -> Any:
         args.query,
         system_id=args.system_id,
         limit=args.limit,
-        filters=PassageFilters(args.document_type, args.language, args.page, args.sheet, args.tag),
+        filters=PassageFilters(
+            args.document_type,
+            args.language,
+            args.page,
+            args.sheet,
+            args.tag,
+            tuple(args.file_ids or ()),
+        ),
     )
     found = [
         {

@@ -22,9 +22,11 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session, aliased
 
 from dawam.modules.auth import User
+from dawam.modules.files import FileService, MentionedFile
 from dawam.modules.jobs import JobCancelledError, JobContext, JobPausedError
 from dawam.modules.llm import (
     REASONING_EFFORTS,
+    DataSharingLevel,
     LlmError,
     Message,
     RoleService,
@@ -54,12 +56,22 @@ from .internal.agent import (
     run_agent,
 )
 from .internal.context import CHARS_PER_TOKEN, PROMPT_SHARE, estimate_tokens
+from .internal.file_query import TABLE, run_file_query
 from .internal.injection import (
     Inspector,
     flagged_parts,
     light_model_inspector,
     rule_based_inspector,
     warn,
+)
+from .internal.mentions import (
+    MAX_MENTIONS,
+    PREVIEW_ROWS,
+    PastMention,
+    Preview,
+    history_note,
+    mention_block,
+    mention_budget,
 )
 from .internal.prompt import (
     JOB_PROMPT,
@@ -79,6 +91,7 @@ from .tables import (
     MESSAGE_MAX_LENGTH,
     TITLE_MAX_LENGTH,
     ConversationRecord,
+    MessageFileRecord,
     MessageRecord,
     RunFeedbackRecord,
     RunRecord,
@@ -245,6 +258,24 @@ class ChatMessage:
     """On a reply: the display name of the model that answered."""
     fell_back: bool = False
     """On a reply: a fallback model wrote it, not the model the run was given."""
+    files: list[MessageFile] = field(default_factory=list)
+    """On a member's message: the Workspace files it mentioned."""
+
+
+@dataclass(frozen=True)
+class MessageFile:
+    """A Workspace file a member's message mentioned."""
+
+    file_id: uuid.UUID
+    name: str
+    """The file's current path; the path it had when mentioned, once it is deleted."""
+    source_kind: str
+    """``source_system`` or ``data_warehouse``."""
+    source_id: uuid.UUID
+    source_label: str
+    """The Source System's name, or ``Data Warehouse``."""
+    deleted: bool
+    """The file no longer exists."""
 
 
 @dataclass(frozen=True)
@@ -549,6 +580,7 @@ class AssistantService:
             }
             senders = self._senders({m.sender_user_id for m in messages} - {None})
             models = self._ai.model_names({m.model_id for m in messages} - {None})
+            files = self._message_files(db, user, workspace_id, [m.id for m in messages])
             return ConversationDetail(
                 self._view(user, scope, record),
                 [
@@ -561,6 +593,7 @@ class AssistantService:
                         senders.get(m.sender_user_id) if m.sender_user_id else None,
                         models.get(m.model_id) if m.model_id else None,
                         m.fell_back,
+                        files.get(m.id, []),
                     )
                     for m in messages
                 ],
@@ -617,13 +650,17 @@ class AssistantService:
         context: PageContext | None = None,
         model_id: uuid.UUID | None = None,
         effort: str | None = None,
+        file_ids: Sequence[uuid.UUID] = (),
     ) -> Iterator[StreamEvent]:
         """Store the member's message and return the events of the run answering it.
         ``model_id`` picks the model for this message (one of the Workspace's agent models, else
         422 ``model_not_allowed``); without it the conversation's last
         pick is used, else the Workspace's agent model. ``effort`` (``low``, ``medium``,
         ``high``; else 422 ``invalid_effort``) is the reasoning effort of the run, kept as the
-        conversation's last pick; a model that does not reason ignores it.
+        conversation's last pick; a model that does not reason ignores it. ``file_ids`` are
+        Workspace files the member @mentions (duplicates count once): they go with this
+        message, in full or as references (``internal.mentions``). 404 for a file not in the
+        Workspace, 422 ``file_has_no_text``, 422 ``too_many_files`` over ``MAX_MENTIONS``.
         409 ``workspace_archived``, 409 ``run_in_progress``, 422 ``invalid_message``."""
         scope = self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
         content = content.strip()
@@ -643,6 +680,7 @@ class AssistantService:
             )
         if model_id is not None:
             self._ai.check_chat_model(workspace_id, model_id)
+        mentioned = self._mentioned(user, workspace_id, file_ids)
         self._roles.ensure_within_rate_limit(workspace_id, user.id)
         now = self._clock()
         with Session(self._engine) as db, db.begin():
@@ -676,6 +714,17 @@ class AssistantService:
             )
             db.add(message)
             db.flush()
+            db.add_all(
+                MessageFileRecord(
+                    message_id=message.id,
+                    file_id=f.file.id,
+                    file_name=f.file.name,
+                    source_kind=f.source.kind,
+                    source_id=f.source.id,
+                    source_name=f.source.name,
+                )
+                for f in mentioned
+            )
             run = RunRecord(
                 id=uuid.uuid4(),
                 conversation_id=conversation_id,
@@ -703,7 +752,13 @@ class AssistantService:
             else:
                 effort = record.last_effort or DEFAULT_EFFORT
             light = self._roles.light_gateway(workspace_id=workspace_id, user_id=user.id)
-            history = self._history(db, record, compaction=light is not None)
+            db.flush()
+            history = self._history(
+                db,
+                record,
+                compaction=light is not None,
+                current=message.id,
+            )
             started = Started(run.id, message.id)
         return in_ai_call_context(
             "assistant",
@@ -717,8 +772,124 @@ class AssistantService:
                 model_id,
                 light,
                 effort,
+                mentioned,
             ),
         )
+
+    def _mentioned(
+        self, user: User, workspace_id: uuid.UUID, file_ids: Sequence[uuid.UUID]
+    ) -> list[MentionedFile]:
+        """The files a message mentions, each once, checked before anything is stored."""
+        unique = list(dict.fromkeys(file_ids))
+        if len(unique) > MAX_MENTIONS:
+            raise ApiError(
+                422,
+                "too_many_files",
+                f"A message can mention at most {MAX_MENTIONS} files.",
+                {"field": "file_ids"},
+            )
+        return self._files.mentioned(user, workspace_id, unique) if unique else []
+
+    @property
+    def _files(self) -> FileService:
+        """The files module, as the tools reach it: it authorizes every call."""
+        return self._tools.services.files
+
+    def _message_files(
+        self, db: Session, user: User, workspace_id: uuid.UUID, message_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, list[MessageFile]]:
+        """The files each message mentioned, under their current names; a deleted file keeps
+        the name it had."""
+        rows = list(
+            db.scalars(
+                sa.select(MessageFileRecord)
+                .where(MessageFileRecord.message_id.in_(message_ids))
+                .order_by(MessageFileRecord.file_name, MessageFileRecord.file_id)
+            )
+        )
+        if not rows:
+            return {}
+        current = self._files.found_by_id(user, workspace_id, list({r.file_id for r in rows}))
+        out: dict[uuid.UUID, list[MessageFile]] = {}
+        for r in rows:
+            found = current.get(r.file_id)
+            out.setdefault(r.message_id, []).append(
+                MessageFile(
+                    r.file_id,
+                    found.file.name if found else r.file_name,
+                    found.source.kind if found else r.source_kind,
+                    found.source.id if found else r.source_id,
+                    found.source.name if found else r.source_name,
+                    found is None,
+                )
+            )
+        return out
+
+    def _attach_mentions(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        messages: list[Message],
+        mentioned: Sequence[MentionedFile],
+        past: Mapping[int, Sequence[PastMention]],
+        window: int | None,
+        inspect: Inspector,
+    ) -> list[Message]:
+        """Each member's message followed by the files it mentions, the latest (``mentioned``)
+        and the earlier ones in the history (``past``, by message index, with the files'
+        current text): their text quoted as data within a budget (the latest message's own;
+        one shared by the earlier ones, newest first), else
+        references; only references when the Workspace does not share documents with the AI
+        (the rule ``read_file`` follows). An earlier file deleted since, or without text now,
+        is named in a note instead."""
+
+        def preview(file: MentionedFile) -> Preview | None:
+            try:
+                content = self._files.download(user, workspace_id, file.file.id)
+                result = run_file_query(
+                    content.data, content.mime, f"SELECT * FROM {TABLE} LIMIT {PREVIEW_ROWS}"
+                )
+            except ApiError:
+                return None
+            return Preview(list(result.columns), [list(row) for row in result.rows])
+
+        shared = self._ai.policy(workspace_id).allows(DataSharingLevel.DOCUMENTS)
+
+        def block(files: Sequence[MentionedFile], budget: int | None = None) -> tuple[str, int]:
+            if not files:
+                return "", 0
+            text, used = mention_block(
+                files, window, shared=shared, preview=preview, inspect=inspect, budget=budget
+            )
+            return f"\n\n{text}", used
+
+        result = list(messages)
+        # The earlier messages share one budget, newest first; the current one has its own.
+        left = mention_budget(window)
+        ids = list(dict.fromkeys(m.file_id for mentions in past.values() for m in mentions))
+        if ids:  # one load for every earlier message
+            found = {
+                f.file.id: f
+                for f in self._files.mentioned(user, workspace_id, ids, skip_unavailable=True)
+            }
+            missing = [i for i in ids if i not in found]
+            alive = set(self._files.found_by_id(user, workspace_id, missing)) if missing else set()
+            for index, mentions in sorted(past.items(), reverse=True):
+                files = [found[m.file_id] for m in mentions if m.file_id in found]
+                unavailable = [
+                    replace(m, deleted=m.file_id not in alive)
+                    for m in mentions
+                    if m.file_id not in found
+                ]
+                message = result[index]
+                attached, used = block(files, left)
+                left -= used
+                content = f"{message.content}{attached}{history_note(unavailable)}"
+                result[index] = replace(message, content=content)
+        if mentioned:
+            last = result[-1]
+            result[-1] = replace(last, content=f"{last.content}{block(mentioned)[0]}")
+        return result
 
     def stop(self, user: User, workspace_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
         """Ask the conversation's running response to stop (by a member who may post to it).
@@ -1063,6 +1234,7 @@ class AssistantService:
         model_id: uuid.UUID | None = None,
         light: Any = None,
         effort: str | None = None,
+        mentioned: Sequence[MentionedFile] = (),
     ) -> Iterator[StreamEvent]:
         began = self._timer()
         text: list[str] = []
@@ -1120,6 +1292,16 @@ class AssistantService:
                     if found is not None:
                         retrieved.append(found)
                         yield ToolFinished(found)
+                if mentioned or history.mentions:
+                    messages = self._attach_mentions(
+                        user,
+                        workspace_id,
+                        messages,
+                        mentioned,
+                        history.mentions,
+                        gateway.capabilities().context_window,
+                        inspect,
+                    )
                 for event in run_agent(
                     gateway,
                     tools,
@@ -1393,12 +1575,18 @@ class AssistantService:
 
     @staticmethod
     def _history(
-        db: Session, conversation: ConversationRecord, *, compaction: bool = False
+        db: Session,
+        conversation: ConversationRecord,
+        *,
+        compaction: bool = False,
+        current: uuid.UUID | None = None,
     ) -> _History:
         """What goes to the model with a new message. Without compaction the last
         ``HISTORY_MESSAGES`` turns, text only. With it, the turns after the saved summary
         (the window decides how many are kept), each answer followed by digests of the
-        tool calls that led to it, so a follow-up does not repeat them."""
+        tool calls that led to it, so a follow-up does not repeat them. The files each
+        earlier member's message mentioned are returned by message (``_History.mentions``);
+        the run attaches them, and the ``current`` message's, once it knows the window."""
         query = sa.select(MessageRecord).where(MessageRecord.conversation_id == conversation.id)
         summary = None
         if compaction:
@@ -1427,13 +1615,28 @@ class AssistantService:
                 .order_by(RunToolResultRecord.position)
             ):
                 stored.setdefault(row.run_id, []).append(row)
+        mentions: dict[uuid.UUID, list[MessageFileRecord]] = {}
+        asked = [m.id for m in recent if m.role == "user" and m.id != current]
+        if asked:
+            for row in db.scalars(
+                sa.select(MessageFileRecord)
+                .where(MessageFileRecord.message_id.in_(asked))
+                .order_by(MessageFileRecord.file_name, MessageFileRecord.file_id)
+            ):
+                mentions.setdefault(row.message_id, []).append(row)
         messages: list[Message] = []
         positions: list[int] = []
         results: list[tuple[Message, Message]] = []
+        past: dict[int, list[PastMention]] = {}
         for m in recent:
             run = by_answer.get(m.id)
             if m.role == "user" or run is None:
                 role = "user" if m.role == "user" else "assistant"
+                if m.id in mentions:
+                    past[len(messages)] = [
+                        PastMention(r.file_id, r.file_name, r.source_name, False)
+                        for r in mentions[m.id]
+                    ]
                 messages.append(Message(role, strip_cards(m.content)))
                 positions.append(m.position)
                 continue
@@ -1451,7 +1654,7 @@ class AssistantService:
                     Message("assistant", strip_cards(m.content) + _tool_note(run.tool_calls))
                 )
             positions.append(m.position)
-        return _History(messages, positions, summary, results)
+        return _History(messages, positions, summary, results, past)
 
     def _save_summary(self, conversation_id: uuid.UUID, summary: str, through: int) -> None:
         with Session(self._engine) as db, db.begin():
@@ -1503,6 +1706,8 @@ class _History:
     summary: str | None
     results: list[tuple[Message, Message]] = field(default_factory=list)
     """The tool results sent in full, each with its digest form."""
+    mentions: dict[int, list[PastMention]] = field(default_factory=dict)
+    """The files earlier member's messages mentioned, by the index of the message."""
 
 
 def _exchange(

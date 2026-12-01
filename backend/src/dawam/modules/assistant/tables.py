@@ -16,6 +16,8 @@ TITLE_MAX_LENGTH = 200
 MESSAGE_MAX_LENGTH = 8000
 ERROR_MAX_LENGTH = 1000
 FEEDBACK_COMMENT_MAX_LENGTH = 1000
+FILE_NAME_MAX_LENGTH = 255
+SOURCE_NAME_MAX_LENGTH = 200
 
 
 class ConversationRecord(Base):
@@ -81,6 +83,33 @@ class MessageRecord(Base):
     was given failed."""
     content: Mapped[str] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+class MessageFileRecord(Base):
+    """A Workspace file a member @mentioned in a message: that message was answered with the
+    file's text, or a reference to it when over the budget or withheld (#659). Kept when the
+    file is deleted, so the message still names it."""
+
+    __tablename__ = "assistant_message_files"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "source_kind IN ('source_system', 'data_warehouse')", name="source_kind"
+        ),
+    )
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("assistant_messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    """The mentioned file (no foreign key: the mention outlives a deleted file)."""
+    file_name: Mapped[str] = mapped_column(sa.String(FILE_NAME_MAX_LENGTH))
+    """The file's path, folders included, when it was mentioned; shown once it is deleted."""
+    source_kind: Mapped[str] = mapped_column(sa.String(16))
+    """``source_system`` or ``data_warehouse``: whose file area the file was in."""
+    source_id: Mapped[uuid.UUID]
+    """The Source System or Data Warehouse (no foreign key: it depends on ``source_kind``)."""
+    source_name: Mapped[str] = mapped_column(sa.String(SOURCE_NAME_MAX_LENGTH))
+    """The Source System's name, or ``Data Warehouse``, when the file was mentioned."""
 
 
 class RunRecord(Base):

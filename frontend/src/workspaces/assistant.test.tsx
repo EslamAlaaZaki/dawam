@@ -105,6 +105,7 @@ interface Options {
   answered?: (body: unknown) => Response;
   ai?: Record<string, unknown>;
   hits?: unknown[];
+  found?: unknown[];
 }
 
 function backend(options: Options = {}) {
@@ -133,6 +134,8 @@ function backend(options: Options = {}) {
             (c) => !(deleted && (c as { id: string }).id === CONVERSATION_ID),
           ),
         });
+      case `GET ${API}/files/search`:
+        return json({ items: options.found ?? [] });
       case `GET ${ASSISTANT}/search`:
         return json({ items: options.hits ?? [] });
       case `POST ${ASSISTANT}`:
@@ -1825,5 +1828,217 @@ describe("picking the model of a message", () => {
     expect(
       await screen.findByText("Nothing matches.", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
+  });
+});
+
+const FILE_ID = "f1111111-1111-4111-8111-111111111111";
+const CORE = {
+  kind: "source_system",
+  id: "c0000000-0000-4000-8000-000000000001",
+  name: "Core Banking",
+};
+const FOUND = [
+  {
+    id: FILE_ID,
+    path: "docs/README.md",
+    source: CORE,
+    mime: "text/markdown",
+    index_status: "indexed",
+    mentionable: true,
+  },
+  {
+    id: "f2",
+    path: "scan.png",
+    source: { kind: "data_warehouse", id: "dw", name: "Data Warehouse" },
+    mime: "image/png",
+    index_status: "embedding",
+    mentionable: false,
+  },
+];
+
+function message(content: string, files: unknown[]) {
+  return {
+    id: "m1",
+    role: "user",
+    content,
+    created_at: "2026-01-05T10:00:00Z",
+    run: run(),
+    sender: ADA_SENDER,
+    model: null,
+    fell_back: false,
+    files,
+  } as ConversationDetail["messages"][number];
+}
+
+describe("@mentioning Workspace files", () => {
+  it("lists files when @ is typed, disables the ones without text and sends the picked ones", async () => {
+    const requests = renderApp(
+      backend({
+        found: FOUND,
+        answer: () => sse([frame("done", { run: run(), message_id: "a" })]),
+      }),
+      PATH,
+    );
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, {
+      target: { value: "see @do", selectionStart: 7 },
+    });
+
+    const list = await screen.findByRole("listbox", {
+      name: "Workspace files",
+    });
+    const [readme, scan] = within(list).getAllByRole("option");
+    expect(readme).toHaveTextContent("docs/README.md");
+    expect(readme).toHaveTextContent("Core Banking");
+    expect(readme).toHaveTextContent("MD");
+    expect(scan).toHaveAttribute("aria-disabled", "true");
+    expect(scan).toHaveTextContent("Indexing…");
+    expect(requests.some((r) => r.path === `${API}/files/search`)).toBe(true);
+
+    fireEvent.click(scan!);
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(input).toHaveValue("see @docs/README.md ");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Remove docs/README.md" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(
+        requests.find(
+          (r) => r.method === "POST" && r.path.endsWith("/messages"),
+        ),
+      ).toMatchObject({
+        body: { content: "see @docs/README.md", file_ids: [FILE_ID] },
+      }),
+    );
+  });
+
+  it("starts on the first pickable row and skips disabled ones", async () => {
+    renderApp(backend({ found: [FOUND[1], FOUND[0]] }), PATH);
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@", selectionStart: 1 } });
+    const options = await screen.findAllByRole("option");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("@docs/README.md ");
+  });
+
+  it("sends on Enter when no listed file can be picked", async () => {
+    const requests = renderApp(
+      backend({
+        found: [FOUND[1]],
+        answer: () => sse([frame("done", { run: run(), message_id: "a" })]),
+      }),
+      PATH,
+    );
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@sc", selectionStart: 3 } });
+    await screen.findByRole("listbox");
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (r) => r.method === "POST" && r.path.endsWith("/messages"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("does not send a file whose path only starts a longer one", async () => {
+    const requests = renderApp(
+      backend({
+        found: FOUND,
+        answer: () => sse([frame("done", { run: run(), message_id: "a" })]),
+      }),
+      PATH,
+    );
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@do", selectionStart: 3 } });
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.change(input, {
+      target: { value: "see @docs/README.md.bak", selectionStart: 23 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(
+        requests.find(
+          (r) => r.method === "POST" && r.path.endsWith("/messages"),
+        ),
+      ).toMatchObject({ body: { file_ids: [] } }),
+    );
+  });
+
+  it("moves with the arrow keys and closes the list with Escape", async () => {
+    renderApp(
+      backend({ found: [FOUND[0], { ...FOUND[0], id: "f3", path: "b.md" }] }),
+      PATH,
+    );
+    await openAssistant();
+    const input = await screen.findByLabelText("Ask the assistant");
+    fireEvent.change(input, { target: { value: "@", selectionStart: 1 } });
+    const options = await screen.findAllByRole("option");
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    expect(input).toHaveAttribute("aria-activedescendant", options[1]!.id);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("shows mentions in a sent message as chips with the current name and a link, and greys out deleted files", async () => {
+    renderApp(
+      backend({
+        conversations: [NEW_CONVERSATION],
+        detail: {
+          conversation: NEW_CONVERSATION,
+          messages: [
+            message("summarise @old.md and @gone.md", [
+              {
+                file_id: FILE_ID,
+                name: "new.md",
+                source: {
+                  kind: "source_system",
+                  id: CORE.id,
+                  label: "Core Banking",
+                },
+                deleted: false,
+              },
+              {
+                file_id: "f9",
+                name: "gone.md",
+                source: {
+                  kind: "data_warehouse",
+                  id: "dw",
+                  label: "Data Warehouse",
+                },
+                deleted: true,
+              },
+            ]),
+          ],
+        },
+      }),
+      PATH,
+    );
+    await openAssistant();
+    const link = await screen.findByRole("link", { name: "new.md" });
+    expect(link).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}?folder=systems/${CORE.id}/documents&file=${FILE_ID}`,
+    );
+    const gone = screen.getByText("gone.md");
+    expect(gone.closest("a")).toBeNull();
+    expect(gone.parentElement).toHaveTextContent("gone.md(deleted)");
   });
 });

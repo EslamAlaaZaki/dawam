@@ -497,6 +497,8 @@ class PassageFilters:
     page: int | None = None
     sheet: str | None = None
     tag: str | None = None
+    file_ids: tuple[uuid.UUID, ...] = ()
+    """Only these files' passages; empty: every file's."""
 
 
 def _unless_other_api_error(exc: Exception) -> None:
@@ -1761,6 +1763,9 @@ class DocumentSearchService:
         if filters.tag:
             scope += " AND :f_tag = ANY(c.tags)"
             params["f_tag"] = filters.tag.casefold()
+        if filters.file_ids:
+            scope += " AND c.file_id = ANY(:f_files)"
+            params["f_files"] = list(filters.file_ids)
         return scope
 
     @staticmethod

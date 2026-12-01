@@ -113,7 +113,8 @@ test("the core flows by keyboard alone", async ({ page }) => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("navigation", { name: "Conversations" })).toBeVisible();
     // Shift+Enter adds a line; Enter alone would send.
-    await tabTo(page, "Ask the assistant", "textarea");
+    // A combobox: typing @ opens the list of files to mention.
+    await tabTo(page, "Ask the assistant", "combobox");
     await page.keyboard.type("First line");
     await page.keyboard.press("Shift+Enter");
     await page.keyboard.type("second line");

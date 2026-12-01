@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "c5a9d3e7b184"
+  "d8e3a6f1c290"
  ],
  "modules": [
   {
@@ -1052,6 +1052,177 @@ a.tlink:hover { text-decoration: underline; }
    "orm_class": "ConversationRecord",
    "source": "backend/src/dawam/modules/assistant/tables.py",
    "description": "A member's conversation with the assistant in one Workspace: private to its owner\nunless shared with the Workspace's members (spec story 151)."
+  },
+  {
+   "name": "assistant_message_files",
+   "columns": [
+    {
+     "name": "message_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "message_id",
+     "app_default": null,
+     "description": null,
+     "pk": true,
+     "fk": [
+      {
+       "table": "assistant_messages",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "file_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "file_id",
+     "app_default": null,
+     "description": "The mentioned file (no foreign key: the mention outlives a deleted file).",
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "file_name",
+     "type": "character varying(255)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "file_name",
+     "app_default": null,
+     "description": "The file's path, folders included, when it was mentioned; shown once it is deleted.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "source_kind",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_assistant_message_files_source_kind",
+      "values": [
+       "source_system",
+       "data_warehouse"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "source_kind",
+     "app_default": null,
+     "description": "``source_system`` or ``data_warehouse``: whose file area the file was in.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "source_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "source_id",
+     "app_default": null,
+     "description": "The Source System or Data Warehouse (no foreign key: it depends on ``source_kind``).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "source_name",
+     "type": "character varying(200)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "source_name",
+     "app_default": null,
+     "description": "The Source System's name, or ``Data Warehouse``, when the file was mentioned.",
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "message_id",
+    "file_id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_assistant_message_files_message_id_assistant_messages",
+     "columns": [
+      "message_id"
+     ],
+     "ref_table": "assistant_messages",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "ck_assistant_message_files_source_kind",
+     "kind": "CHECK",
+     "columns": [
+      "source_kind"
+     ],
+     "definition": "CHECK (((source_kind)::text = ANY ((ARRAY['source_system'::character varying, 'data_warehouse'::character varying])::text[])))"
+    },
+    {
+     "name": "fk_assistant_message_files_message_id_assistant_messages",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "message_id"
+     ],
+     "definition": "FOREIGN KEY (message_id) REFERENCES assistant_messages(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_assistant_message_files",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "message_id",
+      "file_id"
+     ],
+     "definition": "PRIMARY KEY (message_id, file_id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "pk_assistant_message_files",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "message_id",
+      "file_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_assistant_message_files ON public.assistant_message_files USING btree (message_id, file_id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "assistant",
+   "orm_class": "MessageFileRecord",
+   "source": "backend/src/dawam/modules/assistant/tables.py",
+   "description": "A Workspace file a member @mentioned in a message: that message was answered with the\nfile's text, or a reference to it when over the budget or withheld (#659). Kept when the\nfile is deleted, so the message still names it."
   },
   {
    "name": "assistant_messages",
@@ -21013,6 +21184,21 @@ a.tlink:hover { text-decoration: underline; }
     "workspace_id"
    ],
    "to_table": "workspaces",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_assistant_message_files_message_id_assistant_messages",
+   "from_table": "assistant_message_files",
+   "from_columns": [
+    "message_id"
+   ],
+   "to_table": "assistant_messages",
    "to_columns": [
     "id"
    ],
