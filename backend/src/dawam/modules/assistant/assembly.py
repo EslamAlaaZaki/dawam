@@ -10,6 +10,7 @@ import sqlalchemy as sa
 
 from dawam.modules.auth import AuthService
 from dawam.modules.changesets import ChangeSetService, ObjectHandlers
+from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService
 from dawam.modules.jobs import JobRunner, JobService
 from dawam.modules.kpis import KpiService, kpis_for_score
@@ -163,6 +164,13 @@ def build_assistant_service(
             staging_mappings=StagingMappingsService(engine, workspaces=workspaces),
             catalog_suggestions=CatalogSuggestionService(
                 engine, workspaces=workspaces, jobs=jobs, clock=clock
+            ),
+            comments=CommentService(
+                engine,
+                workspaces=workspaces,
+                auth=AuthService(engine, settings, clock=clock),
+                notifications=NotificationService(engine, clock=clock),
+                clock=clock,
             ),
             web=WebService(
                 engine,

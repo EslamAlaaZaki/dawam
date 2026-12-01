@@ -168,7 +168,7 @@ def test_get_object_describes_a_column(roles, model, fake_llm, source):
     assert payload(protected)["is_protected"] is True
 
 
-def test_get_object_needs_a_source_system_for_source_objects(roles, model, fake_llm, source):
+def test_get_object_finds_a_source_object_without_its_system(roles, model, fake_llm, source):
     customers = table_of(roles, source)
 
     status, seen = use(roles, fake_llm, "get_object", kind="table", id=customers["id"])
@@ -181,7 +181,7 @@ def test_get_object_needs_a_source_system_for_source_objects(roles, model, fake_
         id="00000000-0000-0000-0000-000000000000",
     )
 
-    assert status == "error" and "system_id" in seen
+    assert status == "ok" and payload(seen)["name"] == "customers"
     assert missing == "error"
 
 

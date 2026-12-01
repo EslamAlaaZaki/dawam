@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from dawam.modules.auth import User
 from dawam.modules.changesets import ChangeSetService, ProposedItem
+from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService, Passage, PassageFilters
 from dawam.modules.jobs import PRIORITY_CHAT, JobService
 from dawam.modules.kpis import KpiService, KpiSuggestion
@@ -120,6 +121,7 @@ class ToolServices:
     mappings: MappingService
     staging_mappings: StagingMappingsService
     catalog_suggestions: CatalogSuggestionService
+    comments: CommentService
     web: WebService | None = None
     """Web search and web fetch (ADR 0008); ``None``: the web tools are never offered."""
     memory: MemoryService | None = None
@@ -302,11 +304,30 @@ class _FindColumns(BaseModel):
     limit: int = Field(default=50, ge=1, le=FIND_COLUMNS_MAX)
 
 
+GET_OBJECT_MAX = 20
+MAX_BRANCH_TEXT = 2_000
+"""A mapping branch's clause longer than this is cut, with a note."""
+
+
 class _GetObject(BaseModel):
-    kind: Literal["kpi", "table", "column", "routine"] = Field(description="The kind of object.")
-    id: uuid.UUID = Field(description="The object's id.")
+    id: uuid.UUID | None = Field(default=None, description="The object's id.")
+    ids: list[uuid.UUID] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=GET_OBJECT_MAX,
+        description="Several objects' ids, of any kinds: the result is a list in this order, "
+        "each with its own error when not found.",
+    )
+    kind: Literal["kpi", "table", "column", "routine"] | None = Field(
+        default=None, description="Optional: the kind is found from the id."
+    )
     system_id: uuid.UUID | None = Field(
-        default=None, description="The Source System's id; needed for a table, column or routine."
+        default=None, description="Optional: look for source objects in this Source System only."
+    )
+    include_mapping: bool = Field(
+        default=True,
+        description="A Core or Mart table's full mapping: integration rule, match keys, "
+        "branches (driving input, joins, filters, GROUP BY, HAVING) and validation errors.",
     )
 
 
@@ -1235,6 +1256,7 @@ def _column_view(system_id: uuid.UUID, table_id: uuid.UUID, column: Any) -> dict
             "description": column.description,
             "tags": column.tags or None,
             "is_protected": False,
+            "pii_category": column.pii_category,
             "link": _link(system_id, "column", column.id, table_id),
         }
     )
@@ -1275,45 +1297,366 @@ def _not_found(what: str) -> ApiError:
 
 
 def _get_object(ctx: ToolContext, args: _GetObject) -> Any:
-    if args.kind == "kpi":
+    """Any object by id, its kind found from the id: a source table, column or routine, a DW
+    table or column, or a KPI. With ``ids``, a list in that order, each failure in place."""
+    reader = _ObjectReader(ctx, args)
+    if args.ids is None:
+        if args.id is None:
+            raise ApiError(422, "id_required", "Give the object's `id`, or several in `ids`.")
+        return reader.read(args.id)
+    results: list[Any] = []
+    for object_id in dict.fromkeys([*([args.id] if args.id else []), *args.ids]):
+        try:
+            results.append(reader.read(object_id))
+        except ApiError as exc:
+            results.append({"id": object_id, "error": {"code": exc.code, "message": exc.message}})
+    return results
+
+
+_KIND_NAMES = {"kpi": "KPI", "table": "Table", "column": "Column", "routine": "Routine"}
+
+
+class _ObjectReader:
+    """``get_object``'s reads: each Source Schema, the Staging mappings and the DW table names
+    are loaded at most once per call, however many ids it asks for."""
+
+    def __init__(self, ctx: ToolContext, args: _GetObject) -> None:
+        self._ctx = ctx
+        self._args = args
+        self._schemas: list[tuple[uuid.UUID, Any]] | None = None
+        self._staging: list[Any] | None = None
+        self._dw_names: dict[uuid.UUID, str] | None = None
+
+    def read(self, object_id: uuid.UUID) -> Any:
+        ctx, kind = self._ctx, self._args.kind
+        if kind == "kpi":
+            return self._kpi(object_id)
+        if kind != "routine":
+            table = ctx.services.model.find_table(ctx.user, ctx.workspace_id, object_id)
+            if table is not None:
+                return self._dw(table, object_id)
+        found = self._source(object_id)
+        if found is not None:
+            return found
+        if kind is None:
+            try:
+                return self._kpi(object_id)
+            except ApiError as exc:
+                if exc.status_code != 404:
+                    raise
+        raise _not_found(_KIND_NAMES.get(kind or "", "Object"))
+
+    def _kpi(self, kpi_id: uuid.UUID) -> dict[str, Any]:
+        ctx = self._ctx
         # Suggested and rejected KPIs are not in the catalog the assistant reads.
-        return ctx.services.kpis.get(ctx.user, ctx.workspace_id, args.id, catalog_only=True)
-    system_id, content = _source_tables(ctx, args.system_id)
-    if args.kind == "table":
-        for table in content.tables:
-            if table.id == args.id:
-                return _table_view(system_id, table, ctx.policy.allows(DataSharingLevel.SAMPLES))
-        raise _not_found("Table")
-    if args.kind == "routine":
-        definitions = ctx.policy.allows(DataSharingLevel.SAMPLES)
-        for routine in content.routines:
-            if routine.id == args.id:
-                return _without_none(
-                    {
-                        "id": routine.id,
-                        "db_schema": routine.db_schema,
-                        "name": routine.name,
-                        "kind": routine.kind,
-                        "status": routine.status,
-                        "signature": routine.signature,
-                        "definition": routine.definition if definitions else None,
-                        "definition_note": WITHHELD
-                        if routine.definition and not definitions
-                        else None,
-                        "link": _link(system_id, "routine", routine.id),
-                    }
-                )
-        raise _not_found("Routine")
-    for table in content.tables:
-        for column in table.columns:
-            if column.id == args.id:
-                return {
-                    **_column_view(system_id, table.id, column),
-                    "table": table.name,
-                    "db_schema": table.db_schema,
-                    "table_link": _link(system_id, "table", table.id),
+        kpi = ctx.services.kpis.get(ctx.user, ctx.workspace_id, kpi_id, catalog_only=True)
+        return {"object": "kpi", **dataclasses.asdict(kpi), **self._threads("kpi", kpi_id)}
+
+    # --- source objects ----------------------------------------------------------------
+
+    def _source_schemas(self) -> list[tuple[uuid.UUID, Any]]:
+        if self._schemas is None:
+            if self._args.system_id is not None:
+                self._schemas = [_source_tables(self._ctx, self._args.system_id)]
+            else:
+                self._schemas = [(s.id, content) for s, content in _source_schemas(self._ctx)]
+        return self._schemas
+
+    def _source(self, object_id: uuid.UUID) -> dict[str, Any] | None:
+        definitions = self._ctx.policy.allows(DataSharingLevel.SAMPLES)
+        for system_id, content in self._source_schemas():
+            for table in content.tables:
+                if table.id == object_id:
+                    return self._source_table(system_id, table, definitions)
+                for column in table.columns:
+                    if column.id == object_id:
+                        return self._source_column(system_id, table, column)
+            for routine in content.routines:
+                if routine.id == object_id:
+                    view = _routine_view(system_id, routine, definitions)
+                    return {"object": "source_routine", **view}
+        return None
+
+    def _source_table(self, system_id: uuid.UUID, table: Any, definitions: bool) -> dict[str, Any]:
+        view = _table_view(system_id, table, definitions)
+        staged = self._staged(system_id, table)
+        suggestions = self._suggestions(system_id, table.id)
+        protected = {c.id for c in table.columns if c.is_protected}
+        for column in view["columns"]:
+            if column["id"] in protected:
+                continue  # name and PII category only
+            if staged is not None and column["name"] in staged[1]:
+                column["staging_column"] = staged[1][column["name"]].column_name
+            pending = [_suggestion(s) for s in suggestions if s.column_id == column["id"]]
+            if pending:
+                column["pending_suggestions"] = pending
+        pending = [_suggestion(s) for s in suggestions if s.column_id is None]
+        return _without_none(
+            {
+                "object": "source_table",
+                **view,
+                "staging_table": _staging_ref(self._ctx, staged[0]) if staged else None,
+                "pending_suggestions": pending or None,
+                **self._threads("source_table", table.id),
+            }
+        )
+
+    def _source_column(self, system_id: uuid.UUID, table: Any, column: Any) -> dict[str, Any]:
+        staged = self._staged(system_id, table)
+        staging_column = staged[1].get(column.name) if staged else None
+        pending = (
+            []
+            if column.is_protected  # a description could hint at its values
+            else [
+                _suggestion(s)
+                for s in self._suggestions(system_id, table.id)
+                if s.column_id == column.id
+            ]
+        )
+        return _without_none(
+            {
+                "object": "source_column",
+                **_column_view(system_id, table.id, column),
+                "table": table.name,
+                "db_schema": table.db_schema,
+                "table_link": _link(system_id, "table", table.id),
+                "staging_column": {
+                    **_staging_ref(self._ctx, staged[0]),
+                    "column": staging_column.column_name,
+                    "column_id": staging_column.column_id,
                 }
-    raise _not_found("Column")
+                if staged and staging_column
+                else None,
+                "pending_suggestions": pending or None,
+                **self._threads("source_column", column.id),
+            }
+        )
+
+    def _staging_tables(self) -> list[Any]:
+        if self._staging is None:
+            ctx = self._ctx
+            self._staging = ctx.services.staging_mappings.read(ctx.user, ctx.workspace_id).tables
+        return self._staging
+
+    def _staged(self, system_id: uuid.UUID, table: Any) -> tuple[Any, dict[str, Any]] | None:
+        """The Staging Table built from a source table, with its columns by source column."""
+        for staged in self._staging_tables():
+            if (staged.system_id, staged.source_db_schema, staged.source_table_name) == (
+                system_id,
+                table.db_schema,
+                table.name,
+            ):
+                columns = {c.source_column_name: c for c in staged.columns if c.source_column_name}
+                return staged, columns
+        return None
+
+    def _suggestions(self, system_id: uuid.UUID, table_id: uuid.UUID) -> list[Any]:
+        """The table's pending catalog suggestions; none for a member who may not review them."""
+        ctx = self._ctx
+        try:
+            return ctx.services.catalog_suggestions.list_suggestions(
+                ctx.user, ctx.workspace_id, system_id, table_id=table_id
+            ).items
+        except ApiError as exc:
+            if exc.status_code != 403:
+                raise
+            return []
+
+    # --- DW objects --------------------------------------------------------------------
+
+    def _dw(self, table: Any, object_id: uuid.UUID) -> dict[str, Any]:
+        ctx = self._ctx
+        staged = next((t for t in self._staging_tables() if t.table_id == table.id), None)
+        mapping = (
+            ctx.services.mappings.get_mapping(ctx.user, ctx.workspace_id, table.id)
+            if table.layer != "staging"
+            else None
+        )
+        columns = [self._dw_column(c, staged, mapping) for c in table.columns]
+        link = f"/workspaces/{ctx.workspace_id}/data-warehouse"
+        if object_id != table.id:
+            [column] = [c for c in columns if c["id"] == object_id]
+            return {
+                "object": "dw_column",
+                **column,
+                "table": {"id": table.id, "name": table.name, "layer": table.layer},
+                "link": link,
+                **self._threads("dw_column", object_id),
+            }
+        view: dict[str, Any] = {
+            "object": "dw_table",
+            "id": table.id,
+            "layer": table.layer,
+            "name": table.name,
+            "kind": table.kind,
+            "fact_type": table.fact_type,
+            "grain": table.grain,
+            "scd_type": table.scd_type,
+            "is_conformed": table.is_conformed,
+            "is_aggregate": table.is_aggregate,
+            "description": table.description or None,
+            "status": table.status,
+            "review_flags": table.review_flags or None,
+            "source_table": _without_none(
+                {
+                    "system_id": staged.system_id,
+                    "system": staged.system_name,
+                    "db_schema": staged.source_db_schema,
+                    "table": staged.source_table_name,
+                }
+            )
+            if staged and staged.source_table_name
+            else None,
+            "link": link,
+            "columns": columns,
+        }
+        if mapping is not None and self._args.include_mapping:
+            view["mapping"] = _mapping_view(mapping)
+        return _without_none({**view, **self._threads("dw_table", table.id)})
+
+    def _dw_column(self, column: Any, staged: Any, mapping: Any) -> dict[str, Any]:
+        found: dict[str, Any] = {"mapping_type": "unmapped"}
+        if staged is not None:
+            for c in staged.columns:
+                if c.column_id == column.id:
+                    found = {
+                        "mapping_type": c.mapping_type,
+                        "sql_expression": c.sql_expression or None,
+                        "source_column": c.source_column_name,
+                        "is_pii": c.is_pii or None,
+                    }
+        elif mapping is not None:
+            for c in mapping.columns:
+                if c.column_id == column.id:
+                    found = {
+                        "mapping_type": c.mapping_type,
+                        "sql_expression": c.sql_expression or None,
+                        "rule_text": c.rule_text or None,
+                        "mapping_errors": (c.validation or {}).get("errors") or None,
+                    }
+        references = None
+        if column.references_table_id is not None:
+            references = _without_none(
+                {
+                    "table_id": column.references_table_id,
+                    "table": self._dw_table_names().get(column.references_table_id),
+                    "role_name": column.role_name,
+                }
+            )
+        return _without_none(
+            {
+                "id": column.id,
+                "name": column.name,
+                "data_type": _type_text(column.data_type),
+                "nullable": column.is_nullable,
+                "role": column.role,
+                "references": references,
+                "semantic_type": column.semantic_type,
+                "description": column.description or None,
+                **found,
+                "pii_note": column.pii_note,
+                "review_flags": column.review_flags or None,
+                "status": column.status if column.status != "present" else None,
+            }
+        )
+
+    def _dw_table_names(self) -> dict[uuid.UUID, str]:
+        if self._dw_names is None:
+            ctx = self._ctx
+            tables = ctx.services.model.list_tables(ctx.user, ctx.workspace_id)
+            self._dw_names = {t.id: t.name for t in tables}
+        return self._dw_names
+
+    def _threads(self, object_type: str, object_id: uuid.UUID) -> dict[str, Any]:
+        """The object's open comment threads; resolved ones only as a count."""
+        ctx = self._ctx
+        threads = ctx.services.comments.threads(
+            ctx.user, ctx.workspace_id, object_type=object_type, object_id=object_id
+        )
+        open_threads = [t for t in threads if t.comment.resolved_at is None]
+        return _without_none(
+            {
+                "open_threads": [
+                    {**_comment(t.comment), "replies": [_comment(r) for r in t.replies]}
+                    for t in open_threads
+                ]
+                or None,
+                "resolved_threads": (len(threads) - len(open_threads)) or None,
+            }
+        )
+
+
+def _routine_view(system_id: uuid.UUID, routine: Any, definitions: bool) -> dict[str, Any]:
+    return _without_none(
+        {
+            "id": routine.id,
+            "db_schema": routine.db_schema,
+            "name": routine.name,
+            "kind": routine.kind,
+            "status": routine.status,
+            "signature": routine.signature,
+            "definition": routine.definition if definitions else None,
+            "definition_note": WITHHELD if routine.definition and not definitions else None,
+            "link": _link(system_id, "routine", routine.id),
+        }
+    )
+
+
+def _staging_ref(ctx: ToolContext, staged: Any) -> dict[str, Any]:
+    return {
+        "id": staged.table_id,
+        "name": staged.table_name,
+        "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
+    }
+
+
+def _suggestion(suggestion: Any) -> dict[str, Any]:
+    return _without_none(
+        {
+            "field": suggestion.field,
+            "suggested": suggestion.value,
+            "current": suggestion.current_value,
+        }
+    )
+
+
+def _comment(comment: Any) -> dict[str, Any]:
+    return {
+        "author": comment.author.display_name if comment.author else None,
+        "at": comment.created_at.isoformat(),
+        "text": redact_text(comment.body),
+    }
+
+
+def _clause(text: str | None) -> tuple[str | None, bool]:
+    if text and len(text) > MAX_BRANCH_TEXT:
+        return text[:MAX_BRANCH_TEXT] + " [truncated]", True
+    return text or None, False
+
+
+def _mapping_view(mapping: Any) -> dict[str, Any]:
+    """A Core or Mart table's mapping: rule, match keys, notes and each branch, a very long
+    clause cut with a note."""
+    branches = []
+    for branch in mapping.branches:
+        view: dict[str, Any] = {"name": branch.name}
+        cut = False
+        for key in ("driving_input", "joins", "filters", "group_by", "having"):
+            view[key], was_cut = _clause(getattr(branch, key))
+            cut = cut or was_cut
+        view["errors"] = branch.errors or None
+        if cut:
+            view["note"] = f"Clauses over {MAX_BRANCH_TEXT} characters are cut."
+        branches.append(_without_none(view))
+    return _without_none(
+        {
+            "source_layer": mapping.source_layer,
+            "integration_rule": mapping.integration_rule,
+            "match_keys": mapping.match_keys or None,
+            "notes": mapping.notes or None,
+            "branches": branches,
+        }
+    )
 
 
 def _search_catalog(ctx: ToolContext, args: _SearchCatalog) -> Any:
@@ -1977,13 +2320,31 @@ def _find_source_columns(ctx: ToolContext, args: _FindColumns) -> list[dict[str,
     if args.role or args.mapping_type or args.semantic_type:
         return []
     out: list[dict[str, Any]] = []
+    for system, content in _source_schemas(ctx, args.system_id):
+        for table in content.tables:
+            if args.table_id not in (None, table.id) or not _contains(table.name, args.table_name):
+                continue
+            if args.classification not in (None, table.classification):
+                continue
+            for column in table.columns:
+                row = _find_source_row(system, table, column, args)
+                if row is not None:
+                    out.append(row)
+    return out
+
+
+def _source_schemas(
+    ctx: ToolContext, system_id: uuid.UUID | None = None
+) -> Iterator[tuple[Any, Any]]:
+    """Each Source System (only ``system_id`` when given) with a Snapshot, and its Source
+    Schema."""
     cursor = None
     while True:
         page = ctx.services.systems.list(
             ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor
         )
         for system in page.items:
-            if args.system_id not in (None, system.id):
+            if system_id not in (None, system.id):
                 continue
             try:
                 content = ctx.services.snapshots.source_schema(
@@ -1991,20 +2352,10 @@ def _find_source_columns(ctx: ToolContext, args: _FindColumns) -> list[dict[str,
                 ).content
             except ApiError:
                 continue  # no Snapshot yet
-            for table in content.tables:
-                if args.table_id not in (None, table.id) or not _contains(
-                    table.name, args.table_name
-                ):
-                    continue
-                if args.classification not in (None, table.classification):
-                    continue
-                for column in table.columns:
-                    row = _find_source_row(system, table, column, args)
-                    if row is not None:
-                        out.append(row)
+            yield system, content
         cursor = page.next_cursor
         if cursor is None:
-            return out
+            return
 
 
 def _find_source_row(
@@ -3023,8 +3374,11 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_object",
-        "Read an object with its details: a KPI, or a Source System's table (with its "
-        "columns), column or routine.",
+        "Read objects by id, one or up to 20 (`ids`), any kind (found from the id): a "
+        "Source System's table, column or routine; a DW table (with every column's mapping "
+        "type and SQL expression, and its full mapping) or column; a KPI. Shows pending "
+        "catalog suggestions, the Staging object built from a source one, and open comment "
+        "threads.",
         _GetObject,
         "read",
         Action.VIEW_WORKSPACE,

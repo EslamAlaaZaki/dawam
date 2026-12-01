@@ -486,6 +486,28 @@ class ModelService:
             table = self._table(db, warehouse, table_id)
             return _table_view(table, self._columns(db, table.id), _rules(warehouse))
 
+    def find_table(
+        self, user: User, workspace_id: uuid.UUID, object_id: uuid.UUID
+    ) -> ModelTable | None:
+        """The table whose id, or one of whose columns' ids, is ``object_id``, with its
+        columns (any member); ``None`` when no table of any Layer has it."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = self._warehouse(db, workspace_id, required=False)
+            if warehouse is None:
+                return None
+            owner = sa.select(DwColumnRecord.table_id).where(DwColumnRecord.id == object_id)
+            table = db.scalars(
+                sa.select(DwTableRecord).where(
+                    DwTableRecord.data_warehouse_id == warehouse.id,
+                    DwTableRecord.status != DELETED,
+                    sa.or_(DwTableRecord.id == object_id, DwTableRecord.id.in_(owner)),
+                )
+            ).first()
+            if table is None:
+                return None
+            return _table_view(table, self._columns(db, table.id), _rules(warehouse))
+
     # --- tables ----------------------------------------------------------------------
 
     def create_table(

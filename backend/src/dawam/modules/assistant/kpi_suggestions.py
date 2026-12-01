@@ -149,7 +149,7 @@ class ScopedKpiTools:
 
 def _unscoped(spec: ToolSpec, *, keep_system: bool = False) -> ToolSpec:
     """The spec without ``system_id`` (the job sets it; ``keep_system``: the model chooses it,
-    at Data Warehouse scope); ``get_object`` reads source objects only, and ``suggest_kpis``
+    at Data Warehouse scope); ``get_object`` takes no ``kind: kpi``, and ``suggest_kpis``
     must be sent suggestions."""
     parameters = json.loads(json.dumps(spec.parameters))
     required = list(parameters.get("required", []))
@@ -157,7 +157,12 @@ def _unscoped(spec: ToolSpec, *, keep_system: bool = False) -> ToolSpec:
         parameters.get("properties", {}).pop("system_id", None)
         required = [r for r in required if r != "system_id"]
     if spec.name == "get_object":
-        parameters["properties"]["kind"]["enum"] = ["table", "column", "routine"]
+        kind = parameters["properties"]["kind"]
+        parameters["properties"]["kind"] = {
+            "enum": ["table", "column", "routine"],
+            "type": "string",
+            "description": kind.get("description", ""),
+        }
     if spec.name == SUGGEST:
         required.append("suggestions")
     if required:
