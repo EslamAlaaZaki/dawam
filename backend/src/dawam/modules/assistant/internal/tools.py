@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
 from dawam.modules.activity import ActivityService
@@ -43,6 +43,7 @@ from dawam.modules.memory import TEXT_MAX_LENGTH as MEMORY_TEXT_MAX_LENGTH
 from dawam.modules.memory import MemoryService
 from dawam.modules.sources import (
     DEFAULT_BUDGET_SECONDS,
+    INFER_JOB,
     CatalogSuggestionService,
     ConnectionService,
     DataDictionaryService,
@@ -134,17 +135,6 @@ class ToolServices:
 
 
 @dataclass(frozen=True)
-class CountEvidence:
-    """What a run keeps of a source query that returned counts: the counts, never a row."""
-
-    system_id: uuid.UUID
-    sql: str
-    """The model's SQL, validator-detectable PII redacted."""
-    counts: list[dict[str, Any]]
-    """One ``{"column": name, "count": n}`` per COUNT column (names can repeat)."""
-
-
-@dataclass(frozen=True)
 class ToolContext:
     user: User
     workspace_id: uuid.UUID
@@ -158,10 +148,8 @@ class ToolContext:
     budget: QueryBudget = field(default_factory=QueryBudget)
     """The source-query seconds this run has left (one budget per run)."""
     proposals: Proposals | None = None
-    """Set for a job: ``propose_changes`` collects here instead of proposing at once."""
-    counts: dict[str, CountEvidence] = field(default_factory=dict)
-    """The run's count queries by ``query_ref``, citable as relationship evidence. A ref is
-    unique, so one from an earlier message is refused rather than mistaken for another."""
+    """Set for a job: a generation or mapping draft collects here instead of proposing at
+    once."""
     web_urls: set[str] = field(default_factory=set)
     """What ``web_fetch`` may read: URLs the member wrote and the run's web search results,
     never one the model made up (it could carry data out in its path or query)."""
@@ -802,41 +790,11 @@ class _QueryFile(BaseModel):
     )
 
 
-class _RelationshipDecision(BaseModel):
-    relationship_id: uuid.UUID = Field(description="From get_relationships.")
-    decision: Literal["accept", "reject"]
-    reason: str = Field(
-        min_length=1,
-        max_length=2000,
-        description="Why: the names, profiles, documents or counts that support it.",
-    )
-    evidence_queries: list[str] = Field(
-        default_factory=list,
-        max_length=10,
-        description="`query_ref`s of run_source_query COUNTs that support it.",
-    )
-    label: str = Field(
-        default="",
-        max_length=200,
-        description="E.g. `a.b.col -> c.d.id`.",
-    )
-
-
-class _ProposeChanges(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # table and column items are suggest_catalog_entries'
-
-    title: str = Field(min_length=1, max_length=200, description="What the changes are for.")
-    source_system_id: uuid.UUID = Field(
-        description="The Source System the relationships belong to.",
-    )
-    relationships: list[_RelationshipDecision] = Field(
-        default_factory=list,
-        max_length=MAX_PROPOSED_ITEMS,
-        description="Accept or reject inferred relationships.",
-    )
-
-
 class _SuggestCatalogEntries(BaseModel):
+    system_id: uuid.UUID = Field(description=SYSTEM_ID)
+
+
+class _FindRelationships(BaseModel):
     system_id: uuid.UUID = Field(description=SYSTEM_ID)
 
 
@@ -1131,8 +1089,6 @@ class Proposals:
     A job that aborts discards them, so it leaves no Change Set behind."""
 
     def __init__(self) -> None:
-        self.source_system_id: uuid.UUID | None = None
-        self.items: list[ProposedItem] = []
         self.generation: GenerationPlan | None = None
         """The DW Schema generation's items; a later generation replaces an earlier one."""
         self.mapping_items: list[ProposedItem] = []
@@ -1140,21 +1096,15 @@ class Proposals:
         self.mapping_notes: list[DraftNote] = []
         """The mapping drafts' items; a later draft of a table replaces an earlier one."""
 
-    def add(self, source_system_id: uuid.UUID, items: Sequence[ProposedItem]) -> int:
-        self.check(source_system_id, items)
-        self.source_system_id = source_system_id
-        self.items.extend(items)
-        return len(self.items)
-
     def set_generation(self, plan: GenerationPlan) -> None:
-        if self.items or self.mapping_tables:
+        if self.mapping_tables:
             raise _one_change_set()
         self.generation = plan
 
     def add_mapping_draft(self, plan: MappingDraftPlan) -> int:
         """Collect a mapping draft; the items of a table drafted before are replaced.
         Returns the items so far."""
-        if self.items or self.generation is not None:
+        if self.generation is not None:
             raise _one_change_set()
         tables = {str(i) for i in plan.table_ids}
         kept = [i for i in self.mapping_items if i.payload["table_id"] not in tables]
@@ -1177,8 +1127,6 @@ class Proposals:
         plan = self.generation
         return _json_safe(
             {
-                "source_system_id": self.source_system_id,
-                "items": [dataclasses.asdict(i) for i in self.items],
                 "generation": None
                 if plan is None
                 else {
@@ -1194,10 +1142,8 @@ class Proposals:
         )
 
     def restore(self, data: dict[str, Any]) -> None:
-        """Take back what ``to_json`` kept."""
-        system = data["source_system_id"]
-        self.source_system_id = uuid.UUID(system) if system else None
-        self.items = [_proposed_item(i) for i in data["items"]]
+        """Take back what ``to_json`` kept (an older checkpoint's relationship decisions,
+        #676, are dropped)."""
         if (plan := data["generation"]) is not None:
             self.generation = GenerationPlan(
                 plan["origin"],
@@ -1208,23 +1154,6 @@ class Proposals:
         self.mapping_items = [_proposed_item(i) for i in data["mapping_items"]]
         self.mapping_tables = {uuid.UUID(t) for t in data["mapping_tables"]}
         self.mapping_notes = [DraftNote(**n) for n in data["mapping_notes"]]
-
-    def check(self, source_system_id: uuid.UUID, items: Sequence[ProposedItem]) -> None:
-        if self.generation is not None or self.mapping_tables:
-            raise _one_change_set()
-        if self.source_system_id not in (None, source_system_id):
-            raise ApiError(
-                422,
-                "one_source_system",
-                "A job's changes go into one Change Set, so they are all for one Source System.",
-            )
-        taken = {item.key for item in self.items}
-        for item in items:
-            if item.key in taken:
-                raise ApiError(422, "duplicate_key", f"The key `{item.key}` is already used.")
-            taken.add(item.key)
-        if len(self.items) + len(items) > MAX_JOB_ITEMS:
-            raise ApiError(422, "too_many_items", "This job has proposed too many changes.")
 
 
 def _json_safe(value: Any) -> Any:
@@ -1246,18 +1175,9 @@ def _one_change_set() -> ApiError:
     return ApiError(
         422,
         "one_change_set",
-        "A job's changes go into one Change Set, so a job either generates the DW Schema, "
-        "drafts mappings or proposes Source Schema changes, not a mix.",
+        "A job's changes go into one Change Set, so a job either generates the DW Schema "
+        "or drafts mappings, not both.",
     )
-
-
-def new_query_ref() -> str:
-    """A ``query_ref`` no other run uses."""
-    return f"q{uuid.uuid4().hex[:8]}"
-
-
-def _dotted(ref: Any) -> str:
-    return f"{ref.db_schema}.{ref.table}.{ref.column}"
 
 
 def _redacted(value: Any, *, entities: bool = True) -> Any:
@@ -1274,54 +1194,6 @@ def _redacted(value: Any, *, entities: bool = True) -> Any:
             for key, v in value.items()
         }
     return value
-
-
-def _proposed_items(ctx: ToolContext, args: _ProposeChanges) -> list[ProposedItem]:
-    """The items of a ``propose_changes`` call, one per relationship decision, model-written
-    text redacted; a decision carries the counts of the queries it cites. 422 for a
-    ``query_ref`` this run did not make on this Source System, or that returned no counts."""
-    if not args.relationships:
-        raise ApiError(422, "nothing_proposed", "Give at least one relationship decision.")
-    labels: dict[uuid.UUID, str] = {}
-    if any(not d.label for d in args.relationships):  # the reviewer sees which pair it is
-        labels = {
-            r.id: f"{_dotted(r.from_column)} -> {_dotted(r.to_column)}"
-            for r in ctx.services.relationships.list_relationships(
-                ctx.user, ctx.workspace_id, args.source_system_id, min_confidence=0
-            )
-        }
-    proposed: list[ProposedItem] = []
-    for decision in args.relationships:
-        queries = []
-        for ref in decision.evidence_queries:
-            found = ctx.counts.get(ref)
-            if found is None or found.system_id != args.source_system_id:
-                raise ApiError(
-                    422,
-                    "unknown_query_ref",
-                    f"No count query `{ref}` of this Source System while answering this "
-                    "message: run the COUNT query again and cite the `query_ref` it returns.",
-                )
-            queries.append({"sql": found.sql, "counts": found.counts})
-        evidence: dict[str, Any] = {"reason": redact_text(decision.reason)}
-        if queries:
-            evidence["queries"] = queries
-        proposed.append(
-            ProposedItem(
-                key=f"relationship:{decision.relationship_id}",
-                object_type="source_relationship",
-                operation="update",
-                object_id=decision.relationship_id,
-                payload={
-                    "status": "accepted" if decision.decision == "accept" else "rejected",
-                    "ai_evidence": evidence,
-                },
-                label=redact_text(decision.label)
-                if decision.label  # the fallback is column paths, not prose
-                else redact_text(labels.get(decision.relationship_id, ""), entities=False),
-            )
-        )
-    return proposed
 
 
 def _link(system_id: uuid.UUID, kind: str, id: uuid.UUID, table_id: uuid.UUID | None = None) -> str:
@@ -2198,9 +2070,10 @@ def _get_relationships(ctx: ToolContext, args: _GetRelationships) -> Any:
             }
             for r in found
         ],
-        "note": "Confirm or refute a suggested relationship with what the Workspace shares "
-        "with the AI (names, profiles, documents, or COUNT queries with run_source_query), then "
-        "accept or reject it in propose_changes `relationships`.",
+        "note": "Weigh a suggested relationship with what the Workspace shares with the AI "
+        "(names, profiles, documents, or COUNT queries with run_source_query) and give your "
+        "view in the answer. Only the member accepts or rejects it, in Source schema > "
+        "Relationships; find_relationships finds new ones.",
     }
 
 
@@ -3527,23 +3400,6 @@ def _run_source_query(ctx: ToolContext, args: _RunSourceQuery) -> Any:
     }
     if result.truncated:
         content["note"] = f"Only the first {result.row_count} rows are shown."
-    # A one-row result's COUNT columns may be cited as evidence: counts, never values.
-    counts = [
-        {"column": result.columns[i], "count": cell}
-        for i in result.count_ordinals
-        if result.row_count == 1
-        and isinstance(cell := result.rows[0][i], int)
-        and not isinstance(cell, bool)
-    ]
-    if counts:
-        ref = new_query_ref()
-        ctx.counts[ref] = CountEvidence(
-            args.system_id, redact_text(args.sql, entities=False), counts
-        )
-        content["query_ref"] = ref
-        content["query_ref_note"] = (
-            "Cite this query_ref in propose_changes to attach its counts as evidence."
-        )
     if result.masked_columns:
         content["masked_columns"] = result.masked_columns
         content["masked_note"] = (
@@ -3583,47 +3439,6 @@ def _query_file(ctx: ToolContext, args: _QueryFile) -> Any:
     return Reported(content, saved)
 
 
-def _propose_changes(ctx: ToolContext, args: _ProposeChanges) -> Any:
-    """The changes are not made: they become a Change Set the user reviews."""
-    items = _proposed_items(ctx, args)
-    if ctx.proposals is not None:  # in a job: one Change Set when the job succeeds
-        proposals = ctx.proposals
-        proposals.check(args.source_system_id, items)
-        # Validated now, so a bad object is reported to the model rather than failing the job.
-        ctx.services.change_sets.validate(
-            ctx.user,
-            ctx.workspace_id,
-            scope={
-                "kind": "source_enhancements",
-                "source_system_id": str(args.source_system_id),
-            },
-            items=items,
-            earlier_keys=[item.key for item in proposals.items],
-        )
-        total = proposals.add(args.source_system_id, items)
-        return {
-            "status": "collected",
-            "note": "These changes join the job's Change Set, which the user reviews when the "
-            "job finishes; nothing has been changed yet.",
-            "items_so_far": total,
-        }
-    detail = ctx.services.change_sets.propose(
-        ctx.user,
-        ctx.workspace_id,
-        origin="ai",
-        scope={"kind": "source_enhancements", "source_system_id": str(args.source_system_id)},
-        title=redact_text(args.title),
-        conversation_id=ctx.conversation_id,
-        items=items,
-    )
-    return {
-        "change_set_id": detail.change_set.id,
-        "status": "proposed",
-        "note": "The user reviews these changes; nothing has been changed yet.",
-        "items": len(detail.items),
-    }
-
-
 def _suggest_catalog_entries(ctx: ToolContext, args: _SuggestCatalogEntries) -> Any:
     """Starts the Source System's ``catalog_suggest`` job; the member reviews its results in
     the Data catalog, so no Change Set. A run already going is reported, not raised."""
@@ -3645,6 +3460,31 @@ def _suggest_catalog_entries(ctx: ToolContext, args: _SuggestCatalogEntries) -> 
         "note": "A background job is suggesting descriptions, classifications and SCD hints "
         "for the whole Source System. The member reviews them in Source schema > Data "
         "catalog; nothing has been changed. Do not describe tables or columns yourself.",
+    }
+
+
+def _find_relationships(ctx: ToolContext, args: _FindRelationships) -> Any:
+    """Starts the Source System's ``infer_relationships`` job, the same start as the Find
+    relationships button; the member accepts or rejects each suggestion in the Relationships
+    tab, so no Change Set. A run already going is reported, not raised."""
+    running = ctx.services.jobs.latest(
+        ctx.workspace_id, INFER_JOB, {"source_system_id": str(args.system_id)}, active=True
+    )
+    if running is not None:
+        return {
+            "status": "already_running",
+            "job_id": str(running.id),
+            "note": "Relationships are already being found for this Source System; the "
+            "member reviews them in Source schema > Relationships > Suggested when it finishes.",
+        }
+    job = ctx.services.relationships.start_inference(ctx.user, ctx.workspace_id, args.system_id)
+    return {
+        "status": "started",
+        "job_id": str(job.id),
+        "link": f"?folder=systems/{args.system_id}/source-schema&tab=relationships",
+        "note": "A background job is finding the relationships of the whole Source System. "
+        "Nothing has changed yet: the member accepts or rejects each suggestion in Source "
+        "schema > Relationships > Suggested. You never accept or reject one yourself.",
     }
 
 
@@ -4264,7 +4104,7 @@ TOOLS: tuple[Tool, ...] = (
         "get_relationships",
         "List a Source System's inferred relationships (source objects only; DW tables: "
         "get_object) (default: the suggested ones) with "
-        "their confidence and evidence, to confirm or reject them.",
+        "their confidence and evidence, to weigh them; only the member accepts or rejects one.",
         _GetRelationships,
         "read",
         Action.VIEW_WORKSPACE,
@@ -4555,16 +4395,16 @@ TOOLS: tuple[Tool, ...] = (
         _suggest_catalog_entries,
     ),
     Tool(
-        "propose_changes",
-        "Accept or reject a Source System's inferred relationships. Nothing changes until the "
-        "user accepts the Change Set. Descriptions, classifications and SCD hints of tables "
-        "and columns are not proposed here: use suggest_catalog_entries. Never put sample "
-        "values or personal data in the text.",
-        _ProposeChanges,
+        "find_relationships",
+        "Start the background job that finds a Source System's undeclared relationships (the "
+        "Find relationships button). Use it when asked to find, infer, accept or reject "
+        "relationships: the member accepts or rejects each suggestion in Source schema > "
+        "Relationships > Suggested; you never do, and no Change Set is made. If a run is "
+        "already going it says so.",
+        _FindRelationships,
         "write",
-        Action.REVIEW_CHANGE_SETS,
-        _propose_changes,
-        compact=True,
+        Action.RUN_PROFILING,
+        _find_relationships,
     ),
     Tool(
         "get_kpi_link_candidates",
@@ -4782,8 +4622,8 @@ BASE_TOOLS = frozenset(
         "list_kpis",
         "get_jobs",
         "search_documents",
-        "propose_changes",
         "suggest_catalog_entries",
+        "find_relationships",
         "render_diagram",
         "start_job",
         "ask_member",
@@ -4943,12 +4783,6 @@ class BoundTools:
         if proposals is None:
             return None
         groups: list[tuple[dict[str, Any], Sequence[ProposedItem]]] = []
-        if proposals.items and proposals.source_system_id is not None:
-            scope = {
-                "kind": "source_enhancements",
-                "source_system_id": str(proposals.source_system_id),
-            }
-            groups.append((scope, proposals.items))
         if proposals.generation is not None:
             groups.append((proposals.generation.scope, proposals.generation.items))
         if proposals.mapping_tables:
@@ -5027,21 +4861,7 @@ class BoundTools:
                 items=draft.items,
             )
             return len(detail.items)
-        if proposals is None or proposals.source_system_id is None:
-            return 0
-        detail = self._ctx.services.change_sets.propose(
-            self._ctx.user,
-            self._ctx.workspace_id,
-            origin="ai",
-            scope={
-                "kind": "source_enhancements",
-                "source_system_id": str(proposals.source_system_id),
-            },
-            title=redact_text(title),
-            conversation_id=self._ctx.conversation_id,
-            items=proposals.items,
-        )
-        return len(detail.items)
+        return 0
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
         """Whether this call saves nothing, so it may run beside other reads of its turn. By

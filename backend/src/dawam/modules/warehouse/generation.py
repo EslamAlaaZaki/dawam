@@ -16,7 +16,7 @@ again. Every fact can rely on a date dimension: when there is none, the plan cre
 built-in one. A regeneration may be limited to one existing table (``table``, story 98a): the
 model then reads what that table's mapping reads and describes only that table, and the
 Change Set's scope names it. Only an item of a generation Change Set applies as the
-generator's (an item of any other Change Set, e.g. from ``propose_changes``, is a user edit).
+generator's (an item of any other Change Set, e.g. from ``propose_check_fix``, is a user edit).
 
 A plan that is collected always applies (#617): planning checks the rules the handlers
 enforce, then dry-runs the items through the handlers in a savepoint it always rolls back.
@@ -1681,8 +1681,8 @@ def _take_generated(
 ) -> None:
     """Provenance after an accepted update: the generator's value is the last generated one
     and no longer an override; anyone else's change to a generated object is a user edit,
-    including an item of any other Change Set (e.g. one the assistant proposed in a chat
-    with ``propose_changes``), whatever its payload claims."""
+    including an item of any other Change Set (e.g. a check fix the assistant proposed with
+    ``propose_check_fix``), whatever its payload claims."""
     generating = (scope or {}).get("kind") == SCOPE["kind"]
     if payload.get(PROVENANCE) != GENERATION or not generating:
         mark_edited(record, before, after, fields)

@@ -63,9 +63,6 @@ Public interface. Other modules import only what is re-exported here:
 - ``SourceSystemCodeHandler``: the ``changesets`` engine's handler for ``source_system`` items
   (a System Code change, owner-only); ``SourceSystemService`` takes a ``SystemStagedCheck`` and
   refuses a direct code change (409 ``use_change_set``) for a system that has Staging Tables.
-- ``SourceRelationshipHandler``: the ``changesets`` engine's handler for
-  ``source_relationship`` items: accepting or rejecting a relationship through a Change Set
-  (the AI's proposals), with the AI's evidence (reason and query counts) kept on it.
 - ``SourceSummaryService``: any member reads a Source System's dashboard (``SourceSummary``: table
   count, documented %, profiled %, relationships and PII found, computed on read) at
   ``GET .../systems/{system_id}/summary``; ``source_analysis`` fills the stage-progress port.
@@ -185,7 +182,6 @@ from .pii_service import (
     accepted_pii_columns,
 )
 from .profiling_service import PROFILE_JOB, ProfilingService, TableProfile
-from .relationship_changes import SourceRelationshipHandler
 from .relationship_service import INFER_JOB, Relationship, RelationshipService
 from .rename_service import RenameCandidate, RenamedObject, RenameService
 from .service import (
@@ -278,7 +274,6 @@ __all__ = [
     "SourceEnhancementHandler",
     "SourceQueryResult",
     "SourceQueryService",
-    "SourceRelationshipHandler",
     "SourceSchema",
     "SourceSummary",
     "SourceSummaryService",

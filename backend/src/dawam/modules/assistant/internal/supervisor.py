@@ -60,8 +60,8 @@ SPECIALISTS: Mapping[str, Specialist] = {
         Specialist(
             "source_analyst",
             "the source analyst: reads the source systems (tables, profiles, relationships, "
-            "PII, lineage, documents, files, source queries), decides inferred relationships and "
-            "starts the data catalog suggestions",
+            "PII, lineage, documents, files, source queries) and starts the relationship finding "
+            "and data catalog suggestion jobs",
             _LOOKUP
             | {
                 "get_profile",
@@ -75,8 +75,8 @@ SPECIALISTS: Mapping[str, Specialist] = {
                 "query_file",
                 "run_source_query",
                 "reindex_documents",
-                "propose_changes",
                 "suggest_catalog_entries",
+                "find_relationships",
             },
         ),
         Specialist(

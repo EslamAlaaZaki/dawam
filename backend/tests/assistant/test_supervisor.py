@@ -26,10 +26,10 @@ from tests.assistant.test_jobs import (
     answer_job,
     change_sets,
     jobs_of,
+    pending,
     propose,
-    schema_ids,
+    staged,
     submit,
-    two_relationships,
 )
 from tests.assistant.test_jobs import model as model
 
@@ -72,7 +72,7 @@ def test_the_supervisor_plans_and_routes_and_the_specialist_has_fewer_tools_and_
     assert job.status == "succeeded", job.log
     supervisor = tool_names(fake_llm, 0)
     assert supervisor >= SUPERVISOR_TOOLS
-    assert not supervisor & {"get_object", "propose_changes", "generate_dw_schema"}
+    assert not supervisor & {"get_object", "find_relationships", "generate_dw_schema"}
     specialist = tool_names(fake_llm, 2)
     assert "get_object" in specialist and "suggest_kpis" in specialist
     assert not specialist & {"delegate", "ask_member", "write_plan", "generate_dw_schema"}
@@ -88,10 +88,9 @@ def test_the_supervisor_plans_and_routes_and_the_specialist_has_fewer_tools_and_
 
 
 def test_a_specialist_cannot_call_a_tool_outside_its_set(app, services, roles, model, fake_llm):
-    table, system = schema_ids(roles)
     fake_llm.script(
-        Reply(tool_calls=(delegate("kpi_analyst", "Describe a table"),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),  # not a KPI analyst's tool
+        Reply(tool_calls=(delegate("kpi_analyst", "Model the customers"),)),
+        Reply(tool_calls=(propose("a"),)),  # not a KPI analyst's tool
         Reply(text="I could not."),
         Reply(text="Nothing was proposed."),
     )
@@ -99,26 +98,26 @@ def test_a_specialist_cannot_call_a_tool_outside_its_set(app, services, roles, m
     job = submit(app, services, roles)
 
     assert job.status == "succeeded"
-    assert "propose_changes error" in job.log
+    assert "generate_dw_schema error" in job.log
     assert change_sets(roles) == []
 
 
 def test_specialist_proposals_make_the_jobs_one_change_set_and_are_verified(
     app, services, roles, model, fake_llm
 ):
-    table, system = schema_ids(roles)
+    staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(delegate("source_analyst", "Describe core.customers"),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),
-        Reply(text="Described it."),
-        Reply(text="The table is described."),
+        Reply(tool_calls=(delegate("dw_modeler", "Model the customers"),)),
+        Reply(tool_calls=(propose("a"),)),
+        Reply(text="Modelled it."),
+        Reply(text="The customers are modelled."),
     )
 
     job = submit(app, services, roles)
 
     assert job.status == "succeeded", job.log
     [created] = change_sets(roles)
-    assert created["item_counts"] == {"pending": 1}
+    assert pending(created)
     assert "validate_proposals ok" in job.log  # the supervisor's run checks the whole
 
 
@@ -143,11 +142,11 @@ def test_specialist_calls_count_against_the_jobs_one_cap(app, services, roles, m
 
 
 def test_a_specialist_keeps_the_members_authorisation(roles, model, fake_llm):
-    table, system = schema_ids(roles)
+    staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(delegate("source_analyst", "Describe core.customers"),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(tool("start_job", title="Model", task="Model the customers"),)),
+        Reply(tool_calls=(delegate("dw_modeler", "Model the customers"),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="Refused."),
         Reply(text="Refused."),
         Reply(text="Started."),
@@ -157,21 +156,21 @@ def test_a_specialist_keeps_the_members_authorisation(roles, model, fake_llm):
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
     assert change_sets(roles) == []
-    assert "propose_changes refused" in jobs_of(roles, "viewer")[0]["log"]
+    assert "generate_dw_schema refused" in jobs_of(roles, "viewer")[0]["log"]
 
 
 def test_a_specialist_whose_worker_died_resumes_without_repeating_its_finished_calls(
     app, services, roles, model
 ):
-    system, table, other = two_relationships(roles)
+    staged(roles)
     kpi = add_kpi(roles)
     adapter = _DyingAdapter(at=4).script(
-        Reply(tool_calls=(delegate("source_analyst", "Describe core.customers"),)),
-        Reply(tool_calls=(propose(table, system, "a"),)),
+        Reply(tool_calls=(delegate("dw_modeler", "Model the customers"),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(tool_calls=(tool("get_object", "c2", kind="kpi", id=kpi),)),
-        Reply(tool_calls=(propose(other, system, "b", "y"),)),  # after the restart
-        Reply(text="Described both."),
-        Reply(text="The table is described."),
+        Reply(tool_calls=(tool("get_object", "c3", kind="kpi", id=kpi),)),  # after the restart
+        Reply(text="Modelled it."),
+        Reply(text="The customers are modelled."),
     )
     services.llm_adapters = lambda kind, config: adapter
     runner = QueuedJobRunner()
@@ -187,12 +186,12 @@ def test_a_specialist_whose_worker_died_resumes_without_repeating_its_finished_c
 
     [resumed] = jobs_of(roles)
     assert resumed["id"] == str(job.id) and resumed["status"] == "succeeded", resumed["log"]
-    assert resumed["log"].count("propose_changes ok") == 2
-    assert resumed["log"].count("get_object ok") == 1  # not run again
+    assert resumed["log"].count("generate_dw_schema ok") == 1  # not run again
+    assert resumed["log"].count("get_object ok") == 2
     sent = adapter.calls[3].messages  # the specialist's first model call after the restart
     assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
     [created] = change_sets(roles)
-    assert created["item_counts"] == {"pending": 2}
+    assert pending(created)
     # Six model calls of 10 + 5 tokens, three before the restart and three after.
     assert "60 prompt and 30 completion tokens" in resumed["log"]
 

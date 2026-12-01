@@ -822,43 +822,6 @@ def test_a_stray_conversation_id_is_a_404(roles, model):
     assert response.status_code == 404
 
 
-# -- propose_changes (Change Sets, stories 147, 148) -------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("role", "allowed"), [("viewer", False), ("editor", True), ("owner", True)]
-)
-def test_propose_changes_is_a_write_tool_that_only_proposes(roles, model, fake_llm, role, allowed):
-    from tests.authz.matrix import system_id
-
-    system = str(system_id(roles))
-    client = roles.client(role)
-    propose = tool(
-        "propose_changes",
-        title="Decide a relationship",
-        source_system_id=system,
-        relationships=[
-            {
-                "relationship_id": str(uuid.uuid4()),  # none exists: the decision is refused
-                "decision": "accept",
-                "reason": "The names match.",
-            }
-        ],
-    )
-    fake_llm.script(Reply(tool_calls=(propose,)), Reply(text="Proposed."))
-    cid = conversation(client, roles)
-
-    events = ask(client, roles, cid, "Decide the relationship")
-
-    [(_, shown)] = [e for e in events if e[0] == "tool"]
-    assert (shown["status"] != "refused") is allowed  # a viewer is refused before any check
-    assert ("propose_changes" in tool_names(fake_llm)) is allowed
-    listing = client.get(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets", params={"conversation_id": cid}
-    )
-    assert listing.json()["items"] == []  # decisions that go through: test_documentation_drafts
-
-
 # -- the model of each message ---------------------------------------------------------
 
 
