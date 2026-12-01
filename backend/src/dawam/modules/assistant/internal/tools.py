@@ -3657,7 +3657,7 @@ TOOLS: tuple[Tool, ...] = (
         "relationships (give system_id) and the documents that mention it (when the Workspace "
         'shares documents). `mode: "trace"` instead follows lineage all the way and returns flat '
         "paths from source to KPI, each step with its layer, mapping type and expression "
-        '("where does this come from and which KPIs use it?"). Edge kinds: value (feeds the value), '
+        '("where does this come from and which KPIs use it?"). Edge kinds: value (feeds it), '
         "uses (a join, filter or "
         "GROUP BY steers the table), lookup (fact key to dimension), kpi, relationship.",
         _ExploreGraph,
