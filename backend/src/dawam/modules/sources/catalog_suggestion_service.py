@@ -260,6 +260,21 @@ class CatalogSuggestionService:
                 counts[found] = count
         return CatalogSuggestionPage(items=items, counts=counts)
 
+    def pending_count(self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID) -> int:
+        """How many suggestions of the Source System are pending (owners and editors)."""
+        self._workspaces.authorize(user, Action.EDIT_SOURCE_ENHANCEMENTS, workspace_id)
+        with Session(self._engine) as db:
+            self._system(db, workspace_id, system_id)
+            return (
+                db.scalar(
+                    sa.select(sa.func.count()).where(
+                        CatalogSuggestionRecord.source_system_id == system_id,
+                        CatalogSuggestionRecord.status == "pending",
+                    )
+                )
+                or 0
+            )
+
     def accept(
         self,
         user: User,

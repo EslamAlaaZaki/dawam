@@ -493,6 +493,14 @@ def _workspace_overview(ctx: ToolContext, args: _WorkspaceOverview) -> Any:
             connection = connections.get(system.id)
             snapshots = services.snapshots.list(ctx.user, ctx.workspace_id, system.id)
             files = services.files.list_for_system(ctx.user, ctx.workspace_id, system.id)
+            try:
+                pending = services.catalog_suggestions.pending_count(
+                    ctx.user, ctx.workspace_id, system.id
+                )
+            except ApiError as exc:  # a member who may not review suggestions sees no count
+                if exc.status_code != 403:
+                    raise
+                pending = 0
             systems.append(
                 {
                     "id": system.id,
@@ -509,6 +517,7 @@ def _workspace_overview(ctx: ToolContext, args: _WorkspaceOverview) -> Any:
                     else None,
                     "file_count": len(files.items),
                     "files_truncated": files.next_cursor is not None or None,
+                    "pending_suggestions": pending or None,
                     "link": f"{base}?folder=systems/{system.id}",
                 }
             )
@@ -534,21 +543,25 @@ def _workspace_overview(ctx: ToolContext, args: _WorkspaceOverview) -> Any:
         if exc.status_code != 404:
             raise
         warehouse_files = 0
-    return {
-        "source_systems": [_without_none(s) for s in systems],
-        "dw_layers": [
-            {
-                "layer": name,
-                "table_count": len(tables),
-                "tables": tables,
-                "link": f"{base}/data-warehouse",
-            }
-            for name, tables in layers.items()
-        ],
-        "kpi_count": kpi_count,
-        "data_warehouse_file_count": warehouse_files,
-        "link": base,
-    }
+    return _without_none(
+        {
+            "source_systems": [_without_none(s) for s in systems],
+            "dw_layers": [
+                {
+                    "layer": name,
+                    "table_count": len(tables),
+                    "tables": tables,
+                    "link": f"{base}/data-warehouse",
+                }
+                for name, tables in layers.items()
+            ],
+            "kpi_count": kpi_count,
+            "data_warehouse_file_count": warehouse_files,
+            "open_comment_threads": services.comments.open_thread_count(ctx.user, ctx.workspace_id)
+            or None,
+            "link": base,
+        }
+    )
 
 
 class _ReadFile(BaseModel):
