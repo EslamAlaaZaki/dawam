@@ -784,4 +784,45 @@ describe("mapping drafts on the Mappings page", () => {
     const region = await screen.findByRole("region", { name: "Mappings of dim_customer" });
     expect(await within(region).findByTitle("Edited by hand")).toHaveTextContent("edited");
   });
+
+  it("shows a running draft with its progress and start time", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        draftJob: draftJob({ status: "running", done: 1, finished_at: null }),
+      }),
+      core(),
+    );
+
+    const strip = await screen.findByRole("status");
+    expect(strip).toHaveTextContent(/Drafting the Core mappings… 1 of 3 tables · started \d/);
+    expect(strip).toHaveTextContent("Nothing changes until you accept a suggestion.");
+    expect(strip).not.toHaveTextContent("started by");
+  });
+
+  it("shows a table fed by two branches without a rule as having none yet", async () => {
+    const twoBranches = mapping(CUSTOMER, "dim_customer", {
+      integration_rule: null,
+      match_keys: [],
+      branches: SALES_MAPPING.branches,
+    });
+    renderApp(backend({ tableMapping: () => json(twoBranches) }), core());
+
+    const region = await screen.findByRole("region", { name: "Mappings of dim_customer" });
+    expect(await within(region).findByText("None yet")).toBeInTheDocument();
+    expect(within(region).getByText("Match keys").nextElementSibling).toHaveTextContent("None");
+  });
+
+  it("sets off the clause keywords of a suggested branch's SQL", async () => {
+    renderApp(backend({ role: "editor", suggestions: SUGGESTIONS }), core("&tab=suggested"));
+    const table = await screen.findByRole("table", { name: "Suggested mappings" });
+    const branch = within(table)
+      .getAllByRole("row")
+      .find((r) => r.textContent?.includes("New branch"))!;
+
+    fireEvent.click(branch);
+
+    const from = await screen.findByText("FROM", { selector: "strong" });
+    expect(from).toHaveClass("text-primary");
+  });
 });

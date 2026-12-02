@@ -728,6 +728,25 @@ function Value({
   );
 }
 
+/** The clause keywords of a branch's SQL, set off in the primary colour as in the prototype. */
+const SQL_KEYWORDS = /\b(LEFT JOIN|INNER JOIN|JOIN|FROM|ON|WHERE|GROUP BY|HAVING)\b/g;
+
+function SqlText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(SQL_KEYWORDS).map((part, i) =>
+        i % 2 === 1 ? (
+          <strong key={i} className="font-semibold text-primary">
+            {part}
+          </strong>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 function Detail({ s }: { s: MappingSuggestion }) {
   if (s.kind === "branch" && s.branch) {
     const b = s.branch;
@@ -746,7 +765,7 @@ function Detail({ s }: { s: MappingSuggestion }) {
             "m-0 rounded-lg border border-border bg-surface-raised px-3.5 py-2.5 text-xs break-words whitespace-pre-wrap text-muted-foreground",
           )}
         >
-          {lines.join("\n")}
+          <SqlText text={lines.join("\n")} />
         </pre>
         <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
           <div

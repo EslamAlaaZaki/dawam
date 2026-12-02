@@ -38,7 +38,6 @@ import {
   type SaveColumnMappingRequest,
   type TableMapping,
 } from "../api/mappings";
-import { useMe } from "../api/queries";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -66,7 +65,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "../components/ui/tooltip";
-import { relativeTime } from "../lib/relativeTime";
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
@@ -165,7 +163,6 @@ export function LayerMappingsPanel({
   const tables = useDwTables(workspace.id, layer);
   const coverage = useCoverage(workspace.id);
   const validation = useValidation(workspace.id);
-  const me = useMe();
   const editable = allows(workspace, "dw_schema.edit");
   const active = workspace.status === "active";
   const draft = useMappingDraft(workspace.id, layer, editable);
@@ -462,11 +459,7 @@ export function LayerMappingsPanel({
         </section>
       )}
       {running && job && (
-        <RunningStrip
-          job={job}
-          layerName={copy.name}
-          byYou={job.created_by === me.data?.id}
-        />
+        <RunningStrip job={job} layerName={copy.name} />
       )}
       {list.length > 0 && (
         <div className="flex flex-wrap items-end gap-3 border-b border-border">
@@ -658,11 +651,9 @@ function Count({ children }: { children: ReactNode }) {
 function RunningStrip({
   job,
   layerName,
-  byYou,
 }: {
   job: MappingDraftJob;
   layerName: string;
-  byYou: boolean;
 }) {
   const tables = job.tables ?? [];
   return (
@@ -692,8 +683,7 @@ function RunningStrip({
         </span>{" "}
         <span className="text-muted-foreground">
           {job.total != null && `${job.done ?? 0} of ${job.total} tables · `}
-          started by {byYou ? "you" : "another member"}{" "}
-          {relativeTime(job.created_at)}. You can leave this page; the job also
+          started {time(job.created_at)}. You can leave this page; the job also
           shows in the jobs icon, and the bell tells you when it ends.
         </span>
         <div className="text-xs text-subtle-foreground">
@@ -1060,33 +1050,39 @@ function MappedTable({
   );
 }
 
-/** The integration rule and match keys of a table fed by several branches (read-only). */
+/** The integration rule and match keys of a table fed by several branches (read-only);
+ * "None yet" until the table has a rule. */
 function Integration({ mapping }: { mapping: TableMapping }) {
-  if (!mapping.integration_rule && mapping.match_keys.length === 0) {
+  const hasRule = !!mapping.integration_rule || mapping.match_keys.length > 0;
+  if (mapping.branches.length < 2 && !hasRule) {
     return null;
   }
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-      {mapping.integration_rule && (
-        <p className="flex min-w-0 flex-1 basis-80 gap-6">
-          <span className="shrink-0 text-subtle-foreground">
-            Integration rule
-          </span>
+      <p className="flex min-w-0 flex-1 basis-80 gap-6">
+        <span className="shrink-0 text-subtle-foreground">
+          Integration rule
+        </span>
+        {mapping.integration_rule ? (
           <span>{mapping.integration_rule}</span>
-        </p>
-      )}
-      {mapping.match_keys.length > 0 && (
-        <p className="flex flex-wrap items-center gap-1.5">
-          <span className="text-subtle-foreground">
-            {mapping.match_keys.length === 1 ? "Match key" : "Match keys"}
-          </span>
-          {mapping.match_keys.map((key) => (
+        ) : (
+          <span className="text-subtle-foreground">None yet</span>
+        )}
+      </p>
+      <p className="flex flex-wrap items-center gap-1.5">
+        <span className="text-subtle-foreground">
+          {mapping.match_keys.length === 1 ? "Match key" : "Match keys"}
+        </span>
+        {mapping.match_keys.length === 0 ? (
+          <span className="text-subtle-foreground">None</span>
+        ) : (
+          mapping.match_keys.map((key) => (
             <Badge key={key} variant="accent" className={monoClasses}>
               {key}
             </Badge>
-          ))}
-        </p>
-      )}
+          ))
+        )}
+      </p>
     </div>
   );
 }
