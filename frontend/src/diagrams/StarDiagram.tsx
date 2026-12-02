@@ -2,7 +2,16 @@
 
 import { CalendarDays, Table2 } from "lucide-react";
 import { useState } from "react";
-import { Background, Controls, MarkerType, ReactFlow, type Edge, type Node } from "@xyflow/react";
+import {
+  Background,
+  Controls,
+  MarkerType,
+  ReactFlow,
+  type Edge,
+  type Node,
+  type NodeChange,
+  type XYPosition,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
 import type { DwTable } from "../api/dwModel";
@@ -29,6 +38,8 @@ function keyColumns(t: DwTable, pii: PiiMarks, all = false) {
 }
 
 /** React Flow draws the Layer's tables as nodes and its foreign keys as role-labelled edges.
+ * Tables can be dragged, as on the ER diagram; where they were moved lasts until the page is
+ * left (positions are not saved).
  * `pii` holds the PII view's marks by id: PII-derived columns are always drawn, marked, and a
  * table with marks (derived columns, or influenced by PII) carries a table-level marker. */
 export function StarDiagram({
@@ -48,12 +59,13 @@ export function StarDiagram({
   linesOnHover?: boolean;
   /** Tables whose name or columns do not match are faded. */
   query?: string;
-  /** Tables of another Layer this one references: drawn dashed, never opened. */
+  /** Tables of another Layer this one references: drawn dashed. */
   external?: ReadonlySet<string>;
-  /** Opens a table (a click on its card). */
+  /** Opens a table's details (a click on its card). */
   onOpen?: (tableId: string) => void;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
+  const [moved, setMoved] = useState<ReadonlyMap<string, XYPosition>>(new Map());
   const needle = query.trim().toLowerCase();
   const matches = (t: DwTable) =>
     !needle ||
@@ -69,7 +81,7 @@ export function StarDiagram({
     seen.set(r, index + 1);
     return {
       id: t.id,
-      position: {
+      position: moved.get(t.id) ?? {
         x: index * (NODE_WIDTH + COLUMN_GAP),
         y: r * (ROW_HEIGHT + ROW_GAP),
       },
@@ -91,9 +103,9 @@ export function StarDiagram({
         isFact(t) ? "star-fact" : "star-dimension",
         external?.has(t.id) ? "star-external" : "",
         matches(t) ? "" : "star-faded",
-        onOpen && !external?.has(t.id) ? "star-openable" : "",
+        onOpen ? "star-openable" : "",
       ].join(" "),
-      draggable: false,
+      draggable: true,
     };
   });
   const touches = (l: (typeof links)[number]) => l.from.id === hovered || l.to.id === hovered;
@@ -124,11 +136,20 @@ export function StarDiagram({
         edges={edges}
         nodesConnectable={false}
         elementsSelectable={false}
-        onNodeClick={(_, node) => {
-          if (onOpen && !external?.has(node.id)) {
-            onOpen(node.id);
-          }
-        }}
+        nodesDraggable
+        onNodesChange={(changes: NodeChange[]) =>
+          setMoved((current) => {
+            let next: Map<string, XYPosition> | null = null;
+            for (const change of changes) {
+              if (change.type === "position" && change.position) {
+                next ??= new Map(current);
+                next.set(change.id, change.position);
+              }
+            }
+            return next ?? current;
+          })
+        }
+        onNodeClick={(_, node) => onOpen?.(node.id)}
         onNodeMouseEnter={(_, node) => setHovered(node.id)}
         onNodeMouseLeave={() => setHovered(null)}
         fitView

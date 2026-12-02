@@ -11,14 +11,16 @@ import { BusMatrix } from "../diagrams/BusMatrix";
 import { StarDiagram } from "../diagrams/StarDiagram";
 import { linksOf } from "../diagrams/starModel";
 import { Loading } from "../shell/Loading";
+import { ModelTableDetails } from "./ModelTableDetails";
 import { ErrorText, h4Classes } from "./parts";
 import { Segmented } from "./SourceErDiagram";
 
 /**
  * Model > Diagram: the Layer's star diagram (stories 94, 95) under the ER diagram page's
  * toolbar (search, Keys only / All columns, All lines / On hover), then its bus matrix.
- * Clicking a table opens it in Tables. A Mart diagram also draws, dashed, the Core dimensions
- * it references.
+ * As on the ER diagram, tables can be dragged and a click opens a table's details in a dialog
+ * (columns with their descriptions, relationships), from which Open in Tables edits it. A Mart
+ * diagram also draws, dashed, the Core dimensions it references.
  */
 export function ModelDiagram({
   workspaceId,
@@ -34,6 +36,7 @@ export function ModelDiagram({
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"keys" | "all">("keys");
   const [lines, setLines] = useState<"all" | "hover">("all");
+  const [openId, setOpenId] = useState<string | null>(null);
 
   if (model.isPending) {
     return <Loading label="Loading diagram…" className="p-0" />;
@@ -96,11 +99,25 @@ export function ModelDiagram({
           linesOnHover={lines === "hover"}
           query={query}
           external={new Set(external.map((t) => t.id))}
-          onOpen={onOpen}
+          onOpen={setOpenId}
         />
       </div>
+      <ModelTableDetails
+        table={tables.find((t) => t.id === openId) ?? null}
+        tables={new Map(tables.map((t) => [t.id, t]))}
+        onClose={() => setOpenId(null)}
+        onOpenTable={setOpenId}
+        onEdit={
+          tables.find((t) => t.id === openId)?.layer === layer
+            ? (id) => {
+                setOpenId(null);
+                onOpen(id);
+              }
+            : undefined
+        }
+      />
       <p className="m-0 text-xs text-subtle-foreground">
-        Click a table to open it in Tables.
+        Drag a table to move it. Click a table to see its columns and relationships.
         {layer === "mart" && " Dashed tables are Core dimensions this Layer references."}
       </p>
       {/* The canvas is a picture: the same relationships, readable. */}

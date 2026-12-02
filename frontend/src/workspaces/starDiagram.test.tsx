@@ -206,6 +206,35 @@ describe("the star diagram", () => {
     expect(within(links).getByText("fact_sales → dim_customer (customer_key)")).toBeInTheDocument();
   });
 
+  it("opens a table's details in a dialog, as the ER diagram does", async () => {
+    const customer = table(2, "dim_customer", {
+      is_conformed: true,
+      description: "One row per customer version.",
+      columns: [
+        column(10, id(2), "customer_sk", { role: "sk" }),
+        column(12, id(2), "segment", { description: "Retail, private or corporate." }),
+      ],
+    });
+    renderApp(backend([DATE, customer, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
+
+    const diagram = await screen.findByRole("group", { name: "Star diagram" });
+    fireEvent.click(within(diagram).getByText("dim_customer"));
+
+    const details = await screen.findByRole("dialog", { name: "core.dim_customer" });
+    expect(details).toHaveTextContent("One row per customer version.");
+    const columns = within(details).getByRole("table", { name: "Columns" });
+    expect(within(columns).getByText("Retail, private or corporate.")).toBeInTheDocument();
+    // Who points at it, and a click on that table opens its details instead.
+    const related = within(details).getByRole("table", { name: "Table relationships" });
+    fireEvent.click(within(related).getByRole("button", { name: "core.fact_sales" }));
+    expect(await screen.findByRole("dialog", { name: "core.fact_sales" })).toBeInTheDocument();
+
+    // Open in Tables leaves the diagram for the table's page.
+    fireEvent.click(screen.getByRole("button", { name: "Open in Tables" }));
+    expect(await screen.findByRole("region", { name: "Table fact_sales" })).toBeInTheDocument();
+  });
+
   it("marks key columns and sits in the themed canvas", async () => {
     const keyed = table(2, "dim_customer", {
       is_conformed: true,

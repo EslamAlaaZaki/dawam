@@ -391,7 +391,7 @@
 }
 
 /* Model > Diagram: another Layer's table is dashed; a table the search leaves out fades; a
-   table that opens in Tables takes the pointer and a primary border on hover. */
+   table that opens its details takes the pointer and a primary border on hover. */
 .dawam-flow .star-external {
   border-style: dashed;
 }

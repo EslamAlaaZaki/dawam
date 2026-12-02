@@ -34,7 +34,6 @@ import {
   FACT_TYPE_LABELS,
   useDwTable,
   useDwTables,
-  type DwColumn,
   type DwTable,
   type DwTableSummary,
 } from "../api/dwModel";
@@ -74,6 +73,7 @@ import {
 } from "./DwSuggestedTab";
 import { LayerStrip, MappingsExplorer, StateDot } from "./mappingParts";
 import { ModelDiagram } from "./ModelDiagram";
+import { ROLES } from "./modelRoles";
 import {
   AddColumnDialog,
   AddTableDialog,
@@ -111,22 +111,6 @@ export const SCD_LABELS: Record<number, string> = {
 };
 
 /** A column role, as the prototype names it, and its badge. */
-export const ROLES: Record<
-  DwColumn["role"],
-  [string, "pk" | "fk" | "neutral" | "outline"]
-> = {
-  sk: ["Surrogate key", "pk"],
-  nk: ["Natural key", "pk"],
-  fk: ["Foreign key", "fk"],
-  measure: ["Measure", "neutral"],
-  attribute: ["Attribute", "neutral"],
-  degenerate_dimension: ["Degenerate dim.", "neutral"],
-  audit: ["Audit", "outline"],
-  scd_valid_from: ["SCD2 history", "outline"],
-  scd_valid_to: ["SCD2 history", "outline"],
-  scd_current_flag: ["SCD2 history", "outline"],
-  row_hash: ["SCD2 history", "outline"],
-};
 
 /** The Role header's ⓘ tooltip: each role badge and what it means. */
 const ROLE_TIP: readonly [string, "pk" | "fk" | "neutral" | "outline", string][] = [
