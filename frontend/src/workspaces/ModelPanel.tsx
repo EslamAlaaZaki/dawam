@@ -1053,18 +1053,6 @@ function TableDetail({
             <dd className="mt-0.5">{SCD_LABELS[t.scd_type ?? 1]}</dd>
           </dl>
         )}
-        {t.unknown_member && (
-          <dl className="m-0">
-            <dt className="text-xs font-medium text-subtle-foreground">Unknown member</dt>
-            <dd className={cn(monoClasses, "mt-0.5")}>
-              {t.unknown_member.surrogate_key}
-              {Object.keys(t.unknown_member.defaults).length > 0 &&
-                ` · ${Object.entries(t.unknown_member.defaults)
-                  .map(([column, value]) => `${column} = ${String(value)}`)
-                  .join(", ")}`}
-            </dd>
-          </dl>
-        )}
       </div>
       {t.naming_violations.length > 0 && (
         <ul aria-label="Naming violations" className="border-b border-border px-5 py-2 text-sm text-danger-strong">

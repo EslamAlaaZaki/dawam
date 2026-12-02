@@ -243,7 +243,8 @@ describe("the model folders", () => {
     const details = await screen.findByRole("region", {
       name: "Table dim_customer",
     });
-    expect(within(details).getByText(/Unknown member/).closest("dl")).toHaveTextContent("-1");
+    // The unknown member (-1) is DAWAM's own convention: it is in the DDL, not on the page.
+    expect(within(details).queryByText(/Unknown member/)).toBeNull();
     expect(
       within(details).getByRole("row", { name: /dim_customer_key/ }),
     ).toHaveTextContent("Surrogate key");
