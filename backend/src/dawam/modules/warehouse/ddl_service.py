@@ -38,6 +38,7 @@ def _ddl_table(t: ModelTable) -> DdlTable:
             DdlColumn(c.name, c.data_type, c.is_nullable, c.role, c.references_table_id)
             for c in t.columns
         ],
+        indexes=[[c.name for c in i.columns] for i in t.indexes],
     )
 
 

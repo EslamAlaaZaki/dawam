@@ -595,6 +595,27 @@ def dw_column_id(roles: RoleClients) -> str:
     return response.json()["id"]
 
 
+def dw_index_id(roles: RoleClients) -> str:
+    """An index of that fact on that measure (added again after a delete)."""
+    table = dw_table_id(roles)
+    path = f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse/tables/{table}"
+    column = dw_column_id(roles)
+    owner = roles.client("owner")
+    indexes = owner.get(path).json()["indexes"]
+    if indexes:
+        return indexes[0]["id"]
+    response = owner.post(f"{path}/indexes", json={"columns": [column]})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def no_dw_index(roles: RoleClients) -> None:
+    """No index yet, so adding one on the fact's measure succeeds."""
+    dw_table_id(roles)
+    with roles.app.state.engine.begin() as connection:
+        connection.execute(sa.text("delete from dw_indexes"))
+
+
 def staging_table_name(roles: RoleClients) -> str:
     """A Staging Table for a Core branch to read (inserted directly: only source analysis
     makes them)."""
@@ -929,6 +950,7 @@ PATH_PARAMS: dict[str, Callable[[RoleClients], object]] = {
     "layer": lambda roles: "core",
     "suggestion_id": dw_suggestion_id,
     "dw_column_id": dw_column_id,
+    "dw_index_id": dw_index_id,
     "branch_id": branch_id,
     "relationship_id": relationship_id,
     "rule_id": pii_rule_id,

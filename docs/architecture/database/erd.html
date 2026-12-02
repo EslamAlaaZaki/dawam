@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "f3c8a1d5e927"
+  "a7d3e9c1b542"
  ],
  "modules": [
   {
@@ -6732,6 +6732,349 @@ a.tlink:hover { text-decoration: underline; }
    "description": "A column of a DW Schema table (spec §6.9 ``DwColumn``)."
   },
   {
+   "name": "dw_index_columns",
+   "columns": [
+    {
+     "name": "index_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "index_id",
+     "app_default": null,
+     "description": null,
+     "pk": true,
+     "fk": [
+      {
+       "table": "dw_indexes",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "position",
+     "type": "integer",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "position",
+     "app_default": null,
+     "description": "1 for the index's first column.",
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "column_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "column_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "dw_columns",
+       "column": "id"
+      }
+     ]
+    }
+   ],
+   "primary_key": [
+    "index_id",
+    "position"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_dw_index_columns_column_id_dw_columns",
+     "columns": [
+      "column_id"
+     ],
+     "ref_table": "dw_columns",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    },
+    {
+     "name": "fk_dw_index_columns_index_id_dw_indexes",
+     "columns": [
+      "index_id"
+     ],
+     "ref_table": "dw_indexes",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "fk_dw_index_columns_column_id_dw_columns",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "column_id"
+     ],
+     "definition": "FOREIGN KEY (column_id) REFERENCES dw_columns(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "fk_dw_index_columns_index_id_dw_indexes",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "index_id"
+     ],
+     "definition": "FOREIGN KEY (index_id) REFERENCES dw_indexes(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_dw_index_columns",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "index_id",
+      "position"
+     ],
+     "definition": "PRIMARY KEY (index_id, \"position\")"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_dw_index_columns_column_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "column_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_dw_index_columns_column_id ON public.dw_index_columns USING btree (column_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_dw_index_columns",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "index_id",
+      "position"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_dw_index_columns ON public.dw_index_columns USING btree (index_id, \"position\")",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "warehouse",
+   "orm_class": "DwIndexColumnRecord",
+   "source": "backend/src/dawam/modules/warehouse/tables.py",
+   "description": "One column of an index, at its place in the index's order. By column id, so a column\nrename needs nothing."
+  },
+  {
+   "name": "dw_indexes",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "id",
+     "app_default": "uuid4()",
+     "description": null,
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "table_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "table_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "dw_tables",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "edited_fields",
+     "type": "json",
+     "nullable": false,
+     "default": "'[]'::json",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "edited_fields",
+     "app_default": "list()",
+     "description": "``columns`` once a user made or changed it: a later run never changes it.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "generation_key",
+     "type": "character varying(64)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "generation_key",
+     "app_default": null,
+     "description": "Issued by DAWAM to every index the AI generator creates.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "generated",
+     "type": "json",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "generated",
+     "app_default": null,
+     "description": "The last generated value: ``{\"columns\": [column id, ...]}``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "updated_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "updated_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "version",
+     "type": "integer",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "version",
+     "app_default": null,
+     "description": "Starts at 1 and goes up by one on every edit (optimistic concurrency, spec §8.3).",
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_dw_indexes_table_id_dw_tables",
+     "columns": [
+      "table_id"
+     ],
+     "ref_table": "dw_tables",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "fk_dw_indexes_table_id_dw_tables",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "table_id"
+     ],
+     "definition": "FOREIGN KEY (table_id) REFERENCES dw_tables(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_dw_indexes",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "id"
+     ],
+     "definition": "PRIMARY KEY (id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_dw_indexes_table_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "table_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_dw_indexes_table_id ON public.dw_indexes USING btree (table_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_dw_indexes",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_dw_indexes ON public.dw_indexes USING btree (id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "warehouse",
+   "orm_class": "DwIndexRecord",
+   "source": "backend/src/dawam/modules/warehouse/tables.py",
+   "description": "A non-unique index of a Core or Mart table (spec §6.9 ``DwIndex``): one or more of its\ncolumns, in order (``dw_index_columns``). Only on PostgreSQL, SQL Server and Oracle.\nDAWAM names it from the table and its columns (``ix_\u003ctable>_\u003ccol>...``), so the name is\nderived, never stored, and follows a rename. Deleting a column deletes every index that\nuses it."
+  },
+  {
    "name": "dw_suggestions",
    "columns": [
     {
@@ -6803,6 +7146,7 @@ a.tlink:hover { text-decoration: underline; }
        "table",
        "date",
        "column",
+       "index",
        "change",
        "conflict"
       ]
@@ -6810,7 +7154,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "kind",
      "app_default": null,
-     "description": "``table``, ``date`` (the built-in date dimension), ``column``, ``change`` or\n``conflict`` (a change to a field the user edited).",
+     "description": "``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index\nof an existing table), ``change`` or ``conflict`` (a change to a field the user\nedited).",
      "pk": false,
      "fk": []
     },
@@ -6885,7 +7229,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "object_type",
      "app_default": null,
-     "description": "``dw_table`` or ``dw_column``: the handler that applies it.",
+     "description": "``dw_table``, ``dw_column`` or ``dw_index``: the handler that applies it.",
      "pk": false,
      "fk": []
     },
@@ -7025,7 +7369,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "kind"
      ],
-     "definition": "CHECK (((kind)::text = ANY ((ARRAY['table'::character varying, 'date'::character varying, 'column'::character varying, 'change'::character varying, 'conflict'::character varying])::text[])))"
+     "definition": "CHECK (((kind)::text = ANY ((ARRAY['table'::character varying, 'date'::character varying, 'column'::character varying, 'index'::character varying, 'change'::character varying, 'conflict'::character varying])::text[])))"
     },
     {
      "name": "ck_dw_suggestions_layer",
@@ -19672,7 +20016,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "object_type",
      "app_default": null,
-     "description": "``staging_table``, or ``dw_table`` / ``dw_column`` for a generated object.",
+     "description": "``staging_table``, or ``dw_table`` / ``dw_column`` / ``dw_index`` for a generated\nobject.",
      "pk": false,
      "fk": []
     },
@@ -19752,7 +20096,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "name",
      "app_default": null,
-     "description": "A generated object's qualified name when deleted (``core.dim_x``, ``core.dim_x.col``),\nso regeneration can tell the model's new create is the object a user deleted.",
+     "description": "A generated object's qualified name when deleted (``core.dim_x``, ``core.dim_x.col``,\nan index as ``core.fact_x(col_a,col_b)``), so regeneration can tell the model's new\ncreate is the object a user deleted.",
      "pk": false,
      "fk": []
     }
@@ -22167,6 +22511,51 @@ a.tlink:hover { text-decoration: underline; }
   {
    "name": "fk_dw_columns_table_id_dw_tables",
    "from_table": "dw_columns",
+   "from_columns": [
+    "table_id"
+   ],
+   "to_table": "dw_tables",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_dw_index_columns_column_id_dw_columns",
+   "from_table": "dw_index_columns",
+   "from_columns": [
+    "column_id"
+   ],
+   "to_table": "dw_columns",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_dw_index_columns_index_id_dw_indexes",
+   "from_table": "dw_index_columns",
+   "from_columns": [
+    "index_id"
+   ],
+   "to_table": "dw_indexes",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_dw_indexes_table_id_dw_tables",
+   "from_table": "dw_indexes",
    "from_columns": [
     "table_id"
    ],
