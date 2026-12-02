@@ -319,15 +319,10 @@ describe("adding a table", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "fact_sales" },
     });
-    fireEvent.change(within(form).getByLabelText("Kind"), {
-      target: { value: "fact" },
-    });
-    fireEvent.change(within(form).getByLabelText("Grain"), {
+    fireEvent.change(within(form).getByLabelText(/^Grain/), {
       target: { value: "One row per order line" },
     });
-    fireEvent.change(within(form).getByLabelText("Fact type"), {
-      target: { value: "transactional" },
-    });
+    expect(within(form).getByRole("radio", { name: /^Transactional/ })).toBeChecked();
     fireEvent.click(within(form).getByRole("button", { name: "Add table" }));
 
     await screen.findByRole("region", { name: "Table fact_sales" });
@@ -355,14 +350,10 @@ describe("adding a table", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "dim_customer" },
     });
-    fireEvent.change(within(form).getByLabelText("Kind"), {
-      target: { value: "dimension" },
-    });
-    expect(within(form).queryByLabelText("Grain")).not.toBeInTheDocument();
-    fireEvent.change(within(form).getByLabelText("SCD type"), {
-      target: { value: "2" },
-    });
-    fireEvent.click(within(form).getByLabelText("Conformed dimension"));
+    fireEvent.click(within(form).getByRole("radio", { name: /^Dimension/ }));
+    expect(within(form).queryByLabelText(/^Grain/)).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("radio", { name: /^SCD 2/ }));
+    fireEvent.click(within(form).getByLabelText(/^Conformed dimension/));
     fireEvent.click(within(form).getByRole("button", { name: "Add table" }));
 
     await waitFor(() =>
@@ -396,9 +387,7 @@ describe("adding a table", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "dim_customer" },
     });
-    fireEvent.change(within(form).getByLabelText("Kind"), {
-      target: { value: "dimension" },
-    });
+    fireEvent.click(within(form).getByRole("radio", { name: /^Dimension/ }));
     fireEvent.click(within(form).getByRole("button", { name: "Add table" }));
 
     expect(await within(form).findByRole("alert")).toHaveTextContent(
@@ -433,12 +422,8 @@ describe("editing a table", () => {
     fireEvent.change(within(form).getByLabelText("Scale"), {
       target: { value: "2" },
     });
-    fireEvent.change(within(form).getByLabelText("Role"), {
-      target: { value: "measure" },
-    });
-    fireEvent.change(within(form).getByLabelText("Additivity"), {
-      target: { value: "additive" },
-    });
+    fireEvent.click(within(form).getByRole("radio", { name: "Measure" }));
+    expect(within(form).getByRole("radio", { name: /^Additive/ })).toBeChecked();
     fireEvent.click(within(form).getByRole("button", { name: "Add column" }));
 
     await waitFor(() =>
@@ -469,13 +454,11 @@ describe("editing a table", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "order_date_key" },
     });
-    fireEvent.change(within(form).getByLabelText("Role"), {
-      target: { value: "fk" },
-    });
+    fireEvent.click(within(form).getByRole("radio", { name: "Foreign key" }));
     fireEvent.change(within(form).getByLabelText("References"), {
       target: { value: CUSTOMER.id },
     });
-    fireEvent.change(within(form).getByLabelText("Role name"), {
+    fireEvent.change(within(form).getByLabelText(/^Role name/), {
       target: { value: "order_date" },
     });
     fireEvent.click(within(form).getByRole("button", { name: "Add column" }));
@@ -559,7 +542,7 @@ describe("editing a table", () => {
     openMenu(await screen.findByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Edit table" }));
     const form = await screen.findByRole("form", { name: "Edit fact_sales" });
-    fireEvent.change(within(form).getByLabelText("Description"), {
+    fireEvent.change(within(form).getByLabelText(/^Description/), {
       target: { value: "Sales" },
     });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
