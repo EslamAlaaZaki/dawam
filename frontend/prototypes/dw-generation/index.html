@@ -289,6 +289,30 @@ textarea.tx{height:auto;min-height:60px;padding:7px 10px;resize:vertical;line-he
 .dialog.form>footer .lft{margin-right:auto}
 @media(max-width:520px){.typerow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.typerow>:first-child{grid-column:1/-1}.dialog.form>footer{flex-wrap:wrap}}
 
+/* indexes */
+.ixsec{border-top:1px solid var(--border)}
+.ixh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 20px 8px}
+.ixh h6{margin:0;font-size:14px;font-weight:500}
+.ixh .cnt{border-radius:6px;background:var(--muted);padding:0 6px;font-size:12px;color:var(--subtle-foreground)}
+.ixh .r{margin-left:auto;display:flex;gap:8px;align-items:center}
+.ixc{grid-template-columns:minmax(0,1.6fr) minmax(0,2fr) 4.5rem}
+.ixrow{padding:4px 20px;min-height:40px;border-top:1px solid var(--muted);font-size:13px}
+.colchip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border-radius:6px;background:var(--muted);font-size:12px}
+.colchip b{font-weight:500;color:var(--subtle-foreground);font-variant-numeric:tabular-nums}
+.ixnote{padding:10px 20px 14px;font-size:13px;color:var(--muted-foreground)}
+.ixempty{padding:4px 20px 14px;font-size:13px;color:var(--subtle-foreground)}
+.order{display:flex;flex-direction:column;border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;background:var(--surface-raised)}
+.order li{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-top:1px solid var(--muted);font-size:13px}
+.order li:first-child{border-top:0}
+.order li .n{width:18px;color:var(--subtle-foreground);font-variant-numeric:tabular-nums}
+.order li .mono{flex:1;min-width:0;word-break:break-all}
+.order li .t{color:var(--subtle-foreground);font-size:12px}
+.order .iconbtn{width:28px;height:28px}
+.order .none{padding:12px;color:var(--subtle-foreground);font-size:13px}
+.addcol{display:flex;gap:8px}
+.namebox{display:flex;flex-direction:column;gap:2px;border:1px dashed var(--border-strong);border-radius:8px;padding:8px 12px;font-size:13px;word-break:break-all}
+.namebox span{font-size:12px;color:var(--subtle-foreground)}
+
 /* prototype bar */
 .proto{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:90;display:flex;gap:10px;align-items:center;background:#16161A;color:#EDEDF0;border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 8px 24px #00000059}
 .proto b{color:#FBBF24;font-weight:600}
@@ -310,6 +334,7 @@ textarea.tx{height:auto;min-height:60px;padding:7px 10px;resize:vertical;line-he
     <option value="first">First run: Core and Mart empty</option>
     <option value="rerun">Rerun: Core accepted, then edited</option>
   </select></label>
+  <label>Platform <select id="platsel"><option value="postgresql">PostgreSQL</option><option value="snowflake">Snowflake</option></select></label>
   <label>Page <select id="pagesel"><option value="core">Core › Model</option><option value="mart">Mart › Model</option></select></label>
   <button data-act="reset">Reset</button>
   <button data-act="asst">Assistant</button>
@@ -336,6 +361,8 @@ const P = {
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   folder:'<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
+  up:'<path d="m18 15-6-6-6 6"/>', dn:'<path d="m6 9 6 6 6-6"/>',
+  zap:'<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
   info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -346,13 +373,18 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 /* ---------- the AI's target design (what a run proposes) ---------- */
 const AUDIT = () => [c('dw_created_ts','timestamptz','audit',{sys:1}), c('dw_updated_ts','timestamptz','audit',{sys:1}), c('source_system','string(10)','audit',{sys:1})];
 function c(n,t,role,x={}){ return {n,t,role,...x}; }
+/* An index as the AI designs it: ordered columns and why. */
+const ixd = (cols, why) => ({cols, why});
 function dim(name, scd, nk, attrs, x){
   const base = name.replace(/^dim_/,'');
   const cols = [c(base+'_key','bigint','sk',{sys:1}), c(nk[0],nk[1],'nk'), ...attrs.map(a=>c(a[0],a[1],'attribute'))];
   if (scd===2) cols.push(c('valid_from','timestamp','history',{sys:1}),c('valid_to','timestamp','history',{sys:1}),c('is_current','boolean','history',{sys:1}),c('row_hash','char(64)','history',{sys:1}));
-  return {name, kind:'dimension', scd, cols:[...cols, ...AUDIT()], ...x};
+  return {name, kind:'dimension', scd, cols:[...cols, ...AUDIT()], idx:[ixd(scd===2?[nk[0],'is_current']:[nk[0]], scd===2?'The load looks up the current version by the natural key.':'The load looks up rows by the natural key.')], ...x};
 }
-function fact(name, x, cols){ return {name, kind:'fact', cols:[...cols, ...AUDIT()], ...x}; }
+function fact(name, x, cols, extra=[]){
+  const fkIdx = cols.filter(k => k.role==='fk').map(k => ixd([k.n], `Star joins to ${k.ref} use it.`));
+  return {name, kind:'fact', cols:[...cols, ...AUDIT()], idx:[...fkIdx, ...extra], ...x};
+}
 const fk = (n, ref, x={}) => c(n,'bigint','fk',{ref,...x});
 const DATE = () => ({name:'dim_date', kind:'generated', desc:'Built-in date dimension: 2024 to 2026, Hijri attributes, weekend Friday and Saturday. Seeded by DAWAM.',
   cols:[c('date_key','integer','sk',{sys:1}),c('full_date','date','attribute',{sys:1}),c('day_of_week','smallint','attribute',{sys:1}),c('is_weekend','boolean','attribute',{sys:1}),c('month','smallint','attribute',{sys:1}),c('quarter','smallint','attribute',{sys:1}),c('year','smallint','attribute',{sys:1}),c('hijri_date','string(10)','attribute',{sys:1}),c('hijri_month','smallint','attribute',{sys:1}),c('hijri_year','smallint','attribute',{sys:1})]});
@@ -377,7 +409,7 @@ function coreTarget(){
       c('transaction_ref','string(30)','degenerate',{was:'txn_id'}),
       c('amount','decimal(19,4)','measure',{add:'Additive'}),
       c('balance_after','decimal(19,4)','measure',{add:'Semi-additive'}),
-    ]),
+    ], [ixd(['txn_date_key','branch_key'],'The Total deposits KPI filters by day and groups by branch.'), ixd(['transaction_ref'],'Reconciliation looks up a transaction by its reference.')]),
     fact('fact_campaign_responses',{factType:'Transactional',grain:'One row per customer response to a campaign.',desc:'Responses to CRM campaigns.',src:['stg_crm_crm_campaign_responses']},[
       fk('customer_key','dim_customer',{lookup:'stg_crm_crm_contacts.core_customer_no'}),
       fk('campaign_key','dim_campaign',{lookup:'stg_crm_crm_campaign_responses.campaign_id'}),
@@ -424,6 +456,9 @@ function coreAcceptedV1(){
   get('dim_account_type').scd = 1;
   const br = get('dim_branch'); br.desc = 'Branches of the bank, including closed ones.'; br.edited = ['description'];
   t.forEach(x => x.cols.forEach(y => delete y.was));
+  // Accepted earlier: the foreign-key and natural-key indexes, not the KPI ones.
+  ft.idx = ft.idx.filter(i => i.cols.length===1 && i.cols[0]!=='transaction_ref');
+  get('dim_customer').idx = [];
   return t;
 }
 
@@ -436,7 +471,7 @@ function reset(){
     sel:{core:null,mart:null}, search:{core:'',mart:''}, sgSearch:{core:'',mart:''}, filter:{core:'all',mart:'all'},
     model:{core: sc==='rerun' ? coreAcceptedV1() : [], mart:[]},
     sugg:{core:[],mart:[]}, run:{core:null,mart:null}, last:{core:null,mart:null}, result:{core:null,mart:null},
-    open:new Set(), tomb:{core:new Set(),mart:new Set()}, menu:null, keys:'keys', lines:'all', hover:null,
+    open:new Set(), tomb:{core:new Set(),mart:new Set()}, tombIx:new Set(), platform:document.getElementById('platsel').value, menu:null, keys:'keys', lines:'all', hover:null,
     asst:false, chat:[], bell:false, collapsed:new Set(),
   };
   if (sc==='rerun'){ S.sel.core='dim_customer'; }
@@ -451,6 +486,16 @@ function conformed(name){
   const refs = new Set();
   allTables().forEach(t => t.cols.forEach(x => { if (x.role==='fk' && x.ref===name) refs.add(t.name); }));
   return refs.size >= 2;
+}
+const IX_PLATFORMS = {postgresql:'PostgreSQL', sqlserver:'SQL Server', oracle:'Oracle'};
+const PLATFORM = {postgresql:'PostgreSQL', snowflake:'Snowflake'};
+const hasIndexes = () => !!IX_PLATFORMS[S.platform];
+const ixKey = cols => cols.join(',');
+function ixName(table, cols){
+  const full = `ix_${table}_${cols.join('_')}`;
+  if (full.length <= 63) return full;
+  let h = 0; for (const ch of full) h = (h*31 + ch.charCodeAt(0)) >>> 0;
+  return full.slice(0, 58) + '_' + h.toString(16).slice(0, 4);
 }
 const coreHasFact = () => S.model.core.some(t => t.kind==='fact');
 const ROLE = {sk:['Surrogate key','pk'],nk:['Natural key','pk'],fk:['Foreign key','fk'],measure:['Measure',''],attribute:['Attribute',''],degenerate:['Degenerate dim.',''],audit:['Audit','outline'],history:['SCD2 history','outline']};
@@ -477,9 +522,22 @@ function plan(layer, only){
     if (!m){
       if (S.tomb[layer].has(t.name)) return;
       const deps = [...new Set(t.cols.map(depFor).filter(Boolean))].filter(d => d!==newIds[t.name]);
+      if (!hasIndexes()) t.idx = [];
+      t.idx = (t.idx||[]).filter(i => i.cols.every(n => t.cols.some(x => x.n===n)));
       out.push({id:newIds[t.name], layer, type: t.kind==='generated'?'date':'table', table:t.name, spec:t, deps});
       return;
     }
+    if (hasIndexes()) (t.idx||[]).filter(i => i.cols.every(n => t.cols.some(x => x.n===n))).forEach(i => {
+      const have = (m.idx||[]).some(x => ixKey(x.cols)===ixKey(i.cols));
+      if (have || S.tombIx.has(`${layer}.${t.name}:${ixKey(i.cols)}`)) return;
+      // A column the index needs that is still only suggested comes first.
+      const deps = i.cols.filter(n => !m.cols.some(x => x.n===n)).map(n => {
+        const tc = t.cols.find(x => x.n===n), old = tc && tc.was && m.cols.find(x => x.n===tc.was);
+        return old ? `${layer}:${(old.edited||[]).includes('name')?'conflict':'change'}:${t.name}:${old.n}:name` : `${layer}:column:${t.name}:${n}`;
+      });
+      if (i.cols.some(n => !m.cols.some(x => x.n===n) && !t.cols.some(x => x.n===n && (!x.sys || x.was)))) return;
+      out.push({id:`${layer}:index:${t.name}:${ixKey(i.cols)}`, layer, type:'index', table:t.name, ix:clone(i), deps});
+    });
     [['description','desc','Description'],['grain','grain','Grain'],['scd','scd','SCD type']].forEach(([f,k,label]) => {
       if (t[k]===undefined || t[k]===m[k]) return;
       const mine = (m.edited||[]).includes(f);
@@ -548,9 +606,10 @@ function accept(id){
   else {
     const t = findT(layer, s.table);
     if (s.type==='column'){ t.cols.splice(t.cols.findIndex(x => x.role==='audit'), 0, clone(s.col)); }
+    else if (s.type==='index'){ t.idx = [...(t.idx||[]), {cols:[...s.ix.cols], why:s.ix.why}]; }
     else if (s.column){
       const col = t.cols.find(x => x.n===s.column);
-      if (s.field==='type') col.t = s.to; else col.n = s.to;
+      if (s.field==='type') col.t = s.to; else { (t.idx||[]).forEach(i => { i.cols = i.cols.map(n => n===col.n ? s.to : n); }); col.n = s.to; }
       col.edited = (col.edited||[]).filter(f => f!==s.field);
     } else {
       t[s.key] = s.to; t.edited = (t.edited||[]).filter(f => f!==s.field);
@@ -633,7 +692,7 @@ function renderLayer(layer){
         <p>${layer==='core'
           ? 'Kimball facts and dimensions built on the Staging Layer. Generate asks the AI for a design of this Layer; what it proposes waits in Suggested until you accept it. Everything you accept stays editable.'
           : 'Facts and aggregates for your KPIs, built on the Core Layer you accepted. Mart tables reference Core\'s conformed dimensions instead of copying them.'}</p>
-        <p class="num">${tables.length} ${tables.length===1?'table':'tables'} · ${cols} columns · PostgreSQL</p>
+        <p class="num">${tables.length} ${tables.length===1?'table':'tables'} · ${cols} columns · ${PLATFORM[S.platform]}</p>
       </div>
       <div class="acts">
         <div class="layers" aria-label="Layers"><span class="on">Staging</span>${ic('arrow','s')}<span class="${layer==='core'?'on':'on'}">Core</span>${ic('arrow','s')}<span class="${layer==='mart'?'on':''}">Mart</span></div>
@@ -676,7 +735,7 @@ function stats(layer){
     <div class="stat"><span class="l">Tables</span><span class="big">${t.length}</span>
       <span class="bar">${segs.map(([k,,cl]) => `<span class="${cl}" style="flex-grow:${n(k)}"></span>`).join('') || '<span class="bg-border" style="flex-grow:1;opacity:.4"></span>'}</span>
       <ul class="legend num">${[['fact','Facts','bg-primary'],['dimension','Dimensions','bg-info'],['generated','Generated','bg-border']].map(([k,l,cl]) => `<li><span class="sq ${cl}"></span>${n(k)} ${l.toLowerCase()}</li>`).join('')}</ul></div>
-    <div class="stat"><span class="l">Columns</span><span class="big">${t.reduce((a,x)=>a+x.cols.length,0)}</span><span class="n">${measures} measures · ${fks} foreign keys</span></div>
+    <div class="stat"><span class="l">Columns</span><span class="big">${t.reduce((a,x)=>a+x.cols.length,0)}</span><span class="n">${measures} measures · ${fks} foreign keys${hasIndexes()?` · ${t.reduce((a,x)=>a+(x.idx||[]).length,0)} indexes`:''}</span></div>
     <div class="stat"><span class="l">${layer==='core'?'Conformed dimensions':'Core dimensions used'}</span><span class="big">${conf}</span><span class="n">${layer==='core'?'shared by two or more tables':'referenced, not copied'}</span></div>
     <div class="stat"><span class="l">Waiting in Suggested</span><span class="big" style="color:${sug?'var(--warning-strong)':'inherit'}">${sug}</span><span class="n">${S.last[layer]?`from the run at ${time(S.last[layer].at)}`:'no run yet'}</span></div>
   </div>`;
@@ -770,13 +829,33 @@ function tableDetail(layer, t){
     <div class="dsub"><dl><dt>${t.kind==='fact'?'Grain':'Description'}</dt><dd>${esc(t.kind==='fact'?t.grain:t.desc)}${(t.edited||[]).includes('description')?' <span class="badge accent">Edited</span>':''}</dd></dl>
       ${t.kind==='fact'?`<dl><dt>Fact type</dt><dd>${t.factType}</dd></dl>`:''}
       ${t.kind==='dimension'?`<dl><dt>History</dt><dd>${SCD[t.scd]}</dd></dl>`:''}
-      ${t.kind==='dimension'?`<dl><dt>Unknown member</dt><dd class="mono">-1</dd></dl>`:''}</div>
+</div>
     <div role="table" aria-label="Columns of ${t.name}">
       <div class="grid cols ghead" role="row"><span>Column</span><span>Type</span><span>Role</span><span>Details</span><span class="sr">Edit</span></div>
       ${rows}
     </div>
     <div class="addrow"><button class="btn ghost sm" data-act="add-col" data-t="${t.name}">${ic('plus','s')}Add column</button></div>
+    ${indexSection(layer, t)}
   </section>`;
+}
+
+function indexSection(layer, t){
+  const ix = t.idx || [];
+  const waiting = S.sugg[layer].filter(s => s.type==='index' && s.table===t.name).length;
+  if (!hasIndexes()) return `<div class="ixsec"><div class="ixh"><h6>Indexes</h6></div>
+    <p class="ixnote">${PLATFORM[S.platform]} has no indexes, so DAWAM suggests and creates none for this Data Warehouse.</p></div>`;
+  const rows = ix.map(i => `<div class="grid ixc ixrow" role="row">
+      <span class="cell"><span class="mono">${ixName(t.name, i.cols)}</span>${(i.edited||[]).length?'<span class="badge accent" title="Your edit: a later run never changes it on its own">Edited</span>':''}</span>
+      <span class="cell">${i.cols.map((n,k) => `<span class="colchip"><b>${k+1}</b><span class="mono">${n}</span></span>`).join('')}</span>
+      <span class="cell" style="justify-content:flex-end"><button class="iconbtn" aria-label="Edit ${ixName(t.name, i.cols)}" data-act="edit-ix" data-t="${t.name}" data-k="${ixKey(i.cols)}">${ic('pencil','s')}</button></span>
+    </div>`).join('');
+  return `<div class="ixsec" role="table" aria-label="Indexes of ${t.name}">
+    <div class="ixh"><h6>Indexes</h6><span class="cnt num">${ix.length}</span>
+      ${waiting?`<button class="badge warning" style="border:0;cursor:pointer" data-act="goto-sugg" data-n="${t.name}">${waiting} suggested</button>`:''}
+      <span class="r"><span class="subtle" style="font-size:12px">Created with the table in the DDL.</span><button class="btn ghost sm" data-act="add-ix" data-t="${t.name}">${ic('plus','s')}Add index</button></span></div>
+    ${ix.length ? `<div class="grid ixc ghead" role="row" style="padding:8px 20px;border-top:1px solid var(--border);border-bottom:0"><span>Name</span><span>Columns, in order</span><span class="sr">Edit</span></div>${rows}`
+      : `<p class="ixempty">No indexes yet. Generate suggests them, or add one.</p>`}
+  </div>`;
 }
 
 /* ---------- Model tab: Diagram (ER diagram pattern) ---------- */
@@ -833,24 +912,26 @@ function drawLines(){
 }
 
 /* ---------- Suggested tab ---------- */
-const TYPE = {table:['New table','success'], date:['New table','success'], column:['New column','success'], change:['Change',''], conflict:['Conflict','warning']};
-const FILTERS = [['all','All'],['new','New tables'],['column','New columns'],['change','Changes'],['conflict','Conflicts']];
+const TYPE = {table:['New table','success'], date:['New table','success'], column:['New column','success'], index:['New index','info'], change:['Change',''], conflict:['Conflict','warning']};
+const FILTERS = [['all','All'],['new','New tables'],['column','New columns'],['index','Indexes'],['change','Changes'],['conflict','Conflicts']];
 const fMatch = (s, f) => f==='all' || (f==='new' ? (s.type==='table'||s.type==='date') : s.type===f);
 function sugFilters(layer){
   const list = S.sugg[layer];
   return `<div class="searchwrap" style="width:220px">${ic('search')}<input id="sq-${layer}" class="input" type="search" placeholder="A table or column" value="${esc(S.sgSearch[layer])}" data-input="sgsearch"></div>
     <div class="seg" role="group" aria-label="Show">${FILTERS.map(([id,l]) => `<button aria-pressed="${S.filter[layer]===id}" data-act="filter" data-f="${id}">${l}<span class="c">${list.filter(s => fMatch(s,id)).length}</span></button>`).join('')}</div>`;
 }
-const rowObject = s => s.column ? `${s.layer}.${s.table}.${s.column}` : s.type==='column' ? `${s.layer}.${s.table}.${s.col.n}` : `${s.layer}.${s.table}`;
+const rowObject = s => s.column ? `${s.layer}.${s.table}.${s.column}` : s.type==='column' ? `${s.layer}.${s.table}.${s.col.n}` : s.type==='index' ? `${s.layer}.${ixName(s.table, s.ix.cols)}` : `${s.layer}.${s.table}`;
 function rowTitle(s){
   if (s.type==='table') return `Create ${s.layer}.${s.table}`;
   if (s.type==='date') return `Create ${s.layer}.${s.table} (built-in date dimension)`;
   if (s.type==='column') return `Add ${s.layer}.${s.table}.${s.col.n}`;
+  if (s.type==='index') return `Add index ${ixName(s.table, s.ix.cols)}`;
   return `${s.label} of ${rowObject(s)}`;
 }
 function rowWhat(s){
   const user = s.spec ? s.spec.cols.filter(c => !c.sys).length : 0;
-  if (s.type==='table'){ const t = s.spec; return `${KIND[t.kind]} · ${t.kind==='fact'?esc(t.grain):`SCD ${t.scd}`} · ${t.cols.length} columns${t.aggregate?' · aggregate':''}`; }
+  if (s.type==='table'){ const t = s.spec; return `${KIND[t.kind]} · ${t.kind==='fact'?esc(t.grain):`SCD ${t.scd}`} · ${t.cols.length} columns${(t.idx||[]).length?` · ${t.idx.length} ${t.idx.length===1?'index':'indexes'}`:''}${t.aggregate?' · aggregate':''}`; }
+  if (s.type==='index') return `On <span class="mono">(${s.ix.cols.join(', ')})</span> · ${esc(s.ix.why)}`;
   if (s.type==='date') return 'Built-in, 2024 to 2026, Hijri attributes. Facts point to it.';
   if (s.type==='column'){ const c = s.col; return `<span class="mono">${c.t}</span> · ${ROLE[c.role][0]}${c.ref?` → <span class="mono">${c.ref}</span>`:''}`; }
   const v = x => s.field==='scd' ? `SCD ${x}` : s.field==='description'||s.field==='grain' ? `“${esc(x)}”` : `<span class="mono">${esc(x)}</span>`;
@@ -880,20 +961,22 @@ function suggestedTab(layer){
     ${list.length ? rows : '<p style="padding:16px 20px;margin:0" class="muted">No suggestion matches this filter.</p>'}
   </div></div>`;
 }
+/* What a waiting row needs, in words: a table or column name, or a column's rename. */
+const depLabel = d => { const p = d.split(':'); return (p[1]==='change'||p[1]==='conflict') ? `${p[3]} rename` : p[p.length-1]; };
 function sugRow(s){
   const [tl, tc] = TYPE[s.type];
   const blocked = pendingDeps(s);
   const open = S.open.has(s.id);
   const needs = blocked.length
-    ? blocked.map(d => `<span class="mono subtle">${d.split(':').pop()}</span>`).join(', ')
+    ? blocked.map(d => `<span class="mono subtle">${depLabel(d)}</span>`).join(', ')
     : s.deps.length ? '<span class="subtle">ready</span>' : '<span class="subtle">—</span>';
   const acc = `<button class="btn sm" data-act="accept" data-id="${esc(s.id)}" ${blocked.length?'disabled':''}>${ic('check','s')}Accept</button>`;
   return `<div class="grid sgc sgr ${open?'open':''}" role="row" data-act="toggle" data-id="${esc(s.id)}">
       <span class="cell">${ic('chev','s chev')}<span class="badge ${tc}">${tl}</span></span>
-      <span class="cell"><span class="mono">${s.type==='column'?s.col.n:s.column||s.table}</span>${s.type==='conflict'?'<span class="badge accent">You edited this</span>':''}</span>
+      <span class="cell"><span class="mono">${s.type==='column'?s.col.n:s.type==='index'?ixName(s.table, s.ix.cols):s.column||s.table}</span>${s.type==='conflict'?'<span class="badge accent">You edited this</span>':''}</span>
       <span class="cell muted">${rowWhat(s)}</span>
       <span class="cell">${needs}</span>
-      <span class="acts">${blocked.length?`<span data-tip="Accept ${esc(blocked.map(b=>b.split(':').pop()).join(', '))} first.">${acc}</span>`:acc}
+      <span class="acts">${blocked.length?`<span data-tip="Accept ${esc(blocked.map(depLabel).join(', '))} first.">${acc}</span>`:acc}
         <button class="btn sm ghost" data-act="reject" data-id="${esc(s.id)}">${ic('x','s')}Reject</button></span>
     </div>${open?`<div class="det">${detail(s)}</div>`:''}`;
 }
@@ -906,7 +989,15 @@ function detail(s){
       <div class="mini"><div class="grid cols ghead" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 8rem minmax(0,2fr)"><span>Column</span><span>Type</span><span>Role</span><span>Details</span></div>
       ${t.cols.map(c => `<div class="grid grow ${c.sys?'sys':''}" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 8rem minmax(0,2fr)"><span class="mono">${c.n}</span><span class="mono muted">${c.t}</span><span><span class="badge ${ROLE[c.role][1]}">${ROLE[c.role][0]}</span></span>
         <span class="muted">${[c.add, c.ref&&`→ <span class="mono">${s.layer==='mart'?'core.':''}${c.ref}</span>${c.roleName?` (${c.roleName})`:''}`, c.lookup&&`lookup on <span class="mono">${c.lookup}</span>`, c.sys&&'added by DAWAM'].filter(Boolean).join(' · ')||'—'}</span></div>`).join('')}</div>
+      ${(t.idx||[]).length?`<div class="mini"><div class="grid ghead" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,2fr)"><span>Index</span><span>Columns</span><span>Why</span></div>
+        ${t.idx.map(i => `<div class="grid grow" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,2fr)"><span class="mono">${ixName(t.name, i.cols)}</span><span class="mono muted">(${i.cols.join(', ')})</span><span class="muted">${esc(i.why)}</span></div>`).join('')}</div>`:''}
       ${t.cols.some(c=>c.lookup)?`<p class="note" style="margin:0">Accepting also writes the lookups to ${LAYER[s.layer]} › Mappings.</p>`:''}`;
+  }
+  if (s.type==='index'){
+    return `<div class="dsub" style="padding:0;border:0"><dl><dt>Name</dt><dd class="mono">${ixName(s.table, s.ix.cols)}</dd></dl>
+      <dl><dt>Columns, in order</dt><dd>${s.ix.cols.map((n,k) => `<span class="colchip"><b>${k+1}</b><span class="mono">${n}</span></span>`).join(' ')}</dd></dl>
+      <dl><dt>Why</dt><dd>${esc(s.ix.why)}</dd></dl></div>
+      ${s.deps.length&&pendingDeps(s).length?`<p class="note" style="margin:0">Needs <span class="mono">${depLabel(s.deps[0])}</span>, which is still waiting. Accept it first, or rejecting it rejects this too.</p>`:'<p class="note" style="margin:0">DAWAM names it from the table and its columns. A later run never suggests removing an index.</p>'}`;
   }
   if (s.type==='column'){
     const c = s.col;
@@ -1052,6 +1143,43 @@ function columnForm(layer, t, col){
     add ? 'add-col' : 'edit-col'));
 }
 
+let IXF = null;
+function indexForm(layer, t, key){
+  const ix = key ? t.idx.find(i => ixKey(i.cols)===key) : null;
+  IXF = {layer, table:t.name, orig:key, cols: ix ? [...ix.cols] : [], err:''};
+  renderIndexForm();
+}
+function renderIndexForm(){
+  const t = findT(IXF.layer, IXF.table), add = !IXF.orig;
+  const free = t.cols.filter(x => !IXF.cols.includes(x.n));
+  const typeOf = n => (t.cols.find(x => x.n===n)||{}).t || '';
+  const body = `
+    <fieldset><legend>Columns, in order</legend>
+      <ol class="order" style="list-style:none;margin:0;padding:0">${IXF.cols.length ? IXF.cols.map((n,k) => `<li><span class="n">${k+1}</span><span class="mono">${n}</span><span class="t mono">${typeOf(n)}</span>
+        <button type="button" class="iconbtn" aria-label="Move ${n} up" data-act="ix-up" data-k="${k}" ${k===0?'disabled':''}>${ic('up','s')}</button>
+        <button type="button" class="iconbtn" aria-label="Move ${n} down" data-act="ix-dn" data-k="${k}" ${k===IXF.cols.length-1?'disabled':''}>${ic('dn','s')}</button>
+        <button type="button" class="iconbtn" aria-label="Remove ${n}" data-act="ix-rm" data-k="${k}">${ic('x','s')}</button></li>`).join('') : '<li class="none">No column yet. Add the one queries filter on most first.</li>'}</ol>
+      <div class="addcol"><select id="ix-pick" class="tx mono" aria-label="Column to add"><option value="">Add a column…</option>${free.map(x => `<option value="${x.n}">${x.n}</option>`).join('')}</select>
+        <button type="button" class="btn" data-act="ix-add">${ic('plus','s')}Add</button></div>
+      <span class="hint">Order matters: an index helps queries that filter on its first column, or on its first few together.</span></fieldset>
+    <div class="fld"><span class="fl">Name</span><div class="namebox"><span class="mono" style="color:var(--foreground);font-size:13px">${IXF.cols.length ? ixName(t.name, IXF.cols) : 'ix_' + t.name + '_…'}</span><span>Named by DAWAM from the table and its columns, following your naming rules.</span></div></div>
+    ${add ? '' : `<div class="callout mine">${ic('user','s')}<div>What you change here is marked as your edit. A later run never changes or removes an index, and one you delete is never suggested again.</div></div>`}
+    ${IXF.err ? `<p class="ferr" role="alert">${esc(IXF.err)}</p>` : ''}`;
+  formModal(formShell(add ? 'Add an index' : 'Edit index', `<span class="mono">${IXF.layer}.${esc(t.name)}</span>`, body,
+    `${add ? '' : `<button type="button" class="btn ghost danger lft" data-act="ix-del">${ic('trash','s')}Delete index</button>`}<button type="button" class="btn" data-act="close">Cancel</button><button type="submit" class="btn primary" ${IXF.cols.length?'':'disabled'}>${add ? 'Add index' : 'Save'}</button>`,
+    'index'));
+}
+function saveIndex(){
+  const t = findT(IXF.layer, IXF.table);
+  const k = ixKey(IXF.cols);
+  if ((t.idx||[]).some(i => ixKey(i.cols)===k && k!==IXF.orig)){ IXF.err = 'This table already has an index on these columns, in this order.'; return renderIndexForm(); }
+  if (IXF.orig){
+    const i = t.idx.find(x => ixKey(x.cols)===IXF.orig);
+    if (k!==IXF.orig){ i.cols = [...IXF.cols]; i.edited = ['columns']; }
+  } else t.idx = [...(t.idx||[]), {cols:[...IXF.cols], edited:['columns']}];
+  IXF = null; closeModal(); render(); toastPlain('Saved.');
+}
+
 /* Show the parts of a form its choices need. */
 function syncForm(){
   const f = document.querySelector('.dialog.form'); if (!f) return;
@@ -1068,6 +1196,7 @@ function syncForm(){
 }
 
 function submitForm(f){
+  if (f.dataset.form==='index') return saveIndex();
   const d = Object.fromEntries(new FormData(f)); const layer = S.page, act = f.dataset.form;
   const name = (d.name || '').trim();
   const typeText = () => d.type === 'decimal' ? `decimal(${d.a || 18},${d.b || 2})` : (LENGTH.includes(d.type) && d.a ? `${d.type}(${d.a})` : d.type);
@@ -1105,6 +1234,7 @@ function submitForm(f){
       [['n','name'],['t','type'],['role','role'],['nullable','nullable'],['add','additivity'],['ref','references'],['roleName','role_name'],['sem','semantic_type'],['desc','description']].forEach(([k, field]) => {
         if ((fields[k] ?? '') !== (col[k] ?? '')){ col[k] = fields[k]; mark(col, field); }
       });
+      if (name !== d.orig) (t.idx||[]).forEach(i => { i.cols = i.cols.map(n => n===d.orig ? name : n); });
     }
   }
   closeModal(); render(); toastPlain('Saved.');
@@ -1167,7 +1297,23 @@ const A = {
   'edit-table'(d){ S.menu=null; tableForm(S.page, findT(S.page, d.n)); },
   'add-col'(d){ columnForm(S.page, findT(S.page, d.t), null); },
   'edit-col'(d){ const t = findT(S.page, d.t); columnForm(S.page, t, t.cols.find(x => x.n===d.n)); },
-  'del-col'(d){ const t = findT(S.page, d.t); t.cols = t.cols.filter(x => x.n!==d.n); closeModal(); render(); },
+  'del-col'(d){
+    const t = findT(S.page, d.t), used = (t.idx||[]).filter(i => i.cols.includes(d.n));
+    if (used.length && !d.sure){
+      modal(`<h4>Delete <span class="mono">${S.page}.${esc(t.name)}.${esc(d.n)}</span>?</h4><p>These indexes use it, so they are deleted too:</p>
+        <ul class="mono">${used.map(i => `<li>${ixName(t.name, i.cols)}</li>`).join('')}</ul>
+        <div class="f"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="del-col" data-t="${esc(t.name)}" data-n="${esc(d.n)}" data-sure="1">Delete column and ${used.length} ${used.length===1?'index':'indexes'}</button></div>`);
+      return;
+    }
+    t.cols = t.cols.filter(x => x.n!==d.n); t.idx = (t.idx||[]).filter(i => !i.cols.includes(d.n)); closeModal(); render();
+  },
+  'add-ix'(d){ indexForm(S.page, findT(S.page, d.t), null); },
+  'edit-ix'(d){ indexForm(S.page, findT(S.page, d.t), d.k); },
+  'ix-add'(){ const v = document.getElementById('ix-pick').value; if (v){ IXF.cols.push(v); IXF.err=''; renderIndexForm(); } },
+  'ix-rm'(d){ IXF.cols.splice(+d.k, 1); IXF.err=''; renderIndexForm(); },
+  'ix-up'(d){ const k=+d.k; [IXF.cols[k-1], IXF.cols[k]] = [IXF.cols[k], IXF.cols[k-1]]; renderIndexForm(); },
+  'ix-dn'(d){ const k=+d.k; [IXF.cols[k+1], IXF.cols[k]] = [IXF.cols[k], IXF.cols[k+1]]; renderIndexForm(); },
+  'ix-del'(){ const t = findT(IXF.layer, IXF.table); t.idx = t.idx.filter(i => ixKey(i.cols)!==IXF.orig); S.tombIx.add(`${IXF.layer}.${t.name}:${IXF.orig}`); IXF=null; closeModal(); render(); },
   stub(d){ S.menu=null; modal(`<h4>Not part of this prototype</h4><p>${esc(d.msg)}</p><div class="f"><button class="btn primary" data-act="close">OK</button></div>`); },
 };
 document.addEventListener('click', e => {
@@ -1187,6 +1333,7 @@ document.addEventListener('mouseover', e => {
   if (v !== S.hover){ S.hover = v; drawLines(); }
 });
 document.getElementById('scenario').addEventListener('change', reset);
+document.getElementById('platsel').addEventListener('change', e => { S.platform = e.target.value; render(); });
 document.getElementById('pagesel').addEventListener('change', e => { S.page = e.target.value; S.menu = null; render(); });
 {
   const root = document.documentElement;
