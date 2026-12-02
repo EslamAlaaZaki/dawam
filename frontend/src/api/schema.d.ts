@@ -7364,6 +7364,8 @@ export interface components {
              * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
              */
             edited_fields?: string[];
+            /** @description A Core fact foreign key's lookup, read-only here: edited in Core > Mappings. */
+            lookup?: components["schemas"]["DwLookup"] | null;
         };
         /**
          * DwDataType
@@ -7482,6 +7484,19 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** DwLookup */
+        DwLookup: {
+            /**
+             * Nk Inputs
+             * @description The staging natural-key columns it matches on.
+             */
+            nk_inputs: string[];
+            /**
+             * As Of Input
+             * @description An SCD2 dimension: the staging date it matches as of.
+             */
+            as_of_input?: string | null;
         };
         /** DwSuggestionList */
         DwSuggestionList: {

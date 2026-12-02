@@ -207,6 +207,23 @@ function Details({
                           {column.role_name ? ` (${column.role_name})` : ""}
                         </span>
                       )}
+                      {column.lookup && (
+                        <span>
+                          lookup on{" "}
+                          <span className="font-mono text-mono">
+                            {column.lookup.nk_inputs.join(", ")}
+                          </span>
+                          {column.lookup.as_of_input && (
+                            <>
+                              {" "}
+                              as of{" "}
+                              <span className="font-mono text-mono">
+                                {column.lookup.as_of_input.split(".").pop()}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                      )}
                       {column.scd_type_override != null && (
                         <span>SCD {column.scd_type_override}</span>
                       )}

@@ -24249,6 +24249,17 @@
             "type": "array",
             "title": "Edited Fields",
             "description": "The fields a member overrode; a later generation suggests a change to one only as a conflict."
+          },
+          "lookup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DwLookup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Core fact foreign key's lookup, read-only here: edited in Core > Mappings."
           }
         },
         "type": "object",
@@ -24532,6 +24543,35 @@
           "name"
         ],
         "title": "DwIndexColumn"
+      },
+      "DwLookup": {
+        "properties": {
+          "nk_inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Nk Inputs",
+            "description": "The staging natural-key columns it matches on."
+          },
+          "as_of_input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Input",
+            "description": "An SCD2 dimension: the staging date it matches as of."
+          }
+        },
+        "type": "object",
+        "required": [
+          "nk_inputs"
+        ],
+        "title": "DwLookup"
       },
       "DwSuggestionList": {
         "properties": {

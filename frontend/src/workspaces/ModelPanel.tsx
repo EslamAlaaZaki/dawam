@@ -142,6 +142,12 @@ const DETAILS_TIP: readonly [ReactNode, string][] = [
     </>,
     "The dimension a foreign key points to, and its role when one dimension is used twice.",
   ],
+  [
+    <>
+      lookup on <span className={monoClasses}>stg_accounts.account_no</span>
+    </>,
+    "How the load finds a Core fact's dimension row. Click it to edit it in Core › Mappings.",
+  ],
   ["SCD 1 / SCD 2", "This column keeps history differently from its table."],
   ["DAWAM", "DAWAM adds and maintains this column, so it cannot be edited."],
 ];
@@ -1165,6 +1171,27 @@ function TableDetail({
                   → <span className={monoClasses}>{reference}</span>
                   {column.role_name ? ` (${column.role_name})` : ""}
                 </span>
+              ),
+              column.lookup && (
+                <button
+                  key="lookup"
+                  type="button"
+                  className="cursor-pointer text-start hover:text-foreground hover:underline"
+                  title="Edit it in Core › Mappings"
+                  onClick={() => onOpenMappings(t.id)}
+                >
+                  lookup on{" "}
+                  <span className={monoClasses}>{column.lookup.nk_inputs.join(", ")}</span>
+                  {column.lookup.as_of_input && (
+                    <>
+                      {" "}
+                      as of{" "}
+                      <span className={monoClasses}>
+                        {column.lookup.as_of_input.split(".").pop()}
+                      </span>
+                    </>
+                  )}
+                </button>
               ),
               column.scd_type_override != null && `SCD ${column.scd_type_override}`,
               column.is_system && "DAWAM",

@@ -5,6 +5,7 @@ import type { DwColumn, DwTable, DwTableSummary } from "../api/dwModel";
 import type { Me } from "../api/queries";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
 import { openMenu } from "../test/menus";
+import { currentLocation } from "../test/navigation";
 import {
   apiError,
   json,
@@ -510,6 +511,27 @@ describe("editing a table", () => {
         requests.filter((r) => r.method === "DELETE").map((r) => r.path),
       ).toContain(`${TABLES}/${CUSTOMER.id}`),
     );
+  });
+
+  it("shows a fact foreign key's lookup in Details, opening Core › Mappings", async () => {
+    const fk: DwColumn = {
+      ...KEY,
+      id: "c0000000-0000-4000-8000-000000000009",
+      table_id: SALES.id,
+      name: "dim_customer_key",
+      role: "fk",
+      references_table_id: CUSTOMER.id,
+      lookup: { nk_inputs: ["stg_orders.customer_no"], as_of_input: "stg_orders.order_date" },
+    };
+    renderApp(backend("editor", [CUSTOMER, { ...SALES, columns: [fk] }]), `${PATH}?folder=dw/core/model`);
+
+    fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    const details = await screen.findByRole("region", { name: "Table fact_sales" });
+    const lookup = within(details).getByRole("button", { name: /lookup on/ });
+    expect(lookup).toHaveTextContent("lookup on stg_orders.customer_no as of order_date");
+
+    fireEvent.click(lookup);
+    expect(currentLocation()).toContain("folder=dw%2Fcore%2Fmappings");
   });
 
   it("offers deleting a table to owners only", async () => {

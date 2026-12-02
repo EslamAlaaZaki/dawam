@@ -70,6 +70,7 @@ from .tables import (
     DwColumnRecord,
     DwIndexRecord,
     DwTableRecord,
+    TableMappingRecord,
     TombstoneRecord,
 )
 
@@ -235,6 +236,9 @@ class ModelColumn:
     status: str = "present"
     pii_note: str | None = None
     edited_fields: list[str] = dataclasses.field(default_factory=list)
+    lookup: dict[str, Any] | None = None
+    """A Core fact foreign key's lookup (``{nk_inputs, as_of_input?}``), as its table-level
+    mapping holds it; edited in Core > Mappings."""
 
 
 @dataclass(frozen=True)
@@ -378,7 +382,12 @@ def _rules(warehouse: DataWarehouseRecord) -> NamingRules:
     return NamingRules(**warehouse.naming_rules)
 
 
-def _column_view(record: DwColumnRecord, layer: str, rules: NamingRules) -> ModelColumn:
+def _column_view(
+    record: DwColumnRecord,
+    layer: str,
+    rules: NamingRules,
+    lookup: Mapping[str, Any] | None = None,
+) -> ModelColumn:
     return ModelColumn(
         id=record.id,
         table_id=record.table_id,
@@ -402,6 +411,14 @@ def _column_view(record: DwColumnRecord, layer: str, rules: NamingRules) -> Mode
         status=record.status,
         pii_note=record.pii_note,
         edited_fields=list(record.edited_fields or []),
+        lookup=(
+            {
+                "nk_inputs": list(lookup.get("nk_inputs") or []),
+                "as_of_input": lookup.get("as_of_input"),
+            }
+            if lookup
+            else None
+        ),
     )
 
 
@@ -411,6 +428,7 @@ def _table_view(
     rules: NamingRules,
     source_tables: list[str] | None = None,
     indexes: list[ModelIndex] | None = None,
+    lookups: Mapping[uuid.UUID, Mapping[str, Any]] | None = None,
 ) -> ModelTable:
     return ModelTable(
         id=record.id,
@@ -425,7 +443,8 @@ def _table_view(
         unknown_member=_plain(record.unknown_member) if record.unknown_member else None,
         description=record.description,
         columns=[
-            _column_view(c, record.layer, rules) for c in sorted(columns, key=lambda c: c.ordinal)
+            _column_view(c, record.layer, rules, (lookups or {}).get(c.id))
+            for c in sorted(columns, key=lambda c: c.ordinal)
         ],
         created_at=record.created_at,
         updated_at=record.updated_at,
@@ -439,6 +458,28 @@ def _table_view(
         source_tables=source_tables or [],
         indexes=indexes or [],
     )
+
+
+def _lookups(db: Session, table: DwTableRecord) -> dict[uuid.UUID, Mapping[str, Any]]:
+    """A Core fact's foreign-key lookups, by column: its table-level lookup mappings."""
+    if table.layer != "core" or table.kind != "fact":
+        return {}
+    return {
+        column_id: lookup
+        for column_id, lookup in db.execute(
+            sa.select(ColumnMappingRecord.dw_column_id, ColumnMappingRecord.lookup)
+            .join(
+                TableMappingRecord,
+                TableMappingRecord.id == ColumnMappingRecord.table_mapping_id,
+            )
+            .where(
+                TableMappingRecord.dw_table_id == table.id,
+                ColumnMappingRecord.branch_id.is_(None),
+                ColumnMappingRecord.mapping_type == "lookup",
+            )
+        )
+        if lookup
+    }
 
 
 def _source_tables(db: Session, table: DwTableRecord) -> list[str]:
@@ -578,6 +619,7 @@ class ModelService:
                 _rules(warehouse),
                 _source_tables(db, table),
                 index_views(db, warehouse.target_platform, table, columns),
+                _lookups(db, table),
             )
 
     def find_table(

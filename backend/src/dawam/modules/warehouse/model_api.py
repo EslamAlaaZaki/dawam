@@ -99,6 +99,13 @@ class ReviewFlag(BaseModel):
     )
 
 
+class DwLookup(BaseModel):
+    nk_inputs: list[str] = Field(description="The staging natural-key columns it matches on.")
+    as_of_input: str | None = Field(
+        default=None, description="An SCD2 dimension: the staging date it matches as of."
+    )
+
+
 class DwColumn(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -134,6 +141,10 @@ class DwColumn(BaseModel):
         default_factory=list,
         description="The fields a member overrode; a later generation suggests a change to "
         "one only as a conflict.",
+    )
+    lookup: DwLookup | None = Field(
+        default=None,
+        description="A Core fact foreign key's lookup, read-only here: edited in Core > Mappings.",
     )
 
 

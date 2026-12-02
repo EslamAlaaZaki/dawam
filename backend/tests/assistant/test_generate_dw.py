@@ -1650,3 +1650,16 @@ def test_a_one_table_rerun_leaves_no_stale_dependency(staged):
 
     [left] = suggested(staged)
     assert left["id"] == waiting_id and left["depends_on"] == []
+
+
+def test_a_core_facts_foreign_key_shows_its_lookup_read_only(staged, model, fake_llm):
+    fact = generate_first(staged, fake_llm)["core.fact_sales"]
+
+    columns = {c["name"]: c for c in fact["columns"]}
+    assert columns["dim_customer_key"]["lookup"] == {
+        "nk_inputs": [f"{CUSTOMERS}.customer_no"],
+        "as_of_input": f"{ORDERS}.order_date",
+    }
+    assert columns["order_date_date_key"]["lookup"] is None  # the date key needs none
+    dim = tables(staged)["core.dim_customer"]
+    assert all(c["lookup"] is None for c in dim["columns"])
