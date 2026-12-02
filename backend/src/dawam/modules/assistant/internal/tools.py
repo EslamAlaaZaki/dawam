@@ -3521,7 +3521,10 @@ GENERATION_NOTE = (
     "reads Core as it is and cannot change it). Design only the Layer in `layer`. "
     "Keep every existing table or column you still want by giving its "
     "`handle` (a new name is a rename); leave the handle out only for something new. Never "
-    "propose anything in `deleted_by_users`. Follow the naming rules."
+    "propose anything in `deleted_by_users`. Follow the naming rules. Give every table and "
+    "every column you send a short business `description`: what it holds, in the business's "
+    "words, with units or codes where they matter (Always SAR; active, dormant, closed). Keep "
+    "an existing description unless yours is clearly better."
 )
 
 
@@ -3565,7 +3568,11 @@ class _GenColumn(BaseModel):
         description="For a role-playing foreign key; required when a table references the "
         "same dimension more than once.",
     )
-    description: str = Field(default="", max_length=4000)
+    description: str = Field(
+        default="",
+        max_length=4000,
+        description="What the column holds, in the business's words, with units or codes.",
+    )
     semantic_type: str | None = Field(default=None, max_length=64)
     lookup: _GenLookup | None = None
 
@@ -3577,7 +3584,9 @@ class _GenTable(BaseModel):
     layer: Literal["core", "mart"]
     name: str = Field(min_length=1, max_length=128)
     kind: Literal["fact", "dimension", "bridge"]
-    description: str = Field(default="", max_length=4000)
+    description: str = Field(
+        default="", max_length=4000, description="What one row holds, in the business's words."
+    )
     grain: str | None = Field(
         default=None, max_length=1000, description="A fact's grain: what one row stands for."
     )
