@@ -130,6 +130,11 @@ class DwColumn(BaseModel):
     pii_note: str | None = Field(
         default=None, description="An optional handling note on a PII-derived column."
     )
+    edited_fields: list[str] = Field(
+        default_factory=list,
+        description="The fields a member overrode; a later generation suggests a change to "
+        "one only as a conflict.",
+    )
 
 
 class DwTableSummary(BaseModel):
@@ -153,6 +158,14 @@ class DwTableSummary(BaseModel):
     status: Literal["present", "source_removed"] = Field(
         default="present",
         description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
+    )
+    measure_count: int = Field(default=0, description="Its measure columns.")
+    fk_count: int = Field(default=0, description="Its foreign keys.")
+    references: list[uuid.UUID] = Field(
+        default_factory=list, description="The tables its foreign keys point to."
+    )
+    edited: bool = Field(
+        default=False, description="A member overrode a field of it or of one of its columns."
     )
 
 
@@ -181,6 +194,14 @@ class DwTable(BaseModel):
     status: Literal["present", "source_removed"] = Field(
         default="present",
         description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
+    )
+    edited_fields: list[str] = Field(
+        default_factory=list,
+        description="The fields a member overrode; a later generation suggests a change to "
+        "one only as a conflict.",
+    )
+    source_tables: list[str] = Field(
+        default_factory=list, description="The tables of the Layer below its mapping reads."
     )
 
 

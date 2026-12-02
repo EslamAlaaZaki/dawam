@@ -35,11 +35,13 @@ from dawam.modules.llm import (
     WorkspaceAiService,
     in_ai_call_context,
 )
+from dawam.modules.warehouse import DwSuggestionService
 from dawam.modules.workspaces import Action, WorkspaceScope, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_json, redact_text
 
+from .dw_generation import DwGenerationJobs
 from .internal.agent import (
     DEFAULT_MAX_JOB_TOOL_CALLS,
     DEFAULT_MAX_TOOL_CALLS,
@@ -417,6 +419,26 @@ class AssistantService:
         self._max_job_tool_calls = max_job_tool_calls
         self._users = users
         self._timer = timer
+
+    def dw_generation(self) -> DwGenerationJobs:
+        """The DW generation jobs (one per Layer, or one table), on this assistant's model
+        and tools."""
+        services = self._tools.services
+        return DwGenerationJobs(
+            self._engine,
+            workspaces=self._workspaces,
+            roles=self._roles,
+            ai=self._ai,
+            jobs=services.jobs,
+            generation=services.generation,
+            suggestions=DwSuggestionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
+            kpis=services.kpis,
+            users=self._users,
+            tools=self._tools,
+            timer=self._timer,
+        )
 
     def kpi_suggestions(self) -> KpiSuggestionJobs:
         """The per-Source System KPI suggestion jobs, on this assistant's model and tools."""

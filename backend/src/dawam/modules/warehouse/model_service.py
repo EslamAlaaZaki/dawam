@@ -15,6 +15,7 @@ audit columns the naming rules name (``is_system``, role ``audit``).
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ from .naming import NamingViolation, check_column_name, check_table_name
 from .pii_propagation import propagate_pii
 from .platforms import SAFE_IDENTIFIER, is_reserved_word, max_identifier_length
 from .propagation import StructuralChange, StructuralChangeHook, notify_structural_change
+from .regeneration import table_inputs
 from .service import NamingRules
 from .staging_naming import mark_reviewed
 from .tables import (
@@ -215,6 +217,7 @@ class ModelColumn:
     review_flags: list[dict[str, str]]
     status: str = "present"
     pii_note: str | None = None
+    edited_fields: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -233,6 +236,12 @@ class ModelTableSummary:
     version: int
     naming_violation_count: int
     status: str = "present"
+    measure_count: int = 0
+    fk_count: int = 0
+    references: list[uuid.UUID] = dataclasses.field(default_factory=list)
+    """The tables its foreign keys point to."""
+    edited: bool = False
+    """A member edited a field of it, or of one of its columns."""
 
 
 @dataclass(frozen=True)
@@ -255,6 +264,9 @@ class ModelTable:
     naming_violations: list[NamingViolation]
     review_flags: list[dict[str, str]]
     status: str = "present"
+    edited_fields: list[str] = dataclasses.field(default_factory=list)
+    source_tables: list[str] = dataclasses.field(default_factory=list)
+    """The tables of the Layer below its mapping reads."""
 
 
 def _invalid(field: str, message: str) -> ApiError:
@@ -370,11 +382,15 @@ def _column_view(record: DwColumnRecord, layer: str, rules: NamingRules) -> Mode
         review_flags=list(record.review_flags or []),
         status=record.status,
         pii_note=record.pii_note,
+        edited_fields=list(record.edited_fields or []),
     )
 
 
 def _table_view(
-    record: DwTableRecord, columns: list[DwColumnRecord], rules: NamingRules
+    record: DwTableRecord,
+    columns: list[DwColumnRecord],
+    rules: NamingRules,
+    source_tables: list[str] | None = None,
 ) -> ModelTable:
     return ModelTable(
         id=record.id,
@@ -399,6 +415,20 @@ def _table_view(
         ),
         review_flags=list(record.review_flags or []),
         status=record.status,
+        edited_fields=list(record.edited_fields or []),
+        source_tables=source_tables or [],
+    )
+
+
+def _source_tables(db: Session, table: DwTableRecord) -> list[str]:
+    """The names of the tables a Core or Mart table's mapping reads."""
+    if table.layer == "staging":
+        return []
+    ids = table_inputs(db, table.id)
+    if not ids:
+        return []
+    return sorted(
+        db.scalars(sa.select(DwTableRecord.name).where(DwTableRecord.id.in_(ids)).distinct())
     )
 
 
@@ -451,7 +481,25 @@ class ModelService:
             if layer is not None:
                 query = query.where(DwTableRecord.layer == layer)
             rows = db.execute(query).all()
+            stats: dict[uuid.UUID, dict[str, Any]] = {}
+            for table_id, role, ref, edited in db.execute(
+                sa.select(
+                    DwColumnRecord.table_id,
+                    DwColumnRecord.role,
+                    DwColumnRecord.references_table_id,
+                    DwColumnRecord.edited_fields,
+                ).where(DwColumnRecord.table_id.in_([t.id for t, _ in rows]))
+            ):
+                entry = stats.setdefault(
+                    table_id, {"measure": 0, "fk": 0, "refs": [], "edited": False}
+                )
+                entry["measure"] += role == "measure"
+                entry["fk"] += role == "fk"
+                if ref is not None and ref not in entry["refs"]:
+                    entry["refs"].append(ref)
+                entry["edited"] = entry["edited"] or bool(edited)
         rules = _rules(warehouse)
+        empty: dict[str, Any] = {"measure": 0, "fk": 0, "refs": [], "edited": False}
         summaries = [
             ModelTableSummary(
                 id=t.id,
@@ -470,6 +518,10 @@ class ModelService:
                     check_table_name(rules, layer=t.layer, kind=t.kind, name=t.name)
                 ),
                 status=t.status,
+                measure_count=stats.get(t.id, empty)["measure"],
+                fk_count=stats.get(t.id, empty)["fk"],
+                references=stats.get(t.id, empty)["refs"],
+                edited=bool(t.edited_fields) or stats.get(t.id, empty)["edited"],
             )
             for t, n in rows
         ]
@@ -484,7 +536,9 @@ class ModelService:
             if warehouse is None:
                 raise _not_found("Table")
             table = self._table(db, warehouse, table_id)
-            return _table_view(table, self._columns(db, table.id), _rules(warehouse))
+            return _table_view(
+                table, self._columns(db, table.id), _rules(warehouse), _source_tables(db, table)
+            )
 
     def find_table(
         self, user: User, workspace_id: uuid.UUID, object_id: uuid.UUID

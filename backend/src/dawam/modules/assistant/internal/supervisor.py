@@ -82,7 +82,7 @@ SPECIALISTS: Mapping[str, Specialist] = {
         Specialist(
             "dw_modeler",
             "the DW modeler: designs and reviews the Data Warehouse model (facts, dimensions, "
-            "checks and score) and generates DW schema",
+            "checks and score)",
             _LOOKUP
             | {
                 "get_relationships",
@@ -92,7 +92,6 @@ SPECIALISTS: Mapping[str, Specialist] = {
                 "propose_check_fix",
                 "evaluate_dw",
                 "run_validation",
-                "generate_dw_schema",
             },
         ),
         Specialist(

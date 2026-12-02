@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
@@ -66,8 +66,6 @@ from dawam.modules.warehouse import (
     FindingItem,
     GeneratedColumn,
     GeneratedTable,
-    GenerationNote,
-    GenerationPlan,
     GenerationService,
     MappingDraftPlan,
     MappingDraftService,
@@ -86,6 +84,9 @@ from dawam.platform.pii_validators import STRUCTURED_KEYS, redact_text
 
 from . import diagrams
 from .agent import ToolOutcome
+
+if TYPE_CHECKING:
+    from ..dw_generation import DwGenerationJobs
 from .file_query import run_file_query
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,8 @@ class ToolServices:
     """Web search and web fetch (ADR 0008); ``None``: the web tools are never offered."""
     memory: MemoryService | None = None
     """Workspace memory (ADR 0010); ``None``: ``remember`` and ``recall`` are never offered."""
+    dw_generation: DwGenerationJobs | None = None
+    """Starts the DW generation jobs (``generate_dw_schema``); ``None``: refused."""
 
 
 @dataclass(frozen=True)
@@ -148,8 +151,7 @@ class ToolContext:
     budget: QueryBudget = field(default_factory=QueryBudget)
     """The source-query seconds this run has left (one budget per run)."""
     proposals: Proposals | None = None
-    """Set for a job: a generation or mapping draft collects here instead of proposing at
-    once."""
+    """Set for a job: a mapping draft collects here instead of proposing at once."""
     web_urls: set[str] = field(default_factory=set)
     """What ``web_fetch`` may read: URLs the member wrote and the run's web search results,
     never one the model made up (it could carry data out in its path or query)."""
@@ -1089,23 +1091,14 @@ class Proposals:
     A job that aborts discards them, so it leaves no Change Set behind."""
 
     def __init__(self) -> None:
-        self.generation: GenerationPlan | None = None
-        """The DW Schema generation's items; a later generation replaces an earlier one."""
         self.mapping_items: list[ProposedItem] = []
         self.mapping_tables: set[uuid.UUID] = set()
         self.mapping_notes: list[DraftNote] = []
         """The mapping drafts' items; a later draft of a table replaces an earlier one."""
 
-    def set_generation(self, plan: GenerationPlan) -> None:
-        if self.mapping_tables:
-            raise _one_change_set()
-        self.generation = plan
-
     def add_mapping_draft(self, plan: MappingDraftPlan) -> int:
         """Collect a mapping draft; the items of a table drafted before are replaced.
         Returns the items so far."""
-        if self.generation is not None:
-            raise _one_change_set()
         tables = {str(i) for i in plan.table_ids}
         kept = [i for i in self.mapping_items if i.payload["table_id"] not in tables]
         if len(kept) + len(plan.items) > MAX_JOB_ITEMS:
@@ -1124,17 +1117,8 @@ class Proposals:
     def to_json(self) -> dict[str, Any]:
         """What a job's checkpoint keeps of the proposals, so a resumed job still makes
         one Change Set of everything it proposed."""
-        plan = self.generation
         return _json_safe(
             {
-                "generation": None
-                if plan is None
-                else {
-                    "origin": plan.origin,
-                    "items": [dataclasses.asdict(i) for i in plan.items],
-                    "notes": [dataclasses.asdict(n) for n in plan.notes],
-                    "table_id": plan.table_id,
-                },
                 "mapping_items": [dataclasses.asdict(i) for i in self.mapping_items],
                 "mapping_tables": sorted(str(t) for t in self.mapping_tables),
                 "mapping_notes": [dataclasses.asdict(n) for n in self.mapping_notes],
@@ -1143,14 +1127,7 @@ class Proposals:
 
     def restore(self, data: dict[str, Any]) -> None:
         """Take back what ``to_json`` kept (an older checkpoint's relationship decisions,
-        #676, are dropped)."""
-        if (plan := data["generation"]) is not None:
-            self.generation = GenerationPlan(
-                plan["origin"],
-                [_proposed_item(i) for i in plan["items"]],
-                [GenerationNote(**n) for n in plan["notes"]],
-                uuid.UUID(plan["table_id"]) if plan["table_id"] else None,
-            )
+        #676, and DW generation, #678, are dropped)."""
         self.mapping_items = [_proposed_item(i) for i in data["mapping_items"]]
         self.mapping_tables = {uuid.UUID(t) for t in data["mapping_tables"]}
         self.mapping_notes = [DraftNote(**n) for n in data["mapping_notes"]]
@@ -1168,15 +1145,6 @@ def _proposed_item(data: dict[str, Any]) -> ProposedItem:
             "object_id": uuid.UUID(object_id) if object_id else None,
             "depends_on": tuple(data["depends_on"]),
         }
-    )
-
-
-def _one_change_set() -> ApiError:
-    return ApiError(
-        422,
-        "one_change_set",
-        "A job's changes go into one Change Set, so a job either generates the DW Schema "
-        "or drafts mappings, not both.",
     )
 
 
@@ -3531,22 +3499,6 @@ def _submit_job(ctx: ToolContext, title: str, task: str) -> Reported:
     return Reported(content, {"job_id": str(job.id), "title": job.title})
 
 
-GENERATION_TITLE = "Generate the Core and Mart Layers"
-GENERATION_TASK = (
-    "Generate the Data Warehouse's Core and Mart Layers (Kimball facts and dimensions) from "
-    "the staging tables, the Source Schemas, the KPIs and the documents. First call "
-    "generate_dw_schema without `tables` to read the inputs; look up source tables, KPIs or "
-    "documents with your other tools where that helps; then call generate_dw_schema once with "
-    "the whole model in `tables`. If it lists problems, fix them and call it again with the "
-    "whole model."
-)
-TABLE_GENERATION_TASK = (
-    "Regenerate only the Data Warehouse table {table}, following the member's mapping of it. "
-    "First call generate_dw_schema with `table`: {table!r} and without `tables` to read the "
-    "inputs (`regenerate_only` names the table, its handle and what its mapping reads); then "
-    "call generate_dw_schema with `table`: {table!r} and `tables` holding only that table, by "
-    "its handle. If it lists problems, fix them and call it again."
-)
 GENERATION_NOTE = (
     "Design the Core Layer as a Kimball star schema from the staging tables: facts with a "
     "grain statement and fact type; dimensions with an SCD type (2 where history matters) and "
@@ -3565,8 +3517,9 @@ GENERATION_NOTE = (
     "columns (and the as-of date for an SCD2 dimension). A column's `data_type.type` is one "
     "of smallint, integer, bigint, decimal, float, double, boolean, char, string, text, "
     "binary, date, time, timestamp, timestamptz, uuid, json. Add Mart facts or aggregates "
-    "for the KPIs; a Mart table references Mart dimensions or Core dimensions that Core "
-    "tables reference too. Keep every existing table or column you still want by giving its "
+    "for the KPIs; a Mart table references Mart dimensions or Core dimensions (a Mart run "
+    "reads Core as it is and cannot change it). Design only the Layer in `layer`. "
+    "Keep every existing table or column you still want by giving its "
     "`handle` (a new name is a rename); leave the handle out only for something new. Never "
     "propose anything in `deleted_by_users`. Follow the naming rules."
 )
@@ -3637,16 +3590,15 @@ class _GenTable(BaseModel):
 
 
 class _GenerateDwSchema(BaseModel):
-    tables: list[_GenTable] | None = Field(
+    layer: Literal["core", "mart"] | None = Field(
         default=None,
-        max_length=300,
-        description="Leave out to read the inputs. Then the whole model.",
+        description="The Layer to generate: core first; mart once Core has an accepted fact. "
+        "Leave out with `table`.",
     )
     table: str | None = Field(
         default=None,
         max_length=300,
-        description="Regenerate only this table (handle or `layer.name`); `tables` then holds "
-        "only it.",
+        description="Regenerate only this existing Core or Mart table (`layer.name`).",
     )
 
 
@@ -3664,61 +3616,60 @@ def _generated_table(table: _GenTable) -> GeneratedTable:
 
 
 def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
-    """Generation is a long task: from a chat it starts a job; the job reads the inputs, then
-    hands the whole model to DAWAM, which plans the job's one Change Set."""
-    generation = ctx.services.generation
-    if ctx.proposals is None:
-        # Refused, not set up or an unknown table: say so now.
-        scoped = generation.inputs(ctx.user, ctx.workspace_id, table=args.table)
-        if args.table is None:
-            reported = _submit_job(ctx, GENERATION_TITLE, GENERATION_TASK)
-        else:
-            only = scoped["regenerate_only"]
-            name = f"{only['layer']}.{only['name']}"
-            reported = _submit_job(
-                ctx, f"Regenerate {name}", TABLE_GENERATION_TASK.format(table=name)
-            )
-        reported.content["note"] = (
-            "DW generation runs as a background job and ends in one Change Set for the member "
-            "to review. Tell them it started; do not wait for its result."
-        )
-        return reported
-    if args.tables is None:
-        inputs = generation.inputs(ctx.user, ctx.workspace_id, table=args.table)
-        kpis = ctx.services.kpis.list(ctx.user, ctx.workspace_id, limit=100)
-        inputs["kpis"] = [
-            {
-                "name": k.name,
-                "definition": k.definition,
-                "formula_text": k.formula_text,
-                "unit": k.unit,
-                "aggregation": k.aggregation,
-            }
-            for k in kpis.items
-        ]
-        inputs["note"] = GENERATION_NOTE
-        return inputs
+    """Starts a DW generation job, the same start as the Generate Core layer and Generate
+    Mart layer buttons (or Regenerate this table); the member accepts or rejects each
+    suggestion in that Layer's Model > Suggested, so no Change Set. A run already going is
+    reported, not raised."""
+    jobs = ctx.services.dw_generation
+    if jobs is None:
+        raise ApiError(409, "dw_generation_unavailable", "DW generation is not available here.")
     try:
-        plan = generation.plan(
-            ctx.user, ctx.workspace_id, [_generated_table(t) for t in args.tables], table=args.table
-        )
+        if args.table:
+            job = jobs.regenerate(ctx.user, ctx.workspace_id, args.table)
+        else:
+            job = jobs.start(ctx.user, ctx.workspace_id, args.layer or "core")
     except ApiError as exc:
-        if exc.code != "invalid_generation":
+        if exc.code != "dw_generation_running":
             raise
+        layer = str(exc.details.get("layer", args.layer or "core"))
         return {
-            "status": "not_collected",
-            "problems": (exc.details or {}).get("problems", []),
-            "note": f"{exc.message} Nothing was collected; call again with the whole model.",
+            "status": "already_running",
+            "job_id": exc.details.get("job_id"),
+            "link": f"?folder=dw/{layer}/model&tab=suggested",
+            "note": f"{exc.message} Nothing has changed yet: when it ends the member reviews "
+            f"each suggestion in {layer.title()} > Model > Suggested.",
         }
-    ctx.proposals.set_generation(plan)
-    return {
-        "status": "collected",
-        "items": len(plan.items),
-        "conflicts": plan.conflicts,
-        "notes": [dataclasses.asdict(n) for n in plan.notes],
-        "note": "These changes are the job's Change Set, which the member reviews when the job "
-        "finishes; nothing has been changed yet. Calling again replaces them.",
-    }
+    layer = job_layer(job.title)
+    label = layer.title()
+    note = (
+        "A background job is generating "
+        + (job.title.removeprefix("Regenerate ") if args.table else f"the {label} Layer")
+        + f". Nothing has changed yet: the member accepts or rejects each suggestion in "
+        f"{label} > Model > Suggested. Tell them it started and where to review; do not wait "
+        "for it, poll get_jobs or read its results."
+    )
+    if layer == "core" and not args.table:
+        note += (
+            " Mart is a separate run on the Core they accept: once they have accepted the "
+            "Core facts, they ask you to generate the Mart layer, or press Generate Mart layer."
+        )
+    return Reported(
+        {
+            "status": "started",
+            "job_id": str(job.id),
+            "link": f"?folder=dw/{layer}/model&tab=suggested",
+            "note": note,
+        },
+        {"job_id": str(job.id), "title": job.title, "layer": layer},
+    )
+
+
+def job_layer(title: str) -> str:
+    """The Layer of a DW generation job, from its title ("Generate the Core layer",
+    "Regenerate core.dim_x")."""
+    if title.startswith("Regenerate "):
+        return title.removeprefix("Regenerate ").split(".", 1)[0]
+    return "mart" if "Mart" in title else "core"
 
 
 MAPPING_DRAFT_TITLE = "Draft mappings"
@@ -4427,13 +4378,18 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "generate_dw_schema",
-        "Generate or regenerate the Data Warehouse's Core and Mart Layers (Kimball facts and "
-        "dimensions) as one Change Set the member reviews. It runs as a background job; in a "
-        "job, call it without `tables` to read the inputs, then with the whole model.",
+        "Start the background job that generates one Layer of the Data Warehouse (the "
+        "Generate Core layer / Generate Mart layer buttons), or regenerates one table. Core "
+        "comes first; Mart needs a Core fact the member accepted. Asked for both Layers, start "
+        "the Core job only and tell the member to accept Core first, then ask for Mart; never "
+        "start both. The member accepts or rejects each suggestion in that Layer's Model > "
+        "Suggested; you never do, and no Change Set is made. It returns at once: answer then, "
+        "without waiting for the job. If a run is already going it says so.",
         _GenerateDwSchema,
         "write",
         Action.EDIT_DW_SCHEMA,
         _generate_dw_schema,
+        chat_only=True,
         compact=True,
     ),
     Tool(
@@ -4784,8 +4740,6 @@ class BoundTools:
         if proposals is None:
             return None
         groups: list[tuple[dict[str, Any], Sequence[ProposedItem]]] = []
-        if proposals.generation is not None:
-            groups.append((proposals.generation.scope, proposals.generation.items))
         if proposals.mapping_tables:
             draft = proposals.mapping_draft()
             groups.append((draft.scope, draft.items))
@@ -4836,12 +4790,9 @@ class BoundTools:
         proposals = self._ctx.proposals
         if proposals is None:
             return 0
-        if proposals.generation is not None:
-            plan: GenerationPlan | MappingDraftPlan = proposals.generation
-        elif proposals.mapping_tables:
-            plan = proposals.mapping_draft()
-        else:
+        if not proposals.mapping_tables:
             return 0
+        plan = proposals.mapping_draft()
         if not plan.items:
             return 0
         detail = self._ctx.services.change_sets.propose(
@@ -4876,7 +4827,7 @@ class BoundTools:
         """The question to put to the member before this call may run, or ``None``. Fixed in
         code, in a job only: a chat run is not gated (it cannot wait; the jobs it starts are). A
         source query without a ``LIMIT``/``TOP``/``FETCH`` of at most the row cap (or one that
-        does not parse), regenerating an existing DW Layer, re-indexing a whole Workspace."""
+        does not parse), re-indexing a whole Workspace."""
         if self._ctx.proposals is None:
             return None
         if name == "run_source_query":
@@ -4891,19 +4842,6 @@ class BoundTools:
                 "May I re-index every document of this Workspace? It runs a job that embeds "
                 "all of them again."
             )
-        elif name == "generate_dw_schema" and arguments.get("tables") is not None:
-            table = arguments.get("table")
-            try:
-                existing = self._ctx.services.generation.inputs(
-                    self._ctx.user,
-                    self._ctx.workspace_id,
-                    table=table if isinstance(table, str) else None,
-                )["existing"]
-            except Exception:  # refused, not set up: the tool itself reports it
-                return None
-            if table or any(t.get("layer") in ("core", "mart") for t in existing):
-                what = f"the table {table}" if table else "the existing Core and Mart Layers"
-                return f"May I regenerate {what} of the Data Warehouse? Existing objects change."
         return None
 
     def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:

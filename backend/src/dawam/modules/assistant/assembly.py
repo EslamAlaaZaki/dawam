@@ -33,6 +33,7 @@ from dawam.modules.sources import (
 from dawam.modules.warehouse import (
     DataWarehouseService,
     DdlService,
+    DwSuggestionService,
     EvaluationService,
     GenerationService,
     MappingDraftService,
@@ -49,6 +50,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
 from dawam.platform.storage import FileStorage
 
+from .dw_generation import DwGenerationJobs
 from .internal.tools import ToolRegistry, ToolServices
 from .service import AssistantService, readable_conversations
 
@@ -88,10 +90,15 @@ def build_assistant_service(
         clock=clock,
         conversations=readable_conversations(engine),
     )
+    roles = RoleService(engine, providers=providers, clock=clock)
+    kpis = KpiService(engine, workspaces=workspaces, systems=systems, clock=clock)
+    jobs_service = JobService(engine, runner=jobs, clock=clock)
+    generation = GenerationService(engine, workspaces=workspaces)
+    users = AuthService(engine, settings, clock=clock).get_user
     tools = ToolRegistry(
         workspaces,
         ToolServices(
-            kpis=KpiService(engine, workspaces=workspaces, systems=systems, clock=clock),
+            kpis=kpis,
             change_sets=change_sets,
             files=FileService(
                 engine,
@@ -130,7 +137,7 @@ def build_assistant_service(
                 encryption_key=encryption_key,
                 clock=clock,
             ),
-            jobs=JobService(engine, runner=jobs, clock=clock),
+            jobs=jobs_service,
             scores=ScoreService(engine, workspaces=workspaces, clock=clock, kpis=kpis_for_score),
             evaluations=EvaluationService(
                 engine,
@@ -139,7 +146,7 @@ def build_assistant_service(
                 clock=clock,
             ),
             lineage=LineageService(engine, workspaces=workspaces),
-            generation=GenerationService(engine, workspaces=workspaces),
+            generation=generation,
             mapping_drafts=MappingDraftService(engine, workspaces=workspaces),
             relationships=RelationshipService(
                 engine,
@@ -191,18 +198,29 @@ def build_assistant_service(
                 ),
             ),
             memory=MemoryService(engine, workspaces=workspaces, change_sets=change_sets),
+            dw_generation=DwGenerationJobs(
+                engine,
+                workspaces=workspaces,
+                roles=roles,
+                ai=ai,
+                jobs=jobs_service,
+                generation=generation,
+                suggestions=DwSuggestionService(engine, workspaces=workspaces, clock=clock),
+                kpis=kpis,
+                users=users,
+            ),
         ),
         source_query_seconds=settings.assistant_source_query_seconds,
     )
     return AssistantService(
         engine,
         workspaces=workspaces,
-        roles=RoleService(engine, providers=providers, clock=clock),
+        roles=roles,
         ai=ai,
         tools=tools,
         clock=clock,
         max_tool_calls=settings.assistant_max_tool_calls,
         max_job_tool_calls=settings.assistant_job_max_tool_calls,
         job_supervisor=settings.assistant_job_supervisor,
-        users=AuthService(engine, settings, clock=clock).get_user,
+        users=users,
     )

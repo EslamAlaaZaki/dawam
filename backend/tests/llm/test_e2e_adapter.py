@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from dawam.modules.assistant.internal.tools import GENERATION_TASK, _GenerateDwSchema
+from dawam.modules.assistant.dw_generation import CORE_TASK, _JobGenerate
 from dawam.modules.llm import Message, ToolCall, ToolSpec
 from dawam.modules.llm.gateway import TextDelta, ToolCallEvent
 from dawam.modules.llm.internal.adapters import AdapterConfig, fake_adapter_factory
@@ -25,11 +25,11 @@ def calls(*messages: Message) -> list[ToolCall]:
 
 def test_the_chat_hands_generation_over_the_job_reads_then_writes_the_model():
     [start] = calls(Message("user", "Generate the core layer"))
-    [read] = calls(Message("user", GENERATION_TASK))
-    [write] = calls(Message("user", GENERATION_TASK), Message("tool", QUOTED, tool_call_id="read"))
+    [read] = calls(Message("user", CORE_TASK))
+    [write] = calls(Message("user", CORE_TASK), Message("tool", QUOTED, tool_call_id="read"))
 
     assert start.arguments == {} and read.arguments == {}
-    tables = _GenerateDwSchema.model_validate(write.arguments).tables
+    tables = _JobGenerate.model_validate(write.arguments).tables
     assert [t.name for t in tables] == ["dim_customer", "fact_sales"]
 
 

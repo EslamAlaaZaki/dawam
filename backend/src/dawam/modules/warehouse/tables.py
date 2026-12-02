@@ -500,3 +500,58 @@ class ScoreGateRecord(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+SUGGESTION_KINDS = ("table", "date", "column", "change", "conflict")
+SUGGESTION_LAYERS = ("core", "mart")
+
+
+class DwSuggestionRecord(Base):
+    """One change the AI generator suggests for the Core or Mart Layer (spec §6.9 "AI
+    generation"): a table to create (with its columns), the built-in date dimension, a column
+    to add, or a change to fields of an existing table or column (a ``conflict`` when the
+    user edited the field). Pending until an owner or editor accepts it (it is applied as the
+    generator's) or rejects it (the row is deleted, nothing is remembered). A new run of the
+    Layer, or of one table, replaces its pending rows."""
+
+    __tablename__ = "dw_suggestions"
+    __table_args__ = (
+        sa.CheckConstraint(f"layer IN ({_in(SUGGESTION_LAYERS)})", name="layer"),
+        sa.CheckConstraint(f"kind IN ({_in(SUGGESTION_KINDS)})", name="kind"),
+        sa.CheckConstraint("operation IN ('create', 'update')", name="operation"),
+        sa.Index("ix_dw_suggestions_layer", "data_warehouse_id", "layer"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("data_warehouses.id", ondelete="CASCADE")
+    )
+    layer: Mapped[str] = mapped_column(sa.String(16))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    """``table``, ``date`` (the built-in date dimension), ``column``, ``change`` or
+    ``conflict`` (a change to a field the user edited)."""
+    position: Mapped[int] = mapped_column()
+    """The order the run proposed it in: dimensions before the facts that need them."""
+    table_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    """The table it is about: an existing one, or the id a new table gets on accept (a plain
+    id: the table may not exist yet)."""
+    table_name: Mapped[str] = mapped_column(sa.String(NAME_MAX_LENGTH))
+    column_name: Mapped[str | None] = mapped_column(sa.String(NAME_MAX_LENGTH))
+    """The column a ``column`` row adds, or a column change is about."""
+    object_type: Mapped[str] = mapped_column(sa.String(16))
+    """``dw_table`` or ``dw_column``: the handler that applies it."""
+    operation: Mapped[str] = mapped_column(sa.String(8))
+    object_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The table or column an update changes."""
+    payload: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
+    """What the handler applies: a table or column create, or the changed fields."""
+    base_values: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """An update's fields as they were when suggested; it is stale once one changed."""
+    depends_on: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """The ids of the pending suggestions it needs accepted first (a dimension its foreign
+    key points to)."""
+    job_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The run that suggested it."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

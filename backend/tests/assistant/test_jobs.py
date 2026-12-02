@@ -85,32 +85,36 @@ def submit(
     )
 
 
-CUSTOMER = {
-    "layer": "core",
-    "name": "dim_customer",
-    "kind": "dimension",
-    "scd_type": 2,
-    "is_conformed": True,
-    "description": "One row per customer version.",
-    "columns": [
-        {"name": "customer_no", "data_type": {"type": "string", "length": 20}, "role": "nk"},
-        {"name": "name", "data_type": {"type": "string", "length": 200}, "role": "attribute"},
-        {"name": "city", "data_type": {"type": "string", "length": 100}, "role": "attribute"},
-    ],
-}
-"""``test_generate_dw``'s customer dimension."""
+CUSTOMERS = "stg_shop_sales_customers"
 
 
 def propose(key: str, *, valid: bool = True):
-    """A ``generate_dw_schema`` call that collects one customer dimension for the job's
-    Change Set (``key`` is its call id); an invalid one names a table kind that does not
+    """A ``draft_mappings`` call that collects the customer dimension's mapping for the job's
+    Change Set (``key`` is its call id); an invalid one names a mapping type that does not
     exist, so its arguments are refused."""
-    table = CUSTOMER if valid else CUSTOMER | {"kind": "lookup"}
-    return tool("generate_dw_schema", key, tables=[table])
+    kind = "direct" if valid else "guessed"
+    draft = {
+        "table": "dim_customer",
+        "branches": [
+            {
+                "name": "Shop",
+                "driving_input": CUSTOMERS,
+                "columns": [
+                    {
+                        "column": "customer_no",
+                        "mapping_type": kind,
+                        "sql_expression": f"{CUSTOMERS}.customer_no",
+                    }
+                ],
+            }
+        ],
+    }
+    return tool("draft_mappings", key, drafts=[draft])
 
 
 def staged(roles: RoleClients) -> None:
-    """A Data Warehouse with a customers Staging Table, so a job can generate from it."""
+    """A Data Warehouse with a customers Staging Table and a Core customer dimension made by
+    hand, so a job can draft its mapping."""
     from tests.warehouse.test_staging_generation import add_system, seed
 
     editor = roles.client("editor")
@@ -122,6 +126,16 @@ def staged(roles: RoleClients) -> None:
     seed(roles, system, "sales", {"customers": columns})
     response = editor.post(f"{dw}/staging/generate")
     assert response.status_code in (200, 201), response.text
+    table = editor.post(
+        f"{dw}/tables",
+        json={"layer": "core", "name": "dim_customer", "kind": "dimension", "scd_type": 1},
+    )
+    assert table.status_code == 201, table.text
+    column = editor.post(
+        f"{dw}/tables/{table.json()['id']}/columns",
+        json={"name": "customer_no", "data_type": {"type": "string", "length": 20}, "role": "nk"},
+    )
+    assert column.status_code == 201, column.text
 
 
 def pending(change_set: dict[str, Any]) -> bool:
@@ -197,7 +211,7 @@ def test_a_job_ends_in_one_change_set_however_many_proposals_it_made(roles, mode
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
         Reply(tool_calls=(propose("a"),)),
-        Reply(tool_calls=(propose("b"),)),  # a later generation replaces the earlier one
+        Reply(tool_calls=(propose("b"),)),  # a later draft replaces the earlier one
         Reply(text="Proposed."),
         Reply(text="Started."),
     )
@@ -248,7 +262,7 @@ def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
     [job] = jobs_of(roles)
     assert job["status"] == "failed"
     assert job["error"] == "The provider refused the API key."
-    assert "generate_dw_schema ok" in job["log"]  # the log is kept
+    assert "draft_mappings ok" in job["log"]  # the log is kept
     assert change_sets(roles) == []
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job failed")]
@@ -306,7 +320,7 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
 
     [job] = jobs_of(roles)
     assert job["status"] == "cancelled"
-    assert "generate_dw_schema ok" in job["log"]
+    assert "draft_mappings ok" in job["log"]
     assert change_sets(roles) == []
 
 
@@ -323,7 +337,7 @@ def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
     assert change_sets(roles) == []
-    assert "generate_dw_schema refused" in jobs_of(roles, "viewer")[0]["log"]
+    assert "draft_mappings refused" in jobs_of(roles, "viewer")[0]["log"]
 
 
 def test_a_bad_proposal_is_reported_to_the_model_and_the_rest_still_make_the_change_set(
@@ -344,7 +358,7 @@ def test_a_bad_proposal_is_reported_to_the_model_and_the_rest_still_make_the_cha
     [created] = change_sets(roles)
     assert pending(created)
     assert jobs_of(roles)[0]["status"] == "succeeded"
-    assert "generate_dw_schema error" in jobs_of(roles)[0]["log"]
+    assert "draft_mappings error" in jobs_of(roles)[0]["log"]
 
 
 def test_a_job_aborts_when_its_requester_is_no_longer_a_member(
@@ -423,7 +437,7 @@ def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
 
     [resumed] = jobs_of(roles)
     assert resumed["id"] == str(job.id) and resumed["status"] == "succeeded"
-    assert resumed["log"].count("generate_dw_schema ok") == 1  # not run again
+    assert resumed["log"].count("draft_mappings ok") == 1  # not run again
     assert resumed["log"].count("get_object ok") == 2
     sent = adapter.calls[-2].messages  # the first model call after the restart
     assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
@@ -715,7 +729,7 @@ def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
 
     assert job.status == "succeeded"
     assert job.log.count("run_validation") == 1 and job.log.count("get_score") == 1
-    assert job.log.index("generate_dw_schema") < job.log.index("validate_proposals")
+    assert job.log.index("draft_mappings") < job.log.index("validate_proposals")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
     assert "Verification: Proposed changes: 0 errors. Current warehouse: validation" in report
@@ -744,7 +758,7 @@ def test_a_proposal_the_real_validator_rejects_is_corrected_and_the_summary_repo
     job = submit(app, services, roles, cid=cid)
 
     assert job.status == "succeeded"
-    assert job.log.index("generate_dw_schema error") < job.log.index("generate_dw_schema ok")
+    assert job.log.index("draft_mappings error") < job.log.index("draft_mappings ok")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
     assert "Proposed changes: 0 errors." in report

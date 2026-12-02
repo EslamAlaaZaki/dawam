@@ -1,22 +1,25 @@
 """AI generation of the Core and Mart Layers (spec §6.9 "AI generation", "Generation
 provenance", "Regeneration"; story 88).
 
-The assistant's ``generate_dw_schema`` tool reads what the generator needs with
+A DW generation job (one per Layer, or one table) reads what the generator needs with
 ``GenerationService.inputs`` (the staging tables, the existing Core and Mart objects, each
-behind a short opaque handle, the date dimension and what users deleted) and turns the model's
-answer into Change Set items with ``plan``. The model never sees an id or a
-``generation_key``: it names existing objects by handle, and DAWAM maps handles back, so an AI
-rename stays a rename. An item with an unknown or missing handle becomes a create, flagged
-"possible duplicate of X" when an existing table has its name or nearly its columns (or, for a
-column, its table already has one of that name). DAWAM issues a ``generation_key`` to every
-table and column the generator creates and stores the last generated value of each field
-(``generated``); a field the user overrode (``edited_fields``) is changed only by a conflict
-item the user accepts. A generated object a user deleted has a Tombstone and is never proposed
-again. Every fact can rely on a date dimension: when there is none, the plan creates the
-built-in one. A regeneration may be limited to one existing table (``table``, story 98a): the
-model then reads what that table's mapping reads and describes only that table, and the
-Change Set's scope names it. Only an item of a generation Change Set applies as the
-generator's (an item of any other Change Set, e.g. from ``propose_check_fix``, is a user edit).
+behind a short opaque handle, the date dimension and what users deleted) and turns the
+model's answer into planned items with ``plan``; ``dw_suggestions`` stores them as
+suggestions, one row per change, which an owner or editor accepts or rejects in Model >
+Suggested. The model never sees an id or a ``generation_key``: it names existing objects by
+handle, and DAWAM maps handles back, so an AI rename stays a rename. An item with an unknown
+or missing handle becomes a create, flagged "possible duplicate of X" when an existing table
+has its name or nearly its columns (or, for a column, its table already has one of that
+name). DAWAM issues a ``generation_key`` to every table and column the generator creates and
+stores the last generated value of each field (``generated``); a field the user overrode
+(``edited_fields``) is changed only by a conflict item the user accepts. A generated object
+a user deleted has a Tombstone and is never proposed again. Every fact can rely on a date
+dimension: when there is none, the plan creates the built-in one. A regeneration may be
+limited to one existing table (``table``, story 98a): the model then reads what that table's
+mapping reads and describes only that table. A Layer run (``layer``) describes and changes
+that Layer only; a Mart run reads the Core Layer as it is. Only an accepted suggestion
+applies as the generator's (``GENERATOR``); an item of any Change Set, e.g. from
+``propose_check_fix``, is a user edit.
 
 A plan that is collected always applies (#617): planning checks the rules the handlers
 enforce, then dry-runs the items through the handlers in a savepoint it always rolls back.
@@ -24,8 +27,8 @@ DAWAM adds what is mechanical: the audit columns of every Core and Mart table, t
 new foreign keys (after the key they point to) and ``is_conformed`` (two or more tables
 reference the dimension); the model never sends them.
 
-``DwTableHandler`` and ``DwColumnHandler`` are the ``changesets`` engine's handlers for
-``dw_table`` and ``dw_column`` items (Core and Mart creates and updates).
+``DwTableHandler`` and ``DwColumnHandler`` apply ``dw_table`` and ``dw_column`` changes (Core
+and Mart creates and updates): an accepted suggestion, or an item of another Change Set.
 """
 
 from __future__ import annotations
@@ -87,8 +90,9 @@ COLUMN = "dw_column"
 AUDIT_COLUMNS = "audit_columns"
 """``payload[AUDIT_COLUMNS]`` of a table create or update: DAWAM adds the audit columns the
 naming rules name (a column that already has one of those names is kept)."""
-SCOPE: Mapping[str, Any] = {"kind": "dw_generation"}
-"""The scope of a generation Change Set: a newer generation supersedes a pending one."""
+GENERATOR: Mapping[str, Any] = {"kind": "dw_suggestion"}
+"""What a handler is told when it applies an accepted suggestion: the change is the
+generator's. No Change Set carries it."""
 PROVENANCE = "provenance"
 GENERATION = "generation"
 """``payload[PROVENANCE]`` of an item the generator proposed: accepting it takes the AI's
@@ -155,18 +159,12 @@ class GenerationPlan:
     notes: list[GenerationNote] = field(default_factory=list)
     table_id: uuid.UUID | None = None
     """Set for a regeneration of only this table (story 98a)."""
+    layer: str | None = None
+    """Set for a run of one Layer."""
 
     @property
     def conflicts(self) -> int:
         return sum(1 for i in self.items if i.is_conflict)
-
-    @property
-    def scope(self) -> dict[str, Any]:
-        """The Change Set's scope: a table's regeneration supersedes only a pending one of
-        that table, never the whole model's."""
-        if self.table_id is None:
-            return dict(SCOPE)
-        return {**SCOPE, "table_id": str(self.table_id)}
 
 
 def _invalid(message: str, problems: Sequence[str] = ()) -> ApiError:
@@ -367,15 +365,36 @@ class GenerationService:
 
     # -- reading --------------------------------------------------------------------
 
+    def find_table(
+        self, user: User, workspace_id: uuid.UUID, ref: str
+    ) -> tuple[uuid.UUID, str, str]:
+        """The id, Layer and name of the Core or Mart table a one-table regeneration names:
+        by id, ``layer.name`` or a name only one table has (owners and editors). 404
+        ``not_set_up``; 422 ``invalid_generation``."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            model = _load(db, self._warehouse(db, workspace_id))
+            by_id = {str(t.id): t for t in model.tables}
+            found = by_id.get(ref.strip()) or _scoped_table(model, ref)
+            if found.kind == "generated":
+                raise _invalid(f"DAWAM maintains {found.layer}.{found.name}; it is not generated.")
+            return found.id, found.layer, found.name
+
     def inputs(
-        self, user: User, workspace_id: uuid.UUID, *, table: str | None = None
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        *,
+        table: str | None = None,
+        layer: str | None = None,
     ) -> dict[str, Any]:
         """What the generator reads (owners and editors): the target platform and naming
         rules, the staging tables, the existing Core and Mart objects behind handles, the
         date dimension and the generated objects users deleted. With ``table`` (a handle,
         ``layer.name`` or name), also the one table a regeneration is limited to and what
-        its mapping reads (``regenerate_only``). 404 ``not_set_up``; 422
-        ``invalid_generation`` for an unknown ``table``."""
+        its mapping reads (``regenerate_only``). With ``layer``, a run of that Layer: Core
+        sees the Core tables; Mart sees Mart and, to reference, Core as it is. 404
+        ``not_set_up``; 422 ``invalid_generation`` for an unknown ``table``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db:
             warehouse = self._warehouse(db, workspace_id)
@@ -415,7 +434,12 @@ class GenerationService:
                 },
                 "staging": [{"name": n, "columns": cs} for n, cs in staged.items()],
                 "dawam_adds": _dawam_adds(rules, warehouse.target_platform),
-                "existing": [self._existing(model, t) for t in model.tables],
+                **({"layer": layer} if layer is not None else {}),
+                "existing": [
+                    self._existing(model, t)
+                    for t in model.tables
+                    if layer != "core" or t.layer == "core"
+                ],
                 "date_dimension": {
                     "handle": model.handle_of[date.id] if date else DATE_HANDLE,
                     "name": date.name if date else generated_table_name(rules, "date"),
@@ -489,13 +513,15 @@ class GenerationService:
         tables: Sequence[GeneratedTable],
         *,
         table: str | None = None,
+        layer: str | None = None,
     ) -> GenerationPlan:
-        """The Change Set items that bring the DW Schema to the model's ``tables`` (owners
+        """The items that bring the DW Schema to the model's ``tables`` (owners
         and editors). Nothing is changed. 422 ``invalid_generation`` lists every problem the
         model must fix (a fact without a grain, a measure without an additivity, a foreign
         key to nothing); notes report what DAWAM decided on its own. With ``table`` the
         regeneration is limited to that one existing table: ``tables`` describes only it,
-        by its handle."""
+        by its handle. With ``layer`` the run changes that Layer only: ``tables`` holds its
+        tables, and the other Layer is left as it is."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         if not tables:
             raise _invalid("Describe at least one table.")
@@ -510,8 +536,17 @@ class GenerationService:
                     f"This regeneration is limited to {only.layer}.{only.name}: describe only "
                     f"that table, with its handle {model.handle_of[only.id]!r}."
                 )
+            if layer is not None and only is None:
+                wrong = [f"{t.layer}.{t.name}" for t in tables if t.layer != layer]
+                if wrong:
+                    raise _invalid(
+                        f"This run generates the {layer.title()} Layer only: describe only "
+                        f"{layer} tables.",
+                        [f"{w}: not a {layer} table." for w in wrong],
+                    )
             only_id = only.id if only is not None else None
-            plan = _Planner(db, model, scoped=only is not None).plan(tables)
+            plan = _Planner(db, model, scoped=only is not None, layer=layer).plan(tables)
+            plan = replace(plan, layer=only.layer if only is not None else layer)
             return replace(plan, table_id=only_id) if only_id is not None else plan
 
 
@@ -544,11 +579,16 @@ class _Target:
 
 
 class _Planner:
-    def __init__(self, db: Session, model: _Model, *, scoped: bool = False) -> None:
+    def __init__(
+        self, db: Session, model: _Model, *, scoped: bool = False, layer: str | None = None
+    ) -> None:
         self._db = db
         self._model = model
         self._scoped = scoped
         """A regeneration of one table: the other existing tables are left as they are."""
+        self._layer = layer
+        """A run of one Layer: the other Layer's tables get only what DAWAM derives
+        (``is_conformed``), which is recomputed after an accept, never suggested."""
         self._warehouse = model.warehouse
         self._platform = model.warehouse.target_platform
         self._rules = editing_rules(lambda: datetime.min)
@@ -625,7 +665,9 @@ class _Planner:
             if not self._scoped:
                 for table in model.tables:
                     if table.layer == layer and table.id not in planned:
-                        items += self._untouched_table(table)
+                        items += self._untouched_table(
+                            table, derived_only=self._layer not in (None, layer)
+                        )
         items = self._unconform_last(self._after_conformed(items))
         if not self._problems:
             self._dry_run(items)
@@ -751,14 +793,19 @@ class _Planner:
             base_values={},
         )
 
-    def _untouched_table(self, record: DwTableRecord) -> list[ProposedItem]:
-        """An existing table the model left out still gets what DAWAM derives and adds."""
+    def _untouched_table(
+        self, record: DwTableRecord, *, derived_only: bool = False
+    ) -> list[ProposedItem]:
+        """An existing table the model left out still gets what DAWAM derives and adds
+        (``derived_only``: what it derives, for a table of the Layer the run leaves alone)."""
         items: list[ProposedItem] = []
         target = self._by_id.get(record.id)
         if record.kind == "dimension" and target is not None and not target.keeps_conformed:
             plain, conflict = self._split(record, {"is_conformed": target.derived_conformed})
             label = f"{record.layer}.{record.name}"
             items += self._items(TABLE, record, label, plain, conflict, [])
+        if derived_only:
+            return items
         audit = self._audit_item(record)
         if audit is not None:
             items.append(audit)
@@ -836,7 +883,7 @@ class _Planner:
         return out + last
 
     def _dry_run(self, items: Sequence[ProposedItem]) -> None:
-        """Apply the items with the real handlers, in the Change Set engine's order, and roll
+        """Apply the items with the real handlers, in the order they are accepted, and roll
         everything back: whatever an apply would refuse becomes a problem. Planning leaves no
         trace and holds no lock once it returns.
 
@@ -869,7 +916,7 @@ class _Planner:
                         item.object_id,
                         item.payload,
                         at=at,
-                        scope=SCOPE,
+                        scope=GENERATOR,
                     )
                     db.flush()
                 except ApiError as exc:
@@ -1065,7 +1112,7 @@ class _Planner:
         self._note(
             "date_dimension_added",
             "core.date",
-            "There was no date dimension, so the built-in one is part of the Change Set.",
+            "There was no date dimension, so the built-in one is suggested too.",
         )
         return ProposedItem(
             key="date",
@@ -1681,9 +1728,9 @@ def _take_generated(
 ) -> None:
     """Provenance after an accepted update: the generator's value is the last generated one
     and no longer an override; anyone else's change to a generated object is a user edit,
-    including an item of any other Change Set (e.g. a check fix the assistant proposed with
+    including an item of any Change Set (e.g. a check fix the assistant proposed with
     ``propose_check_fix``), whatever its payload claims."""
-    generating = (scope or {}).get("kind") == SCOPE["kind"]
+    generating = (scope or {}).get("kind") == GENERATOR["kind"]
     if payload.get(PROVENANCE) != GENERATION or not generating:
         mark_edited(record, before, after, fields)
         return
@@ -1711,7 +1758,7 @@ def _check_provenance(payload: Mapping[str, Any]) -> None:
 class _Handler:
     object_type: str
     wants_scope = True
-    """Only an item of a generation Change Set (``SCOPE``) applies as the generator's."""
+    """Only an accepted suggestion (``GENERATOR``) applies as the generator's."""
 
     def required_action(self, operation: str) -> Action:
         if operation in ("create", "update"):

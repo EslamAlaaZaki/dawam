@@ -6,13 +6,14 @@ composition root calls after the staging sync), a KPI change, or a Source Schema
 the generator reads (a table's classification or SCD hint, a relationship accepted or
 rejected). A manual mapping edit that adds an input to a Core or Mart table (a column, or a
 table, of the Layer below that fed none of its columns before) offers a regeneration of only
-that table. The offer is a ``regeneration`` notification to the owners and editors; whoever
-takes it asks the assistant to regenerate, which ends in a Change Set as always.
+that table. The offer is a ``regeneration`` notification to the owners and editors; it leads
+to the Generate Core layer / Generate Mart layer buttons (or Regenerate this table) on the
+Model page, whose job ends in suggestions the member accepts or rejects in Model > Suggested.
 
 Like the score trigger and the Layer Approval, this module does not rely on each writer: it
 reads what a transaction audited (``audited_changes``) just before it commits and writes the
 offer in that transaction. A change whose origin is regeneration or propagation (its audit
-channel) never offers anything, and the mapping writes of an accepted Change Set never note
+channel) never offers anything, and the mapping writes of an accepted change never note
 new inputs (only ``MappingService``'s direct edits do), so there is no loop. Offers are made
 only once the Data Warehouse has been generated (a Core or Mart table carries a
 ``generation_key``), and a member who has not read an offer gets no second one of it.
@@ -125,16 +126,17 @@ def _offer_message(reasons: Iterable[str]) -> str:
     named = [REASONS[r] for r in dict.fromkeys(reasons)]
     what = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
     return (
-        f"A mandatory input of the DW Schema changed ({what}). Ask the assistant to "
-        "regenerate the Core and Mart Layers: you review the result as a Change Set, and "
-        "nothing you overrode changes unless you accept it."
+        f"A mandatory input of the DW Schema changed ({what}). Press Generate Core layer on "
+        "Core > Model, then Generate Mart layer on Mart > Model: you accept or reject each "
+        "suggestion, and nothing you overrode changes unless you accept it."
     )
 
 
 def _table_message(table: DwTableRecord) -> str:
     return (
-        f"Your mapping edit changed the inputs of {table.layer}.{table.name}. Ask the "
-        f"assistant to regenerate only {table.name}: you review the result as a Change Set."
+        f"Your mapping edit changed the inputs of {table.layer}.{table.name}. Open it on "
+        f"{table.layer.title()} > Model and choose Regenerate this table: you accept or reject "
+        "each suggestion."
     )
 
 
@@ -184,7 +186,7 @@ class RegenerationOffers:
             kind=KIND,
             message=_table_message(table),
             workspace_id=workspace_id,
-            ref_type="dw_table",
+            ref_type=f"{table.layer}_table",
             ref_id=table.id,
             db=db,
             unless_unread=True,

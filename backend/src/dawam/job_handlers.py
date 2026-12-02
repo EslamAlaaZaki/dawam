@@ -16,7 +16,13 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from dawam.modules.assistant import ASSISTANT_JOB, KPI_SUGGEST_JOB, build_assistant_service
+from dawam.modules.assistant import (
+    ASSISTANT_JOB,
+    DW_GENERATE_JOB,
+    KPI_SUGGEST_JOB,
+    DwGenerationJobs,
+    build_assistant_service,
+)
 from dawam.modules.auth import AuthService
 from dawam.modules.changesets import ObjectHandlers
 from dawam.modules.files import (
@@ -67,6 +73,7 @@ JOB_HANDLERS: Mapping[str, JobHandler] = {}
 AI_FEATURES: Mapping[str, str] = {
     ASSISTANT_JOB: "assistant",
     KPI_SUGGEST_JOB: "kpi_suggestions",
+    DW_GENERATE_JOB: "assistant",
     CATALOG_SUGGEST_JOB: "catalog_suggestions",
     PII_SCAN_JOB: "pii_scan",
     PII_AI_JOB: "pii_scan",
@@ -234,6 +241,7 @@ def _service_handlers(
     runner.on_abandoned(INDEX_JOB, documents.abandon_index)
     runner.on_abandoned(REINDEX_JOB, documents.abandon_reindex)
     runner.on_finished(CATALOG_SUGGEST_JOB, catalog.finished_notice)
+    runner.on_finished(DW_GENERATE_JOB, DwGenerationJobs.finished_notice)
     assistant = build_assistant_service(
         engine,
         settings,
@@ -247,6 +255,7 @@ def _service_handlers(
     return {
         ASSISTANT_JOB: assistant.run_job,
         KPI_SUGGEST_JOB: assistant.kpi_suggestions().run,
+        DW_GENERATE_JOB: assistant.dw_generation().run,
         EXTRACT_JOB: snapshots.run_extraction,
         PROFILE_JOB: profiling.run_profiling,
         PII_SCAN_JOB: pii_scans.run_scan,
