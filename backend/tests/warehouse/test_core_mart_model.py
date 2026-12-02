@@ -648,7 +648,7 @@ def test_a_foreign_key_is_valid_only_with_a_dimension_to_point_at(warehouse: Rol
     assert no_target.json()["error"]["details"]["field"] == "references_table_id"
 
 
-def test_core_facts_use_core_dimensions_and_mart_facts_may_use_core_conformed_ones(
+def test_core_facts_use_core_dimensions_and_mart_facts_may_use_any_core_one(
     warehouse: RoleClients,
 ):
     core_private = dimension(warehouse, name="dim_private")
@@ -668,7 +668,7 @@ def test_core_facts_use_core_dimensions_and_mart_facts_may_use_core_conformed_on
     own_layer_ok = column(
         warehouse, mart_fact["id"], name="region_key", references_table_id=mart_dim["id"], **body
     )
-    not_conformed = add_column(
+    not_conformed = column(
         warehouse,
         mart_fact["id"],
         name="private_key",
@@ -681,8 +681,8 @@ def test_core_facts_use_core_dimensions_and_mart_facts_may_use_core_conformed_on
 
     assert conformed_ok["references_table_id"] == core_conformed["id"]
     assert own_layer_ok["references_table_id"] == mart_dim["id"]
-    assert not_conformed.status_code == 422
-    assert not_conformed.json()["error"]["details"]["field"] == "references_table_id"
+    # Any Core dimension: the Mart's reference counts toward its being conformed.
+    assert not_conformed["references_table_id"] == core_private["id"]
     assert mart_from_core.status_code == 422
     assert get_table(warehouse, mart_fact["id"])["is_aggregate"] is True
 

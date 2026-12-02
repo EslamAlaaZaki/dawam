@@ -163,7 +163,7 @@ const DESCRIPTION: Record<ModelLayer, string> = {
   core:
     "Kimball facts and dimensions built on the Staging Layer. Generate asks the AI for a design of this Layer; what it proposes waits in Suggested until you accept it. Everything you accept stays editable.",
   mart:
-    "Facts and aggregates for your KPIs, built on the Core Layer you accepted. Mart tables reference Core's conformed dimensions instead of copying them.",
+    "Facts and aggregates for your KPIs, built on the Core Layer you accepted. Mart tables reference Core's dimensions instead of copying them.",
 };
 
 const READS: Record<ModelLayer, string> = {
@@ -211,7 +211,7 @@ export function ModelPanel({
 }) {
   const params = useSearchParams();
   const tables = useDwTables(workspace.id, layer);
-  // A Mart fact may point at Core conformed dimensions, so Core's tables are needed too.
+  // A Mart fact may point at Core dimensions, so Core's tables are needed too.
   const core = useDwTables(workspace.id, "core");
   const warehouse = useDataWarehouse(workspace.id);
   const me = useMe();
@@ -340,7 +340,7 @@ export function ModelPanel({
   const coreTables = core.data ?? [];
   const references: Reference[] = [
     ...list,
-    ...(layer === "mart" ? coreTables.filter((t) => t.is_conformed) : []),
+    ...(layer === "mart" ? coreTables : []),
   ].filter((t) => t.kind === "dimension" || t.kind === "generated");
   const names = new Map(
     [...list, ...coreTables].map((t) => [

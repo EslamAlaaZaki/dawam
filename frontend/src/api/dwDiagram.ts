@@ -15,7 +15,9 @@ export function useLayerModel(workspaceId: string, layer: DwLayer) {
   const core = useDwTables(workspaceId, "core");
   const wanted = [
     ...(own.data ?? []),
-    ...(layer === "mart" ? (core.data ?? []).filter((t) => t.is_conformed) : []),
+    ...(layer === "mart"
+      ? (core.data ?? []).filter((t) => t.kind === "dimension" || t.kind === "generated")
+      : []),
   ];
   const details = useQueries({
     queries: wanted.map((t) => ({

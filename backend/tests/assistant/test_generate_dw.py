@@ -1265,12 +1265,10 @@ def test_is_conformed_is_derived_from_the_references(staged):
     assert flag(two) is True  # two tables do; the model's False is ignored
 
 
-def test_a_core_dimension_only_one_mart_table_references_is_a_problem(staged):
-    found = problems(staged, [customer(), mart_sales()])
+def test_a_core_dimension_only_a_mart_table_references_is_allowed(staged):
+    planned = plan(staged, [customer(), mart_sales()])
 
-    assert has_problem(
-        found, "mart.fact_daily_sales.customer_key", "reference it from Core as well"
-    ), found
+    assert any(i.payload.get("name") == "fact_daily_sales" for i in planned.items)
 
 
 def test_a_hand_edited_is_conformed_is_kept(app, services, staged, model, fake_llm):
@@ -1459,7 +1457,7 @@ def test_a_one_table_regeneration_keeps_the_stored_flag_of_other_dimensions(stag
     assert conformed(staged) is True
 
 
-def test_a_one_table_regeneration_reports_a_dimension_that_is_not_conformed(staged):
+def test_a_one_table_regeneration_lets_mart_reference_a_core_dimension_not_conformed(staged):
     from tests.warehouse.test_core_mart_model import column, fact
 
     apply_plan(staged, plan(staged, [customer(), sales()]))
@@ -1477,9 +1475,9 @@ def test_a_one_table_regeneration_reports_a_dimension_that_is_not_conformed(stag
         as_is(staged, "fact_m"), numeric("customer_key", "fk", references="core.dim_customer")
     )
 
-    found = problems_of(staged, [mart], table=mart["handle"])
-
-    assert has_problem(found, "mart.fact_m.customer_key", "reference it from Core as well"), found
+    # A Mart table may reference a Core dimension whatever its stored flag.
+    planned = plan(staged, [mart], table=mart["handle"])
+    assert planned.items
 
 
 def problems_of(roles: RoleClients, model_tables: list[dict[str, Any]], **kwargs: Any) -> list:
@@ -1663,3 +1661,44 @@ def test_a_core_facts_foreign_key_shows_its_lookup_read_only(staged, model, fake
     assert columns["order_date_date_key"]["lookup"] is None  # the date key needs none
     dim = tables(staged)["core.dim_customer"]
     assert all(c["lookup"] is None for c in dim["columns"])
+
+
+# -- names follow the naming rules; Mart builds on Core, never copies it ---------------------
+
+
+def test_a_name_the_model_gives_must_follow_the_naming_rules(staged):
+    found = problems(
+        staged,
+        [
+            customer(columns=[*customer()["columns"], numeric("Region")]),
+            sales(name="agg_sales"),
+        ],
+    )
+
+    assert has_problem(found, "core.agg_sales", "A fact name should start with 'fact_'")
+    assert has_problem(found, "core.dim_customer.Region", "lower case")
+
+
+def test_a_mart_dimension_that_copies_a_core_one_is_refused(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    copy = customer(layer="mart")
+
+    with pytest.raises(ApiError) as caught:
+        plan(staged, [copy, mart_sales()], layer="mart")
+
+    assert has_problem(
+        caught.value.details["problems"], "mart.dim_customer", "Core already has core.dim_customer"
+    )
+
+
+def test_a_mart_fact_may_reference_a_core_dimension_that_is_not_conformed_yet(
+    staged, model, fake_llm
+):
+    generate_first(staged, fake_llm)
+    assert tables(staged)["core.dim_customer"]["is_conformed"] is False  # one fact uses it
+
+    job = run(staged, fake_llm, [mart_sales()], layer="mart")
+
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged, "mart")
+    assert tables(staged)["core.dim_customer"]["is_conformed"] is True

@@ -83,6 +83,7 @@ from .model_service import (
     share_lock,
     warehouse_query,
 )
+from .naming import check_column_name, check_table_name
 from .platforms import max_identifier_length, platform_profile
 from .regeneration import table_inputs
 from .service import NamingRules
@@ -1190,6 +1191,20 @@ class _Planner:
             add(target, "core", name)
         return out
 
+    def _check_name(self, where: str, layer: str, name: str, *, kind: str | None = None) -> None:
+        """A name the model gives a new or renamed table (``kind``) or column follows the
+        naming rules, or it is a problem to fix. Names a member typed stay warnings."""
+        rules = _rules(self._warehouse)
+        found = (
+            check_table_name(rules, layer=layer, kind=kind, name=name)
+            if kind is not None
+            else check_column_name(rules, layer=layer, name=name)
+        )
+        if found:
+            self._problem(
+                where, "The name breaks the naming rules: " + " ".join(v.message for v in found)
+            )
+
     def _key_type_of(self, table: DwTableRecord) -> Mapping[str, Any] | None:
         """The data type of an existing dimension's key."""
         for column in self._model.columns[table.id]:
@@ -1261,19 +1276,13 @@ class _Planner:
         if target.kind not in ("dimension", "generated"):
             self._problem(where, f"References {column.references!r}, which is not a dimension.")
             return None
-        if layer == "mart" and target.layer == "core" and not target.is_conformed:
-            self._problem(
-                where,
-                f"{column.references!r} is a Core dimension that is not conformed (DAWAM "
-                "makes a dimension conformed when two or more tables reference it): reference "
-                "it from Core as well, or model it in the Mart Layer.",
-            )
-            return None
+        # A Mart table may reference any Core dimension: the reference itself makes it
+        # conformed (two or more tables), as DAWAM derives it on accept.
         if target.layer != layer and not (layer == "mart" and target.layer == "core"):
             self._problem(
                 where,
                 "A table references dimensions of its own Layer; a Mart table may also "
-                "reference Core conformed dimensions.",
+                "reference Core dimensions.",
             )
             return None
         return target
@@ -1340,6 +1349,8 @@ class _Planner:
         if new and column.role == "audit":
             self._problem(where, "DAWAM adds the audit columns itself; leave this one out.")
             return None
+        if new and column.role != "fk":
+            self._check_name(where, layer, column.name)
         if column.role == "measure" and not column.additivity:
             self._problem(where, "A measure declares its additivity.")
         target = self._reference(where, layer, own_id, column, targets)
@@ -1426,6 +1437,22 @@ class _Planner:
     ) -> ProposedItem | None:
         table_id, name, flags = create
         where = f"{spec.layer}.{spec.name}"
+        self._check_name(where, spec.layer, name, kind=spec.kind)
+        if spec.layer == "mart" and spec.kind == "dimension":
+            copied = next(
+                (
+                    t
+                    for t in self._model.tables
+                    if t.layer == "core" and t.name.lower() == name.lower()
+                ),
+                None,
+            )
+            if copied is not None:
+                self._problem(
+                    where,
+                    f"Core already has core.{copied.name}: reference it from the Mart table "
+                    "instead of copying it.",
+                )
         if spec.kind == "fact" and (not spec.grain or not spec.fact_type):
             self._problem(where, "A fact states its grain and fact type.")
         history = spec.scd_type == 2 or any(c.scd_type_override == 2 for c in spec.columns)
@@ -1710,6 +1737,7 @@ class _Planner:
             ):
                 self._problem(where, "Another table of this Layer has that name.")
             self._renamed.add(renamed)
+            self._check_name(where, record.layer, wanted["name"], kind=record.kind)
         if spec.kind == "fact":
             if not spec.grain or not spec.fact_type:
                 self._problem(where, "A fact states its grain and fact type.")
@@ -1845,6 +1873,8 @@ class _Planner:
         ):
             self._problem(where, "Another column of this table has that name.")
             return []
+        if fields["name"] != record.name:
+            self._check_name(where, table.layer, fields["name"])
         wanted = {f: fields[f] for f in GENERATED_COLUMN_FIELDS}
         plain, conflict = self._split(record, wanted)
         label = f"{table.layer}.{table.name}.{record.name}"

@@ -324,7 +324,7 @@ describe("the star diagram", () => {
     expect(within(diagram).queryByRole("img", { name: /PII/ })).not.toBeInTheDocument();
   });
 
-  it("includes the Core conformed dimensions a Mart fact points at", async () => {
+  it("includes the Core dimensions a Mart fact points at", async () => {
     const mart = { ...SALES, layer: "mart" as const };
     renderApp(backend([DATE, CUSTOMER, PRODUCT, mart]), `${PATH}?folder=dw/mart/model`);
     await openDiagram();
@@ -332,8 +332,8 @@ describe("the star diagram", () => {
     const links = await screen.findByRole("table", { name: "Relationships" });
     expect(links).toHaveTextContent("mart.fact_sales.order_date_key");
     expect(links).toHaveTextContent("core.dim_date");
-    // dim_product is not conformed, so a Mart cannot see it.
-    expect(links).not.toHaveTextContent("dim_product");
+    // A Mart table may reference any Core dimension, conformed or not.
+    expect(links).toHaveTextContent("core.dim_product");
   });
 
   it("has no diagram without tables, nor in Staging", async () => {

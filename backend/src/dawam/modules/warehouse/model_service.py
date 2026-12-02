@@ -1663,13 +1663,13 @@ class ModelService:
             raise _invalid("references_table_id", "A table cannot reference itself.")
         if target.kind not in REFERENCEABLE_KINDS:
             raise _invalid("references_table_id", "A foreign key references a dimension.")
-        if target.layer != table.layer and not (
-            table.layer == "mart" and target.layer == "core" and target.is_conformed
-        ):
+        # A Mart table may reference any Core dimension; two or more references make it
+        # conformed (derived), the Mart's among them.
+        if target.layer != table.layer and not (table.layer == "mart" and target.layer == "core"):
             raise _invalid(
                 "references_table_id",
                 "A table references dimensions of its own Layer; a Mart table may also "
-                "reference Core conformed dimensions.",
+                "reference Core dimensions.",
             )
         same_role = [
             s

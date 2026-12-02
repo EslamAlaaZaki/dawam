@@ -43,7 +43,7 @@ const LAYER_NAMES: Record<Layer, string> = { core: "Core", mart: "Mart" };
 
 const DESCRIPTIONS: Record<Layer, string> = {
   core: "The integrated model: conformed dimensions and facts built from the Staging Tables.",
-  mart: "Facts and aggregates shaped for reporting and KPIs, built from Core. They use the Core conformed dimensions directly.",
+  mart: "Facts and aggregates shaped for reporting and KPIs, built from Core. They use the Core dimensions directly.",
 };
 
 const STATUS_LABELS: Record<StageStatus, string> = {
