@@ -76,7 +76,7 @@ AI_FEATURES: Mapping[str, str] = {
     ASSISTANT_JOB: "assistant",
     KPI_SUGGEST_JOB: "kpi_suggestions",
     DW_GENERATE_JOB: "dw_generation",
-    MAPPING_DRAFT_JOB: "dw_generation",
+    MAPPING_DRAFT_JOB: "mapping_drafts",
     CATALOG_SUGGEST_JOB: "catalog_suggestions",
     PII_SCAN_JOB: "pii_scan",
     PII_AI_JOB: "pii_scan",

@@ -5763,7 +5763,7 @@ export interface components {
             key: string;
             /**
              * Feature
-             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`.
+             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`.
              */
             feature: string;
             /**
@@ -25757,7 +25757,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace_id?: string | null;
-                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`. */
+                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`. */
                 feature?: string | null;
                 /** @description `running`, `completed`, `partial` or `failed`. */
                 status?: string | null;
