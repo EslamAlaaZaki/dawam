@@ -75,6 +75,21 @@ def is_system_column(column: DwColumnRecord) -> bool:
     return column.is_system or column.role in SYSTEM_ROLES
 
 
+@dataclass
+class DerivedMapping:
+    """What a save of one column mapping in a branch derives: the checked fields, the
+    validation, the parsed SQL and the inputs it reads."""
+
+    mapping_type: str
+    rule_text: str
+    sql: str
+    lookup: dict[str, Any] | None
+    validation: dict[str, Any]
+    parsed: ParsedExpression | None
+    inputs: dict[ColumnRef, tuple[DwTableRecord, DwColumnRecord]]
+    dimension: DwTableRecord | None
+
+
 @dataclass(frozen=True)
 class BranchView:
     id: uuid.UUID
@@ -598,6 +613,77 @@ class MappingService:
                 )
             db.flush()
             return self._view(db, table)
+
+    # -- writes for other writers (an AI draft, an accepted mapping suggestion) -------------
+    # Checked exactly as a save is, in the caller's transaction; they authorize nothing.
+
+    def derive_mapping(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        table: DwTableRecord,
+        column: DwColumnRecord,
+        raw: Mapping[str, Any],
+    ) -> DerivedMapping:
+        """What a save of this mapping in a branch derives (``ApiError`` 422 for what a save
+        refuses)."""
+        mapping_type, rule_text, sql = self._fields(raw, in_branch=True, column=column)
+        lookup: dict[str, Any] | None = None
+        dimension: DwTableRecord | None = None
+        if mapping_type == "lookup":
+            lookup, parsed, dimension = self._lookup(
+                db, warehouse, table, column, raw.get("lookup")
+            )
+            validation: dict[str, Any] = {"unparsed": False, "errors": []}
+        else:
+            if raw.get("lookup") is not None:
+                raise ApiError(422, "invalid_mapping", "Only a lookup mapping has a lookup.")
+            parsed, validation = self._parse(warehouse, mapping_type, sql)
+        inputs = self._resolve(db, warehouse, table, parsed) if parsed else {}
+        return DerivedMapping(
+            mapping_type, rule_text, sql, lookup, validation, parsed, inputs, dimension
+        )
+
+    def link_mapping(
+        self,
+        db: Session,
+        record: ColumnMappingRecord,
+        table: DwTableRecord,
+        derived: DerivedMapping,
+    ) -> None:
+        """Replace a written column mapping's lineage edges with what ``derived`` reads."""
+        self._replace_edges(db, record, table, derived.parsed, derived.inputs, derived.dimension)
+
+    def locked_table_mapping(
+        self, db: Session, table: DwTableRecord, now: datetime
+    ) -> TableMappingRecord:
+        """The table's mapping, locked, made on first use."""
+        return self._table_mapping(db, table, now)
+
+    def checked_branch(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        table: DwTableRecord,
+        fields: Mapping[str, Any],
+    ) -> tuple[dict[str, Any], BranchParts]:
+        """A branch's values as a save checks them, and its parsed parts."""
+        return self._branch_values(db, warehouse, table, fields)
+
+    def link_branch(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        table: DwTableRecord,
+        branch: MappingBranchRecord,
+        parts: BranchParts,
+    ) -> None:
+        """Replace a written branch's lineage edges with what ``parts`` read."""
+        self._replace_branch_edges(db, warehouse, table, branch, parts)
+
+    def checked_match_keys(self, db: Session, table: DwTableRecord, value: Any) -> list[str]:
+        """Match keys as a save checks them."""
+        return self._match_keys(db, table, value)
 
     def delete_branch(
         self, user: User, workspace_id: uuid.UUID, table_id: uuid.UUID, branch_id: uuid.UUID

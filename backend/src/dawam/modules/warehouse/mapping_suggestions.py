@@ -39,7 +39,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
-from .mapping_draft import MappingDraftPlan, PlannedTable, _derive
+from .mapping_draft import MappingDraftPlan, PlannedTable
 from .mapping_service import MappingService, is_system_column
 from .model_service import MODEL_LAYERS
 from .tables import (
@@ -250,6 +250,7 @@ class MappingSuggestionService:
         self._workspaces = workspaces
         self._clock = clock
         self._on_applied = on_applied
+        self._mappings = MappingService(engine, workspaces=workspaces, clock=clock)
 
     def _warehouse(self, db: Session, workspace_id: uuid.UUID) -> DataWarehouseRecord | None:
         return db.scalars(
@@ -377,7 +378,7 @@ class MappingSuggestionService:
             ).first()
             if table is None:
                 raise _stale(row.table_name)
-            apply = _Apply(db, warehouse, table, user, workspace_id, at)
+            apply = _Apply(self._mappings, db, warehouse, table, user, at)
             if row.kind == "branch":
                 change = apply.branch(row)
             elif row.column_name is None:
@@ -463,29 +464,27 @@ class _Apply:
 
     def __init__(
         self,
+        mappings: MappingService,
         db: Session,
         warehouse: DataWarehouseRecord,
         table: DwTableRecord,
         user: User,
-        workspace_id: uuid.UUID,
         at: datetime,
     ) -> None:
+        self._helpers = mappings
         self._db = db
         self._warehouse = warehouse
         self._table = table
         self._user = user
         self._at = at
-        # The private MappingService helpers (parse, resolve, check) are shared on purpose,
-        # so an accept is checked exactly as a save is; they authorize nothing.
-        self._helpers = MappingService(db.get_bind(), workspaces=None, clock=None)  # type: ignore[arg-type]
 
     def branch(self, row: MappingSuggestionRecord) -> AppliedChange:
         db, table, helpers = self._db, self._table, self._helpers
         spec = row.payload["branch"]
         if any(b.name.lower() == str(spec["name"]).lower() for b in _branches(db, table.id)):
             raise _stale(table.name)
-        mapping = helpers._table_mapping(db, table, self._at)
-        values, parts = helpers._branch_values(db, self._warehouse, table, spec)
+        mapping = helpers.locked_table_mapping(db, table, self._at)
+        values, parts = helpers.checked_branch(db, self._warehouse, table, spec)
         last = db.scalar(
             sa.select(sa.func.max(MappingBranchRecord.ordinal)).where(
                 MappingBranchRecord.table_mapping_id == mapping.id
@@ -504,7 +503,7 @@ class _Apply:
         )
         db.add(branch)
         db.flush()
-        helpers._replace_branch_edges(db, self._warehouse, table, branch, parts)
+        helpers.link_branch(db, self._warehouse, table, branch, parts)
         mapped: list[str] = []
         for entry in row.payload["columns"]:
             column = self._column(entry["column_id"])
@@ -562,11 +561,11 @@ class _Apply:
 
     def rule(self, row: MappingSuggestionRecord) -> AppliedChange:
         db, table = self._db, self._table
-        mapping = self._helpers._table_mapping(db, table, self._at)
+        mapping = self._helpers.locked_table_mapping(db, table, self._at)
         before = _rule_of(mapping)
         if before != row.base_values:
             raise _stale(table.name)
-        keys = self._helpers._match_keys(db, table, list(row.payload["match_keys"]))
+        keys = self._helpers.checked_match_keys(db, table, list(row.payload["match_keys"]))
         mapping.integration_rule = row.payload["integration_rule"]
         mapping.match_keys = keys
         after = _rule_of(mapping)
@@ -597,7 +596,7 @@ class _Apply:
         entry: Mapping[str, Any],
     ) -> ColumnMappingRecord:
         db, helpers = self._db, self._helpers
-        derived = _derive(helpers, db, self._warehouse, self._table, column, entry)
+        derived = helpers.derive_mapping(db, self._warehouse, self._table, column, entry)
         if record is None:
             record = ColumnMappingRecord(
                 id=uuid.uuid4(),
@@ -619,9 +618,7 @@ class _Apply:
         record.updated_by = self._user.id
         record.updated_at = self._at
         db.flush()
-        helpers._replace_edges(
-            db, record, self._table, derived.parsed, derived.inputs, derived.dimension
-        )
+        helpers.link_mapping(db, record, self._table, derived)
         return record
 
 

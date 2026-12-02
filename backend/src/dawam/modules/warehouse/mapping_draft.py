@@ -121,42 +121,6 @@ def _type(data_type: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data_type.items() if v is not None}
 
 
-@dataclass
-class _Derived:
-    mapping_type: str
-    rule_text: str
-    sql: str
-    lookup: dict[str, Any] | None
-    validation: dict[str, Any]
-    parsed: Any
-    inputs: dict[Any, Any]
-    dimension: DwTableRecord | None
-
-
-def _derive(
-    helpers: MappingService,
-    db: Session,
-    warehouse: DataWarehouseRecord,
-    table: DwTableRecord,
-    column: DwColumnRecord,
-    raw: Mapping[str, Any],
-) -> _Derived:
-    """What a save of this mapping in a branch derives: checked fields, validation, the
-    parsed SQL and the inputs it reads (``ApiError`` 422 for what a save refuses)."""
-    mapping_type, rule_text, sql = helpers._fields(raw, in_branch=True, column=column)
-    lookup: dict[str, Any] | None = None
-    dimension: DwTableRecord | None = None
-    if mapping_type == "lookup":
-        lookup, parsed, dimension = helpers._lookup(db, warehouse, table, column, raw.get("lookup"))
-        validation: dict[str, Any] = {"unparsed": False, "errors": []}
-    else:
-        if raw.get("lookup") is not None:
-            raise ApiError(422, "invalid_mapping", "Only a lookup mapping has a lookup.")
-        parsed, validation = helpers._parse(warehouse, mapping_type, sql)
-    inputs = helpers._resolve(db, warehouse, table, parsed) if parsed else {}
-    return _Derived(mapping_type, rule_text, sql, lookup, validation, parsed, inputs, dimension)
-
-
 class MappingDraftService:
     def __init__(self, engine: sa.Engine, *, workspaces: WorkspaceService) -> None:
         self._engine = engine
@@ -510,7 +474,7 @@ class MappingDraftService:
                 "lookup": dict(draft.lookup) if draft.lookup else None,
             }
             try:
-                derived = _derive(self._helpers, db, warehouse, table, column, entry)
+                derived = self._helpers.derive_mapping(db, warehouse, table, column, entry)
             except ApiError as exc:
                 problems.append(f"{at}: {exc.message}")
                 continue
