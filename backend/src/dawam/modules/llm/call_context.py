@@ -20,6 +20,7 @@ FEATURES = (
     "pii_scan",
     "relationships",
     "kpi_suggestions",
+    "dw_generation",
     "file_indexing",
     "search",
 )

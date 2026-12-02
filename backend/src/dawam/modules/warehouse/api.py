@@ -32,6 +32,7 @@ from .score_export_api import router as score_export_router
 from .score_gate_api import router as score_gate_router
 from .service import CaseStyle, DataWarehouseService, Weekday
 from .staging_api import router as staging_router
+from .suggestion_api import router as suggestion_router
 from .validation_api import router as validation_router
 
 router = APIRouter(tags=["data-warehouse"])
@@ -48,6 +49,7 @@ router.include_router(mapping_import_router)
 router.include_router(validation_router)
 router.include_router(staging_router)
 router.include_router(approval_router)
+router.include_router(suggestion_router)
 
 
 def data_warehouse_service(request: Request) -> DataWarehouseService:

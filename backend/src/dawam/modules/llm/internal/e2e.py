@@ -1,9 +1,10 @@
 """The provider behind the browser end-to-end suite (``DAWAM_FAKE_LLM=true``).
 
 A running stack cannot be scripted from a test, so this fake answers by rule instead: asked
-to generate the Core Layer it reads the inputs, then models a customer dimension and a sales
-fact over whichever staging tables end in ``_customers`` and ``_orders``. Everything else
-gets the ``FakeAdapter`` defaults. It never touches the network and is for tests only.
+to generate the Core Layer (a generation job) it reads the inputs, then models a customer
+dimension and a sales fact over whichever staging tables end in ``_customers`` and
+``_orders``. Everything else gets the ``FakeAdapter`` defaults. It never touches the
+network and is for tests only.
 """
 
 from __future__ import annotations

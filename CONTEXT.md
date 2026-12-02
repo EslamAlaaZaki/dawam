@@ -135,8 +135,16 @@ Anything in a Workspace that a user or the AI can edit: the Source Schema's enha
 _Avoid_: Object, artifact, item
 
 **Change Set**:
-A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant, by regeneration, by Snapshot sync, by mapping import and by propagating a change to impacted Assets.
+A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant (mappings, fixes), by Snapshot sync, by mapping import and by propagating a change to impacted Assets. DW generation is not a Change Set: it ends in DW suggestions.
 _Avoid_: Patch, proposal, suggestion
+
+**DW index**:
+A non-unique index of a Core or Mart table: one or more of its columns, in order, named by DAWAM (`ix_<table>_<col>...`). Only on PostgreSQL, SQL Server and Oracle. A run never removes or changes one.
+_Avoid_: Index name chosen by the user or the AI
+
+**DW suggestion**:
+One change a DW generation run proposes for the Core or Mart Layer (a table to create, the date dimension, a column or an index to add, a field to change, or a conflict with a field the user edited), waiting in that Layer's Model > Suggested until an owner or editor accepts it (applied as the generator's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the pending ones.
+_Avoid_: Generation Change Set, generation item
 
 **Protected Column**:
 A source column flagged sensitive, or with a suggested or accepted PII finding. Its values never reach the AI or DAWAM's storage.

@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Change Set, manage users.
 // Nothing here clicks. It is a Playwright project that depends on smoke.spec.ts
 // (playwright.config.ts) and uses the Workspace and the pending Change Set that journey
-// leaves behind: the "Sync staging" one, since smoke accepts the generation Change Set.
+// leaves behind: the "Sync staging" one (DW generation makes no Change Set).
 
 const ADMIN = { email: "admin@example.com", password: "e2e-admin-Passw0rd-2026" };
 // A fresh address each run, so a rerun on the same stack still creates a user.

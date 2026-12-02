@@ -99,6 +99,13 @@ class ReviewFlag(BaseModel):
     )
 
 
+class DwLookup(BaseModel):
+    nk_inputs: list[str] = Field(description="The staging natural-key columns it matches on.")
+    as_of_input: str | None = Field(
+        default=None, description="An SCD2 dimension: the staging date it matches as of."
+    )
+
+
 class DwColumn(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -130,6 +137,39 @@ class DwColumn(BaseModel):
     pii_note: str | None = Field(
         default=None, description="An optional handling note on a PII-derived column."
     )
+    edited_fields: list[str] = Field(
+        default_factory=list,
+        description="The fields a member overrode; a later generation suggests a change to "
+        "one only as a conflict.",
+    )
+    lookup: DwLookup | None = Field(
+        default=None,
+        description="A Core fact foreign key's lookup, read-only here: edited in Core > Mappings.",
+    )
+
+
+class DwIndexColumn(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+
+
+class DwIndex(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str = Field(
+        description="DAWAM's name: `ix_<table>_<col>...`, shortened with a stable hash past "
+        "the platform's limit. Derived, so it follows a rename."
+    )
+    columns: list[DwIndexColumn] = Field(description="Its columns, in order.")
+    version: int
+    generated: bool = Field(description="The AI generator created it.")
+    edited_fields: list[str] = Field(
+        default_factory=list,
+        description="`columns` once a member made or changed it; a later run never changes it.",
+    )
 
 
 class DwTableSummary(BaseModel):
@@ -154,6 +194,15 @@ class DwTableSummary(BaseModel):
         default="present",
         description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
     )
+    measure_count: int = Field(default=0, description="Its measure columns.")
+    fk_count: int = Field(default=0, description="Its foreign keys.")
+    references: list[uuid.UUID] = Field(
+        default_factory=list, description="The tables its foreign keys point to."
+    )
+    edited: bool = Field(
+        default=False, description="A member overrode a field of it or of one of its columns."
+    )
+    index_count: int = Field(default=0, description="Its indexes.")
 
 
 class DwTable(BaseModel):
@@ -181,6 +230,18 @@ class DwTable(BaseModel):
     status: Literal["present", "source_removed"] = Field(
         default="present",
         description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
+    )
+    edited_fields: list[str] = Field(
+        default_factory=list,
+        description="The fields a member overrode; a later generation suggests a change to "
+        "one only as a conflict.",
+    )
+    source_tables: list[str] = Field(
+        default_factory=list, description="The tables of the Layer below its mapping reads."
+    )
+    indexes: list[DwIndex] = Field(
+        default_factory=list,
+        description="Its indexes (Core and Mart, on PostgreSQL, SQL Server and Oracle only).",
     )
 
 
@@ -261,6 +322,19 @@ class UpdateDwColumnRequest(BaseModel):
     )
 
 
+class CreateDwIndexRequest(BaseModel):
+    columns: list[uuid.UUID] = Field(
+        min_length=1, max_length=16, description="The table's columns, in order."
+    )
+
+
+class UpdateDwIndexRequest(BaseModel):
+    version: int = Field(description="The `version` you last saw.")
+    columns: list[uuid.UUID] = Field(
+        min_length=1, max_length=16, description="The table's columns, in the new order."
+    )
+
+
 # Null clears these; for every other field, null is the same as leaving it out.
 _NULLABLE_COLUMN = (
     "additivity",
@@ -289,8 +363,13 @@ def _column(column: svc.ModelColumn) -> DwColumn:
 def _table(table: svc.ModelTable) -> DwTable:
     return DwTable(
         **{
-            **{f: getattr(table, f) for f in DwTable.model_fields if f != "columns"},
+            **{
+                f: getattr(table, f)
+                for f in DwTable.model_fields
+                if f not in ("columns", "indexes")
+            },
             "columns": [_column(c) for c in table.columns],
+            "indexes": [DwIndex.model_validate(i) for i in table.indexes],
         }
     )
 
@@ -438,4 +517,62 @@ def delete_column(
 ) -> Response:
     """Delete a column (editors and owners); not an SCD2 housekeeping one."""
     model.delete_column(user, workspace_id, dw_table_id, dw_column_id)
+    return Response(status_code=204)
+
+
+@router.post("/{dw_table_id}/indexes", operation_id="createDwIndex", status_code=201)
+def create_index(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    body: CreateDwIndexRequest,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DwIndex:
+    """Add a non-unique index on columns of a Core or Mart table, in order (editors and
+    owners); DAWAM names it. 409 `index_exists` when the table has an index on these columns
+    in this order; 409 `indexes_unsupported` on Snowflake and BigQuery; 422 `invalid_model`."""
+    return DwIndex.model_validate(
+        model.create_index(user, workspace_id, dw_table_id, columns=body.columns)
+    )
+
+
+@router.patch("/{dw_table_id}/indexes/{dw_index_id}", operation_id="updateDwIndex")
+def update_index(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    dw_index_id: uuid.UUID,
+    body: UpdateDwIndexRequest,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DwIndex:
+    """Change an index's columns or their order (editors and owners); marked as the member's
+    edit. 409 `version_conflict` if `version` is stale; otherwise as creating one."""
+    return DwIndex.model_validate(
+        model.update_index(
+            user,
+            workspace_id,
+            dw_table_id,
+            dw_index_id,
+            version=body.version,
+            columns=body.columns,
+        )
+    )
+
+
+@router.delete(
+    "/{dw_table_id}/indexes/{dw_index_id}",
+    operation_id="deleteDwIndex",
+    status_code=204,
+    response_class=Response,
+)
+def delete_index(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    dw_index_id: uuid.UUID,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> Response:
+    """Delete an index (editors and owners). A later run never suggests a deleted generated
+    index again."""
+    model.delete_index(user, workspace_id, dw_table_id, dw_index_id)
     return Response(status_code=204)

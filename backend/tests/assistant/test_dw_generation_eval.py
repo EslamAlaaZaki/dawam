@@ -1,6 +1,7 @@
 """The DW generation evaluation set (spec §6.9, story 88).
 
 In the normal run, every case's reference model must be a valid ``generate_dw_schema`` answer
+(the job's tool)
 and score full marks against itself, and a careless model must score low, so the yardstick
 stays sound. Before a release, the set runs against a real model (marker ``real_model``):
 
@@ -21,14 +22,10 @@ from typing import Any
 
 import pytest
 
+from dawam.modules.assistant.dw_generation import CORE_TASK, JOB_PROMPT, _JobGenerate, _spec
 from dawam.modules.assistant.internal.agent import Finished, ToolOutcome, run_agent
-from dawam.modules.assistant.internal.prompt import JOB_PROMPT, SYSTEM_PROMPT
-from dawam.modules.assistant.internal.tools import (
-    GENERATION_NOTE,
-    GENERATION_TASK,
-    TOOLS,
-    _GenerateDwSchema,
-)
+from dawam.modules.assistant.internal.prompt import SYSTEM_PROMPT
+from dawam.modules.assistant.internal.tools import GENERATION_NOTE
 from dawam.modules.llm import AdapterConfig, Capabilities, Gateway, Message, adapter_for
 from tests.assistant.evals.dw_generation_eval import cases, score
 
@@ -47,7 +44,7 @@ def by_name(name: str) -> dict[str, Any]:
 def test_a_reference_is_a_valid_answer_and_scores_full_marks(name: str):
     case = by_name(name)
 
-    answer = _GenerateDwSchema.model_validate({"tables": case["reference"]})
+    answer = _JobGenerate.model_validate({"tables": case["reference"]})
 
     assert answer.tables and len(answer.tables) == len(case["reference"])
     assert score(case["reference"], case["reference"]).overall == 1.0
@@ -88,7 +85,7 @@ class StandIn:
     def __init__(self, case: dict[str, Any]) -> None:
         self._case = case
         self.answer: list[dict[str, Any]] | None = None
-        self._spec = next(t for t in TOOLS if t.name == "generate_dw_schema").spec
+        self._spec = _spec()
 
     def specs(self) -> Sequence[Any]:
         return [self._spec]
@@ -97,7 +94,7 @@ class StandIn:
         if name != "generate_dw_schema":
             return ToolOutcome(f"There is no tool called `{name}`.", "error")
         try:
-            args = _GenerateDwSchema.model_validate(arguments)
+            args = _JobGenerate.model_validate(arguments)
         except Exception as exc:
             return ToolOutcome(f"Invalid arguments: {exc}", "error")
         if args.tables is None:
@@ -124,7 +121,7 @@ def test_a_real_model_comes_close_to_the_reference(name: str):
             gateway,
             tools,
             system=SYSTEM_PROMPT + JOB_PROMPT,
-            history=[Message("user", GENERATION_TASK)],
+            history=[Message("user", CORE_TASK)],
             max_tool_calls=8,
         )
     )

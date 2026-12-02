@@ -95,6 +95,8 @@ Public interface. Other modules import only what is re-exported here:
   ``source_table_names`` (the same) names a Source System's present tables ``schema.table``,
   for checking the tables an AI KPI suggestion is based on; ``workspace_source_table_names``
   names every present Source System's tables ``SYSTEM.schema.table``, for a cross-system one.
+  ``source_table_indexes`` (the same) lists source tables' indexes in their latest Snapshot,
+  a hint for the indexes DW generation suggests.
 - ``SourceSystemService.delete`` soft-deletes a Source System (owners only); for the
   ``deletions`` module (in the caller's session, no permission check):
   ``deleted_source_systems`` / ``deleted_source_system`` read the soft-deleted ones (and
@@ -216,6 +218,7 @@ from .staging_source_service import (
     source_column_labels,
     source_column_type,
     source_column_types,
+    source_table_indexes,
     source_table_names,
     workspace_source_table_names,
 )
@@ -309,6 +312,7 @@ __all__ = [
     "source_column_types",
     "source_system_contents",
     "source_system_names",
+    "source_table_indexes",
     "source_table_names",
     "untraceable_views",
     "workspace_source_table_names",

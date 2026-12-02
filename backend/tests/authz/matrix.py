@@ -33,6 +33,7 @@ from typing import Any
 import sqlalchemy as sa
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
+from sqlalchemy.orm import Session
 from starlette.routing import BaseRoute, Route
 
 from dawam.modules.auth import AuthService, Invitations
@@ -496,6 +497,56 @@ def ensure_data_warehouse(roles: RoleClients) -> None:
         assert response.status_code == 201, response.text
 
 
+def agent_model(roles: RoleClients) -> None:
+    """A set-up Data Warehouse and a Workspace agent model answered by the fake provider, so a
+    DW generation run may start."""
+    from tests.llm.test_roles_budgets import register, use_models
+
+    use_fake_llm(roles)
+    ensure_data_warehouse(roles)
+    agent = register(roles.client("admin"), f"agent-{uuid.uuid4().hex[:6]}")
+    response = use_models(roles.client("owner"), roles.workspace_id, agent)
+    assert response.status_code == 200, response.text
+
+
+def dw_suggestion_id(roles: RoleClients) -> uuid.UUID:
+    """A pending DW suggestion (a description change of the Core fact), fresh per request so
+    accepting or rejecting it in one request does not affect the next."""
+    from dawam.modules.warehouse.tables import (
+        DataWarehouseRecord,
+        DwSuggestionRecord,
+        DwTableRecord,
+    )
+
+    table = uuid.UUID(dw_table_id(roles))
+    with Session(roles.app.state.engine) as db, db.begin():
+        record = db.get(DwTableRecord, table)
+        assert record is not None
+        warehouse = db.scalars(
+            sa.select(DataWarehouseRecord).where(
+                DataWarehouseRecord.workspace_id == roles.workspace_id
+            )
+        ).one()
+        suggestion = DwSuggestionRecord(
+            id=uuid.uuid4(),
+            data_warehouse_id=warehouse.id,
+            layer="core",
+            kind="change",
+            position=0,
+            table_id=table,
+            table_name=record.name,
+            object_type="dw_table",
+            operation="update",
+            object_id=table,
+            payload={"description": "Sales facts", "provenance": "generation"},
+            base_values={"description": record.description},
+            depends_on=[],
+            created_at=datetime.now(UTC),
+        )
+        db.add(suggestion)
+        return suggestion.id
+
+
 def dw_table_id(roles: RoleClients) -> str:
     """A fact in the Core model (the owner adds it once, after setting the warehouse up)."""
     ensure_data_warehouse(roles)
@@ -542,6 +593,27 @@ def dw_column_id(roles: RoleClients) -> str:
     )
     assert response.status_code == 201, response.text
     return response.json()["id"]
+
+
+def dw_index_id(roles: RoleClients) -> str:
+    """An index of that fact on that measure (added again after a delete)."""
+    table = dw_table_id(roles)
+    path = f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse/tables/{table}"
+    column = dw_column_id(roles)
+    owner = roles.client("owner")
+    indexes = owner.get(path).json()["indexes"]
+    if indexes:
+        return indexes[0]["id"]
+    response = owner.post(f"{path}/indexes", json={"columns": [column]})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def no_dw_index(roles: RoleClients) -> None:
+    """No index yet, so adding one on the fact's measure succeeds."""
+    dw_table_id(roles)
+    with roles.app.state.engine.begin() as connection:
+        connection.execute(sa.text("delete from dw_indexes"))
 
 
 def staging_table_name(roles: RoleClients) -> str:
@@ -875,7 +947,10 @@ PATH_PARAMS: dict[str, Callable[[RoleClients], object]] = {
     "table_id": table_id,
     "column_id": column_id,
     "dw_table_id": dw_table_id,
+    "layer": lambda roles: "core",
+    "suggestion_id": dw_suggestion_id,
     "dw_column_id": dw_column_id,
+    "dw_index_id": dw_index_id,
     "branch_id": branch_id,
     "relationship_id": relationship_id,
     "rule_id": pii_rule_id,

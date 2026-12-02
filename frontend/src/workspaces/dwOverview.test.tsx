@@ -89,6 +89,11 @@ function table(
     version: 1,
     review_flags: [],
     status: "present",
+    measure_count: 0,
+    fk_count: 0,
+    references: [],
+    edited: false,
+    index_count: 0,
   } as DwTableSummary;
 }
 

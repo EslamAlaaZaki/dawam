@@ -11,16 +11,14 @@ from typing import Any
 from dawam.modules.assistant.internal.tools import Proposals
 from dawam.modules.changesets import ProposedItem
 from dawam.modules.llm import Reply
-from dawam.modules.warehouse import GenerationPlan, MappingDraftPlan
+from dawam.modules.warehouse import MappingDraftPlan
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_generate_dw import (
     CUSTOMERS,
     ORDERS,
-    accept,
     change_sets,
     dw,
     generate_first,
-    pending,
     results,
 )
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
@@ -89,7 +87,24 @@ def mapping(roles, table_id: str) -> dict[str, Any]:
 
 
 def generated(app, services, roles, fake_llm) -> dict[str, dict[str, Any]]:
-    return generate_first(app, services, roles, fake_llm)
+    return generate_first(roles, fake_llm)
+
+
+def pending(roles) -> dict[str, Any]:
+    [change_set] = [c for c in change_sets(roles) if c["status"] == "pending"]
+    response = roles.client("editor").get(
+        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set['id']}"
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def accept(roles, change_set_id: str) -> dict[str, Any]:
+    response = roles.client("editor").post(
+        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set_id}/accept", json={}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 # -- one table, in the chat ----------------------------------------------------------------
@@ -169,8 +184,7 @@ def test_problems_are_reported_and_nothing_is_collected(app, services, staged, m
 
     [answer] = results(fake_llm)
     assert "not_collected" in answer and "no_such_column" in answer and "no_column" in answer
-    # Only the (applied) generation's Change Set exists.
-    assert [c["scope"]["kind"] for c in change_sets(staged)] == ["dw_generation"]
+    assert change_sets(staged) == []  # DW generation makes none either
 
 
 # -- several tables, as a job --------------------------------------------------------------
@@ -193,7 +207,7 @@ def test_several_tables_run_as_a_job_that_ends_in_one_change_set(
 
     [(_, started)] = [e for e in events if e[0] == "tool"]
     assert started["name"] == "draft_mappings" and started["status"] == "ok"
-    [job] = [j for j in jobs_of(staged) if j["title"] == "Draft mappings"]  # not the generation's
+    [job] = [j for j in jobs_of(staged) if j["title"] == "Draft mappings"]
     assert job["status"] == "succeeded"
     assert job["log"].count("draft_mappings ok") == 2
     detail = pending(staged)
@@ -249,16 +263,3 @@ def test_drafting_a_table_again_replaces_its_earlier_items():
     assert [i.payload["table_id"] for i in plan.items] == [str(two), str(one)]
     assert [i.key for i in plan.items] == ["map0", "map1"]  # keys stay unique
     assert plan.scope == {"kind": "mapping_draft", "table_ids": sorted([str(one), str(two)])}
-
-
-def test_a_job_does_not_mix_mapping_drafts_with_other_changes():
-    table = uuid.uuid4()
-    proposals = Proposals()
-    proposals.add_mapping_draft(MappingDraftPlan([item(table)], [table]))
-
-    try:
-        proposals.set_generation(GenerationPlan("ai", [item(table, "other")]))
-    except Exception as exc:
-        assert getattr(exc, "code", "") == "one_change_set"
-    else:  # pragma: no cover
-        raise AssertionError("a mix was allowed")

@@ -3,6 +3,7 @@ golden files, then the endpoints that download and save a package."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import uuid
 from pathlib import Path
@@ -10,7 +11,14 @@ from pathlib import Path
 import pytest
 
 from dawam.modules.warehouse import TARGET_PLATFORMS
-from dawam.modules.warehouse.ddl import DdlColumn, DdlTable, generate_ddl, ident, translate_type
+from dawam.modules.warehouse.ddl import (
+    DdlColumn,
+    DdlTable,
+    generate_ddl,
+    ident,
+    index_name,
+    translate_type,
+)
 from dawam.modules.warehouse.model_service import NEUTRAL_TYPES
 from tests.roles import RoleClients
 from tests.warehouse.test_core_mart_model import base, column, dimension, fact
@@ -362,3 +370,48 @@ def test_saving_a_layer_package_names_the_file_after_the_layer(modelled: RoleCli
 
 def test_a_viewer_cannot_save_the_package(modelled: RoleClients):
     assert modelled.client("viewer").post(f"{base(modelled)}/files/ddl").status_code == 403
+
+
+def indexed() -> list[DdlTable]:
+    """The sample model with two indexes on the Core fact (one named by a reserved word)."""
+    return [
+        dataclasses.replace(t, indexes=[["customer_key"], ["product_key", "invoice_no"]])
+        if t.name == "fact_sales"
+        else dataclasses.replace(t, indexes=[["order"]])
+        if t.name == "dim_product"
+        else t
+        for t in sample_model()
+    ]
+
+
+def test_indexes_follow_the_foreign_keys_named_by_dawam():
+    ddl = generate_ddl("postgresql", SCHEMAS, indexed())
+
+    section = ddl.split("-- Indexes\n\n")[1].split("\n\n-- ")[0]
+    assert [line for line in section.splitlines() if line] == [
+        'CREATE INDEX ix_dim_product_order ON core.dim_product ("order");',
+        "CREATE INDEX ix_fact_sales_customer_key ON core.fact_sales (customer_key);",
+        "CREATE INDEX ix_fact_sales_product_key_invoice_no "
+        "ON core.fact_sales (product_key, invoice_no);",
+    ]
+    assert ddl.index("-- Foreign keys") < ddl.index("-- Indexes") < ddl.index("-- Unknown")
+
+
+def test_sql_server_and_oracle_create_indexes_too():
+    assert "CREATE INDEX ix_dim_product_order ON core.dim_product ([order]);" in generate_ddl(
+        "sqlserver", SCHEMAS, indexed()
+    )
+    assert "CREATE INDEX" in generate_ddl("oracle", SCHEMAS, indexed())
+
+
+@pytest.mark.parametrize("platform", ["snowflake", "bigquery"])
+def test_platforms_without_indexes_get_none(platform):
+    ddl = generate_ddl(platform, SCHEMAS, indexed())
+    assert "INDEX" not in ddl
+
+
+def test_a_long_index_name_is_shortened_with_a_stable_hash():
+    name = index_name("postgresql", "fact_" + "x" * 40, ["customer_key", "product_key"])
+    assert len(name) <= 63 and name.startswith("ix_")
+    assert name == index_name("postgresql", "fact_" + "x" * 40, ["customer_key", "product_key"])
+    assert index_name("postgresql", "fact_sales", ["a", "b"]) == "ix_fact_sales_a_b"

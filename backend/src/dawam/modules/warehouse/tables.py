@@ -210,6 +210,49 @@ class DwColumnRecord(Base):
     version: Mapped[int] = mapped_column()
 
 
+class DwIndexRecord(Base):
+    """A non-unique index of a Core or Mart table (spec §6.9 ``DwIndex``): one or more of its
+    columns, in order (``dw_index_columns``). Only on PostgreSQL, SQL Server and Oracle.
+    DAWAM names it from the table and its columns (``ix_<table>_<col>...``), so the name is
+    derived, never stored, and follows a rename. Deleting a column deletes every index that
+    uses it."""
+
+    __tablename__ = "dw_indexes"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("dw_tables.id", ondelete="CASCADE"), index=True
+    )
+    edited_fields: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """``columns`` once a user made or changed it: a later run never changes it."""
+    generation_key: Mapped[str | None] = mapped_column(sa.String(GENERATION_KEY_MAX_LENGTH))
+    """Issued by DAWAM to every index the AI generator creates."""
+    generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """The last generated value: ``{"columns": [column id, ...]}``."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    version: Mapped[int] = mapped_column()
+    """Starts at 1 and goes up by one on every edit (optimistic concurrency, spec §8.3)."""
+
+
+class DwIndexColumnRecord(Base):
+    """One column of an index, at its place in the index's order. By column id, so a column
+    rename needs nothing."""
+
+    __tablename__ = "dw_index_columns"
+
+    index_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("dw_indexes.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    """1 for the index's first column."""
+    column_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("dw_columns.id", ondelete="CASCADE"), index=True
+    )
+
+
 MAPPING_TYPES = (
     "direct",
     "hashed",
@@ -357,13 +400,15 @@ class TombstoneRecord(Base):
         sa.ForeignKey("data_warehouses.id", ondelete="CASCADE"), index=True
     )
     object_type: Mapped[str] = mapped_column(sa.String(16))
-    """``staging_table``, or ``dw_table`` / ``dw_column`` for a generated object."""
+    """``staging_table``, or ``dw_table`` / ``dw_column`` / ``dw_index`` for a generated
+    object."""
     generation_key: Mapped[str | None] = mapped_column(sa.String(128))
     src_object_id: Mapped[uuid.UUID | None] = mapped_column()
     """The Staging Table's Source Table (``src_tables.id``)."""
     name: Mapped[str | None] = mapped_column(sa.String(TOMBSTONE_NAME_MAX_LENGTH))
-    """A generated object's qualified name when deleted (``core.dim_x``, ``core.dim_x.col``),
-    so regeneration can tell the model's new create is the object a user deleted."""
+    """A generated object's qualified name when deleted (``core.dim_x``, ``core.dim_x.col``,
+    an index as ``core.fact_x(col_a,col_b)``), so regeneration can tell the model's new
+    create is the object a user deleted."""
     deleted_by: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -500,3 +545,59 @@ class ScoreGateRecord(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+SUGGESTION_KINDS = ("table", "date", "column", "index", "change", "conflict")
+SUGGESTION_LAYERS = ("core", "mart")
+
+
+class DwSuggestionRecord(Base):
+    """One change the AI generator suggests for the Core or Mart Layer (spec §6.9 "AI
+    generation"): a table to create (with its columns), the built-in date dimension, a column
+    to add, or a change to fields of an existing table or column (a ``conflict`` when the
+    user edited the field). Pending until an owner or editor accepts it (it is applied as the
+    generator's) or rejects it (the row is deleted, nothing is remembered). A new run of the
+    Layer, or of one table, replaces its pending rows."""
+
+    __tablename__ = "dw_suggestions"
+    __table_args__ = (
+        sa.CheckConstraint(f"layer IN ({_in(SUGGESTION_LAYERS)})", name="layer"),
+        sa.CheckConstraint(f"kind IN ({_in(SUGGESTION_KINDS)})", name="kind"),
+        sa.CheckConstraint("operation IN ('create', 'update')", name="operation"),
+        sa.Index("ix_dw_suggestions_layer", "data_warehouse_id", "layer"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("data_warehouses.id", ondelete="CASCADE")
+    )
+    layer: Mapped[str] = mapped_column(sa.String(16))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    """``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index
+    of an existing table), ``change`` or ``conflict`` (a change to a field the user
+    edited)."""
+    position: Mapped[int] = mapped_column()
+    """The order the run proposed it in: dimensions before the facts that need them."""
+    table_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    """The table it is about: an existing one, or the id a new table gets on accept (a plain
+    id: the table may not exist yet)."""
+    table_name: Mapped[str] = mapped_column(sa.String(NAME_MAX_LENGTH))
+    column_name: Mapped[str | None] = mapped_column(sa.String(NAME_MAX_LENGTH))
+    """The column a ``column`` row adds, or a column change is about."""
+    object_type: Mapped[str] = mapped_column(sa.String(16))
+    """``dw_table``, ``dw_column`` or ``dw_index``: the handler that applies it."""
+    operation: Mapped[str] = mapped_column(sa.String(8))
+    object_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The table or column an update changes."""
+    payload: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
+    """What the handler applies: a table or column create, or the changed fields."""
+    base_values: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """An update's fields as they were when suggested; it is stale once one changed."""
+    depends_on: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """The ids of the pending suggestions it needs accepted first (a dimension its foreign
+    key points to)."""
+    job_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The run that suggested it."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

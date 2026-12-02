@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DwColumn, DwTable, DwTableSummary } from "../api/dwModel";
@@ -93,25 +93,22 @@ const SALES = table(4, "fact_sales", {
     column(5, id(4), "amount", { role: "measure" }),
   ],
 });
-const RETURNS = table(5, "fact_returns", {
-  kind: "fact",
-  fact_type: "transactional",
-  scd_type: null,
-  columns: [
-    column(6, id(5), "customer_key", {
-      role: "fk",
-      references_table_id: id(2),
-    }),
-  ],
-});
-
 function summary(t: DwTable): DwTableSummary {
   const { columns, unknown_member, created_at, updated_at, naming_violations, ...rest } = t;
   void unknown_member;
   void created_at;
   void updated_at;
   void naming_violations;
-  return { ...rest, column_count: columns.length, naming_violation_count: 0 };
+  return {
+    ...rest,
+    column_count: columns.length,
+    naming_violation_count: 0,
+    measure_count: 0,
+    fk_count: 0,
+    references: [],
+    edited: false,
+    index_count: 0,
+  };
 }
 
 function backend(tables: DwTable[], pii: { id: string; pseudonymised: boolean }[] = []) {
@@ -170,6 +167,11 @@ function backend(tables: DwTable[], pii: { id: string; pseudonymised: boolean }[
   };
 }
 
+/** Model > Diagram: the star diagram sits behind the Tables | Diagram switch. */
+async function openDiagram() {
+  fireEvent.click(await screen.findByRole("button", { name: "Diagram" }));
+}
+
 let clearCookie: () => void;
 beforeEach(() => {
   clearCookie = setCsrfCookie();
@@ -179,17 +181,57 @@ afterEach(() => clearCookie());
 describe("the star diagram", () => {
   it("draws facts and dimensions with the FK role names", async () => {
     renderApp(backend([DATE, CUSTOMER, PRODUCT, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(within(diagram).getByText("fact_sales")).toBeInTheDocument();
     expect(within(diagram).getByText("dim_date")).toBeInTheDocument();
     expect(within(diagram).getByText("dim_customer")).toBeInTheDocument();
 
-    const links = screen.getByRole("list", { name: "Relationships" });
-    expect(within(links).getByText("fact_sales → dim_date (order date)")).toBeInTheDocument();
-    expect(within(links).getByText("fact_sales → dim_date (ship date)")).toBeInTheDocument();
-    // Without a role name the column stands in.
-    expect(within(links).getByText("fact_sales → dim_customer (customer_key)")).toBeInTheDocument();
+    // The ER diagram's relationships table: FK column → the referenced table, with the role.
+    const links = screen.getByRole("table", { name: "Relationships" });
+    const rows = within(links).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent("core.fact_sales.order_date_key");
+    expect(rows[0]).toHaveTextContent("core.dim_date");
+    expect(rows[0]).toHaveTextContent("order date");
+    expect(rows[1]).toHaveTextContent("ship date");
+    // Without a role name, a dash.
+    expect(rows[2]).toHaveTextContent("core.fact_sales.customer_key");
+    expect(rows[2]).toHaveTextContent("—");
+    expect(screen.queryByRole("heading", { name: /Bus matrix/ })).not.toBeInTheDocument();
+    // A table name in it opens that table's details.
+    fireEvent.click(within(rows[2]!).getByRole("button", { name: "core.dim_customer" }));
+    expect(await screen.findByRole("dialog", { name: "core.dim_customer" })).toBeInTheDocument();
+  });
+
+  it("opens a table's details in a dialog, as the ER diagram does", async () => {
+    const customer = table(2, "dim_customer", {
+      is_conformed: true,
+      description: "One row per customer version.",
+      columns: [
+        column(10, id(2), "customer_sk", { role: "sk" }),
+        column(12, id(2), "segment", { description: "Retail, private or corporate." }),
+      ],
+    });
+    renderApp(backend([DATE, customer, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
+
+    const diagram = await screen.findByRole("group", { name: "Star diagram" });
+    fireEvent.click(within(diagram).getByText("dim_customer"));
+
+    const details = await screen.findByRole("dialog", { name: "core.dim_customer" });
+    expect(details).toHaveTextContent("One row per customer version.");
+    const columns = within(details).getByRole("table", { name: "Columns" });
+    expect(within(columns).getByText("Retail, private or corporate.")).toBeInTheDocument();
+    // Who points at it, and a click on that table opens its details instead.
+    const related = within(details).getByRole("table", { name: "Table relationships" });
+    fireEvent.click(within(related).getByRole("button", { name: "core.fact_sales" }));
+    expect(await screen.findByRole("dialog", { name: "core.fact_sales" })).toBeInTheDocument();
+
+    // Open in Tables leaves the diagram for the table's page.
+    fireEvent.click(screen.getByRole("button", { name: "Open in Tables" }));
+    expect(await screen.findByRole("region", { name: "Table fact_sales" })).toBeInTheDocument();
   });
 
   it("marks key columns and sits in the themed canvas", async () => {
@@ -201,14 +243,16 @@ describe("the star diagram", () => {
       ],
     });
     renderApp(backend([DATE, keyed, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(diagram).toHaveClass("dawam-flow");
-    expect(diagram.querySelectorAll("svg.star-key")).toHaveLength(1);
+    // The prototype's PK tag on both keys of the dimension.
+    expect(diagram.querySelectorAll(".star-tag-pk")).toHaveLength(2);
     expect(within(diagram).getByText(/customer_sk/)).toBeInTheDocument();
   });
 
-  it("marks PII-derived columns, with a label and in the list", async () => {
+  it("marks PII-derived columns on the canvas, with a label", async () => {
     const customer = table(2, "dim_customer", {
       is_conformed: true,
       columns: [
@@ -222,13 +266,13 @@ describe("the star diagram", () => {
       { id: customer.columns[2]!.id, pseudonymised: true },
     ];
     renderApp(backend([DATE, customer, SALES], pii), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(await within(diagram).findByRole("img", { name: "PII-derived" })).toBeInTheDocument();
     expect(within(diagram).getByRole("img", { name: "PII-derived, pseudonymised" })).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "PII in the model" });
-    expect(within(list).getByText("dim_customer.email (PII-derived)")).toBeInTheDocument();
-    expect(within(list).getByText("dim_customer.phone (PII-derived, pseudonymised)")).toBeInTheDocument();
+    // The marks are on the canvas only; no text list under it.
+    expect(screen.queryByRole("list", { name: "PII in the model" })).not.toBeInTheDocument();
   });
 
   it("marks a PII-influenced table and counts its PII-derived columns", async () => {
@@ -250,40 +294,46 @@ describe("the star diagram", () => {
           })
         : backend([DATE, customer, SALES])(r);
     renderApp(spy, `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(
       await within(diagram).findByRole("img", { name: "2 PII-derived columns: email, phone" }),
     ).toBeInTheDocument();
     expect(within(diagram).getByRole("img", { name: "PII-influenced table" })).toBeInTheDocument();
-    expect(screen.getByText("dim_date (PII-influenced)")).toBeInTheDocument();
   });
 
-  it("puts the key icon on surrogate keys only", async () => {
+  it("tags keys PK and foreign keys FK, and a fact's header Fact", async () => {
     const keyed = table(2, "dim_customer", {
       is_conformed: true,
       columns: [column(10, id(2), "customer_sk", { role: "sk" }), column(11, id(2), "customer_id", { role: "nk" })],
     });
     renderApp(backend([DATE, keyed, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
-    expect(diagram.querySelectorAll("svg.star-key")).toHaveLength(1);
+    expect(diagram.querySelectorAll(".star-tag-pk")).toHaveLength(2);
+    expect(diagram.querySelectorAll(".star-tag-fk").length).toBeGreaterThan(0);
+    expect(within(diagram).getByText("Fact")).toBeInTheDocument();
   });
 
   it("draws no PII marker when nothing is PII-derived", async () => {
     renderApp(backend([DATE, CUSTOMER, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(within(diagram).queryByRole("img", { name: /PII/ })).not.toBeInTheDocument();
   });
 
-  it("includes the Core conformed dimensions a Mart fact points at", async () => {
+  it("includes the Core dimensions a Mart fact points at", async () => {
     const mart = { ...SALES, layer: "mart" as const };
     renderApp(backend([DATE, CUSTOMER, PRODUCT, mart]), `${PATH}?folder=dw/mart/model`);
+    await openDiagram();
 
-    const links = await screen.findByRole("list", { name: "Relationships" });
-    expect(within(links).getByText("fact_sales → dim_date (order date)")).toBeInTheDocument();
-    // dim_product is not conformed, so a Mart cannot see it.
-    expect(within(links).queryByText(/dim_product/)).not.toBeInTheDocument();
+    const links = await screen.findByRole("table", { name: "Relationships" });
+    expect(links).toHaveTextContent("mart.fact_sales.order_date_key");
+    expect(links).toHaveTextContent("core.dim_date");
+    // A Mart table may reference any Core dimension, conformed or not.
+    expect(links).toHaveTextContent("core.dim_product");
   });
 
   it("has no diagram without tables, nor in Staging", async () => {
@@ -294,33 +344,3 @@ describe("the star diagram", () => {
   });
 });
 
-describe("the bus matrix", () => {
-  it("crosses facts with conformed dimensions, naming the roles", async () => {
-    renderApp(backend([DATE, CUSTOMER, PRODUCT, SALES, RETURNS]), `${PATH}?folder=dw/core/model`);
-
-    const matrix = await screen.findByRole("table", { name: "Bus matrix" });
-    expect(
-      within(matrix)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Fact", "dim_customer", "dim_date"]);
-
-    const sales = within(matrix).getByRole("row", { name: /fact_sales/ });
-    expect(sales).toHaveTextContent("order date, ship date");
-    expect(sales).toHaveTextContent("●");
-    const returns = within(matrix).getByRole("row", { name: /fact_returns/ });
-    expect(
-      within(returns)
-        .getAllByRole("cell")
-        .map((c) => c.textContent),
-    ).toEqual(["● customer_key", ""]);
-  });
-
-  it("explains itself when there is nothing to cross", async () => {
-    renderApp(backend([SALES]), `${PATH}?folder=dw/core/model`);
-
-    expect(
-      await screen.findByText(/needs at least one fact and one conformed dimension/),
-    ).toBeInTheDocument();
-  });
-});

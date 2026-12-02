@@ -865,6 +865,54 @@ export interface paths {
         patch: operations["updateDwColumn"];
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Index
+         * @description Add a non-unique index on columns of a Core or Mart table, in order (editors and
+         *     owners); DAWAM names it. 409 `index_exists` when the table has an index on these columns
+         *     in this order; 409 `indexes_unsupported` on Snowflake and BigQuery; 422 `invalid_model`.
+         */
+        post: operations["createDwIndex"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes/{dw_index_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Index
+         * @description Delete an index (editors and owners). A later run never suggests a deleted generated
+         *     index again.
+         */
+        delete: operations["deleteDwIndex"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Index
+         * @description Change an index's columns or their order (editors and owners); marked as the member's
+         *     edit. 409 `version_conflict` if `version` is stale; otherwise as creating one.
+         */
+        patch: operations["updateDwIndex"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/mapping": {
         parameters: {
             query?: never;
@@ -1533,6 +1581,70 @@ export interface paths {
          */
         put: operations["moveLayerApproval"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Suggestions
+         * @description The Layer's pending suggestions from its last runs, in order (owners and editors).
+         */
+        get: operations["listDwSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Suggestion
+         * @description Apply one suggestion as the generator's and remove it (owners and editors). 409
+         *     `suggestion_blocked` while a suggestion it needs is pending ("Accept core.dim_x first.");
+         *     409 `suggestion_stale` when what it changes changed since; 422 when the model refuses
+         *     it.
+         */
+        post: operations["acceptDwSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Suggestion
+         * @description Remove one suggestion and every pending one that needs it (owners and editors).
+         *     Nothing is remembered: a later run may suggest it again.
+         */
+        post: operations["rejectDwSuggestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5072,6 +5184,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dw Generation
+         * @description The Layer's newest generation run and whether one may start (owners and editors).
+         */
+        get: operations["getDwGeneration"];
+        put?: never;
+        /**
+         * Start Dw Generation
+         * @description Generate the Layer with the AI, as a background job (owners and editors): its
+         *     suggestions replace the Layer's pending ones in Model > Suggested; nothing in the model
+         *     changes. 409 `dw_generation_unavailable` (not set up, no agent model, or Mart before Core
+         *     has a fact); 409 `dw_generation_running` while the Layer runs already.
+         */
+        post: operations["startDwGeneration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Dw Table
+         * @description Regenerate one Core or Mart table with the AI, as a background job in its Layer's run
+         *     slot (owners and editors): its suggestions replace only that table's pending ones. As
+         *     starting a Layer; 422 `invalid_generation` for a table DAWAM maintains.
+         */
+        post: operations["regenerateDwTable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
         parameters: {
             query?: never;
@@ -5512,7 +5673,7 @@ export interface components {
             key: string;
             /**
              * Feature
-             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `file_indexing`, `search` or `unknown`.
+             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`.
              */
             feature: string;
             /**
@@ -6638,6 +6799,14 @@ export interface components {
             /** Semantic Type */
             semantic_type?: string | null;
         };
+        /** CreateDwIndexRequest */
+        CreateDwIndexRequest: {
+            /**
+             * Columns
+             * @description The table's columns, in order.
+             */
+            columns: string[];
+        };
         /** CreateDwTableRequest */
         CreateDwTableRequest: {
             /**
@@ -7190,6 +7359,13 @@ export interface components {
              * @description An optional handling note on a PII-derived column.
              */
             pii_note?: string | null;
+            /**
+             * Edited Fields
+             * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
+             */
+            edited_fields?: string[];
+            /** @description A Core fact foreign key's lookup, read-only here: edited in Core > Mappings. */
+            lookup?: components["schemas"]["DwLookup"] | null;
         };
         /**
          * DwDataType
@@ -7216,6 +7392,174 @@ export interface components {
              * @description For decimal.
              */
             scale?: number | null;
+        };
+        /** DwGenerationJob */
+        DwGenerationJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Title
+             * @description E.g. "Generate the Core layer" or "Regenerate core.dim_x".
+             */
+            title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Error
+             * @description Why the job failed; null otherwise.
+             */
+            error: string | null;
+            /**
+             * Suggestions
+             * @description Suggestions the run left in Model > Suggested; null until it succeeded.
+             */
+            suggestions: number | null;
+            /**
+             * Table
+             * @description A one-table run's table, as `layer.name`.
+             */
+            table: string | null;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /** DwGenerationState */
+        DwGenerationState: {
+            /** @description The Layer's newest run; null if none ran. */
+            job: components["schemas"]["DwGenerationJob"] | null;
+            /**
+             * Blocked
+             * @description Why a run may not start now: the Data Warehouse is not set up, the Workspace has no agent model, or (Mart) Core has no fact yet. Null: it may.
+             */
+            blocked: ("not_set_up" | "no_model" | "no_core_fact") | null;
+        };
+        /** DwIndex */
+        DwIndex: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Name
+             * @description DAWAM's name: `ix_<table>_<col>...`, shortened with a stable hash past the platform's limit. Derived, so it follows a rename.
+             */
+            name: string;
+            /**
+             * Columns
+             * @description Its columns, in order.
+             */
+            columns: components["schemas"]["DwIndexColumn"][];
+            /** Version */
+            version: number;
+            /**
+             * Generated
+             * @description The AI generator created it.
+             */
+            generated: boolean;
+            /**
+             * Edited Fields
+             * @description `columns` once a member made or changed it; a later run never changes it.
+             */
+            edited_fields?: string[];
+        };
+        /** DwIndexColumn */
+        DwIndexColumn: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** DwLookup */
+        DwLookup: {
+            /**
+             * Nk Inputs
+             * @description The staging natural-key columns it matches on.
+             */
+            nk_inputs: string[];
+            /**
+             * As Of Input
+             * @description An SCD2 dimension: the staging date it matches as of.
+             */
+            as_of_input?: string | null;
+        };
+        /** DwSuggestionList */
+        DwSuggestionList: {
+            /** Items */
+            items: components["schemas"]["DwSuggestionOut"][];
+        };
+        /** DwSuggestionOut */
+        DwSuggestionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Layer
+             * @description The Layer whose run suggested it.
+             * @enum {string}
+             */
+            layer: "core" | "mart";
+            /**
+             * Kind
+             * @description `index`: an index of an existing table; `conflict`: a change to a field the member edited.
+             * @enum {string}
+             */
+            kind: "table" | "date" | "column" | "index" | "change" | "conflict";
+            /** Position */
+            position: number;
+            /**
+             * Table Id
+             * Format: uuid
+             */
+            table_id: string;
+            /**
+             * Object Layer
+             * @enum {string}
+             */
+            object_layer: "core" | "mart";
+            /** Table Name */
+            table_name: string;
+            /**
+             * Table Exists
+             * @description The table is in the model already.
+             */
+            table_exists: boolean;
+            /** Table Kind */
+            table_kind: string;
+            /** Column Name */
+            column_name: string | null;
+            /**
+             * Depends On
+             * @description Pending suggestions to accept first; rejecting one rejects this too.
+             */
+            depends_on: string[];
+            table: components["schemas"]["SuggestedTable"] | null;
+            column: components["schemas"]["SuggestedColumn"] | null;
+            /** @description A new index. */
+            index?: components["schemas"]["SuggestedIndex"] | null;
+            /** Changes */
+            changes: components["schemas"]["SuggestedChange"][];
+            /** Job Id */
+            job_id: string | null;
+            /** Created At */
+            created_at: string | null;
         };
         /** DwTable */
         DwTable: {
@@ -7278,6 +7622,21 @@ export interface components {
              * @enum {string}
              */
             status: "present" | "source_removed";
+            /**
+             * Edited Fields
+             * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
+             */
+            edited_fields?: string[];
+            /**
+             * Source Tables
+             * @description The tables of the Layer below its mapping reads.
+             */
+            source_tables?: string[];
+            /**
+             * Indexes
+             * @description Its indexes (Core and Mart, on PostgreSQL, SQL Server and Oracle only).
+             */
+            indexes?: components["schemas"]["DwIndex"][];
         };
         /**
          * DwTableDeletion
@@ -7346,6 +7705,35 @@ export interface components {
              * @enum {string}
              */
             status: "present" | "source_removed";
+            /**
+             * Measure Count
+             * @description Its measure columns.
+             * @default 0
+             */
+            measure_count: number;
+            /**
+             * Fk Count
+             * @description Its foreign keys.
+             * @default 0
+             */
+            fk_count: number;
+            /**
+             * References
+             * @description The tables its foreign keys point to.
+             */
+            references?: string[];
+            /**
+             * Edited
+             * @description A member overrode a field of it or of one of its columns.
+             * @default false
+             */
+            edited: boolean;
+            /**
+             * Index Count
+             * @description Its indexes.
+             * @default 0
+             */
+            index_count: number;
         };
         /** DwUnknownMember */
         DwUnknownMember: {
@@ -10593,6 +10981,14 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** RejectedDwSuggestions */
+        RejectedDwSuggestions: {
+            /**
+             * Removed
+             * @description The suggestion and every one that needed it.
+             */
+            removed: string[];
+        };
         /** RejectedKpiSuggestion */
         RejectedKpiSuggestion: {
             /**
@@ -12540,6 +12936,101 @@ export interface components {
              */
             sent_mode: string | null;
         };
+        /** SuggestedChange */
+        SuggestedChange: {
+            /** Field */
+            field: string;
+            /**
+             * Current
+             * @description The value now (a referenced table by its name).
+             */
+            current: unknown;
+            /**
+             * Suggested
+             * @description The AI's value.
+             */
+            suggested: unknown;
+        };
+        /** SuggestedColumn */
+        SuggestedColumn: {
+            /** Name */
+            name: string;
+            /**
+             * Data Type
+             * @description `{type, length?, precision?, scale?}`.
+             */
+            data_type: {
+                [key: string]: unknown;
+            };
+            /** Role */
+            role: string;
+            /** Additivity */
+            additivity: string | null;
+            /**
+             * References
+             * @description The dimension a foreign key points to.
+             */
+            references: string | null;
+            /** Role Name */
+            role_name: string | null;
+            /**
+             * Lookup
+             * @description A Core fact FK's staging natural-key columns.
+             */
+            lookup: string[];
+            /**
+             * As Of
+             * @description An SCD2 lookup's staging date column.
+             */
+            as_of: string | null;
+            /**
+             * Dawam
+             * @description DAWAM adds it (key, SCD2 history or audit column).
+             */
+            dawam: boolean;
+        };
+        /** SuggestedIndex */
+        SuggestedIndex: {
+            /**
+             * Name
+             * @description DAWAM's name for it, from the table and its columns.
+             */
+            name: string;
+            /**
+             * Columns
+             * @description Its columns, in order.
+             */
+            columns: string[];
+            /**
+             * Why
+             * @description Why the AI suggests it; not stored on the index.
+             */
+            why: string;
+        };
+        /** SuggestedTable */
+        SuggestedTable: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Grain */
+            grain: string | null;
+            /** Fact Type */
+            fact_type: string | null;
+            /** Scd Type */
+            scd_type: number | null;
+            /** Is Aggregate */
+            is_aggregate: boolean;
+            /** Columns */
+            columns: components["schemas"]["SuggestedColumn"][];
+            /**
+             * Indexes
+             * @description Its indexes, created with it.
+             */
+            indexes?: components["schemas"]["SuggestedIndex"][];
+        };
         /** SuggestionIds */
         SuggestionIds: {
             /** Ids */
@@ -13022,6 +13513,19 @@ export interface components {
              * @description Staging only: the codes of review flags to mark reviewed without changing the value (keep the generated one). Works on a hashed column too.
              */
             keep_flags?: string[] | null;
+        };
+        /** UpdateDwIndexRequest */
+        UpdateDwIndexRequest: {
+            /**
+             * Version
+             * @description The `version` you last saw.
+             */
+            version: number;
+            /**
+             * Columns
+             * @description The table's columns, in the new order.
+             */
+            columns: string[];
         };
         /** UpdateDwTableRequest */
         UpdateDwTableRequest: {
@@ -15755,6 +16259,137 @@ export interface operations {
             };
         };
     };
+    createDwIndex: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDwIndexRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DwIndex"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteDwIndex: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+                dw_index_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateDwIndex: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+                dw_index_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDwIndexRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DwIndex"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getTableMapping: {
         parameters: {
             query?: never;
@@ -17139,6 +17774,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LayerApproval"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listDwSuggestions: {
+        parameters: {
+            query: {
+                layer: "core" | "mart";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DwSuggestionList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptDwSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rejectDwSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectedDwSuggestions"];
                 };
             };
             /** @description Validation error */
@@ -24562,7 +25319,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace_id?: string | null;
-                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `file_indexing`, `search` or `unknown`. */
+                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`. */
                 feature?: string | null;
                 /** @description `running`, `completed`, `partial` or `failed`. */
                 status?: string | null;
@@ -25582,6 +26339,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KpiSuggestionJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDwGeneration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                layer: "core" | "mart";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DwGenerationState"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startDwGeneration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                layer: "core" | "mart";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DwGenerationJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    regenerateDwTable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DwGenerationJob"];
                 };
             };
             /** @description Validation error */

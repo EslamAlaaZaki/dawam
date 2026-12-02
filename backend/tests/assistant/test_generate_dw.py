@@ -1,28 +1,37 @@
-"""AI generation of the Core and Mart Layers (spec §6.9, story 88): the ``generate_dw_schema``
-tool runs as a job that ends in one Change Set. The model is the scripted fake provider, so
-handles, possible duplicates, user overrides, tombstones and abort paths are deterministic.
-Jobs run inline in tests: the fake model is asked for the job's turns in order."""
+"""AI generation of the Core and Mart Layers (spec §6.9, stories 88, 98, 98a): Generate Core
+layer, Generate Mart layer and Regenerate this table start a ``dw_generate`` job, which the
+Assistant's ``generate_dw_schema`` starts too; its design lands as suggestions in Model >
+Suggested, one row per change, which the member accepts or rejects. No Change Set is made. The
+model is the scripted fake provider, so handles, possible duplicates, user overrides,
+tombstones and abort paths are deterministic. Jobs run inline in tests: the fake model is asked
+for the job's turns in order."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from dawam.modules.assistant import DW_GENERATE_JOB
 from dawam.modules.assistant.internal.tools import _generated_table, _GenTable
-from dawam.modules.changesets.api import change_set_service
-from dawam.modules.jobs import JobService
+from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import LlmError, Reply
 from dawam.modules.warehouse import GenerationService
-from dawam.modules.warehouse.generation import DwTableHandler, GenerationPlan, _Planner
+from dawam.modules.warehouse.generation import (
+    GENERATOR,
+    DwColumnHandler,
+    DwTableHandler,
+    GenerationPlan,
+    _Planner,
+)
 from dawam.modules.warehouse.score_trigger import ScoreScheduler
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
 from tests.assistant.test_chat import ask, conversation, tool
-from tests.assistant.test_jobs import jobs_of, submit
 from tests.assistant.test_jobs import model as model  # a fixture
 from tests.llm.test_roles_budgets import BASE as LLM
 from tests.roles import RoleClients
@@ -36,8 +45,7 @@ def dw(roles: RoleClients) -> str:
     return f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse"
 
 
-@pytest.fixture
-def staged(roles: RoleClients) -> RoleClients:
+def set_up(roles: RoleClients) -> RoleClients:
     """A Data Warehouse with two Staging Tables: customers and orders."""
     editor = roles.client("editor")
     assert editor.post(dw(roles), json={"target_platform": "postgresql"}).status_code == 201
@@ -61,6 +69,11 @@ def staged(roles: RoleClients) -> RoleClients:
     return roles
 
 
+@pytest.fixture
+def staged(roles: RoleClients) -> RoleClients:
+    return set_up(roles)
+
+
 def generation(roles: RoleClients) -> GenerationService:
     state = roles.app.state
     return GenerationService(
@@ -68,8 +81,8 @@ def generation(roles: RoleClients) -> GenerationService:
     )
 
 
-def inputs(roles: RoleClients) -> dict[str, Any]:
-    return generation(roles).inputs(roles.user("editor"), roles.workspace_id)
+def inputs(roles: RoleClients, **kwargs: Any) -> dict[str, Any]:
+    return generation(roles).inputs(roles.user("editor"), roles.workspace_id, **kwargs)
 
 
 def customer(**overrides: Any) -> dict[str, Any]:
@@ -130,7 +143,7 @@ def sales(**overrides: Any) -> dict[str, Any]:
     return table | overrides
 
 
-def run(app, services, roles: RoleClients, fake_llm, *answers: list[dict[str, Any]]):
+def script(fake_llm, *answers: list[dict[str, Any]]) -> None:
     """A generation job whose model reads the inputs, then answers each of ``answers`` in
     turn (a later one after the tool reported problems)."""
     fake_llm.script(
@@ -141,20 +154,25 @@ def run(app, services, roles: RoleClients, fake_llm, *answers: list[dict[str, An
         ),
         Reply(text="Generated the model."),
     )
-    job = submit(app, services, roles, task="Generate the DW Schema")
-    return approve_all(app, services, roles, job)
 
 
-def approve_all(app, services, roles: RoleClients, job):
-    """Regenerating an existing Layer asks the member first: say yes until the job is done."""
-    queue = JobService(app.state.engine, runner=services.jobs, clock=services.clock)
-    while job.status == "paused":
-        response = roles.client("owner").post(
-            f"/api/v1/jobs/{job.id}/answer", json={"answer": "yes"}
-        )
-        assert response.status_code == 200, response.text
-        job = queue.get(roles.user("owner"), job.id)
-    return job
+def status(roles: RoleClients, layer: str = "core") -> dict[str, Any]:
+    response = roles.client("editor").get(f"{dw(roles)}/generation/{layer}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def run(
+    roles: RoleClients, fake_llm, *answers: list[dict[str, Any]], layer: str = "core", table=None
+) -> dict[str, Any]:
+    """Press Generate (or Regenerate this table); the job runs inline. Its final state."""
+    script(fake_llm, *answers)
+    # Each run starts later than the last, so "the Layer's newest run" is this one.
+    roles.app.state.services.clock.advance(timedelta(seconds=1))
+    path = f"tables/{table}/regenerate" if table else f"generation/{layer}"
+    response = roles.client("editor").post(f"{dw(roles)}/{path}")
+    assert response.status_code == 202, response.text
+    return status(roles, layer)["job"]
 
 
 def results(fake_llm) -> list[str]:
@@ -167,28 +185,35 @@ def results(fake_llm) -> list[str]:
 
 
 def change_sets(roles: RoleClients) -> list[dict[str, Any]]:
-    """As the editor, who started the job (a Change Set of a private chat is theirs)."""
+    """As the editor, who starts everything here (a Change Set of a private chat is theirs)."""
     response = roles.client("editor").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
     assert response.status_code == 200, response.text
     return response.json()["items"]
 
 
-def pending(roles: RoleClients) -> dict[str, Any]:
-    [change_set] = [c for c in change_sets(roles) if c["status"] == "pending"]
-    response = roles.client("editor").get(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set['id']}"
-    )
+def suggested(roles: RoleClients, layer: str = "core") -> list[dict[str, Any]]:
+    response = roles.client("editor").get(f"{dw(roles)}/suggestions", params={"layer": layer})
     assert response.status_code == 200, response.text
-    return response.json()
+    return response.json()["items"]
 
 
-def accept(roles: RoleClients, change_set_id: str, item_ids: list[str] | None = None) -> dict:
-    body = {} if item_ids is None else {"item_ids": item_ids}
-    response = roles.client("editor").post(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set_id}/accept", json=body
-    )
+def accept(roles: RoleClients, suggestion_id: str, status_code: int = 204, role: str = "editor"):
+    response = roles.client(role).post(f"{dw(roles)}/suggestions/{suggestion_id}/accept")
+    assert response.status_code == status_code, response.text
+    return response
+
+
+def reject(roles: RoleClients, suggestion_id: str) -> list[str]:
+    response = roles.client("editor").post(f"{dw(roles)}/suggestions/{suggestion_id}/reject")
     assert response.status_code == 200, response.text
-    return response.json()
+    return response.json()["removed"]
+
+
+def accept_all(roles: RoleClients, layer: str = "core") -> None:
+    """Accept every suggestion, each once what it needs is accepted."""
+    while rows := suggested(roles, layer):
+        ready = next(r for r in rows if not r["depends_on"])
+        accept(roles, ready["id"])
 
 
 def tables(roles: RoleClients) -> dict[str, dict[str, Any]]:
@@ -223,17 +248,48 @@ def again(roles: RoleClients, of: str = "dim_customer", **overrides: Any) -> dic
     return table | overrides
 
 
-def generate_first(app, services, roles, fake_llm) -> dict[str, dict[str, Any]]:
-    job = run(app, services, roles, fake_llm, [customer(), sales()])
-    assert job.status == "succeeded", job.error
-    accept(roles, pending(roles)["change_set"]["id"])
+def generate_first(roles, fake_llm) -> dict[str, dict[str, Any]]:
+    job = run(roles, fake_llm, [customer(), sales()])
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(roles)
     return tables(roles)
 
 
-# -- the first generation ------------------------------------------------------------------
+# -- starting a run ------------------------------------------------------------------------
 
 
-def test_the_chat_hands_generation_to_a_job_that_ends_in_one_change_set(staged, model, fake_llm):
+def test_generate_core_layer_starts_a_job_whose_design_lands_as_suggestions(
+    staged, model, fake_llm
+):
+    job = run(staged, fake_llm, [customer(), sales()])
+
+    assert job["status"] == "succeeded" and job["suggestions"] == 3
+    assert job["title"] == "Generate the Core layer"
+    rows = suggested(staged)
+    # The date dimension first (there was none), then dimensions, then facts.
+    assert [(r["kind"], r["table_name"]) for r in rows] == [
+        ("date", "dim_date"),
+        ("table", "dim_customer"),
+        ("table", "fact_sales"),
+    ]
+    fact = rows[2]
+    assert set(fact["depends_on"]) == {rows[0]["id"], rows[1]["id"]}
+    assert {c["name"] for c in rows[1]["table"]["columns"] if c["dawam"]} >= {
+        "dim_customer_key",
+        "scd_valid_from",
+        "dw_created_ts",
+    }
+    assert change_sets(staged) == []  # no Change Set, and nothing in the model yet
+    assert "core.dim_customer" not in tables(staged)
+    [notice] = [
+        n
+        for n in staged.client("editor").get("/api/v1/notifications").json()["items"]
+        if n["ref_type"] == "dw_core_suggestions"
+    ]
+    assert notice["message"].startswith("Core layer: 3 suggestions.")
+
+
+def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema"),)),  # the chat
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),  # the job reads the inputs
@@ -243,48 +299,94 @@ def test_the_chat_hands_generation_to_a_job_that_ends_in_one_change_set(staged, 
     )
     editor = staged.client("editor")
 
-    events = ask(editor, staged, conversation(editor, staged), "Generate the core layer")
+    events = ask(editor, staged, conversation(editor, staged), "Generate the core and mart layers")
 
     [(_, started)] = [e for e in events if e[0] == "tool"]
     assert started["name"] == "generate_dw_schema" and started["status"] == "ok"
-    [job] = jobs_of(staged)
-    assert job["status"] == "succeeded"
-    assert job["log"].count("generate_dw_schema ok") == 2
-    detail = pending(staged)
-    change_set = detail["change_set"]
-    assert change_set["origin"] == "ai" and change_set["scope"] == {"kind": "dw_generation"}
-    labels = [i["label"] for i in detail["items"]]
-    # The date dimension first (there was none), then dimensions, then facts.
-    assert labels == ["core.dim_date", "core.dim_customer", "core.fact_sales"]
-    fact = detail["items"][2]
-    assert len(fact["depends_on"]) == 2  # on the dimension and the date dimension
-    assert all(i["operation"] == "create" for i in detail["items"])
+    told = [c.messages[-1].content or "" for c in fake_llm.calls if c.kind == "chat"][-1]
+    assert '"started"' in told and "Core > Model > Suggested" in told
+    assert "generate the Mart layer" in told  # never chained
+    assert status(staged)["job"]["status"] == "succeeded"
+    assert status(staged, "mart")["job"] is None
+    assert len(suggested(staged)) == 3
+    assert change_sets(staged) == []
 
 
-def test_the_model_reads_staging_kpis_and_handles_never_ids(app, services, staged, model, fake_llm):
-    staged.client("editor").post(
-        f"/api/v1/workspaces/{staged.workspace_id}/kpis",
-        json={"name": "Net Sales", "definition": "Sales after returns"},
+def test_a_run_already_going_is_refused_and_the_assistant_reports_it(staged, model, fake_llm):
+    queue = QueuedJobRunner()
+    queue.register(DW_GENERATE_JOB, lambda params, ctx: None)
+    state = staged.app.state
+    waiting = JobService(state.engine, runner=queue, clock=state.services.clock).submit(
+        staged.workspace_id,
+        DW_GENERATE_JOB,
+        {"layer": "core", "workspace_id": str(staged.workspace_id)},
+        title="Generate the Core layer",
+        created_by=staged.user("editor").id,
     )
-    generate_first(app, services, staged, fake_llm)
 
-    run(app, services, staged, fake_llm, [customer()])
+    response = staged.client("editor").post(f"{dw(staged)}/generation/core")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "dw_generation_running"
 
-    seen = fake_llm.calls[-2].messages[-1].content or ""  # what the read returned
-    for table in tables(staged).values():
-        assert table["id"] not in seen  # handles stand for objects
-    read = inputs(staged)
-    assert {t["name"] for t in read["staging"]} == {CUSTOMERS, ORDERS}
-    assert read["date_dimension"]["exists"] is True
-    [dim] = [t for t in read["existing"] if t["name"] == "dim_customer"]
-    assert dim["generated"] is True and dim["handle"] in seen
-    assert "Net Sales" in seen
+    fake_llm.script(Reply(tool_calls=(tool("generate_dw_schema"),)), Reply(text="Already."))
+    editor = staged.client("editor")
+    events = ask(editor, staged, conversation(editor, staged), "Generate the core layer")
+    [(_, shown)] = [e for e in events if e[0] == "tool"]
+    assert shown["status"] == "ok"  # reported, not an error
+    told = [c.messages[-1].content or "" for c in fake_llm.calls if c.kind == "chat"][-1]
+    assert "already_running" in told and str(waiting.id) in told
+
+
+def test_a_viewer_cannot_generate(staged, model, fake_llm):
+    response = staged.client("viewer").post(f"{dw(staged)}/generation/core")
+
+    assert response.status_code == 403
+    fake_llm.script(Reply(tool_calls=(tool("generate_dw_schema"),)), Reply(text="ok"))
+    viewer = staged.client("viewer")
+    events = ask(viewer, staged, conversation(viewer, staged), "Generate")
+    assert [e[1]["status"] for e in events if e[0] == "tool"] == ["refused"]
+    assert status(staged)["job"] is None
+
+
+def test_a_run_needs_the_warehouse_set_up(roles, model):
+    assert status(roles)["blocked"] == "not_set_up"
+    response = roles.client("editor").post(f"{dw(roles)}/generation/core")
+    assert response.status_code == 409
+    assert response.json()["error"]["details"]["reason"] == "not_set_up"
+
+
+def test_a_run_needs_an_agent_model(staged):
+    assert status(staged)["blocked"] == "no_model"
+    response = staged.client("editor").post(f"{dw(staged)}/generation/core")
+    assert response.status_code == 409
+    assert response.json()["error"]["details"]["reason"] == "no_model"
+
+
+def test_mart_is_blocked_until_core_has_a_fact(staged, model, fake_llm):
+    assert status(staged, "mart")["blocked"] == "no_core_fact"
+    response = staged.client("editor").post(f"{dw(staged)}/generation/mart")
+    assert response.status_code == 409
+    assert response.json()["error"]["details"]["reason"] == "no_core_fact"
+    fake_llm.script(
+        Reply(tool_calls=(tool("generate_dw_schema", layer="mart"),)), Reply(text="No.")
+    )
+    editor = staged.client("editor")
+    ask(editor, staged, conversation(editor, staged), "Generate the mart layer")
+    assert status(staged, "mart")["job"] is None  # the Assistant cannot bypass it
+
+    run(staged, fake_llm, [customer(), sales()])  # suggested, not accepted: still blocked
+    assert status(staged, "mart")["blocked"] == "no_core_fact"
+    accept_all(staged)
+    assert status(staged, "mart")["blocked"] is None
+
+
+# -- accepting and rejecting --------------------------------------------------------------
 
 
 def test_accepting_creates_kimball_tables_with_keys_scd2_lookups_and_provenance(
-    app, services, staged, model, fake_llm
+    staged, model, fake_llm
 ):
-    model_tables = generate_first(app, services, staged, fake_llm)
+    model_tables = generate_first(staged, fake_llm)
 
     dim, fact, date = (
         model_tables["core.dim_customer"],
@@ -314,142 +416,235 @@ def test_accepting_creates_kimball_tables_with_keys_scd2_lookups_and_provenance(
     assert stored["generation_key"] and stored["edited_fields"] == []
     assert stored["generated"]["scd_type"] == 2
     assert stored["generated"]["name"] == "dim_customer"
+    assert change_sets(staged) == []
 
 
-def test_a_problem_is_reported_to_the_model_which_fixes_it(app, services, staged, model, fake_llm):
+def test_a_suggestion_waits_for_the_one_it_needs(staged, model, fake_llm):
+    run(staged, fake_llm, [customer(), sales()])
+    date, dim, fact = suggested(staged)
+
+    response = accept(staged, fact["id"], 409)
+
+    error = response.json()["error"]
+    assert error["code"] == "suggestion_blocked"
+    assert error["message"] == "Accept core.dim_customer, core.dim_date first." or (
+        error["message"] == "Accept core.dim_date, core.dim_customer first."
+    )
+    accept(staged, date["id"])
+    assert accept(staged, fact["id"], 409).json()["error"]["message"] == (
+        "Accept core.dim_customer first."
+    )
+    accept(staged, dim["id"])
+    accept(staged, fact["id"])
+    assert suggested(staged) == []
+
+
+def test_rejecting_a_suggestion_rejects_those_that_need_it(staged, model, fake_llm):
+    run(staged, fake_llm, [customer(), sales()])
+    date, dim, fact = suggested(staged)
+
+    removed = reject(staged, dim["id"])
+
+    assert set(removed) == {dim["id"], fact["id"]}
+    assert [r["id"] for r in suggested(staged)] == [date["id"]]
+    assert "core.dim_customer" not in tables(staged)  # nothing remembered, nothing applied
+
+
+def test_a_viewer_cannot_accept_or_reject(staged, model, fake_llm):
+    run(staged, fake_llm, [customer(), sales()])
+    date = suggested(staged)[0]
+
+    accept(staged, date["id"], 403, role="viewer")
+    response = staged.client("viewer").post(f"{dw(staged)}/suggestions/{date['id']}/reject")
+    assert response.status_code == 403
+
+
+def test_a_problem_is_reported_to_the_model_which_fixes_it(staged, model, fake_llm):
     bad = sales(grain=None)
     bad["columns"][3] = {**bad["columns"][3], "additivity": None}
 
-    job = run(app, services, staged, fake_llm, [customer(), bad], [customer(), sales()])
+    job = run(staged, fake_llm, [customer(), bad], [customer(), sales()])
 
-    assert job.status == "succeeded"
+    assert job["status"] == "succeeded"
     first, second = results(fake_llm)[1:]
     assert '"not_collected"' in first
     assert "grain" in first and "additivity" in first
     assert '"collected"' in second
-    assert len(pending(staged)["items"]) == 3
+    assert len(suggested(staged)) == 3
 
 
 # -- regeneration --------------------------------------------------------------------------
 
 
-def test_an_ai_rename_through_its_handle_stays_a_rename(app, services, staged, model, fake_llm):
-    before = generate_first(app, services, staged, fake_llm)["core.dim_customer"]
+def test_a_rerun_replaces_every_pending_suggestion_of_the_layer(staged, model, fake_llm):
+    run(staged, fake_llm, [customer(), sales()])
+    before = {r["id"] for r in suggested(staged)}
+
+    run(staged, fake_llm, [customer()])
+
+    after = suggested(staged)
+    assert [r["table_name"] for r in after] == ["dim_customer"]
+    assert not before & {r["id"] for r in after}
+
+
+def test_a_one_table_run_replaces_only_that_tables_suggestions(staged, model, fake_llm):
+    model_tables = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [again(staged, description="A buyer."), customer(name="dim_buyer")])
+    buyer = next(r for r in suggested(staged) if r["table_name"] == "dim_buyer")
+
+    job = run(
+        staged,
+        fake_llm,
+        [again(staged, description="A shopper.")],
+        table=model_tables["core.dim_customer"]["id"],
+    )
+
+    assert job["title"] == "Regenerate core.dim_customer" and job["status"] == "succeeded"
+    rows = suggested(staged)
+    assert buyer["id"] in {r["id"] for r in rows}  # another table's row stays
+    [change] = [r for r in rows if r["table_name"] == "dim_customer"]
+    assert change["changes"] == [
+        {
+            "field": "description",
+            "current": "One row per customer version.",
+            "suggested": "A shopper.",
+        }
+    ]
+
+
+def test_an_ai_rename_through_its_handle_stays_a_rename(staged, model, fake_llm):
+    before = generate_first(staged, fake_llm)["core.dim_customer"]
     key = provenance(staged, before["id"])["generation_key"]
 
-    run(app, services, staged, fake_llm, [again(staged, name="dim_client")])
+    run(staged, fake_llm, [again(staged, name="dim_client")])
 
-    detail = pending(staged)
-    assert detail["change_set"]["origin"] == "regeneration"
-    [item] = detail["items"]
-    assert item["operation"] == "update" and item["object_id"] == before["id"]
-    assert item["payload"]["name"] == "dim_client" and item["is_conflict"] is False
-    accept(staged, detail["change_set"]["id"])
+    [row] = suggested(staged)
+    assert row["kind"] == "change" and row["table_id"] == before["id"]
+    assert row["changes"] == [
+        {"field": "name", "current": "dim_customer", "suggested": "dim_client"}
+    ]
+    accept(staged, row["id"])
     after = tables(staged)["core.dim_client"]
     assert after["id"] == before["id"]
     assert provenance(staged, after["id"])["generation_key"] == key
 
 
-def test_a_new_table_never_takes_the_name_a_rename_gives(app, services, staged, model, fake_llm):
-    generate_first(app, services, staged, fake_llm)
+def test_a_new_table_never_takes_the_name_a_rename_gives(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
 
-    run(
-        app,
-        services,
-        staged,
-        fake_llm,
-        [again(staged, name="dim_client"), customer(name="dim_client")],
-    )
+    run(staged, fake_llm, [again(staged, name="dim_client"), customer(name="dim_client")])
 
-    detail = pending(staged)
-    [create] = [i for i in detail["items"] if i["operation"] == "create"]
-    assert create["payload"]["name"] == "dim_client_2"
-    accept(staged, detail["change_set"]["id"])
+    [create] = [r for r in suggested(staged) if r["kind"] == "table"]
+    assert create["table_name"] == "dim_client_2"
+    accept_all(staged)
     assert {"core.dim_client", "core.dim_client_2"} <= set(tables(staged))
 
 
-def test_user_overrides_survive_regeneration_unless_accepted_as_conflicts(
-    app, services, staged, model, fake_llm
-):
-    dim = generate_first(app, services, staged, fake_llm)["core.dim_customer"]
+def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
     response = staged.client("editor").patch(
         f"{dw(staged)}/tables/{dim['id']}",
         json={"version": dim["version"], "description": "Customers, as the business sees them."},
     )
     assert response.status_code == 200, response.text
     assert provenance(staged, dim["id"])["edited_fields"] == ["description"]
+    assert tables(staged)["core.dim_customer"]["edited_fields"] == ["description"]
 
-    # The AI repeats what it said before: the user's value stands, nothing is proposed.
-    run(app, services, staged, fake_llm, [again(staged)])
-    assert not [c for c in change_sets(staged) if c["status"] == "pending"]
+    # The AI repeats what it said before: the user's value stands, nothing is suggested.
+    run(staged, fake_llm, [again(staged)])
+    assert suggested(staged) == []
 
-    # The AI changes its mind: the override is a conflict; other fields are plain items.
-    run(
-        app,
-        services,
-        staged,
-        fake_llm,
-        [again(staged, description="A buyer.", scd_type=1)],
-    )
-    items = pending(staged)["items"]
-    [plain] = [i for i in items if not i["is_conflict"]]
-    [conflict] = [i for i in items if i["is_conflict"]]
-    assert plain["payload"]["scd_type"] == 1 and "description" not in plain["payload"]
-    assert conflict["payload"]["description"] == "A buyer."
+    # The AI changes its mind: the override is a conflict; another field is a change.
+    run(staged, fake_llm, [again(staged, description="A buyer.", scd_type=1)])
+    rows = suggested(staged)
+    [plain] = [r for r in rows if r["kind"] == "change"]
+    [conflict] = [r for r in rows if r["kind"] == "conflict"]
+    assert [c["field"] for c in plain["changes"]] == ["scd_type"]
+    assert conflict["changes"] == [
+        {
+            "field": "description",
+            "current": "Customers, as the business sees them.",
+            "suggested": "A buyer.",
+        }
+    ]
 
-    accept(staged, pending(staged)["change_set"]["id"], [plain["id"]])  # not the conflict
+    accept(staged, plain["id"])  # not the conflict
     assert tables(staged)["core.dim_customer"]["description"] == (
         "Customers, as the business sees them."
     )
 
 
-def test_an_accepted_conflict_takes_the_ai_value_and_ends_the_override(
-    app, services, staged, model, fake_llm
-):
-    dim = generate_first(app, services, staged, fake_llm)["core.dim_customer"]
+def test_a_rerun_that_leaves_out_descriptions_never_suggests_blanking_them(staged, model, fake_llm):
+    described = customer()
+    described["columns"] = [
+        {**c, "description": "As the customer gave it.", "semantic_type": "city"}
+        if c["name"] == "city"
+        else c
+        for c in described["columns"]
+    ]
+    job = run(staged, fake_llm, [described, sales()])
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged)
+
+    # The model sees what it would otherwise have to repeat blind.
+    existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
+    city = next(c for c in existing["columns"] if c["name"] == "city")
+    assert city["description"] == "As the customer gave it."
+    assert city["semantic_type"] == "city"
+
+    # A rerun of the same design without the descriptions suggests nothing.
+    dim_id = tables(staged)["core.dim_customer"]["id"]
+    run(staged, fake_llm, [again(staged, description="")], table=dim_id)
+    assert suggested(staged) == []
+    columns = {c["name"]: c for c in tables(staged)["core.dim_customer"]["columns"]}
+    assert columns["city"]["description"] == "As the customer gave it."
+    assert tables(staged)["core.dim_customer"]["description"] == "One row per customer version."
+
+
+def test_an_accepted_conflict_takes_the_ai_value_and_ends_the_override(staged, model, fake_llm):
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
     staged.client("editor").patch(
         f"{dw(staged)}/tables/{dim['id']}", json={"version": dim["version"], "description": "Mine"}
     )
 
-    run(app, services, staged, fake_llm, [again(staged, description="A buyer.")])
-    accept(staged, pending(staged)["change_set"]["id"])
+    run(staged, fake_llm, [again(staged, description="A buyer.")])
+    [conflict] = suggested(staged)
+    assert conflict["kind"] == "conflict"
+    accept(staged, conflict["id"])
 
     assert tables(staged)["core.dim_customer"]["description"] == "A buyer."
     stored = provenance(staged, dim["id"])
     assert stored["edited_fields"] == [] and stored["generated"]["description"] == "A buyer."
 
 
+def test_a_suggestion_whose_field_changed_since_is_stale(staged, model, fake_llm):
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
+    run(staged, fake_llm, [again(staged, description="A buyer.")])
+    staged.client("editor").patch(
+        f"{dw(staged)}/tables/{dim['id']}", json={"version": dim["version"], "description": "Mine"}
+    )
+
+    [row] = suggested(staged)
+    assert accept(staged, row["id"], 409).json()["error"]["code"] == "suggestion_stale"
+
+
 @pytest.mark.parametrize("handle", [None, "tgarbled"])
 def test_a_missing_or_garbled_handle_becomes_a_flagged_possible_duplicate(
-    app, services, staged, model, fake_llm, handle
+    staged, model, fake_llm, handle
 ):
-    generate_first(app, services, staged, fake_llm)
+    generate_first(staged, fake_llm)
 
-    run(app, services, staged, fake_llm, [customer(handle=handle)])
+    run(staged, fake_llm, [customer(handle=handle)])
 
-    [item] = pending(staged)["items"]
-    assert item["operation"] == "create"
-    assert item["payload"]["name"] == "dim_customer_2"  # the name is taken
-    assert item["payload"]["review_flags"][0]["code"] == "possible_duplicate"
-    assert "possible duplicate of core.dim_customer" in item["label"]
-
-
-def test_similar_columns_under_a_new_name_are_a_possible_duplicate(
-    app, services, staged, model, fake_llm
-):
-    generate_first(app, services, staged, fake_llm)
-
-    run(app, services, staged, fake_llm, [customer(name="dim_buyer")])
-
-    [item] = pending(staged)["items"]
-    assert item["payload"]["name"] == "dim_buyer"
-    assert "possible duplicate of core.dim_customer" in item["label"]
+    [row] = suggested(staged)
+    assert row["kind"] == "table" and row["table_name"] == "dim_customer_2"  # the name is taken
+    accept(staged, row["id"])
+    flags = tables(staged)["core.dim_customer_2"]["review_flags"]
+    assert flags[0]["code"] == "possible_duplicate"
 
 
-def test_a_new_column_of_an_existing_table_is_created_with_its_own_key(
-    app, services, staged, model, fake_llm
-):
-    generate_first(app, services, staged, fake_llm)
+def test_a_new_column_of_an_existing_table_is_one_suggestion(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
     read = inputs(staged)
     dim = next(t for t in read["existing"] if t["name"] == "dim_customer")
     columns = [
@@ -463,101 +658,101 @@ def test_a_new_column_of_an_existing_table_is_created_with_its_own_key(
         "role": "attribute",
     }
 
-    run(
-        app,
-        services,
-        staged,
-        fake_llm,
-        [customer(handle=dim["handle"], columns=[*columns, segment])],
-    )
+    run(staged, fake_llm, [customer(handle=dim["handle"], columns=[*columns, segment])])
 
-    [item] = pending(staged)["items"]
-    assert item["object_type"] == "dw_column" and item["operation"] == "create"
-    accept(staged, pending(staged)["change_set"]["id"])
+    [row] = suggested(staged)
+    assert row["kind"] == "column" and row["column_name"] == "segment"
+    accept(staged, row["id"])
     assert "segment" in {c["name"] for c in tables(staged)["core.dim_customer"]["columns"]}
 
 
-def test_a_generated_table_a_user_deleted_is_never_proposed_again(
-    app, services, staged, model, fake_llm
-):
-    model_tables = generate_first(app, services, staged, fake_llm)
+def test_a_generated_table_a_user_deleted_is_never_suggested_again(staged, model, fake_llm):
+    model_tables = generate_first(staged, fake_llm)
     for name in ("core.fact_sales", "core.dim_customer"):
         response = staged.client("owner").delete(f"{dw(staged)}/tables/{model_tables[name]['id']}")
         assert response.status_code == 204, response.text
 
-    run(app, services, staged, fake_llm, [customer()])
+    run(staged, fake_llm, [customer()])
 
-    assert not [c for c in change_sets(staged) if c["status"] == "pending"]
+    assert suggested(staged) == []
     assert "deleted_by_user" in results(fake_llm)[1]
     assert "core.dim_customer" in inputs(staged)["deleted_by_users"]
+
+
+# -- the Mart Layer --------------------------------------------------------------------------
+
+
+def test_mart_reads_accepted_core_only_and_suggests_mart_only(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    run(staged, fake_llm, [again(staged), as_is(staged, "fact_sales"), customer(name="dim_buyer")])
+    assert [r["table_name"] for r in suggested(staged)] == ["dim_buyer"]  # pending Core
+
+    job = run(staged, fake_llm, [mart_sales()], layer="mart")
+
+    assert job["status"] == "succeeded", job["error"]
+    seen = fake_llm.calls[-2].messages[-1].content or ""  # what the read returned
+    assert "dim_buyer" not in seen and "dim_customer" in seen
+    [row] = suggested(staged, "mart")
+    assert row["kind"] == "table" and row["object_layer"] == "mart"
+    assert len(suggested(staged)) == 1  # the Core suggestion is untouched
+    accept(staged, row["id"])
+    # Now two tables reference the Core dimension: recomputed as conformed after the accept.
+    assert tables(staged)["core.dim_customer"]["is_conformed"] is True
+
+
+def test_a_layer_run_describes_that_layer_only(staged):
+    with pytest.raises(ApiError) as caught:
+        plan(staged, [customer(), sales(), mart_sales()], layer="core")
+    assert caught.value.code == "invalid_generation"
+    assert "fact_daily_sales" in str(caught.value.details["problems"])
+
+
+def test_core_inputs_leave_out_the_mart_layer(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    run(staged, fake_llm, [mart_sales()], layer="mart")
+    accept_all(staged, "mart")
+
+    core = {t["name"] for t in inputs(staged, layer="core")["existing"]}
+    mart = {t["name"] for t in inputs(staged, layer="mart")["existing"]}
+    assert "fact_daily_sales" not in core and "fact_daily_sales" in mart
+    assert "dim_customer" in mart  # Mart reads Core
 
 
 # -- abort paths ---------------------------------------------------------------------------
 
 
-def test_a_provider_failure_after_generating_leaves_no_change_set(
-    app, services, staged, model, fake_llm
-):
+def test_a_provider_failure_after_generating_leaves_no_suggestion(staged, model, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),
         Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer()]),)),
         LlmError("auth", "The provider refused the API key."),
     )
 
-    job = submit(app, services, staged, task="Generate the DW Schema")
+    staged.client("editor").post(f"{dw(staged)}/generation/core")
 
-    assert job.status == "failed"
-    assert "generate_dw_schema ok" in job.log  # the log is kept
-    assert change_sets(staged) == []
+    job = status(staged)["job"]
+    assert job["status"] == "failed"
+    assert suggested(staged) == [] and change_sets(staged) == []
 
 
-def test_a_spent_budget_aborts_generation_with_no_change_set(
-    app, services, staged, model, fake_llm, admin_client
-):
+def test_a_spent_budget_aborts_generation_with_no_suggestion(staged, model, fake_llm, admin_client):
     budget = admin_client.put(
         f"{LLM}/budgets/workspaces/{staged.workspace_id}", json={"monthly_token_budget": 0}
     )
     assert budget.status_code in (200, 204), budget.text
 
-    job = submit(app, services, staged, task="Generate the DW Schema")
+    staged.client("editor").post(f"{dw(staged)}/generation/core")
 
-    assert job.status == "failed" and "budget" in (job.error or "")
-    assert change_sets(staged) == []
-
-
-def test_a_viewer_cannot_generate(staged, model, fake_llm):
-    fake_llm.script(Reply(tool_calls=(tool("generate_dw_schema"),)), Reply(text="ok"))
-    viewer = staged.client("viewer")
-
-    events = ask(viewer, staged, conversation(viewer, staged), "Generate")
-
-    assert [e[1]["status"] for e in events if e[0] == "tool"] == ["refused"]
-    assert jobs_of(staged) == []
-
-
-def test_regenerating_an_existing_layer_pauses_but_the_first_generation_does_not(
-    app, services, staged, model, fake_llm
-):
-    first = run(app, services, staged, fake_llm, [customer(), sales()])
-    assert first.status == "succeeded"  # no Core or Mart Layer yet: no question
-    accept(staged, pending(staged)["change_set"]["id"])
-
-    fake_llm.script(
-        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[again(staged)]),)),
-        Reply(text="Done."),
-    )
-    job = submit(app, services, staged, task="Generate the DW Schema")
-
-    [paused] = [j for j in jobs_of(staged) if j["id"] == str(job.id)]
-    assert paused["status"] == "paused" and "regenerate" in paused["question"]
-    assert approve_all(app, services, staged, job).status == "succeeded"
+    job = status(staged)["job"]
+    assert job["status"] == "failed" and "budget" in (job["error"] or "")
+    assert suggested(staged) == []
 
 
 # -- a plan that is collected always applies (#617) ---------------------------------------
 
 
 def plan(roles: RoleClients, model_tables: list[dict[str, Any]], **kwargs: Any) -> GenerationPlan:
-    """Planning as the tool does it, without a job."""
+    """Planning as the job does it."""
     return generation(roles).plan(
         roles.user("editor"),
         roles.workspace_id,
@@ -574,22 +769,89 @@ def problems(roles: RoleClients, model_tables: list[dict[str, Any]]) -> list[str
 
 
 def apply_plan(roles: RoleClients, planned: GenerationPlan) -> None:
-    """Propose the plan as its Change Set and accept every item, for real."""
-    service = change_set_service(SimpleNamespace(app=roles.app))  # type: ignore[arg-type]
-    detail = service.propose(
-        roles.user("editor"),
-        roles.workspace_id,
-        origin=planned.origin,
-        scope=planned.scope,
-        title="Generate",
-        items=planned.items,
-    )
-    result = accept(roles, str(detail.change_set.id))
-    assert result["skipped"] == [] and len(result["accepted"]) == len(planned.items)
+    """Apply every planned item for real, in order, through the handlers an accepted
+    suggestion goes through, as the generator."""
+    handlers = {"dw_table": DwTableHandler(), "dw_column": DwColumnHandler()}
+    at = datetime.now(UTC)
+    with Session(roles.app.state.engine) as db, db.begin():
+        for item in planned.items:
+            handler = handlers[item.object_type]
+            handler.validate(db, roles.workspace_id, item.operation, item.object_id, item.payload)
+            handler.apply(
+                db,
+                roles.workspace_id,
+                item.operation,
+                item.object_id,
+                item.payload,
+                at=at,
+                scope=GENERATOR,
+            )
 
 
 def column_of(name: str, role: str = "attribute", **extra: Any) -> dict[str, Any]:
     return {"name": name, "data_type": {"type": "string", "length": 20}, "role": role} | extra
+
+
+# -- a foreign key takes its key's type ------------------------------------------------------
+
+
+def fk_types(roles: RoleClients, table: str) -> dict[str, str]:
+    return {
+        c["name"]: c["data_type"]["type"]
+        for c in tables(roles)[table]["columns"]
+        if c["role"] == "fk"
+    }
+
+
+def test_a_core_foreign_key_takes_its_keys_type_whatever_the_model_wrote(staged, model, fake_llm):
+    wrong = sales()
+    for column in wrong["columns"]:
+        if column["name"] == "customer_key":
+            column["data_type"] = {"type": "integer"}  # the dimension's key is a bigint
+        if column["name"] == "order_date_key":
+            column["data_type"] = {"type": "bigint"}  # the date key is an integer
+    job = run(staged, fake_llm, [customer(), wrong])
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged)
+
+    # DAWAM names them too: after the key they point at.
+    assert fk_types(staged, "core.fact_sales") == {
+        "dim_customer_key": "bigint",
+        "order_date_date_key": "integer",
+    }
+
+
+def test_a_rerun_suggests_the_keys_type_for_a_mismatched_core_foreign_key(staged, model, fake_llm):
+    fact = generate_first(staged, fake_llm)["core.fact_sales"]
+    # A foreign key typed before the rule (an older run): integer to a bigint key.
+    with staged.app.state.engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                'update dw_columns set data_type = \'{"type": "integer"}\' '
+                "where table_id = :t and name = 'dim_customer_key'"
+            ),
+            {"t": fact["id"]},
+        )
+
+    run(staged, fake_llm, [again(staged), as_is(staged, "fact_sales")])
+
+    [row] = [r for r in suggested(staged) if r["kind"] == "change"]
+    assert row["column_name"] == "dim_customer_key"
+    assert [c["field"] for c in row["changes"]] == ["data_type"]
+    accept(staged, row["id"])
+    assert fk_types(staged, "core.fact_sales")["dim_customer_key"] == "bigint"
+
+
+def test_a_mart_foreign_key_takes_the_core_keys_type(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    wrong = mart_sales()
+    wrong["columns"][0]["data_type"] = {"type": "integer"}
+
+    job = run(staged, fake_llm, [wrong], layer="mart")
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged, "mart")
+
+    assert fk_types(staged, "mart.fact_daily_sales") == {"dim_customer_key": "bigint"}
 
 
 def mart_sales(**overrides: Any) -> dict[str, Any]:
@@ -1003,16 +1265,14 @@ def test_is_conformed_is_derived_from_the_references(staged):
     assert flag(two) is True  # two tables do; the model's False is ignored
 
 
-def test_a_core_dimension_only_one_mart_table_references_is_a_problem(staged):
-    found = problems(staged, [customer(), mart_sales()])
+def test_a_core_dimension_only_a_mart_table_references_is_allowed(staged):
+    planned = plan(staged, [customer(), mart_sales()])
 
-    assert has_problem(
-        found, "mart.fact_daily_sales.customer_key", "reference it from Core as well"
-    ), found
+    assert any(i.payload.get("name") == "fact_daily_sales" for i in planned.items)
 
 
 def test_a_hand_edited_is_conformed_is_kept(app, services, staged, model, fake_llm):
-    dim = generate_first(app, services, staged, fake_llm)["core.dim_customer"]
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
     response = staged.client("editor").patch(
         f"{dw(staged)}/tables/{dim['id']}", json={"version": dim["version"], "is_conformed": True}
     )
@@ -1121,7 +1381,7 @@ def test_the_inputs_list_the_columns_dawam_adds(app, services, staged, model, fa
     assert adds["every_core_and_mart_table"] == ["dw_created_ts", "dw_updated_ts", "source_system"]
     assert "foreign_key_names" in adds and "is_conformed" in adds
 
-    generate_first(app, services, staged, fake_llm)
+    generate_first(staged, fake_llm)
 
     dim = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
     assert set(dim["dawam_columns"]) == {
@@ -1197,7 +1457,7 @@ def test_a_one_table_regeneration_keeps_the_stored_flag_of_other_dimensions(stag
     assert conformed(staged) is True
 
 
-def test_a_one_table_regeneration_reports_a_dimension_that_is_not_conformed(staged):
+def test_a_one_table_regeneration_lets_mart_reference_a_core_dimension_not_conformed(staged):
     from tests.warehouse.test_core_mart_model import column, fact
 
     apply_plan(staged, plan(staged, [customer(), sales()]))
@@ -1215,9 +1475,9 @@ def test_a_one_table_regeneration_reports_a_dimension_that_is_not_conformed(stag
         as_is(staged, "fact_m"), numeric("customer_key", "fk", references="core.dim_customer")
     )
 
-    found = problems_of(staged, [mart], table=mart["handle"])
-
-    assert has_problem(found, "mart.fact_m.customer_key", "reference it from Core as well"), found
+    # A Mart table may reference a Core dimension whatever its stored flag.
+    planned = plan(staged, [mart], table=mart["handle"])
+    assert planned.items
 
 
 def problems_of(roles: RoleClients, model_tables: list[dict[str, Any]], **kwargs: Any) -> list:
@@ -1293,59 +1553,152 @@ def test_the_built_in_date_dimension_gets_no_audit_columns(staged):
         assert not [c for c in detail["columns"] if c["role"] == "audit"]
 
 
-# -- review round 2 (#617) ----------------------------------------------------------------
+# -- one run per Layer, and stale dependencies (review of #678) ------------------------------
 
 
-def moved_away(roles: RoleClients) -> tuple[Any, Any, Any]:
-    """A plan whose Mart fact moves its foreign key off Core dim_customer, so the dimension
-    stops being conformed; proposed through the real Change Set engine."""
-    apply_plan(roles, plan(roles, [customer(), sales(), mart_sales()]))
-    mart = as_is(roles, "fact_daily_sales")
-    for column in mart["columns"]:
-        if column["role"] == "fk":
-            column["references"] = "mart.dim_region"
-    planned = plan(
-        roles, [as_is(roles, "dim_customer"), as_is(roles, "fact_sales"), region(), mart]
+def queued_generation(roles: RoleClients):
+    """The DW generation jobs on a queue no worker reads: a started run stays queued."""
+    from dawam.modules.assistant import build_assistant_service
+
+    state = roles.app.state
+    queue = QueuedJobRunner()
+    queue.register(DW_GENERATE_JOB, lambda params, ctx: None)
+    return build_assistant_service(
+        state.engine,
+        state.settings,
+        state.services.clock,
+        jobs=queue,
+        storage=state.storage,
+        document_search=state.document_search,
+        change_set_handlers=state.change_set_handlers,
+        llm_adapters=state.services.llm_adapters,
+    ).dw_generation()
+
+
+def test_two_starts_at_once_queue_one_run(staged, model):
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = queued_generation(staged)
+
+    def start() -> str:
+        try:
+            return str(jobs.start(staged.user("editor"), staged.workspace_id, "core").id)
+        except ApiError as exc:
+            return exc.code
+
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = list(pool.map(lambda _: start(), range(2)))
+
+    assert outcomes.count("dw_generation_running") == 1
+    assert len([o for o in outcomes if o != "dw_generation_running"]) == 1
+
+
+def test_a_one_table_run_waits_for_its_layers_run(staged, model, fake_llm):
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
+    jobs = queued_generation(staged)
+    jobs.start(staged.user("editor"), staged.workspace_id, "core")
+
+    with pytest.raises(ApiError) as caught:
+        jobs.regenerate(staged.user("editor"), staged.workspace_id, dim["id"])
+
+    assert caught.value.code == "dw_generation_running"
+
+
+def test_a_one_table_rerun_leaves_no_stale_dependency(staged):
+    from dawam.modules.warehouse import DwSuggestionService
+    from dawam.modules.warehouse.tables import DataWarehouseRecord, DwSuggestionRecord
+
+    engine = staged.app.state.engine
+    regenerated, other = uuid.uuid4(), uuid.uuid4()
+    with Session(engine) as db, db.begin():
+        warehouse = db.scalars(sa.select(DataWarehouseRecord)).one()
+
+        def row(table_id: uuid.UUID, depends: list[str]) -> DwSuggestionRecord:
+            return DwSuggestionRecord(
+                id=uuid.uuid4(),
+                data_warehouse_id=warehouse.id,
+                layer="core",
+                kind="change",
+                position=0,
+                table_id=table_id,
+                table_name="t",
+                object_type="dw_table",
+                operation="update",
+                payload={"description": "x"},
+                depends_on=depends,
+                created_at=datetime.now(UTC),
+            )
+
+        needed = row(regenerated, [])
+        waiting = row(other, [str(needed.id)])
+        waiting_id = str(waiting.id)
+        db.add_all([needed, waiting])
+    state = staged.app.state
+    service = DwSuggestionService(
+        engine,
+        workspaces=WorkspaceService(engine, clock=state.services.clock),
+        clock=state.services.clock,
     )
-    service = change_set_service(SimpleNamespace(app=roles.app))  # type: ignore[arg-type]
-    detail = service.propose(
-        roles.user("editor"),
-        roles.workspace_id,
-        origin=planned.origin,
-        scope=planned.scope,
-        title="Generate",
-        items=planned.items,
-    )
-    dim_id = tables(roles)["core.dim_customer"]["id"]
-    [unconform] = [  # the Core dimension's flag-off update, not a create of a new one
-        i
-        for i in detail.items
-        if i.operation == "update"
-        and str(i.object_id) == dim_id
-        and i.payload.get("is_conformed") is False
-    ]
-    assert unconform.position == len(detail.items) - 1
-    moving = next(i for i in detail.items if i.label.startswith("mart.fact_daily_sales."))
-    assert moving.id in unconform.depends_on
-    return service, detail, (unconform, moving)
 
-
-def test_accepting_only_the_unconform_item_applies_the_mart_item_it_needs(staged):
-    service, detail, (unconform, moving) = moved_away(staged)
-
-    result = service.accept(
-        staged.user("editor"), staged.workspace_id, detail.change_set.id, [unconform.id]
+    service.replace(
+        staged.workspace_id,
+        GenerationPlan("regeneration", [], table_id=regenerated),
+        layer="core",
     )
 
-    assert {unconform.id, moving.id} <= set(result.accepted)
-    assert conformed(staged) is False
+    [left] = suggested(staged)
+    assert left["id"] == waiting_id and left["depends_on"] == []
 
 
-def test_rejecting_the_mart_item_rejects_the_unconform_item_too(staged):
-    service, detail, (unconform, moving) = moved_away(staged)
+def test_a_core_facts_foreign_key_shows_its_lookup_read_only(staged, model, fake_llm):
+    fact = generate_first(staged, fake_llm)["core.fact_sales"]
 
-    service.reject(staged.user("editor"), staged.workspace_id, detail.change_set.id, [moving.id])
-    result = service.accept(staged.user("editor"), staged.workspace_id, detail.change_set.id)
+    columns = {c["name"]: c for c in fact["columns"]}
+    assert columns["dim_customer_key"]["lookup"] == {
+        "nk_inputs": [f"{CUSTOMERS}.customer_no"],
+        "as_of_input": f"{ORDERS}.order_date",
+    }
+    assert columns["order_date_date_key"]["lookup"] is None  # the date key needs none
+    dim = tables(staged)["core.dim_customer"]
+    assert all(c["lookup"] is None for c in dim["columns"])
 
-    assert unconform.id not in result.accepted and moving.id not in result.accepted
-    assert conformed(staged) is True  # the Mart fact still references it
+
+# -- names follow the naming rules; Mart builds on Core, never copies it ---------------------
+
+
+def test_a_name_the_model_gives_must_follow_the_naming_rules(staged):
+    found = problems(
+        staged,
+        [
+            customer(columns=[*customer()["columns"], numeric("Region")]),
+            sales(name="agg_sales"),
+        ],
+    )
+
+    assert has_problem(found, "core.agg_sales", "A fact name should start with 'fact_'")
+    assert has_problem(found, "core.dim_customer.Region", "lower case")
+
+
+def test_a_mart_dimension_that_copies_a_core_one_is_refused(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    copy = customer(layer="mart")
+
+    with pytest.raises(ApiError) as caught:
+        plan(staged, [copy, mart_sales()], layer="mart")
+
+    assert has_problem(
+        caught.value.details["problems"], "mart.dim_customer", "Core already has core.dim_customer"
+    )
+
+
+def test_a_mart_fact_may_reference_a_core_dimension_that_is_not_conformed_yet(
+    staged, model, fake_llm
+):
+    generate_first(staged, fake_llm)
+    assert tables(staged)["core.dim_customer"]["is_conformed"] is False  # one fact uses it
+
+    job = run(staged, fake_llm, [mart_sales()], layer="mart")
+
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged, "mart")
+    assert tables(staged)["core.dim_customer"]["is_conformed"] is True

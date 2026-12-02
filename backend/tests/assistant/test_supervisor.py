@@ -72,7 +72,7 @@ def test_the_supervisor_plans_and_routes_and_the_specialist_has_fewer_tools_and_
     assert job.status == "succeeded", job.log
     supervisor = tool_names(fake_llm, 0)
     assert supervisor >= SUPERVISOR_TOOLS
-    assert not supervisor & {"get_object", "find_relationships", "generate_dw_schema"}
+    assert not supervisor & {"get_object", "find_relationships", "draft_mappings"}
     specialist = tool_names(fake_llm, 2)
     assert "get_object" in specialist and "suggest_kpis" in specialist
     assert not specialist & {"delegate", "ask_member", "write_plan", "generate_dw_schema"}
@@ -98,7 +98,7 @@ def test_a_specialist_cannot_call_a_tool_outside_its_set(app, services, roles, m
     job = submit(app, services, roles)
 
     assert job.status == "succeeded"
-    assert "generate_dw_schema error" in job.log
+    assert "draft_mappings error" in job.log
     assert change_sets(roles) == []
 
 
@@ -107,7 +107,7 @@ def test_specialist_proposals_make_the_jobs_one_change_set_and_are_verified(
 ):
     staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(delegate("dw_modeler", "Model the customers"),)),
+        Reply(tool_calls=(delegate("mapper", "Map the customers"),)),
         Reply(tool_calls=(propose("a"),)),
         Reply(text="Modelled it."),
         Reply(text="The customers are modelled."),
@@ -145,7 +145,7 @@ def test_a_specialist_keeps_the_members_authorisation(roles, model, fake_llm):
     staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Model", task="Model the customers"),)),
-        Reply(tool_calls=(delegate("dw_modeler", "Model the customers"),)),
+        Reply(tool_calls=(delegate("mapper", "Map the customers"),)),
         Reply(tool_calls=(propose("a"),)),
         Reply(text="Refused."),
         Reply(text="Refused."),
@@ -156,7 +156,7 @@ def test_a_specialist_keeps_the_members_authorisation(roles, model, fake_llm):
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
     assert change_sets(roles) == []
-    assert "generate_dw_schema refused" in jobs_of(roles, "viewer")[0]["log"]
+    assert "draft_mappings refused" in jobs_of(roles, "viewer")[0]["log"]
 
 
 def test_a_specialist_whose_worker_died_resumes_without_repeating_its_finished_calls(
@@ -165,7 +165,7 @@ def test_a_specialist_whose_worker_died_resumes_without_repeating_its_finished_c
     staged(roles)
     kpi = add_kpi(roles)
     adapter = _DyingAdapter(at=4).script(
-        Reply(tool_calls=(delegate("dw_modeler", "Model the customers"),)),
+        Reply(tool_calls=(delegate("mapper", "Map the customers"),)),
         Reply(tool_calls=(propose("a"),)),
         Reply(tool_calls=(tool("get_object", "c2", kind="kpi", id=kpi),)),
         Reply(tool_calls=(tool("get_object", "c3", kind="kpi", id=kpi),)),  # after the restart
@@ -186,7 +186,7 @@ def test_a_specialist_whose_worker_died_resumes_without_repeating_its_finished_c
 
     [resumed] = jobs_of(roles)
     assert resumed["id"] == str(job.id) and resumed["status"] == "succeeded", resumed["log"]
-    assert resumed["log"].count("generate_dw_schema ok") == 1  # not run again
+    assert resumed["log"].count("draft_mappings ok") == 1  # not run again
     assert resumed["log"].count("get_object ok") == 2
     sent = adapter.calls[3].messages  # the specialist's first model call after the restart
     assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
@@ -268,3 +268,25 @@ def test_a_specialists_expensive_call_pauses_the_job_and_resumes_the_specialist(
     [resumed] = jobs_of(roles)
     assert resumed["status"] == "succeeded", resumed["log"]
     assert "reindex_documents ok" in resumed["log"]
+
+
+def test_the_dw_modeler_starts_the_dw_generation_job(app, services, roles, model, fake_llm):
+    from tests.assistant.test_generate_dw import customer, sales, set_up, suggested
+
+    set_up(roles)
+    fake_llm.script(
+        Reply(tool_calls=(delegate("dw_modeler", "Generate the Core layer"),)),
+        Reply(tool_calls=(tool("generate_dw_schema", "s1"),)),  # the specialist starts it
+        Reply(tool_calls=(tool("generate_dw_schema", "r"),)),  # the DW job reads the inputs
+        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer(), sales()]),)),
+        Reply(text="Generated."),  # the DW job
+        Reply(text="Started the Core run."),  # the specialist's report
+        Reply(text="The Core layer is being generated."),  # the supervisor
+    )
+
+    job = submit(app, services, roles, task="Generate the Core layer")
+
+    assert job.status == "succeeded", job.log
+    assert "generate_dw_schema ok" in job.log
+    assert len(suggested(roles)) == 3
+    assert change_sets(roles) == []

@@ -46,6 +46,8 @@ from fastapi import APIRouter
 from .admin_api import router as admin_router
 from .api import router as chat_router
 from .assembly import build_assistant_service
+from .dw_generation import DW_GENERATE_JOB, DwGenerationJobs
+from .dw_generation_api import router as dw_generation_router
 from .internal.agent import DEFAULT_MAX_JOB_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS
 from .internal.tools import ASSISTANT_JOB, ToolRegistry, ToolServices
 from .kpi_job_api import dw_router as dw_kpi_job_router
@@ -72,17 +74,20 @@ router.include_router(chat_router)
 router.include_router(admin_router)
 router.include_router(kpi_job_router)
 router.include_router(dw_kpi_job_router)
+router.include_router(dw_generation_router)
 
 __all__ = [
     "ASSISTANT_JOB",
     "DEFAULT_MAX_JOB_TOOL_CALLS",
     "DEFAULT_MAX_TOOL_CALLS",
+    "DW_GENERATE_JOB",
     "KPI_SUGGEST_JOB",
     "AssistantService",
     "ChatMessage",
     "Completed",
     "Conversation",
     "ConversationDetail",
+    "DwGenerationJobs",
     "FeedbackItem",
     "FeedbackView",
     "KpiSuggestionJobs",

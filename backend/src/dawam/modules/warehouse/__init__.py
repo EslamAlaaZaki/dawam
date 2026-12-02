@@ -85,24 +85,29 @@ Public interface. Other modules import only what is re-exported here:
   evaluation of a Layer behind the assistant's ``evaluate_dw`` tool (spec §6.11, story 122);
   ``GET .../data-warehouse/evaluations`` and ``POST .../evaluations/{id}/findings/{n}/change-set``.
 - ``GenerationService`` (``inputs``, ``plan``): the AI generation of the Core and Mart Layers
-  behind the assistant's ``generate_dw_schema`` tool (spec §6.9, story 88). The model names
-  existing objects by short opaque handles; DAWAM issues a ``generation_key`` to every table
-  and column it creates, keeps the last generated values (``generated``) and the user's
-  overrides (``edited_fields``, proposed only as conflicts), flags creates with an unknown or
-  missing handle as possible duplicates, never re-proposes what a user deleted (Tombstones) and
-  adds the built-in date dimension when there is none. ``GenerationPlan`` holds the items of
-  the one Change Set (scope ``GENERATION_SCOPE``, plus ``table_id`` for a regeneration limited
-  to one table: ``inputs`` and ``plan`` take ``table``); ``GeneratedTable`` /
-  ``GeneratedColumn`` are the model's answer. Only an item of a generation Change Set takes
-  the generator's value; any other accepted change to a generated object is a user edit.
+  behind the DW generation jobs (spec §6.9, story 88): one per Layer (``layer``) or one table
+  (``table``). The model names existing objects by short opaque handles; DAWAM issues a
+  ``generation_key`` to every table and column it creates, keeps the last generated values
+  (``generated``) and the user's overrides (``edited_fields``, suggested only as conflicts),
+  flags creates with an unknown or missing handle as possible duplicates, never re-proposes
+  what a user deleted (Tombstones) and adds the built-in date dimension when there is none.
+  ``GenerationPlan`` holds the planned items; ``GeneratedTable`` / ``GeneratedColumn`` /
+  ``GeneratedIndex`` are the model's answer. ``has_indexes`` says whether the platform has
+  indexes.
+- ``DwSuggestionService`` (``replace``, ``list``, ``accept``, ``reject``, ``readiness``): a
+  plan stored as suggestions, one row per change, reviewed in Model > Suggested; ``GET
+  .../data-warehouse/suggestions`` and ``POST .../suggestions/{id}/accept|reject``. Only an
+  accepted suggestion takes the generator's value; any other accepted change to a generated
+  object is a user edit. No Change Set is made.
 - ``MappingDraftService`` (``resolve``, ``inputs``, ``plan``): the AI mapping drafts behind the
   assistant's ``draft_mappings`` tool (spec §6.9, story 101). ``plan`` checks the model's
   branches, column mappings and lookups as a save would and returns a ``MappingDraftPlan``: one
   ``mapping_draft`` Change Set item per branch (scope ``MAPPING_DRAFT_SCOPE_KIND`` with the
   table ids); ``MappingDraftHandler`` applies one, never overwriting a mapped column.
-- ``DwTableHandler`` / ``DwColumnHandler``: the ``changesets`` engine's handlers for Core and
-  Mart ``dw_table`` and ``dw_column`` items (creates and updates); the composition root
-  registers them.
+- ``DwTableHandler`` / ``DwColumnHandler``: the handlers of Core and Mart ``dw_table`` and
+  ``dw_column`` changes (creates and updates): an accepted suggestion applies through them, and
+  the composition root registers them with the ``changesets`` engine for other Change Sets
+  (e.g. a check fix).
 - ``RegenerationOffers`` (spec §6.9, stories 98, 98a): DAWAM offers (a ``regeneration``
   notification to the owners and editors), never runs, a regeneration once the DW Schema was
   generated and a mandatory input changes: a KPI change or a Source Schema enhancement
@@ -153,8 +158,8 @@ Public interface. Other modules import only what is re-exported here:
 
 Owns the ``data_warehouses``, ``dw_tables``, ``dw_columns``, ``table_mappings``,
 ``column_mappings``, ``lineage_edges``, ``tombstones``, ``score_runs``,
-``score_check_results``, ``ai_evaluations``, ``layer_approvals``, ``disabled_checks`` and
-``score_gates`` tables.
+``score_check_results``, ``ai_evaluations``, ``layer_approvals``, ``disabled_checks``,
+``score_gates`` and ``dw_suggestions`` tables.
 """
 
 from .api import router
@@ -162,7 +167,7 @@ from .approvals import REVOKING as REVOKING_FIELDS
 from .approvals import ApprovalService, LayerApproval
 from .approvals import install_clock as install_approval_clock
 from .change_service import DwChangeService, ProposedChange, staged_system_check
-from .ddl import ident
+from .ddl import has_indexes, ident
 from .ddl_api import DdlLayer, DdlServiceDep
 from .ddl_service import DdlPackage, DdlService
 from .deletion import (
@@ -186,13 +191,14 @@ from .dw_changes import (
     TranspiledMappingHandler,
     manual_item,
 )
+from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
 from .evaluation_service import AiEvaluation, EvaluationService, Finding, FindingItem
 from .fix_impacts import RENAMED_ENTITY_TYPES, open_impacts
-from .generation import SCOPE as GENERATION_SCOPE
 from .generation import (
     DwColumnHandler,
     DwTableHandler,
     GeneratedColumn,
+    GeneratedIndex,
     GeneratedTable,
     GenerationNote,
     GenerationPlan,
@@ -275,7 +281,6 @@ from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
-    "GENERATION_SCOPE",
     "MAPPING_DRAFT_SCOPE_KIND",
     "PLATFORM_KEY",
     "PLATFORM_PROFILES",
@@ -303,7 +308,10 @@ __all__ = [
     "DraftTable",
     "DwChangeService",
     "DwColumnHandler",
+    "DwGenerationReadiness",
     "DwSchema",
+    "DwSuggestion",
+    "DwSuggestionService",
     "DwTableDeletion",
     "DwTableHandler",
     "DwTableRef",
@@ -311,6 +319,7 @@ __all__ = [
     "Finding",
     "FindingItem",
     "GeneratedColumn",
+    "GeneratedIndex",
     "GeneratedTable",
     "GenerationNote",
     "GenerationPlan",
@@ -377,6 +386,7 @@ __all__ = [
     "deleted_dw_tables",
     "describe_columns",
     "dw_table_deletion",
+    "has_indexes",
     "hashed_staging_mappings",
     "ident",
     "install_approval_clock",

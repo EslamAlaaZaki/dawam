@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from .tables import (
     ConnectionRecord,
     SnapshotColumnRecord,
+    SnapshotIndexRecord,
     SnapshotRecord,
     SourceSystemRecord,
     SrcColumnRecord,
@@ -367,3 +368,28 @@ def source_column_types(
         column_id: (str((definition or {}).get("data_type") or ""), engine)
         for column_id, definition, engine in rows
     }
+
+
+def source_table_indexes(
+    db: Session, table_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[list[str], bool]]]:
+    """Each source table's indexes in its latest Snapshot, by name: its column names in
+    order and whether it is unique; in the caller's session (no permission check). A hint
+    for the indexes DW generation suggests."""
+    ids = list(table_ids)
+    out: dict[uuid.UUID, list[tuple[list[str], bool]]] = {}
+    if not ids:
+        return out
+    rows = db.execute(
+        sa.select(
+            SnapshotIndexRecord.src_table_id,
+            SnapshotIndexRecord.columns,
+            SnapshotIndexRecord.is_unique,
+        )
+        .join(SnapshotRecord, SnapshotRecord.id == SnapshotIndexRecord.snapshot_id)
+        .where(SnapshotRecord.is_latest, SnapshotIndexRecord.src_table_id.in_(ids))
+        .order_by(SnapshotIndexRecord.src_table_id, SnapshotIndexRecord.name)
+    )
+    for table_id, columns, is_unique in rows:
+        out.setdefault(table_id, []).append((list(columns), bool(is_unique)))
+    return out

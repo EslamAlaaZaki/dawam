@@ -65,7 +65,7 @@ const COPY: Record<Layer, { name: string; title: string; text: string }> = {
   mart: {
     name: "Mart",
     title: "Mart mappings",
-    text: "How every Mart column is built from the Core Layer: aggregates, groupings and snapshots. Mart tables point at Core conformed dimensions directly, so no dimension is copied here.",
+    text: "How every Mart column is built from the Core Layer: aggregates, groupings and snapshots. Mart tables point at Core dimensions directly, so no dimension is copied here.",
   },
 };
 

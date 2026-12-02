@@ -3,8 +3,9 @@
 Pure: plain tables in, one SQL script out; nothing here reads the database. Column types
 are stored neutral (ANSI-like type plus length, precision and scale) and are translated to
 the platform only here. A package holds, in this order: the Layers' physical schemas, the
-tables, the foreign keys (``ALTER TABLE``, so table order never matters), and one
-unknown-member ``INSERT`` per dimension (spec: DAWAM loads no data in Release 1).
+tables, the foreign keys (``ALTER TABLE``, so table order never matters), the indexes
+(PostgreSQL, SQL Server and Oracle only), and one unknown-member ``INSERT`` per dimension
+(spec: DAWAM loads no data in Release 1).
 
 A foreign key is emitted only when the referenced table is in the same package, so a
 single-Layer package never refers to a table it does not create. Names that are not safe
@@ -49,6 +50,8 @@ class DdlTable:
     columns: Sequence[DdlColumn] = field(default_factory=tuple)
     unknown_member: Mapping[str, Any] | None = None
     """``{"surrogate_key": -1, "defaults": {column: value}}`` for a dimension."""
+    indexes: Sequence[Sequence[str]] = field(default_factory=tuple)
+    """Each index's column names, in order."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,20 @@ def _constraint_name(platform: TargetPlatform, prefix: str, table: str, column: 
         return name
     digest = hashlib.sha1(name.encode()).hexdigest()[:12]
     return f"{prefix}_{digest}"
+
+
+INDEX_PLATFORMS: tuple[TargetPlatform, ...] = ("postgresql", "sqlserver", "oracle")
+"""The platforms with indexes; Snowflake and BigQuery have none."""
+
+
+def has_indexes(platform: str) -> bool:
+    return platform in INDEX_PLATFORMS
+
+
+def index_name(platform: TargetPlatform, table: str, columns: Sequence[str]) -> str:
+    """DAWAM's name for an index: ``ix_<table>_<col1>_<col2>...``, shortened past the
+    platform's limit with the same stable hash as a foreign key's name."""
+    return _constraint_name(platform, "ix", table, "_".join(columns))
 
 
 # --- types ----------------------------------------------------------------------------
@@ -436,6 +453,18 @@ def _foreign_keys(
     return out
 
 
+def _indexes(platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable) -> list[str]:
+    if not has_indexes(platform):
+        return []
+    return [
+        f"CREATE INDEX {ident(platform, index_name(platform, table.name, columns))} "
+        f"ON {_qualified(platform, schemas, table)} "
+        f"({', '.join(ident(platform, c) for c in columns)});"
+        for columns in table.indexes
+        if columns
+    ]
+
+
 def _unknown_insert(platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable) -> str:
     names = ", ".join(ident(platform, c.name) for c in table.columns)
     values = ", ".join(_unknown_value(platform, table, c) for c in table.columns)
@@ -507,6 +536,7 @@ def generate_ddl(
     used = [layer for layer in wanted if any(t.layer == layer for t in package)]
     by_id = {t.id: t for t in package}
     foreign_keys = [fk for t in package for fk in _foreign_keys(platform, schemas, t, by_id)]
+    indexes = [ix for t in package for ix in _indexes(platform, schemas, t)]
     inserts = [
         _unknown_insert(platform, schemas, t)
         for t in package
@@ -522,6 +552,7 @@ def generate_ddl(
         _section("Schemas", [_create_schema(platform, schemas[layer]) for layer in used]),
         _section("Tables", [_create_table(platform, schemas, t) for t in package]),
         _section("Foreign keys", foreign_keys),
+        _section("Indexes", indexes),
         _section("Unknown members", inserts),
         _section("Seed data", seed_sql),
     ]

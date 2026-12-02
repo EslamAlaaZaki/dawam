@@ -3,7 +3,7 @@ DW Schema was generated, DAWAM offers (a ``regeneration`` notification to the ow
 editors) and never runs a regeneration when a mandatory input changes, offers a regeneration
 of one table after a manual mapping edit gives it a new input, and never offers anything for
 what regeneration or propagation changed. A table's regeneration is limited to that table,
-and only a generation's own items apply as the generator's values."""
+and only an accepted suggestion applies as the generator's values."""
 
 from __future__ import annotations
 
@@ -13,26 +13,22 @@ from typing import Any
 import sqlalchemy as sa
 
 from dawam.modules.changesets import ChangeSetService, ProposedItem
-from dawam.modules.llm import Reply
 from dawam.modules.notifications import NotificationService
 from dawam.modules.workspaces import WorkspaceService
-from tests.assistant.test_chat import tool
 from tests.assistant.test_generate_dw import (
     ORDERS,
-    accept,
+    accept_all,
     again,
-    approve_all,
     dw,
     generate_first,
-    pending,
     provenance,
     results,
     run,
+    suggested,
     tables,
 )
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
 from tests.assistant.test_jobs import model as model  # a fixture
-from tests.assistant.test_jobs import submit
 from tests.roles import RoleClients
 
 
@@ -95,6 +91,13 @@ def propose(roles: RoleClients, origin: str, item: ProposedItem) -> str:
     return str(detail.change_set.id)
 
 
+def accept(roles: RoleClients, change_set_id: str) -> None:
+    response = roles.client("editor").post(
+        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set_id}/accept", json={}
+    )
+    assert response.status_code == 200, response.text
+
+
 # -- when DAWAM offers a regeneration ----------------------------------------------------
 
 
@@ -104,9 +107,9 @@ def test_nothing_is_offered_before_the_first_generation_or_by_a_generation(
     add_kpi(staged)  # a mandatory input, but nothing was generated yet
     assert offers(staged) == []
 
-    generate_first(app, services, staged, fake_llm)  # creates tables and lookup mappings
-    run(app, services, staged, fake_llm, [again(staged, name="dim_client")])
-    accept(staged, pending(staged)["change_set"]["id"])  # a regeneration
+    generate_first(staged, fake_llm)  # creates tables and lookup mappings
+    run(staged, fake_llm, [again(staged, name="dim_client")])
+    accept_all(staged)  # a regeneration
 
     assert offers(staged) == [] and offers(staged, "owner") == []
 
@@ -114,7 +117,7 @@ def test_nothing_is_offered_before_the_first_generation_or_by_a_generation(
 def test_a_kpi_change_offers_a_regeneration_to_owners_and_editors_once(
     app, services, staged, model, fake_llm
 ):
-    generate_first(app, services, staged, fake_llm)
+    generate_first(staged, fake_llm)
 
     kpi = add_kpi(staged)
 
@@ -140,7 +143,7 @@ def test_a_kpi_change_offers_a_regeneration_to_owners_and_editors_once(
 
 
 def test_a_source_schema_enhancement_offers_a_regeneration(app, services, staged, model, fake_llm):
-    generate_first(app, services, staged, fake_llm)
+    generate_first(staged, fake_llm)
     system_id, table_id = source_table(staged)
     path = f"/api/v1/workspaces/{staged.workspace_id}/systems/{system_id}/tables/{table_id}"
 
@@ -157,7 +160,7 @@ def test_a_source_schema_enhancement_offers_a_regeneration(app, services, staged
 
 
 def test_a_new_snapshot_offers_a_regeneration(app, services, staged, model, fake_llm):
-    generate_first(app, services, staged, fake_llm)
+    generate_first(staged, fake_llm)
     system_id, _ = source_table(staged)
 
     staged.app.state.on_snapshot_created(
@@ -171,7 +174,7 @@ def test_a_new_snapshot_offers_a_regeneration(app, services, staged, model, fake
 def test_what_propagation_changes_never_offers_a_regeneration(
     app, services, staged, model, fake_llm
 ):
-    generate_first(app, services, staged, fake_llm)
+    generate_first(staged, fake_llm)
     _, table_id = source_table(staged)
 
     def classify(origin: str, value: str) -> str:
@@ -200,7 +203,7 @@ def test_what_propagation_changes_never_offers_a_regeneration(
 def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_only_that_table(
     app, services, staged, model, fake_llm
 ):
-    fact = generate_first(app, services, staged, fake_llm)["core.fact_sales"]
+    fact = generate_first(staged, fake_llm)["core.fact_sales"]
     columns = {c["name"]: c for c in fact["columns"]}
     mapping = f"{dw(staged)}/tables/{fact['id']}/mapping/columns"
 
@@ -217,7 +220,7 @@ def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_only_that_table(
     save("amount", mapping_type="direct", sql_expression=f"{ORDERS}.amount")
 
     [offer] = offers(staged)
-    assert (offer["ref_type"], offer["ref_id"]) == ("dw_table", fact["id"])
+    assert (offer["ref_type"], offer["ref_id"]) == ("core_table", fact["id"])
     assert "core.fact_sales" in offer["message"]
     assert len(offers(staged, "owner")) == 1
 
@@ -240,48 +243,31 @@ def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_only_that_table(
 # -- a table's regeneration ------------------------------------------------------------------
 
 
-def run_scoped(app, services, roles: RoleClients, fake_llm, table: str, *answers):
-    fake_llm.script(
-        Reply(tool_calls=(tool("generate_dw_schema", "r", table=table),)),
-        *(
-            Reply(tool_calls=(tool("generate_dw_schema", f"g{n}", table=table, tables=t),))
-            for n, t in enumerate(answers)
-        ),
-        Reply(text="Regenerated the table."),
-    )
-    job = submit(app, services, roles, task=f"Regenerate {table}")
-    return approve_all(app, services, roles, job)
+def test_a_table_regeneration_changes_only_that_table(staged, model, fake_llm):
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
 
-
-def test_a_table_regeneration_changes_only_that_table(app, services, staged, model, fake_llm):
-    dim = generate_first(app, services, staged, fake_llm)["core.dim_customer"]
-
-    job = run_scoped(
-        app,
-        services,
+    job = run(
         staged,
         fake_llm,
-        "core.dim_customer",
         [again(staged, name="dim_client"), again(staged, description="A buyer.")],
         [again(staged, description="A buyer.")],
+        table=dim["id"],
     )
 
-    assert job.status == "succeeded", job.error
+    assert job["status"] == "succeeded", job["error"]
     read, refused, _ = results(fake_llm)
     assert "regenerate_only" in read and "mapping_inputs" in read
     assert "not_collected" in refused and "limited to core.dim_customer" in refused
-    detail = pending(staged)
-    assert detail["change_set"]["scope"] == {"kind": "dw_generation", "table_id": dim["id"]}
-    assert {i["object_id"] for i in detail["items"]} == {dim["id"]}
+    assert {r["table_id"] for r in suggested(staged)} == {dim["id"]}
 
 
 # -- provenance --------------------------------------------------------------------------------
 
 
-def test_any_other_change_set_item_is_a_user_edit_whatever_it_claims(
+def test_any_change_set_item_is_a_user_edit_whatever_it_claims(
     app, services, staged, model, fake_llm
 ):
-    dim = generate_first(app, services, staged, fake_llm)["core.dim_customer"]
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
 
     accept(
         staged,

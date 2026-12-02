@@ -1,9 +1,12 @@
 "use client";
 
 import {
+  ArrowRight,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
+  Loader2,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -158,16 +161,22 @@ function JobProgress({
   workspaceId,
   jobId,
   title,
+  link,
 }: {
   workspaceId: string;
   jobId: string;
   title: string;
+  /** Where the job's output is reviewed, e.g. a Layer's Model > Suggested. */
+  link?: { href: string; label: string };
 }) {
   const job = useJob(jobId);
   const cancel = useCancelJob(workspaceId);
   const answer = useAnswerJob(workspaceId);
   const [reply, setReply] = useState("");
   const current = job.data;
+  if (link) {
+    return <ReviewJobCard title={title} status={current?.status} link={link} />;
+  }
   return (
     <div
       className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-2 text-sm"
@@ -199,6 +208,7 @@ function JobProgress({
           {current.error && (
             <p className="w-full text-danger-strong">{current.error}</p>
           )}
+
           {current.status === "paused" && current.question && (
             <form
               className="flex w-full flex-col gap-2"
@@ -262,17 +272,80 @@ function JobProgress({
   );
 }
 
-function jobsOf(tools: readonly ToolCall[]) {
-  return tools.flatMap((tool) =>
-    tool.name === "start_job" && typeof tool.result?.job_id === "string"
-      ? [
-          {
-            id: tool.result.job_id,
-            title: String(tool.result.title ?? "Assistant job"),
-          },
-        ]
-      : [],
+const LAYERS: Record<string, string> = { core: "Core", mart: "Mart" };
+
+/** The jobs a reply started: a long task (`start_job`), or a DW generation run
+ * (`generate_dw_schema`), whose card links to its Layer's Model > Suggested. */
+type StartedJob = { id: string; title: string; link?: { href: string; label: string } };
+
+/** A job whose output is reviewed elsewhere (DW generation): spinner or check, its title, a
+ * Running or Finished badge, and the link to where its suggestions wait. */
+function ReviewJobCard({
+  title,
+  status,
+  link,
+}: {
+  title: string;
+  status: string | undefined;
+  link: { href: string; label: string };
+}) {
+  const running = status === undefined || ["queued", "running", "paused"].includes(status);
+  const failed = status === "failed" || status === "cancelled";
+  return (
+    <div
+      role="status"
+      aria-label={`Job: ${title}`}
+      className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface-raised p-2.5 text-sm"
+    >
+      <div className="flex items-center gap-2">
+        {running ? (
+          <Loader2 aria-hidden className="size-4 shrink-0 text-info motion-safe:animate-spin" />
+        ) : (
+          <Check aria-hidden className="size-3.5 shrink-0" />
+        )}
+        <strong className="font-semibold">{title}</strong>
+        <Badge
+          variant={running ? "info" : failed ? "danger" : "success"}
+          className="ms-auto"
+        >
+          {running ? "Running" : failed ? "Failed" : "Finished"}
+        </Badge>
+      </div>
+      <a
+        href={link.href}
+        className="inline-flex items-center gap-1 self-start font-medium text-primary hover:underline"
+      >
+        {link.label}
+        <ArrowRight aria-hidden className="size-3.5" />
+      </a>
+    </div>
   );
+}
+
+function jobsOf(tools: readonly ToolCall[]): StartedJob[] {
+  return tools.flatMap((tool): StartedJob[] => {
+    if (tool.name === "start_job" && typeof tool.result?.job_id === "string") {
+      return [{ id: tool.result.job_id, title: String(tool.result.title ?? "Assistant job") }];
+    }
+    const layer = String(tool.result?.layer ?? "");
+    if (
+      tool.name === "generate_dw_schema" &&
+      typeof tool.result?.job_id === "string" &&
+      LAYERS[layer]
+    ) {
+      return [
+        {
+          id: tool.result.job_id,
+          title: String(tool.result.title ?? `Generate the ${LAYERS[layer]} layer`),
+          link: {
+            href: `?folder=dw/${layer}/model&tab=suggested`,
+            label: `Open ${LAYERS[layer]} › Model › Suggested`,
+          },
+        },
+      ];
+    }
+    return [];
+  });
 }
 
 function canWrite(tools: readonly ToolCall[]) {
@@ -393,6 +466,7 @@ function ToolNotes({
           workspaceId={workspaceId}
           jobId={job.id}
           title={job.title}
+          link={job.link}
         />
       ))}
       {!live && web.length > 0 && (

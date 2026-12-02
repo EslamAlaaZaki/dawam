@@ -16,6 +16,7 @@ const badgeVariants = cva(
         danger: "bg-danger-subtle text-danger-strong",
         info: "bg-info-subtle text-info-strong",
         accent: "bg-primary-subtle text-primary",
+        outline: "text-muted-foreground ring-1 ring-border-strong ring-inset",
         pk: "bg-primary-subtle text-tag-pk",
         fk: "bg-info-subtle text-tag-fk",
         pii: "bg-danger-subtle text-tag-pii",

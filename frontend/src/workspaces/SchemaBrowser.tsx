@@ -241,9 +241,11 @@ export function TreeGroup({
             !open && "-rotate-90",
           )}
         />
-        <span aria-hidden className="text-subtle-foreground">
-          {icon}
-        </span>
+        {icon && (
+          <span aria-hidden className="text-subtle-foreground">
+            {icon}
+          </span>
+        )}
         <span
           className={cn(
             "min-w-0 flex-1 truncate",

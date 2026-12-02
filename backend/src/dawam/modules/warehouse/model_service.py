@@ -15,6 +15,7 @@ audit columns the naming rules name (``is_system``, role ``audit``).
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -34,11 +35,24 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
 from .calendar import date_columns, date_dimension_of, time_columns
+from .ddl import has_indexes
+from .indexes import (
+    INDEX,
+    ModelIndex,
+    add_index,
+    check_columns,
+    delete_indexes_using,
+    index_views,
+    set_columns,
+    table_indexes,
+    tombstone_name,
+)
 from .mapping_service import purge_edges_reading, purge_edges_touching
 from .naming import NamingViolation, check_column_name, check_table_name
 from .pii_propagation import propagate_pii
 from .platforms import SAFE_IDENTIFIER, is_reserved_word, max_identifier_length
 from .propagation import StructuralChange, StructuralChangeHook, notify_structural_change
+from .regeneration import table_inputs
 from .service import NamingRules
 from .staging_naming import mark_reviewed
 from .tables import (
@@ -54,7 +68,9 @@ from .tables import (
     ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
+    DwIndexRecord,
     DwTableRecord,
+    TableMappingRecord,
     TombstoneRecord,
 )
 
@@ -138,6 +154,10 @@ GENERATED_TABLE_FIELDS = (
 )
 """The fields of a Core or Mart table the AI generator sets, so a user edit of one on a
 generated table is an override that regeneration never overwrites unasked (spec §6.9)."""
+SURROGATE_KEY_TYPE: Mapping[str, Any] = {"type": "bigint"}
+"""A dimension's surrogate key or a bridge's group key, as DAWAM adds it; a foreign key to
+it takes this type."""
+
 GENERATED_COLUMN_FIELDS = tuple(f for f in COLUMN_FIELDS if f != "pii_note")
 """The PII handling note is the user's alone."""
 
@@ -215,6 +235,10 @@ class ModelColumn:
     review_flags: list[dict[str, str]]
     status: str = "present"
     pii_note: str | None = None
+    edited_fields: list[str] = dataclasses.field(default_factory=list)
+    lookup: dict[str, Any] | None = None
+    """A Core fact foreign key's lookup (``{nk_inputs, as_of_input?}``), as its table-level
+    mapping holds it; edited in Core > Mappings."""
 
 
 @dataclass(frozen=True)
@@ -233,6 +257,13 @@ class ModelTableSummary:
     version: int
     naming_violation_count: int
     status: str = "present"
+    measure_count: int = 0
+    fk_count: int = 0
+    references: list[uuid.UUID] = dataclasses.field(default_factory=list)
+    """The tables its foreign keys point to."""
+    edited: bool = False
+    """A member edited a field of it, or of one of its columns."""
+    index_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -255,6 +286,10 @@ class ModelTable:
     naming_violations: list[NamingViolation]
     review_flags: list[dict[str, str]]
     status: str = "present"
+    edited_fields: list[str] = dataclasses.field(default_factory=list)
+    source_tables: list[str] = dataclasses.field(default_factory=list)
+    """The tables of the Layer below its mapping reads."""
+    indexes: list[ModelIndex] = dataclasses.field(default_factory=list)
 
 
 def _invalid(field: str, message: str) -> ApiError:
@@ -347,7 +382,12 @@ def _rules(warehouse: DataWarehouseRecord) -> NamingRules:
     return NamingRules(**warehouse.naming_rules)
 
 
-def _column_view(record: DwColumnRecord, layer: str, rules: NamingRules) -> ModelColumn:
+def _column_view(
+    record: DwColumnRecord,
+    layer: str,
+    rules: NamingRules,
+    lookup: Mapping[str, Any] | None = None,
+) -> ModelColumn:
     return ModelColumn(
         id=record.id,
         table_id=record.table_id,
@@ -370,11 +410,25 @@ def _column_view(record: DwColumnRecord, layer: str, rules: NamingRules) -> Mode
         review_flags=list(record.review_flags or []),
         status=record.status,
         pii_note=record.pii_note,
+        edited_fields=list(record.edited_fields or []),
+        lookup=(
+            {
+                "nk_inputs": list(lookup.get("nk_inputs") or []),
+                "as_of_input": lookup.get("as_of_input"),
+            }
+            if lookup
+            else None
+        ),
     )
 
 
 def _table_view(
-    record: DwTableRecord, columns: list[DwColumnRecord], rules: NamingRules
+    record: DwTableRecord,
+    columns: list[DwColumnRecord],
+    rules: NamingRules,
+    source_tables: list[str] | None = None,
+    indexes: list[ModelIndex] | None = None,
+    lookups: Mapping[uuid.UUID, Mapping[str, Any]] | None = None,
 ) -> ModelTable:
     return ModelTable(
         id=record.id,
@@ -389,7 +443,8 @@ def _table_view(
         unknown_member=_plain(record.unknown_member) if record.unknown_member else None,
         description=record.description,
         columns=[
-            _column_view(c, record.layer, rules) for c in sorted(columns, key=lambda c: c.ordinal)
+            _column_view(c, record.layer, rules, (lookups or {}).get(c.id))
+            for c in sorted(columns, key=lambda c: c.ordinal)
         ],
         created_at=record.created_at,
         updated_at=record.updated_at,
@@ -399,6 +454,43 @@ def _table_view(
         ),
         review_flags=list(record.review_flags or []),
         status=record.status,
+        edited_fields=list(record.edited_fields or []),
+        source_tables=source_tables or [],
+        indexes=indexes or [],
+    )
+
+
+def _lookups(db: Session, table: DwTableRecord) -> dict[uuid.UUID, Mapping[str, Any]]:
+    """A Core fact's foreign-key lookups, by column: its table-level lookup mappings."""
+    if table.layer != "core" or table.kind != "fact":
+        return {}
+    return {
+        column_id: lookup
+        for column_id, lookup in db.execute(
+            sa.select(ColumnMappingRecord.dw_column_id, ColumnMappingRecord.lookup)
+            .join(
+                TableMappingRecord,
+                TableMappingRecord.id == ColumnMappingRecord.table_mapping_id,
+            )
+            .where(
+                TableMappingRecord.dw_table_id == table.id,
+                ColumnMappingRecord.branch_id.is_(None),
+                ColumnMappingRecord.mapping_type == "lookup",
+            )
+        )
+        if lookup
+    }
+
+
+def _source_tables(db: Session, table: DwTableRecord) -> list[str]:
+    """The names of the tables a Core or Mart table's mapping reads."""
+    if table.layer == "staging":
+        return []
+    ids = table_inputs(db, table.id)
+    if not ids:
+        return []
+    return sorted(
+        db.scalars(sa.select(DwTableRecord.name).where(DwTableRecord.id.in_(ids)).distinct())
     )
 
 
@@ -451,7 +543,38 @@ class ModelService:
             if layer is not None:
                 query = query.where(DwTableRecord.layer == layer)
             rows = db.execute(query).all()
+            stats: dict[uuid.UUID, dict[str, Any]] = {}
+            for table_id, role, ref, edited in db.execute(
+                sa.select(
+                    DwColumnRecord.table_id,
+                    DwColumnRecord.role,
+                    DwColumnRecord.references_table_id,
+                    DwColumnRecord.edited_fields,
+                ).where(DwColumnRecord.table_id.in_([t.id for t, _ in rows]))
+            ):
+                entry = stats.setdefault(
+                    table_id, {"measure": 0, "fk": 0, "refs": [], "edited": False}
+                )
+                entry["measure"] += role == "measure"
+                entry["fk"] += role == "fk"
+                if ref is not None and ref not in entry["refs"]:
+                    entry["refs"].append(ref)
+                entry["edited"] = entry["edited"] or bool(edited)
+            # On a platform without indexes (switched since), they are dormant: not counted.
+            indexes: dict[uuid.UUID, int] = (
+                {
+                    table_id: count
+                    for table_id, count in db.execute(
+                        sa.select(DwIndexRecord.table_id, sa.func.count())
+                        .where(DwIndexRecord.table_id.in_([t.id for t, _ in rows]))
+                        .group_by(DwIndexRecord.table_id)
+                    )
+                }
+                if has_indexes(warehouse.target_platform)
+                else {}
+            )
         rules = _rules(warehouse)
+        empty: dict[str, Any] = {"measure": 0, "fk": 0, "refs": [], "edited": False}
         summaries = [
             ModelTableSummary(
                 id=t.id,
@@ -470,6 +593,11 @@ class ModelService:
                     check_table_name(rules, layer=t.layer, kind=t.kind, name=t.name)
                 ),
                 status=t.status,
+                measure_count=stats.get(t.id, empty)["measure"],
+                fk_count=stats.get(t.id, empty)["fk"],
+                references=stats.get(t.id, empty)["refs"],
+                edited=bool(t.edited_fields) or stats.get(t.id, empty)["edited"],
+                index_count=indexes.get(t.id, 0),
             )
             for t, n in rows
         ]
@@ -484,7 +612,15 @@ class ModelService:
             if warehouse is None:
                 raise _not_found("Table")
             table = self._table(db, warehouse, table_id)
-            return _table_view(table, self._columns(db, table.id), _rules(warehouse))
+            columns = self._columns(db, table.id)
+            return _table_view(
+                table,
+                columns,
+                _rules(warehouse),
+                _source_tables(db, table),
+                index_views(db, warehouse.target_platform, table, columns),
+                _lookups(db, table),
+            )
 
     def find_table(
         self, user: User, workspace_id: uuid.UUID, object_id: uuid.UUID
@@ -926,6 +1062,7 @@ class ModelService:
                 column_name=name,
             )
             purge_edges_reading(db, [column.id])
+            delete_indexes_using(db, [column.id])  # every index that uses it goes with it
             db.delete(column)
             db.flush()
             self._rename_default(table, name, None)
@@ -934,6 +1071,158 @@ class ModelService:
             self._sync_scd2(db, user, workspace_id, table, now)
             self._finish_table_edit(db, user, workspace_id, table, before_table, now)
         notify_structural_change(self._on_structural_change, user, workspace_id, [removed])
+
+    # --- indexes ---------------------------------------------------------------------
+
+    def create_index(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        table_id: uuid.UUID,
+        *,
+        columns: Sequence[uuid.UUID],
+    ) -> ModelIndex:
+        """Add an index on ``columns`` of a Core or Mart table, in order (editors and
+        owners); it is the user's. 409 ``indexes_unsupported`` on Snowflake and BigQuery;
+        409 ``index_exists`` when the table has an index on these columns in this order;
+        422 ``invalid_model``."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db, db.begin():
+            warehouse, table, own = self._index_table(db, workspace_id, table_id)
+            existing = table_indexes(db, [table.id])[table.id]
+            ids = check_columns(
+                warehouse.target_platform, table, own, columns, [c for _, c in existing]
+            )
+            now = self._clock()
+            index = add_index(db, table, ids, now)
+            view = self._index_view(db, warehouse, table, own, index.id)
+            self._audit_index(db, user, workspace_id, index.id, None, view, now)
+            return view
+
+    def update_index(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        table_id: uuid.UUID,
+        index_id: uuid.UUID,
+        *,
+        version: int,
+        columns: Sequence[uuid.UUID],
+    ) -> ModelIndex:
+        """Change an index's columns or their order (editors and owners); the change is the
+        user's. 409 ``version_conflict`` if ``version`` is stale; as ``create_index``
+        otherwise."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db, db.begin():
+            warehouse, table, own = self._index_table(db, workspace_id, table_id)
+            existing = table_indexes(db, [table.id])[table.id]
+            found = next(((i, c) for i, c in existing if i.id == index_id), None)
+            if found is None:
+                raise _not_found("Index")
+            index, before_ids = found
+            if index.version != version:
+                raise _conflict(index.version)
+            ids = check_columns(
+                warehouse.target_platform,
+                table,
+                own,
+                columns,
+                [c for i, c in existing if i.id != index.id],
+            )
+            before = self._index_view(db, warehouse, table, own, index.id)
+            if ids == before_ids:
+                return before
+            now = self._clock()
+            set_columns(db, index, ids)
+            index.edited_fields = sorted({*index.edited_fields, "columns"})
+            index.version += 1
+            index.updated_at = now
+            db.flush()
+            view = self._index_view(db, warehouse, table, own, index.id)
+            self._audit_index(db, user, workspace_id, index.id, before, view, now)
+            return view
+
+    def delete_index(
+        self, user: User, workspace_id: uuid.UUID, table_id: uuid.UUID, index_id: uuid.UUID
+    ) -> None:
+        """Delete an index (editors and owners). A generated one keeps a Tombstone: a later
+        run never suggests it again. 404 ``not_found``."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db, db.begin():
+            warehouse, table, own = self._index_table(db, workspace_id, table_id)
+            index = db.scalars(
+                sa.select(DwIndexRecord).where(
+                    DwIndexRecord.id == index_id, DwIndexRecord.table_id == table.id
+                )
+            ).first()
+            if index is None:
+                raise _not_found("Index")
+            now = self._clock()
+            view = self._index_view(db, warehouse, table, own, index.id)
+            if index.generation_key is not None:
+                db.add(
+                    TombstoneRecord(
+                        data_warehouse_id=warehouse.id,
+                        object_type=INDEX,
+                        generation_key=index.generation_key,
+                        name=tombstone_name(
+                            table.layer, table.name, [c.name for c in view.columns]
+                        ),
+                        deleted_by=user.id,
+                        deleted_at=now,
+                    )
+                )
+            db.delete(index)
+            db.flush()
+            self._audit_index(db, user, workspace_id, index_id, view, None, now)
+
+    def _index_table(
+        self, db: Session, workspace_id: uuid.UUID, table_id: uuid.UUID
+    ) -> tuple[DataWarehouseRecord, DwTableRecord, list[DwColumnRecord]]:
+        """The Core or Mart table whose indexes change, locked, with its columns."""
+        warehouse = self._warehouse(db, workspace_id)
+        assert warehouse is not None
+        table = self._table(db, warehouse, table_id, lock=True)
+        if table.layer not in MODEL_LAYERS:
+            raise _invalid("layer", "Only Core and Mart tables have indexes.")
+        return warehouse, table, self._columns(db, table.id)
+
+    @staticmethod
+    def _index_view(
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        table: DwTableRecord,
+        columns: list[DwColumnRecord],
+        index_id: uuid.UUID,
+    ) -> ModelIndex:
+        views = index_views(db, warehouse.target_platform, table, columns)
+        return next(v for v in views if v.id == index_id)
+
+    @staticmethod
+    def _audit_index(
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        index_id: uuid.UUID,
+        before: ModelIndex | None,
+        after: ModelIndex | None,
+        now: datetime,
+    ) -> None:
+        def state(view: ModelIndex | None) -> dict[str, Any] | None:
+            if view is None:
+                return None
+            return {"name": view.name, "columns": [c.name for c in view.columns]}
+
+        record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type=INDEX,
+            entity_id=index_id,
+            old=state(before),
+            new=state(after),
+            at=now,
+        )
 
     # --- loading ---------------------------------------------------------------------
 
@@ -1111,7 +1400,7 @@ class ModelService:
             table,
             {
                 "name": name,
-                "data_type": {"type": "bigint"},
+                "data_type": dict(SURROGATE_KEY_TYPE),
                 "is_nullable": False,
                 "role": "sk",
             },
@@ -1374,13 +1663,13 @@ class ModelService:
             raise _invalid("references_table_id", "A table cannot reference itself.")
         if target.kind not in REFERENCEABLE_KINDS:
             raise _invalid("references_table_id", "A foreign key references a dimension.")
-        if target.layer != table.layer and not (
-            table.layer == "mart" and target.layer == "core" and target.is_conformed
-        ):
+        # A Mart table may reference any Core dimension; two or more references make it
+        # conformed (derived), the Mart's among them.
+        if target.layer != table.layer and not (table.layer == "mart" and target.layer == "core"):
             raise _invalid(
                 "references_table_id",
                 "A table references dimensions of its own Layer; a Mart table may also "
-                "reference Core conformed dimensions.",
+                "reference Core dimensions.",
             )
         same_role = [
             s
@@ -1522,6 +1811,8 @@ class ModelService:
                 db.flush()
                 self._audit_column_created(db, user, workspace_id, column, now)
         else:
+            # An index on a history column goes with it, as with any deleted column.
+            delete_indexes_using(db, [c.id for c in present.values()])
             for column in present.values():
                 if user is not None:
                     record_audit(
