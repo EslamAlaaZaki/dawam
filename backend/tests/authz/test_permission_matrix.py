@@ -30,6 +30,8 @@ from tests.authz.matrix import (
     dw_table_id,
     ensure_data_warehouse,
     linked_file_id,
+    mapping_draft_ready,
+    mapping_suggestion_id,
     no_dw_index,
     outcome_of,
     paused_job_id,
@@ -2063,6 +2065,42 @@ ROWS: list[Row] = [
         "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/reject",
         "Edit KPIs, DW Schema, mappings (reject a DW suggestion)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    # Mapping drafts (story 101, #680): owners and editors start a Layer's run or some tables'
+    # (needs the warehouse and an agent model), read its state and decide its suggestions.
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}",
+        "Edit KPIs, DW Schema, mappings (draft a Layer's mappings with the AI)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=mapping_draft_ready,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}",
+        "Edit KPIs, DW Schema, mappings (a Layer's latest mapping draft)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions",
+        "Edit KPIs, DW Schema, mappings (a Layer's mapping suggestions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"layer": "core"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions/{suggestion_id}/accept",
+        "Edit KPIs, DW Schema, mappings (accept a mapping suggestion)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        path_params={"suggestion_id": mapping_suggestion_id},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions/{suggestion_id}/reject",
+        "Edit KPIs, DW Schema, mappings (reject a mapping suggestion)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        path_params={"suggestion_id": mapping_suggestion_id},
     ),
     # Relationship inference (stories 58, 59): owners and editors run it (needs a Snapshot)
     # and decide; every member reads the relationships.

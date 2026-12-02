@@ -497,6 +497,12 @@ def ensure_data_warehouse(roles: RoleClients) -> None:
         assert response.status_code == 201, response.text
 
 
+def mapping_draft_ready(roles: RoleClients) -> None:
+    """An agent model and a Core table to map, so a mapping draft run may start."""
+    agent_model(roles)
+    dw_table_id(roles)
+
+
 def agent_model(roles: RoleClients) -> None:
     """A set-up Data Warehouse and a Workspace agent model answered by the fake provider, so a
     DW generation run may start."""
@@ -540,6 +546,41 @@ def dw_suggestion_id(roles: RoleClients) -> uuid.UUID:
             object_id=table,
             payload={"description": "Sales facts", "provenance": "generation"},
             base_values={"description": record.description},
+            depends_on=[],
+            created_at=datetime.now(UTC),
+        )
+        db.add(suggestion)
+        return suggestion.id
+
+
+def mapping_suggestion_id(roles: RoleClients) -> uuid.UUID:
+    """A waiting mapping suggestion (an empty table rule for the Core fact, so accepting it
+    changes nothing), fresh per request so one request does not affect the next."""
+    from dawam.modules.warehouse.tables import (
+        DataWarehouseRecord,
+        DwTableRecord,
+        MappingSuggestionRecord,
+    )
+
+    table = uuid.UUID(dw_table_id(roles))
+    with Session(roles.app.state.engine) as db, db.begin():
+        record = db.get(DwTableRecord, table)
+        assert record is not None
+        warehouse = db.scalars(
+            sa.select(DataWarehouseRecord).where(
+                DataWarehouseRecord.workspace_id == roles.workspace_id
+            )
+        ).one()
+        suggestion = MappingSuggestionRecord(
+            id=uuid.uuid4(),
+            data_warehouse_id=warehouse.id,
+            layer="core",
+            kind="rule",
+            position=0,
+            table_id=table,
+            table_name=record.name,
+            payload={"integration_rule": None, "match_keys": []},
+            base_values={"integration_rule": None, "match_keys": []},
             depends_on=[],
             created_at=datetime.now(UTC),
         )

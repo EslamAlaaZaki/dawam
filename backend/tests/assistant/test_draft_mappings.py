@@ -167,6 +167,15 @@ def provenance(roles, mapping_id: str) -> tuple[Any, Any]:
         ).one()
 
 
+def edited_fields(roles, table: str, **where: str) -> list[str]:
+    """A deliberate storage-property check: the fields a hand save marked."""
+    [(key, value)] = where.items()
+    with roles.app.state.engine.connect() as connection:
+        return connection.execute(
+            sa.text(f"select edited_fields from {table} where {key} = :value"), {"value": value}
+        ).scalar_one()
+
+
 # -- starting a run ------------------------------------------------------------------------
 
 
@@ -254,6 +263,15 @@ def test_a_layer_without_tables_cannot_be_drafted(staged, model):
     response = staged.client("editor").post(f"{dw(staged)}/mapping-drafts/core")
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "mapping_draft_unavailable"
+
+
+def test_a_run_needs_the_warehouse_set_up(roles, model):
+    assert status(roles)["blocked"] == "not_set_up"
+    response = roles.client("editor").post(f"{dw(roles)}/mapping-drafts/core")
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "mapping_draft_unavailable"
+    assert error["details"]["reason"] == "not_set_up"
 
 
 def test_viewers_cannot_draft_or_review(staged, model, fake_llm):
@@ -382,6 +400,48 @@ def test_an_accepted_table_rule_applies(staged, model, fake_llm):
     assert [b["name"] for b in view["branches"]] == ["Shop", "Web"]
     assert view["integration_rule"] == "One row per customer number; the shop wins."
     assert view["match_keys"] == ["customer_no"]
+
+
+def test_a_hand_save_marks_the_fields_it_changed(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [two_systems()])
+    accept_all(staged)
+    table = core[CUSTOMER]["id"]
+    view = mapping(staged, table)
+    shop = view["branches"][0]
+    editor = staged.client("editor")
+    base = f"{dw(staged)}/tables/{table}/mapping"
+
+    # The AI's mappings start unedited.
+    assert edited_fields(staged, "table_mappings", dw_table_id=table) == []
+    assert edited_fields(staged, "mapping_branches", id=shop["id"]) == []
+
+    response = editor.patch(
+        base, json={"version": view["version"], "integration_rule": "The web wins."}
+    )
+    assert response.status_code == 200, response.text
+    response = editor.patch(
+        f"{base}/branches/{shop['id']}",
+        json={"version": shop["version"], "filters": f"{CUSTOMERS}.customer_no IS NOT NULL"},
+    )
+    assert response.status_code == 200, response.text
+    city = columns(staged, table)["city"]
+    response = editor.put(
+        f"{base}/branches/{shop['id']}/columns/{city['column_id']}",
+        json={
+            "mapping_type": "derived",
+            "sql_expression": f"UPPER({CUSTOMERS}.city)",
+            "version": city["version"],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    assert edited_fields(staged, "table_mappings", dw_table_id=table) == ["integration_rule"]
+    assert edited_fields(staged, "mapping_branches", id=shop["id"]) == ["filters"]
+    assert provenance(staged, columns(staged, table)["city"]["id"])[1] == [
+        "mapping_type",
+        "sql_expression",
+    ]
 
 
 def test_a_rerun_replaces_waiting_rows_and_a_table_run_only_its_own(staged, model, fake_llm):
