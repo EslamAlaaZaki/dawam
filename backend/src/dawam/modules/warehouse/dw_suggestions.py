@@ -4,17 +4,18 @@
 A DW generation job plans a Layer (or one table) with ``GenerationService.plan`` and hands
 the plan to ``DwSuggestionService.replace``: one ``dw_suggestions`` row per change the
 planner's items make, replacing the Layer's pending rows (or only that table's). A row is a
-table to create (with its columns; a Core fact's foreign-key lookups are part of it), the
-built-in date dimension, a column to add, or one changed field of an existing table or
-column, a ``conflict`` when the user edited that field. DAWAM's own additions are never rows:
+table to create (with its columns and indexes; a Core fact's foreign-key lookups are part of
+it), the built-in date dimension, a column or an index to add to an existing table (an index
+needs the new columns it uses), or one changed field of an existing table or column, a
+``conflict`` when the user edited that field. DAWAM's own additions are never rows:
 the audit columns, keys, SCD2 housekeeping columns and foreign-key names come with the row
 they belong to, and ``is_conformed`` is recomputed after every accept.
 
 Owners and editors accept or reject each row. A row that needs another pending row (a
 foreign key to a suggested dimension) cannot be accepted before it (409
 ``suggestion_blocked``); rejecting a row also rejects the rows that need it. Accepting
-applies the row through ``DwTableHandler`` / ``DwColumnHandler`` as the generator
-(``GENERATOR``): it stores the generated values and generation keys, and writes a new Core
+applies the row through ``DwTableHandler`` / ``DwColumnHandler`` / ``DwIndexHandler`` as the
+generator (``GENERATOR``): it stores the generated values and generation keys, and writes a new Core
 fact's lookups to Core > Mappings. Rejecting deletes the row: nothing is remembered, and a
 later run may suggest it again. No Change Set is made.
 """
@@ -38,6 +39,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .ddl import index_name
 from .generation import (
     AUDIT_COLUMNS,
     COLUMN,
@@ -45,9 +47,11 @@ from .generation import (
     PROVENANCE,
     TABLE,
     DwColumnHandler,
+    DwIndexHandler,
     DwTableHandler,
     GenerationPlan,
 )
+from .indexes import INDEX
 from .model_service import (
     _HOUSEKEEPING,
     MODEL_LAYERS,
@@ -94,6 +98,8 @@ class DwSuggestion:
     columns, DAWAM's included (``dawam``)."""
     column: dict[str, Any] | None = None
     """A new column."""
+    index: dict[str, Any] | None = None
+    """A new index of an existing table: ``{name, columns, why}``."""
     changes: list[dict[str, Any]] = field(default_factory=list)
     """A change or conflict: ``{field, current, suggested}`` per field."""
     job_id: uuid.UUID | None = None
@@ -137,7 +143,7 @@ def _existing_names(
     table_ids = {
         uuid.UUID(str(i.payload["table_id"]))
         for i in items
-        if i.object_type == COLUMN and i.operation == "create"
+        if i.object_type in (COLUMN, INDEX) and i.operation == "create"
     } | {i.object_id for i in items if i.object_type == TABLE and i.object_id is not None}
     column_ids = {i.object_id for i in items if i.object_type == COLUMN and i.object_id is not None}
     tables: dict[uuid.UUID, str] = {}
@@ -204,6 +210,21 @@ def suggestion_rows(
                 kind="date" if builtin else "table",
                 table_id=uuid.UUID(item.payload["id"]),
                 table_name=date_name if builtin else item.payload["name"],
+                column_name=None,
+                payload=dict(item.payload),
+                base_values=None,
+            )
+            needs.append((row, item.depends_on))
+            continue
+        if item.operation == "create" and item.object_type == INDEX:
+            table_id = uuid.UUID(str(item.payload["table_id"]))
+            if table_id not in tables:
+                continue
+            row = add(
+                item,
+                kind="index",
+                table_id=table_id,
+                table_name=tables[table_id],
                 column_name=None,
                 payload=dict(item.payload),
                 base_values=None,
@@ -390,8 +411,12 @@ class DwSuggestionService:
             )
             if pending:
                 raise _blocked([_qualified(p) for p in pending])
-            handler: DwTableHandler | DwColumnHandler = (
-                DwTableHandler() if row.object_type == TABLE else DwColumnHandler()
+            handler: DwTableHandler | DwColumnHandler | DwIndexHandler = (
+                DwTableHandler()
+                if row.object_type == TABLE
+                else DwIndexHandler()
+                if row.object_type == INDEX
+                else DwColumnHandler()
             )
             if row.base_values and row.object_id is not None:
                 current = handler.current_values(
@@ -606,6 +631,8 @@ class _Views:
         self._warehouse = warehouse
         self._names: dict[str, str] = {}
         self._kinds: dict[uuid.UUID, str] = {}
+        self._tables: dict[uuid.UUID, str] = {}
+        self._platform = warehouse.target_platform
         for t in db.scalars(
             sa.select(DwTableRecord).where(
                 DwTableRecord.data_warehouse_id == warehouse.id,
@@ -615,6 +642,26 @@ class _Views:
         ):
             self._names[str(t.id)] = f"{t.layer}.{t.name}"
             self._kinds[t.id] = t.kind
+            self._tables[t.id] = t.name
+        wanted = {
+            uuid.UUID(c["id"])
+            for r in rows
+            if r.kind == "index"
+            for c in r.payload.get("columns") or []
+            if c.get("id")
+        }
+        self._columns: dict[str, str] = (
+            {
+                str(i): n
+                for i, n in db.execute(
+                    sa.select(DwColumnRecord.id, DwColumnRecord.name).where(
+                        DwColumnRecord.id.in_(wanted)
+                    )
+                )
+            }
+            if wanted
+            else {}
+        )
         for r in rows:
             if r.kind in ("table", "date"):
                 self._names.setdefault(str(r.table_id), _qualified(r))
@@ -638,6 +685,13 @@ class _Views:
             "lookup": list(lookup.get("nk_inputs") or []),
             "as_of": lookup.get("as_of_input"),
             "dawam": dawam,
+        }
+
+    def _index(self, table: str, columns: Sequence[str], why: Any) -> dict[str, Any]:
+        return {
+            "name": index_name(self._platform, table, columns),  # type: ignore[arg-type]
+            "columns": list(columns),
+            "why": str(why or ""),
         }
 
     def _dawam_columns(self, payload: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -666,6 +720,7 @@ class _Views:
         payload = row.payload
         table: dict[str, Any] | None = None
         column: dict[str, Any] | None = None
+        index: dict[str, Any] | None = None
         changes: list[dict[str, Any]] = []
         exists = row.table_id in self._kinds
         table_kind = self._kinds.get(row.table_id, "dimension")
@@ -695,9 +750,23 @@ class _Views:
                 "scd_type": payload.get("scd_type"),
                 "is_aggregate": bool(payload.get("is_aggregate")),
                 "columns": keys + columns + [c for c in dawam if c["role"] != "sk"],
+                "indexes": [
+                    self._index(payload["name"], i["columns"], i.get("why"))
+                    for i in payload.get("indexes") or []
+                ],
             }
         elif row.kind == "column":
             column = self._column(payload)
+        elif row.kind == "index":
+            names = [
+                self._columns.get(str(c["id"]), "a column no longer there")
+                if c.get("id")
+                else str(c["name"])
+                for c in payload.get("columns") or []
+            ]
+            index = self._index(
+                self._tables.get(row.table_id, row.table_name), names, payload.get("why")
+            )
         else:
             base = row.base_values or {}
             for name, value in payload.items():
@@ -721,6 +790,7 @@ class _Views:
             depends_on=[uuid.UUID(d) for d in row.depends_on if d in self._pending],
             table=table,
             column=column,
+            index=index,
             changes=changes,
             job_id=row.job_id,
             created_at=row.created_at,

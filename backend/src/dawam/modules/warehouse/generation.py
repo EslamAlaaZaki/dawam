@@ -27,8 +27,15 @@ DAWAM adds what is mechanical: the audit columns of every Core and Mart table, t
 new foreign keys (after the key they point to) and ``is_conformed`` (two or more tables
 reference the dimension); the model never sends them.
 
-``DwTableHandler`` and ``DwColumnHandler`` apply ``dw_table`` and ``dw_column`` changes (Core
-and Mart creates and updates): an accepted suggestion, or an item of another Change Set.
+Indexes (PostgreSQL, SQL Server and Oracle only; elsewhere any the model sends are dropped
+with a note): a new table's create carries its indexes; for an existing table each index it
+lacks (the same columns in the same order) is its own ``dw_index`` item, which needs the
+new-column items it uses. A run never suggests removing or changing an index, and never one
+a user deleted. DAWAM names every index.
+
+``DwTableHandler``, ``DwColumnHandler`` and ``DwIndexHandler`` apply ``dw_table``,
+``dw_column`` and ``dw_index`` changes (Core and Mart creates and updates; an index is only
+created): an accepted suggestion, or an item of another Change Set.
 """
 
 from __future__ import annotations
@@ -47,10 +54,13 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
 from dawam.modules.changesets import AppliedChange, ProposedItem
+from dawam.modules.sources import source_table_indexes
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 
 from .calendar import DATE_KEY
+from .ddl import has_indexes, index_name
+from .indexes import INDEX, add_index, check_columns, table_indexes, tombstone_name
 from .mapping_service import MappingService
 from .model_service import (
     GENERATED_COLUMN_FIELDS,
@@ -72,7 +82,7 @@ from .model_service import (
     share_lock,
     warehouse_query,
 )
-from .platforms import max_identifier_length
+from .platforms import max_identifier_length, platform_profile
 from .regeneration import table_inputs
 from .service import NamingRules
 from .staging_naming import stable_hash
@@ -81,6 +91,7 @@ from .tables import (
     ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
+    DwIndexRecord,
     DwTableRecord,
     TombstoneRecord,
 )
@@ -131,6 +142,15 @@ class GeneratedColumn:
 
 
 @dataclass(frozen=True)
+class GeneratedIndex:
+    """An index as the model describes it: column names or handles, in order."""
+
+    columns: Sequence[str]
+    why: str = ""
+    """Why it helps; shown on the suggestion only, never stored on the index."""
+
+
+@dataclass(frozen=True)
 class GeneratedTable:
     """A table as the model describes it."""
 
@@ -145,6 +165,7 @@ class GeneratedTable:
     scd_type: int | None = None
     columns: Sequence[GeneratedColumn] = ()
     """``is_conformed`` is not the model's: DAWAM derives it from the references."""
+    indexes: Sequence[GeneratedIndex] = ()
 
 
 @dataclass(frozen=True)
@@ -216,6 +237,12 @@ class _Model:
     tombstoned: set[str]
     staging: dict[str, set[str]]
     """Staging table name -> its column names (lower case)."""
+    indexes: dict[uuid.UUID, list[tuple[DwIndexRecord, list[uuid.UUID]]]] = field(
+        default_factory=dict
+    )
+    """Each table's indexes, with their column ids in order."""
+    index_tombstones: set[str] = field(default_factory=set)
+    """The generated indexes users deleted, as ``tombstone_name`` gives them."""
 
     @property
     def by_handle(self) -> dict[str, DwTableRecord | DwColumnRecord]:
@@ -285,7 +312,27 @@ def _load(db: Session, warehouse: DataWarehouseRecord) -> _Model:
         )
     ):
         staging.setdefault(table_name.lower(), set()).add(column_name.lower())
-    return _Model(warehouse, tables, columns, handle_of, tombstoned, staging)
+    index_tombstones = {
+        name.lower()
+        for name in db.scalars(
+            sa.select(TombstoneRecord.name).where(
+                TombstoneRecord.data_warehouse_id == warehouse.id,
+                TombstoneRecord.object_type == INDEX,
+                TombstoneRecord.name.is_not(None),
+            )
+        )
+        if name
+    }
+    return _Model(
+        warehouse,
+        tables,
+        columns,
+        handle_of,
+        tombstoned,
+        staging,
+        table_indexes(db, [t.id for t in tables]),
+        index_tombstones,
+    )
 
 
 def _scoped_table(model: _Model, ref: str) -> DwTableRecord:
@@ -331,6 +378,18 @@ def _free_name(name: str, taken: set[str], limit: int) -> str:
         if candidate.lower() not in taken:
             return candidate
     raise _invalid(f"No free name for {name}.")  # pragma: no cover
+
+
+def _source_indexes(
+    indexes: Sequence[tuple[list[str], bool]], columns: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """A staging table's source indexes, a hint only: each source column by the staging
+    column of that name when there is one."""
+    names = {str(c["name"]).lower(): str(c["name"]) for c in columns}
+    return [
+        {"columns": [names.get(c.lower(), c) for c in cols], "unique": unique}
+        for cols, unique in indexes
+    ]
 
 
 def _dawam_adds(rules: NamingRules, platform: str) -> dict[str, Any]:
@@ -415,9 +474,12 @@ class GenerationService:
                 .order_by(DwTableRecord.name, DwColumnRecord.ordinal)
             ).all()
             staged: dict[str, list[dict[str, Any]]] = {}
+            sources: dict[str, uuid.UUID] = {}
             for table, column in staging:
                 if column.role == "audit":
                     continue
+                if table.source_table_id is not None:
+                    sources[table.name] = table.source_table_id
                 staged.setdefault(table.name, []).append(
                     {
                         "name": column.name,
@@ -427,6 +489,8 @@ class GenerationService:
                 )
             date = model.date_dimension()
             rules = _rules(warehouse)
+            indexed = has_indexes(warehouse.target_platform)
+            hints = source_table_indexes(db, sources.values()) if indexed else {}
             return {
                 "platform": warehouse.target_platform,
                 "naming_rules": {
@@ -435,7 +499,15 @@ class GenerationService:
                     "fact_prefix": rules.fact_prefix,
                     "bridge_prefix": rules.bridge_prefix,
                 },
-                "staging": [{"name": n, "columns": cs} for n, cs in staged.items()],
+                "staging": [
+                    {"name": n, "columns": cs}
+                    | (
+                        {"source_indexes": _source_indexes(hints[sources[n]], cs)}
+                        if n in sources and hints.get(sources[n])
+                        else {}
+                    )
+                    for n, cs in staged.items()
+                ],
                 "dawam_adds": _dawam_adds(rules, warehouse.target_platform),
                 **({"layer": layer} if layer is not None else {}),
                 "existing": [
@@ -511,6 +583,12 @@ class GenerationService:
             for c in model.columns[table.id]
             if not c.is_system
         ]
+        if has_indexes(model.warehouse.target_platform):
+            refs = {c.id: model.handle_of.get(c.id, c.name) for c in model.columns[table.id]}
+            out["indexes"] = [
+                {"columns": [refs[i] for i in ids if i in refs]}
+                for _, ids in model.indexes.get(table.id, [])
+            ]
         return out
 
     # -- planning -------------------------------------------------------------------
@@ -902,9 +980,10 @@ class _Planner:
         rolled back when its item fails and otherwise stays open under the next one."""
         db = self._db
         workspace_id = self._warehouse.workspace_id
-        handlers: dict[str, DwTableHandler | DwColumnHandler] = {
+        handlers: dict[str, DwTableHandler | DwColumnHandler | DwIndexHandler] = {
             TABLE: DwTableHandler(),
             COLUMN: DwColumnHandler(),
+            INDEX: DwIndexHandler(),
         }
         at = datetime.now(UTC)
         failed: set[str] = set()
@@ -1326,6 +1405,7 @@ class _Planner:
         columns: list[dict[str, Any]] = []
         depends: list[str] = []
         names: dict[str, str] = {}  # lower-cased name -> role
+        finals: dict[str, str] = dict(reserved)  # what an index may name -> the column's name
         roles: set[tuple[uuid.UUID, str]] = set()  # (dimension, role name) of each FK
         for column in spec.columns:
             if column.role == "sk" and spec.kind in ("dimension", "bridge"):
@@ -1362,6 +1442,8 @@ class _Planner:
                     self._problem(col_where, "Two columns have this name.")
                 continue
             names[final] = column.role
+            finals.setdefault(column.name.lower(), fields["name"])
+            finals[final] = fields["name"]
             fields["generation_key"] = uuid.uuid4().hex
             columns.append(fields)
             if needs and needs not in depends:
@@ -1378,6 +1460,9 @@ class _Planner:
             AUDIT_COLUMNS: True,
             PROVENANCE: GENERATION,
         }
+        indexes = self._new_indexes(where, spec, finals)
+        if indexes:
+            payload["indexes"] = indexes
         if spec.kind == "fact":
             payload |= {
                 "grain": spec.grain,
@@ -1400,6 +1485,128 @@ class _Planner:
             payload=payload,
             depends_on=depends,
         )
+
+    # -- indexes --------------------------------------------------------------------
+
+    def _wanted_indexes(self, where: str, spec: GeneratedTable) -> Sequence[GeneratedIndex]:
+        if spec.indexes and not has_indexes(self._platform):
+            label = platform_profile(self._platform).label  # type: ignore[arg-type]
+            self._note(
+                "indexes_unsupported",
+                where,
+                f"{label} has no indexes, so DAWAM suggests none; leave `indexes` out.",
+            )
+            return ()
+        return spec.indexes
+
+    def _index_problem(self, where: str, index: GeneratedIndex, message: str) -> None:
+        self._problem(f"{where} index ({', '.join(index.columns)})", message)
+
+    def _new_indexes(
+        self, where: str, spec: GeneratedTable, names: Mapping[str, str]
+    ) -> list[dict[str, Any]]:
+        """A new table's indexes: each column by its final name (DAWAM may rename a foreign
+        key; its key, history and audit columns may be indexed too)."""
+        out: list[dict[str, Any]] = []
+        seen: set[tuple[str, ...]] = set()
+        for index in self._wanted_indexes(where, spec):
+            columns = [names.get(ref.lower()) for ref in index.columns]
+            missing = [ref for ref, c in zip(index.columns, columns, strict=True) if c is None]
+            if missing or not columns:
+                self._index_problem(
+                    where, index, f"{', '.join(missing) or 'Nothing'}: no column of this table."
+                )
+                continue
+            key = tuple(str(c).lower() for c in columns)
+            if len(set(key)) != len(key):
+                self._index_problem(where, index, "An index names each column once.")
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"columns": columns, "why": index.why, "generation_key": uuid.uuid4().hex})
+        return out
+
+    def _index_items(
+        self,
+        where: str,
+        spec: GeneratedTable,
+        record: DwTableRecord,
+        by_handle: Mapping[str, DwColumnRecord],
+        matched: Mapping[str, DwColumnRecord],
+        added: Mapping[str, tuple[str, str]],
+    ) -> list[ProposedItem]:
+        """An existing table's indexes the model wants and it lacks, one item each. A column
+        is named by handle, by the name the model gives it, or by its name; a column this
+        plan adds is needed first. An index the table has (now or as last generated), or one
+        a user deleted, is no item: a run never removes or changes an index."""
+        have: set[tuple[uuid.UUID, ...]] = set()
+        for index_record, ids in self._model.indexes.get(record.id, []):
+            have.add(tuple(ids))
+            generated = (index_record.generated or {}).get("columns")
+            if generated:
+                have.add(tuple(uuid.UUID(str(g)) for g in generated))
+        current = {c.name.lower(): c for c in self._model.columns[record.id]}
+        items: list[ProposedItem] = []
+        seen: set[tuple[str, ...]] = set()
+        for index in self._wanted_indexes(where, spec):
+            refs: list[dict[str, str]] = []
+            names: list[str] = []
+            depends: list[str] = []
+            missing: list[str] = []
+            for ref in index.columns:
+                column = by_handle.get(ref) or matched.get(ref.lower())
+                if column is None and ref.lower() in added:
+                    name, needs = added[ref.lower()]
+                    refs.append({"name": name})
+                    names.append(name)
+                    depends.append(needs)
+                    continue
+                column = column or current.get(ref.lower())
+                if column is None:
+                    missing.append(ref)
+                    continue
+                refs.append({"id": str(column.id)})
+                names.append(column.name)
+            if missing or not refs:
+                self._index_problem(
+                    where, index, f"{', '.join(missing) or 'Nothing'}: no column of this table."
+                )
+                continue
+            key = tuple(r.get("id") or f"name:{r['name'].lower()}" for r in refs)
+            if len(set(key)) != len(key):
+                self._index_problem(where, index, "An index names each column once.")
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            if not depends and tuple(uuid.UUID(r["id"]) for r in refs) in have:
+                continue
+            if tombstone_name(record.layer, record.name, names) in self._model.index_tombstones:
+                self._note(
+                    "deleted_by_user",
+                    f"{where} index ({', '.join(names)})",
+                    "A user deleted this generated index, so it is not proposed again.",
+                )
+                continue
+            name = index_name(self._platform, record.name, names)  # type: ignore[arg-type]
+            items.append(
+                ProposedItem(
+                    key=f"i:{record.id}:{','.join(key)}",
+                    object_type=INDEX,
+                    operation="create",
+                    label=f"{record.layer}.{record.name} (index {name})",
+                    payload={
+                        "table_id": str(record.id),
+                        "columns": refs,
+                        "why": index.why,
+                        "generation_key": uuid.uuid4().hex,
+                        PROVENANCE: GENERATION,
+                    },
+                    depends_on=list(dict.fromkeys(depends)),
+                )
+            )
+        return items
 
     # -- updates --------------------------------------------------------------------
 
@@ -1501,11 +1708,14 @@ class _Planner:
         )
         reserved = self._reserved(record.kind, record.name, history, existing_columns)
         seen: set[uuid.UUID] = set()
+        matched: dict[str, DwColumnRecord] = {}  # the model's name -> the column it keeps
+        added: dict[str, tuple[str, str]] = {}  # name -> (the new column's name, its item)
         for column in spec.columns:
             col_where = f"{where}.{column.name}"
             existing = own.get(column.handle or "")
             if existing is not None and existing.id not in seen and not existing.is_system:
                 seen.add(existing.id)
+                matched[column.name.lower()] = existing
                 items += self._update_column(col_where, spec, record, existing, column, targets)
                 continue
             if column.handle:
@@ -1553,9 +1763,12 @@ class _Planner:
                 fields["name"] = _free_name(fields["name"], names, self._limit)
             names_taken = any(f["code"] == "possible_duplicate" for f in flags)
             names.add(fields["name"].lower())
+            new_key = f"c:{record.id}:{fields['name'].lower()}"
+            added.setdefault(column.name.lower(), (fields["name"], new_key))
+            added.setdefault(fields["name"].lower(), (fields["name"], new_key))
             items.append(
                 ProposedItem(
-                    key=f"c:{record.id}:{fields['name'].lower()}",
+                    key=new_key,
                     object_type=COLUMN,
                     operation="create",
                     label=f"{label}.{fields['name']}"
@@ -1570,6 +1783,7 @@ class _Planner:
                     depends_on=[needs] if needs else [],
                 )
             )
+        items += self._index_items(where, spec, record, own, matched, added)
         audit = self._audit_item(record)
         if audit is not None:
             items.append(audit)
@@ -1766,6 +1980,34 @@ def _check_provenance(payload: Mapping[str, Any]) -> None:
         raise _invalid_item("Review flags are a list of {code, message}.")
 
 
+def _create_indexes(
+    db: Session,
+    warehouse: DataWarehouseRecord,
+    table: DwTableRecord,
+    specs: Sequence[Mapping[str, Any]],
+    at: datetime,
+) -> None:
+    """A new table's generated indexes, each column by its name."""
+    if not specs:
+        return
+    columns = editing_rules(lambda: at)._columns(db, table.id)
+    by_name = {c.name.lower(): c.id for c in columns}
+    made: list[list[uuid.UUID]] = []
+    for spec in specs:
+        missing = [n for n in spec["columns"] if n.lower() not in by_name]
+        if missing:
+            raise _invalid_item(f"An index names {', '.join(missing)}, no column of the table.")
+        ids = check_columns(
+            warehouse.target_platform,
+            table,
+            columns,
+            [by_name[n.lower()] for n in spec["columns"]],
+            made,
+        )
+        add_index(db, table, ids, at, generation_key=spec.get("generation_key"))
+        made.append(ids)
+
+
 class _Handler:
     object_type: str
     wants_scope = True
@@ -1816,7 +2058,16 @@ class DwTableHandler(_Handler):
                 )
             ):
                 raise _invalid_item("A table create names its kind, name and columns.")
+            indexes = payload.get("indexes", [])
+            if not isinstance(indexes, list) or not all(
+                isinstance(i, Mapping)
+                and isinstance(i.get("columns"), list)
+                and all(isinstance(c, str) for c in i["columns"])
+                for i in indexes
+            ):
+                raise _invalid_item("A table's indexes name their columns, in order.")
             return
+
         if not payload or any(f not in self._UPDATABLE for f in payload):
             raise _invalid_item(
                 f"A table item changes some of {', '.join(GENERATED_TABLE_FIELDS)}."
@@ -1949,6 +2200,7 @@ class DwTableHandler(_Handler):
         db.flush()
         for column, lookup in lookups:
             _apply_lookup(db, warehouse, table, column, lookup, at)
+        _create_indexes(db, warehouse, table, payload.get("indexes") or [], at)
         return AppliedChange(
             TABLE,
             table.id,
@@ -1958,6 +2210,7 @@ class DwTableHandler(_Handler):
                 "name": table.name,
                 "kind": table.kind,
                 "columns": len(payload["columns"]),
+                **({"indexes": len(payload["indexes"])} if payload.get("indexes") else {}),
             },
             f"{table.layer}.{table.name}",
         )
@@ -2067,4 +2320,102 @@ class DwColumnHandler(_Handler):
             {f: before[f] for f in changed},
             {f: after[f] for f in changed},
             f"{table.layer}.{table.name}.{column.name}",
+        )
+
+
+class DwIndexHandler(_Handler):
+    """Creates of indexes of existing Core and Mart tables (a run never changes or removes
+    one). Each column is named by id, or by name when the same accept order added it."""
+
+    object_type = INDEX
+
+    def required_action(self, operation: str) -> Action:
+        if operation == "create":
+            return Action.EDIT_DW_SCHEMA
+        raise ValueError(f"A {self.object_type} item cannot {operation}.")
+
+    def validate(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        operation: str,
+        object_id: uuid.UUID | None,
+        payload: Mapping[str, Any],
+    ) -> None:
+        if operation != "create":
+            raise _invalid_item("An index item only creates an index.")
+        _check_provenance(payload)
+        columns = payload.get("columns")
+        table = _model_table(db, workspace_id, _uuid(payload.get("table_id")))
+        if (
+            table is None
+            or not isinstance(columns, list)
+            or not columns
+            or not all(
+                isinstance(c, Mapping)
+                and (isinstance(c.get("id"), str) or isinstance(c.get("name"), str))
+                for c in columns
+            )
+        ):
+            raise _invalid_item("An index create names its table and its columns, in order.")
+
+    def current_values(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        object_id: uuid.UUID,
+        fields: Sequence[str],
+    ) -> dict[str, Any] | None:  # pragma: no cover - a create has no base values
+        return None
+
+    def apply(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        operation: str,
+        object_id: uuid.UUID | None,
+        payload: Mapping[str, Any],
+        *,
+        at: datetime,
+        scope: Mapping[str, Any] | None = None,
+    ) -> AppliedChange:
+        warehouse = _warehouse_of(db, workspace_id)
+        table = _model_table(db, workspace_id, _uuid(payload["table_id"]), lock=True)
+        if table is None:
+            raise ApiError(409, "version_conflict", "The table no longer exists.")
+        columns = editing_rules(lambda: at)._columns(db, table.id)
+        by_id = {str(c.id): c for c in columns}
+        by_name = {c.name.lower(): c for c in columns}
+        chosen: list[DwColumnRecord] = []
+        for ref in payload["columns"]:
+            column = (
+                by_id.get(str(ref["id"]))
+                if ref.get("id")
+                else by_name.get(str(ref["name"]).lower())
+            )
+            if column is None:
+                raise ApiError(
+                    409, "version_conflict", "A column the index needs is no longer there."
+                )
+            chosen.append(column)
+        existing = table_indexes(db, [table.id])[table.id]
+        ids = check_columns(
+            warehouse.target_platform,
+            table,
+            columns,
+            [c.id for c in chosen],
+            [c for _, c in existing],
+        )
+        generating = (scope or {}).get("kind") == GENERATOR["kind"]
+        key = payload.get("generation_key") if generating else None
+        index = add_index(db, table, ids, at, generation_key=key)
+        table.updated_at = at
+        names = [c.name for c in chosen]
+        name = index_name(warehouse.target_platform, table.name, names)  # type: ignore[arg-type]
+        return AppliedChange(
+            INDEX,
+            index.id,
+            None,
+            {"name": name, "columns": names},
+            f"{table.layer}.{name}",
         )

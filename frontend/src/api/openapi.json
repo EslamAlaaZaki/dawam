@@ -2969,6 +2969,232 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Create Index",
+        "description": "Add a non-unique index on columns of a Core or Mart table, in order (editors and\nowners); DAWAM names it. 409 `index_exists` when the table has an index on these columns\nin this order; 409 `indexes_unsupported` on Snowflake and BigQuery; 422 `invalid_model`.",
+        "operationId": "createDwIndex",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDwIndexRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DwIndex"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes/{dw_index_id}": {
+      "patch": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Update Index",
+        "description": "Change an index's columns or their order (editors and owners); marked as the member's\nedit. 409 `version_conflict` if `version` is stale; otherwise as creating one.",
+        "operationId": "updateDwIndex",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          },
+          {
+            "name": "dw_index_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Index Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDwIndexRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DwIndex"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Delete Index",
+        "description": "Delete an index (editors and owners). A later run never suggests a deleted generated\nindex again.",
+        "operationId": "deleteDwIndex",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          },
+          {
+            "name": "dw_index_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Index Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/mapping": {
       "get": {
         "tags": [
@@ -22744,6 +22970,26 @@
         ],
         "title": "CreateDwColumnRequest"
       },
+      "CreateDwIndexRequest": {
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Columns",
+            "description": "The table's columns, in order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "columns"
+        ],
+        "title": "CreateDwIndexRequest"
+      },
       "CreateDwTableRequest": {
         "properties": {
           "layer": {
@@ -24220,6 +24466,73 @@
         ],
         "title": "DwGenerationState"
       },
+      "DwIndex": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "DAWAM's name: `ix_<table>_<col>...`, shortened with a stable hash past the platform's limit. Derived, so it follows a rename."
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/DwIndexColumn"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "Its columns, in order."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "generated": {
+            "type": "boolean",
+            "title": "Generated",
+            "description": "The AI generator created it."
+          },
+          "edited_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edited Fields",
+            "description": "`columns` once a member made or changed it; a later run never changes it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "columns",
+          "version",
+          "generated"
+        ],
+        "title": "DwIndex"
+      },
+      "DwIndexColumn": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DwIndexColumn"
+      },
       "DwSuggestionList": {
         "properties": {
           "items": {
@@ -24258,11 +24571,12 @@
               "table",
               "date",
               "column",
+              "index",
               "change",
               "conflict"
             ],
             "title": "Kind",
-            "description": "`conflict`: a change to a field the member edited."
+            "description": "`index`: an index of an existing table; `conflict`: a change to a field the member edited."
           },
           "position": {
             "type": "integer",
@@ -24333,6 +24647,17 @@
                 "type": "null"
               }
             ]
+          },
+          "index": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedIndex"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A new index."
           },
           "changes": {
             "items": {
@@ -24535,6 +24860,14 @@
             "type": "array",
             "title": "Source Tables",
             "description": "The tables of the Layer below its mapping reads."
+          },
+          "indexes": {
+            "items": {
+              "$ref": "#/components/schemas/DwIndex"
+            },
+            "type": "array",
+            "title": "Indexes",
+            "description": "Its indexes (Core and Mart, on PostgreSQL, SQL Server and Oracle only)."
           }
         },
         "type": "object",
@@ -36438,6 +36771,35 @@
         ],
         "title": "SuggestedColumn"
       },
+      "SuggestedIndex": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "DAWAM's name for it, from the table and its columns."
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "Its columns, in order."
+          },
+          "why": {
+            "type": "string",
+            "title": "Why",
+            "description": "Why the AI suggests it; not stored on the index."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "columns",
+          "why"
+        ],
+        "title": "SuggestedIndex"
+      },
       "SuggestedTable": {
         "properties": {
           "kind": {
@@ -36495,6 +36857,14 @@
             },
             "type": "array",
             "title": "Columns"
+          },
+          "indexes": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedIndex"
+            },
+            "type": "array",
+            "title": "Indexes",
+            "description": "Its indexes, created with it."
           }
         },
         "type": "object",
@@ -37691,6 +38061,32 @@
           "version"
         ],
         "title": "UpdateDwColumnRequest"
+      },
+      "UpdateDwIndexRequest": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The `version` you last saw."
+          },
+          "columns": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Columns",
+            "description": "The table's columns, in the new order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "columns"
+        ],
+        "title": "UpdateDwIndexRequest"
       },
       "UpdateDwTableRequest": {
         "properties": {

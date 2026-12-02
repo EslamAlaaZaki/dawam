@@ -53,6 +53,12 @@ class SuggestedColumn(BaseModel):
     dawam: bool = Field(description="DAWAM adds it (key, SCD2 history or audit column).")
 
 
+class SuggestedIndex(BaseModel):
+    name: str = Field(description="DAWAM's name for it, from the table and its columns.")
+    columns: list[str] = Field(description="Its columns, in order.")
+    why: str = Field(description="Why the AI suggests it; not stored on the index.")
+
+
 class SuggestedTable(BaseModel):
     kind: str
     name: str
@@ -62,6 +68,9 @@ class SuggestedTable(BaseModel):
     scd_type: int | None
     is_aggregate: bool
     columns: list[SuggestedColumn]
+    indexes: list[SuggestedIndex] = Field(
+        default_factory=list, description="Its indexes, created with it."
+    )
 
 
 class SuggestedChange(BaseModel):
@@ -73,8 +82,9 @@ class SuggestedChange(BaseModel):
 class DwSuggestionOut(BaseModel):
     id: uuid.UUID
     layer: ModelLayer = Field(description="The Layer whose run suggested it.")
-    kind: Literal["table", "date", "column", "change", "conflict"] = Field(
-        description="`conflict`: a change to a field the member edited."
+    kind: Literal["table", "date", "column", "index", "change", "conflict"] = Field(
+        description="`index`: an index of an existing table; `conflict`: a change to a field "
+        "the member edited."
     )
     position: int
     table_id: uuid.UUID
@@ -88,6 +98,7 @@ class DwSuggestionOut(BaseModel):
     )
     table: SuggestedTable | None
     column: SuggestedColumn | None
+    index: SuggestedIndex | None = Field(default=None, description="A new index.")
     changes: list[SuggestedChange]
     job_id: uuid.UUID | None
     created_at: datetime | None

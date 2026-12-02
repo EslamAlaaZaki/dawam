@@ -65,6 +65,7 @@ from dawam.modules.warehouse import (
     Finding,
     FindingItem,
     GeneratedColumn,
+    GeneratedIndex,
     GeneratedTable,
     GenerationService,
     MappingDraftPlan,
@@ -3526,6 +3527,14 @@ GENERATION_NOTE = (
     "words, with units or codes where they matter (Always SAR; active, dormant, closed). Keep "
     "an existing description unless yours is clearly better."
 )
+INDEX_NOTE = (
+    " On PostgreSQL, SQL Server and Oracle, give each table its `indexes`: every fact "
+    "foreign key, each dimension's natural key (with scd_current_flag on SCD 2), and the "
+    "column sets the KPIs filter or group by, most selective first; give each a short `why`. "
+    "A staging table's `source_indexes` are a hint only. DAWAM names every index; a later "
+    "run never removes one, so leaving one out changes nothing."
+)
+"""Added to the note only on a platform with indexes."""
 
 
 class _GenLookup(BaseModel):
@@ -3577,6 +3586,15 @@ class _GenColumn(BaseModel):
     lookup: _GenLookup | None = None
 
 
+class _GenIndex(BaseModel):
+    columns: list[str] = Field(
+        min_length=1,
+        max_length=16,
+        description="The table's column names or handles, in order (most selective first).",
+    )
+    why: str = Field(default="", max_length=300, description="Why it helps, in a few words.")
+
+
 class _GenTable(BaseModel):
     handle: str | None = Field(
         default=None, max_length=40, description="The existing table's handle, if it is one."
@@ -3596,6 +3614,11 @@ class _GenTable(BaseModel):
     is_aggregate: bool = False
     scd_type: Literal[0, 1, 2] | None = Field(default=None, description="A dimension's SCD type.")
     columns: list[_GenColumn] = Field(default_factory=list, max_length=300)
+    indexes: list[_GenIndex] = Field(
+        default_factory=list,
+        max_length=30,
+        description="PostgreSQL, SQL Server and Oracle only; DAWAM names them.",
+    )
 
 
 class _GenerateDwSchema(BaseModel):
@@ -3613,7 +3636,8 @@ class _GenerateDwSchema(BaseModel):
 
 def _generated_table(table: _GenTable) -> GeneratedTable:
     return GeneratedTable(
-        **table.model_dump(exclude={"columns"}),
+        **table.model_dump(exclude={"columns", "indexes"}),
+        indexes=[GeneratedIndex(columns=i.columns, why=i.why) for i in table.indexes],
         columns=[
             GeneratedColumn(
                 **column.model_dump(exclude={"lookup"}),

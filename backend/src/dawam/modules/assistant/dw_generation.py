@@ -46,6 +46,7 @@ from dawam.modules.warehouse import (
     DwSuggestionService,
     GenerationPlan,
     GenerationService,
+    has_indexes,
 )
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
@@ -55,6 +56,7 @@ from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
 from .internal.prompt import SYSTEM_PROMPT, today_line
 from .internal.tools import (
     GENERATION_NOTE,
+    INDEX_NOTE,
     ToolRegistry,
     _drop_titles,
     _generated_table,
@@ -209,7 +211,9 @@ class ScopedDwTools:
                 }
                 for k in kpis.items
             ]
-            inputs["note"] = GENERATION_NOTE
+            inputs["note"] = GENERATION_NOTE + (
+                INDEX_NOTE if has_indexes(str(inputs["platform"])) else ""
+            )
             return inputs
         try:
             plan = self._generation.plan(

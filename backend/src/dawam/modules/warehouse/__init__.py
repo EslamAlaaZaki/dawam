@@ -91,8 +91,9 @@ Public interface. Other modules import only what is re-exported here:
   (``generated``) and the user's overrides (``edited_fields``, suggested only as conflicts),
   flags creates with an unknown or missing handle as possible duplicates, never re-proposes
   what a user deleted (Tombstones) and adds the built-in date dimension when there is none.
-  ``GenerationPlan`` holds the planned items; ``GeneratedTable`` / ``GeneratedColumn`` are the
-  model's answer.
+  ``GenerationPlan`` holds the planned items; ``GeneratedTable`` / ``GeneratedColumn`` /
+  ``GeneratedIndex`` are the model's answer. ``has_indexes`` says whether the platform has
+  indexes.
 - ``DwSuggestionService`` (``replace``, ``list``, ``accept``, ``reject``, ``readiness``): a
   plan stored as suggestions, one row per change, reviewed in Model > Suggested; ``GET
   .../data-warehouse/suggestions`` and ``POST .../suggestions/{id}/accept|reject``. Only an
@@ -166,7 +167,7 @@ from .approvals import REVOKING as REVOKING_FIELDS
 from .approvals import ApprovalService, LayerApproval
 from .approvals import install_clock as install_approval_clock
 from .change_service import DwChangeService, ProposedChange, staged_system_check
-from .ddl import ident
+from .ddl import has_indexes, ident
 from .ddl_api import DdlLayer, DdlServiceDep
 from .ddl_service import DdlPackage, DdlService
 from .deletion import (
@@ -197,6 +198,7 @@ from .generation import (
     DwColumnHandler,
     DwTableHandler,
     GeneratedColumn,
+    GeneratedIndex,
     GeneratedTable,
     GenerationNote,
     GenerationPlan,
@@ -317,6 +319,7 @@ __all__ = [
     "Finding",
     "FindingItem",
     "GeneratedColumn",
+    "GeneratedIndex",
     "GeneratedTable",
     "GenerationNote",
     "GenerationPlan",
@@ -383,6 +386,7 @@ __all__ = [
     "deleted_dw_tables",
     "describe_columns",
     "dw_table_deletion",
+    "has_indexes",
     "hashed_staging_mappings",
     "ident",
     "install_approval_clock",
