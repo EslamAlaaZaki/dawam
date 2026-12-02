@@ -35,6 +35,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
 from .calendar import date_columns, date_dimension_of, time_columns
+from .ddl import has_indexes
 from .indexes import (
     INDEX,
     ModelIndex,
@@ -152,6 +153,10 @@ GENERATED_TABLE_FIELDS = (
 )
 """The fields of a Core or Mart table the AI generator sets, so a user edit of one on a
 generated table is an override that regeneration never overwrites unasked (spec §6.9)."""
+SURROGATE_KEY_TYPE: Mapping[str, Any] = {"type": "bigint"}
+"""A dimension's surrogate key or a bridge's group key, as DAWAM adds it; a foreign key to
+it takes this type."""
+
 GENERATED_COLUMN_FIELDS = tuple(f for f in COLUMN_FIELDS if f != "pii_note")
 """The PII handling note is the user's alone."""
 
@@ -514,14 +519,19 @@ class ModelService:
                 if ref is not None and ref not in entry["refs"]:
                     entry["refs"].append(ref)
                 entry["edited"] = entry["edited"] or bool(edited)
-            indexes: dict[uuid.UUID, int] = {
-                table_id: count
-                for table_id, count in db.execute(
-                    sa.select(DwIndexRecord.table_id, sa.func.count())
-                    .where(DwIndexRecord.table_id.in_([t.id for t, _ in rows]))
-                    .group_by(DwIndexRecord.table_id)
-                )
-            }
+            # On a platform without indexes (switched since), they are dormant: not counted.
+            indexes: dict[uuid.UUID, int] = (
+                {
+                    table_id: count
+                    for table_id, count in db.execute(
+                        sa.select(DwIndexRecord.table_id, sa.func.count())
+                        .where(DwIndexRecord.table_id.in_([t.id for t, _ in rows]))
+                        .group_by(DwIndexRecord.table_id)
+                    )
+                }
+                if has_indexes(warehouse.target_platform)
+                else {}
+            )
         rules = _rules(warehouse)
         empty: dict[str, Any] = {"measure": 0, "fk": 0, "refs": [], "edited": False}
         summaries = [
@@ -1348,7 +1358,7 @@ class ModelService:
             table,
             {
                 "name": name,
-                "data_type": {"type": "bigint"},
+                "data_type": dict(SURROGATE_KEY_TYPE),
                 "is_nullable": False,
                 "role": "sk",
             },
@@ -1759,6 +1769,8 @@ class ModelService:
                 db.flush()
                 self._audit_column_created(db, user, workspace_id, column, now)
         else:
+            # An index on a history column goes with it, as with any deleted column.
+            delete_indexes_using(db, [c.id for c in present.values()])
             for column in present.values():
                 if user is not None:
                     record_audit(

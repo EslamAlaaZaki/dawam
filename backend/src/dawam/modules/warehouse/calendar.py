@@ -21,6 +21,8 @@ from hijridate import Gregorian
 from .service import DateDimension
 
 DATE_KEY = "date_key"
+DATE_KEY_TYPE = {"type": "integer"}
+"""The date dimension's key: yyyymmdd. A foreign key to it takes this type."""
 TIME_KEY = "time_key"
 
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")

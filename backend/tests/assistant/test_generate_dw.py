@@ -792,6 +792,68 @@ def column_of(name: str, role: str = "attribute", **extra: Any) -> dict[str, Any
     return {"name": name, "data_type": {"type": "string", "length": 20}, "role": role} | extra
 
 
+# -- a foreign key takes its key's type ------------------------------------------------------
+
+
+def fk_types(roles: RoleClients, table: str) -> dict[str, str]:
+    return {
+        c["name"]: c["data_type"]["type"]
+        for c in tables(roles)[table]["columns"]
+        if c["role"] == "fk"
+    }
+
+
+def test_a_core_foreign_key_takes_its_keys_type_whatever_the_model_wrote(staged, model, fake_llm):
+    wrong = sales()
+    for column in wrong["columns"]:
+        if column["name"] == "customer_key":
+            column["data_type"] = {"type": "integer"}  # the dimension's key is a bigint
+        if column["name"] == "order_date_key":
+            column["data_type"] = {"type": "bigint"}  # the date key is an integer
+    job = run(staged, fake_llm, [customer(), wrong])
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged)
+
+    # DAWAM names them too: after the key they point at.
+    assert fk_types(staged, "core.fact_sales") == {
+        "dim_customer_key": "bigint",
+        "order_date_date_key": "integer",
+    }
+
+
+def test_a_rerun_suggests_the_keys_type_for_a_mismatched_core_foreign_key(staged, model, fake_llm):
+    fact = generate_first(staged, fake_llm)["core.fact_sales"]
+    # A foreign key typed before the rule (an older run): integer to a bigint key.
+    with staged.app.state.engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                'update dw_columns set data_type = \'{"type": "integer"}\' '
+                "where table_id = :t and name = 'dim_customer_key'"
+            ),
+            {"t": fact["id"]},
+        )
+
+    run(staged, fake_llm, [again(staged), as_is(staged, "fact_sales")])
+
+    [row] = [r for r in suggested(staged) if r["kind"] == "change"]
+    assert row["column_name"] == "dim_customer_key"
+    assert [c["field"] for c in row["changes"]] == ["data_type"]
+    accept(staged, row["id"])
+    assert fk_types(staged, "core.fact_sales")["dim_customer_key"] == "bigint"
+
+
+def test_a_mart_foreign_key_takes_the_core_keys_type(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    wrong = mart_sales()
+    wrong["columns"][0]["data_type"] = {"type": "integer"}
+
+    job = run(staged, fake_llm, [wrong], layer="mart")
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged, "mart")
+
+    assert fk_types(staged, "mart.fact_daily_sales") == {"dim_customer_key": "bigint"}
+
+
 def mart_sales(**overrides: Any) -> dict[str, Any]:
     table = {
         "layer": "mart",

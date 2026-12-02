@@ -58,7 +58,7 @@ from dawam.modules.sources import source_table_indexes
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 
-from .calendar import DATE_KEY
+from .calendar import DATE_KEY, DATE_KEY_TYPE
 from .ddl import has_indexes, index_name
 from .indexes import INDEX, add_index, check_columns, table_indexes, tombstone_name
 from .mapping_service import MappingService
@@ -68,6 +68,7 @@ from .model_service import (
     HOUSEKEEPING_NAMES,
     MODEL_KINDS,
     MODEL_LAYERS,
+    SURROGATE_KEY_TYPE,
     _column_snapshot,
     _identifier,
     _plain,
@@ -651,6 +652,8 @@ class _Target:
     """The create item it depends on, when the plan creates it."""
     key: str | None = None
     """The name of its key, which a foreign key to it is named after."""
+    key_type: Mapping[str, Any] | None = None
+    """Its key's data type, which every foreign key to it takes."""
     record: DwTableRecord | None = None
     derived_conformed: bool = False
     """Two or more tables reference it once the plan is applied."""
@@ -1126,6 +1129,7 @@ class _Planner:
                     nk,
                     None,
                     key=self._key_of(record),
+                    key_type=self._key_type_of(record),
                     record=record,
                 )
                 out[model.handle_of[record.id]] = target
@@ -1141,6 +1145,7 @@ class _Planner:
                     nk,
                     f"t:{table_id}",
                     key=key_name(name, spec.kind, self._platform),
+                    key_type=SURROGATE_KEY_TYPE,
                 )
                 add(target, spec.layer, spec.name, name)
             else:
@@ -1159,6 +1164,7 @@ class _Planner:
                     nk,
                     None,
                     key=self._key_of(table),
+                    key_type=self._key_type_of(table),
                     record=table,
                 )
                 self._by_id[table.id] = target
@@ -1169,10 +1175,29 @@ class _Planner:
             out.setdefault(DATE_HANDLE, out[model.handle_of[date.id]])
         else:
             name = generated_table_name(_rules(self._warehouse), "date")
-            target = _Target(uuid.uuid4(), "core", "generated", True, None, 0, "date", key=DATE_KEY)
+            target = _Target(
+                uuid.uuid4(),
+                "core",
+                "generated",
+                True,
+                None,
+                0,
+                "date",
+                key=DATE_KEY,
+                key_type=DATE_KEY_TYPE,
+            )
             out[DATE_HANDLE] = target
             add(target, "core", name)
         return out
+
+    def _key_type_of(self, table: DwTableRecord) -> Mapping[str, Any] | None:
+        """The data type of an existing dimension's key."""
+        for column in self._model.columns[table.id]:
+            if column.role == "sk":
+                return {"type": column.data_type.get("type")} | {
+                    k: v for k, v in column.data_type.items() if k != "type" and v is not None
+                }
+        return None
 
     def _key_of(self, table: DwTableRecord) -> str | None:
         """The name of an existing dimension's key (its surrogate key column)."""
@@ -1318,12 +1343,15 @@ class _Planner:
         if column.role == "measure" and not column.additivity:
             self._problem(where, "A measure declares its additivity.")
         target = self._reference(where, layer, own_id, column, targets)
+        # A foreign key takes its key's type, whatever the model wrote: an integer key to a
+        # bigint key overflows and joins across types are slow.
+        data_type = dict(target.key_type) if target and target.key_type else dict(column.data_type)
         try:
             fields = self._rules._column_fields(
                 self._warehouse,
                 {
                     "name": column.name,
-                    "data_type": dict(column.data_type),
+                    "data_type": data_type,
                     "role": column.role,
                     "is_nullable": column.is_nullable,
                     "additivity": column.additivity,
