@@ -17285,10 +17285,10 @@
                   "type": "null"
                 }
               ],
-              "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `file_indexing`, `search` or `unknown`.",
+              "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`.",
               "title": "Feature"
             },
-            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `file_indexing`, `search` or `unknown`."
+            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`."
           },
           {
             "name": "status",
@@ -20243,7 +20243,7 @@
           "feature": {
             "type": "string",
             "title": "Feature",
-            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `file_indexing`, `search` or `unknown`."
+            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`."
           },
           "target": {
             "anyOf": [

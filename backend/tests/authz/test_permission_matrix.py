@@ -20,6 +20,7 @@ from dawam.modules.workspaces import WorkspaceService
 from tests.authz.matrix import (
     Row,
     admin_only,
+    agent_model,
     catalog_suggestion_id,
     colleague_id,
     credentials_of,
@@ -1998,6 +1999,47 @@ ROWS: list[Row] = [
         "GET",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/kpi-suggestions",
         "Edit KPIs (the latest cross-system KPI suggestion job)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    # DW generation (story 88, #678): owners and editors start a Layer's run or one table's
+    # (needs the warehouse and an agent model), read its state and decide its suggestions.
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
+        "Edit KPIs, DW Schema, mappings (generate a Layer with the AI)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=agent_model,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
+        "Edit KPIs, DW Schema, mappings (a Layer's latest generation run)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate",
+        "Edit KPIs, DW Schema, mappings (regenerate one table with the AI)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=agent_model,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions",
+        "Edit KPIs, DW Schema, mappings (a Layer's DW suggestions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"layer": "core"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/accept",
+        "Edit KPIs, DW Schema, mappings (accept a DW suggestion)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/reject",
+        "Edit KPIs, DW Schema, mappings (reject a DW suggestion)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
     ),
     # Relationship inference (stories 58, 59): owners and editors run it (needs a Snapshot)

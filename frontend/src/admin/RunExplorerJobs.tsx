@@ -44,6 +44,7 @@ const FEATURES: [string, string][] = [
   ["pii_scan", "PII scan"],
   ["relationships", "Relationships"],
   ["kpi_suggestions", "KPI suggestions"],
+  ["dw_generation", "DW generation"],
   ["file_indexing", "File indexing"],
   ["search", "Document search"],
   ["unknown", "Unknown"],

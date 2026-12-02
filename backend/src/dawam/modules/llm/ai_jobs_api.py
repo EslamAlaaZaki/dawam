@@ -69,7 +69,7 @@ class AiJobOut(BaseModel):
     )
     feature: str = Field(
         description="`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, "
-        "`file_indexing`, `search` or `unknown`."
+        "`dw_generation`, `file_indexing`, `search` or `unknown`."
     )
     target: str | None = Field(description="What the job worked on; null for searches.")
     job_id: uuid.UUID | None
@@ -145,7 +145,7 @@ def list_ai_jobs(
         str | None,
         Query(
             description="`catalog_suggestions`, `pii_scan`, `relationships`, "
-            "`kpi_suggestions`, `file_indexing`, `search` or `unknown`."
+            "`kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`."
         ),
     ] = None,
     status: Annotated[

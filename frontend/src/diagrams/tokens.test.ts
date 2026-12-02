@@ -6,7 +6,7 @@ const FILES = [
   "LineageGraph.tsx",
   "lineageLayout.ts",
   "BusMatrix.tsx",
-  "StarPanel.tsx",
+  "../workspaces/ModelDiagram.tsx",
   "../workspaces/SourceErDiagram.tsx",
 ];
 

@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 // The main path through DAWAM, in a browser, against the full Compose stack with the fake
 // LLM provider and the seeded PostgreSQL source (compose.e2e.yaml):
 //   sign in -> create Workspace -> add member -> extract -> generate staging ->
-//   generate core -> map -> view lineage.
+//   generate core (accept its suggestions) -> map -> view lineage.
 // Steps that have no screen yet (the admin's model setup, staging generation) go through
 // the API with the browser's own session.
 
@@ -128,42 +128,35 @@ test("the main path: sign in to lineage", async ({ page }) => {
     await expect(page.getByRole("button", { name: "stg_shop_sales_orders", exact: true })).toBeVisible();
   });
 
-  await test.step("generate the core layer with the assistant and accept the Change Set", async () => {
-    await page.goto(`/workspaces/${workspaceId}`);
-    // The Assistant panel starts closed; its header button opens it.
-    await page.getByRole("button", { name: "Assistant", exact: true }).click();
-    await page.getByLabel("Ask the assistant").fill("Generate the core layer");
-    await page.getByRole("button", { name: "Send" }).click();
+  await test.step("generate the core layer and accept its suggestions", async () => {
+    await page.goto(`/workspaces/${workspaceId}?folder=dw/core/model`);
+    await page.getByRole("button", { name: "Generate Core layer" }).click();
 
-    // The chat hands over to a job; it ends in one pending Change Set.
-    let changeSetId = "";
-    await expect
-      .poll(
-        async () => {
-          const sets = await api(page, "GET", `/workspaces/${workspaceId}/change-sets`);
-          changeSetId =
-            sets.items.find(
-              (c: { status: string; scope?: { kind?: string } }) =>
-                c.status === "pending" && c.scope?.kind === "dw_generation",
-            )?.id ?? "";
-          return changeSetId;
-        },
-        { timeout: 120_000, intervals: [2_000] },
-      )
-      .not.toBe("");
+    // A background job on the worker; its design lands in Core > Model > Suggested (the fake
+    // model designs a customer dimension and a sales fact, with the built-in date dimension).
+    const pending = async () =>
+      (await api(page, "GET", `/workspaces/${workspaceId}/data-warehouse/suggestions?layer=core`))
+        .items.length;
+    await expect.poll(pending, { timeout: 120_000, intervals: [2_000] }).toBeGreaterThan(0);
 
-    await page.goto(`/workspaces/${workspaceId}/change-sets/${changeSetId}`);
-    // Wait for the accept call itself: leaving the page would cancel it.
-    const accepted = page.waitForResponse(
-      (r) =>
-        r.url().endsWith(`/change-sets/${changeSetId}/accept`) && r.request().method() === "POST",
-    );
-    await page.getByRole("button", { name: "Accept all" }).click();
-    expect((await accepted).ok()).toBeTruthy();
+    await page.goto(`/workspaces/${workspaceId}?folder=dw/core/model&tab=suggested`);
+    const table = page.getByRole("table", { name: "Suggested changes" });
+    await expect(table).toBeVisible();
+    // Accept what can be accepted (dimensions before the facts that need them) until none waits.
+    for (let left = await pending(); left > 0; left = await pending()) {
+      const accept = table.locator('button:not([aria-disabled="true"])', { hasText: "Accept" });
+      const accepted = page.waitForResponse(
+        (r) => /\/suggestions\/[^/]+\/accept$/.test(r.url()) && r.request().method() === "POST",
+      );
+      await accept.first().click();
+      expect((await accepted).ok()).toBeTruthy();
+      await expect.poll(pending).toBeLessThan(left);
+    }
+    await expect(page.getByText("No suggestions waiting")).toBeVisible();
 
     await page.goto(`/workspaces/${workspaceId}?folder=dw/core/model`);
-    await expect(page.getByRole("button", { name: "dim_customer" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "fact_sales" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "dim_customer", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "fact_sales", exact: true })).toBeVisible();
   });
 
   await test.step("map a core column to staging", async () => {

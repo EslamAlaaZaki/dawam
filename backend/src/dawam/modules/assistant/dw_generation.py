@@ -65,7 +65,6 @@ from .internal.tools import (
 DW_GENERATE_JOB = "dw_generate"
 LAYER_LABELS = {"core": "Core", "mart": "Mart"}
 MAX_TOOL_CALLS = 40
-ACTIVE = ("queued", "running", "paused")
 STOP_POLL_SECONDS = 1.0
 GENERATE = "generate_dw_schema"
 LOOKUPS = frozenset(
@@ -335,8 +334,12 @@ class DwGenerationJobs:
             # One run per Layer: two clicks at once queue one job.
             key = f"dw_generate:{workspace_id}:{layer}"
             db.execute(sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0))))
-            current = self._jobs.latest(workspace_id, DW_GENERATE_JOB, {"layer": layer}, db=db)
-            if current is not None and current.status in ACTIVE:
+            # Any run of the Layer that has not ended, not only the newest one: two runs can
+            # share a start time.
+            current = self._jobs.latest(
+                workspace_id, DW_GENERATE_JOB, {"layer": layer}, db=db, active=True
+            )
+            if current is not None:
                 raise ApiError(
                     409,
                     "dw_generation_running",

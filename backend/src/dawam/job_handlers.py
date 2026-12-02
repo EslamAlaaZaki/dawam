@@ -73,7 +73,7 @@ JOB_HANDLERS: Mapping[str, JobHandler] = {}
 AI_FEATURES: Mapping[str, str] = {
     ASSISTANT_JOB: "assistant",
     KPI_SUGGEST_JOB: "kpi_suggestions",
-    DW_GENERATE_JOB: "assistant",
+    DW_GENERATE_JOB: "dw_generation",
     CATALOG_SUGGEST_JOB: "catalog_suggestions",
     PII_SCAN_JOB: "pii_scan",
     PII_AI_JOB: "pii_scan",
