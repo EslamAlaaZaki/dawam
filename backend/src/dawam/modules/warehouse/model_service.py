@@ -254,6 +254,7 @@ class ModelTableSummary:
     """The tables its foreign keys point to."""
     edited: bool = False
     """A member edited a field of it, or of one of its columns."""
+    index_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -513,6 +514,14 @@ class ModelService:
                 if ref is not None and ref not in entry["refs"]:
                     entry["refs"].append(ref)
                 entry["edited"] = entry["edited"] or bool(edited)
+            indexes: dict[uuid.UUID, int] = {
+                table_id: count
+                for table_id, count in db.execute(
+                    sa.select(DwIndexRecord.table_id, sa.func.count())
+                    .where(DwIndexRecord.table_id.in_([t.id for t, _ in rows]))
+                    .group_by(DwIndexRecord.table_id)
+                )
+            }
         rules = _rules(warehouse)
         empty: dict[str, Any] = {"measure": 0, "fk": 0, "refs": [], "edited": False}
         summaries = [
@@ -537,6 +546,7 @@ class ModelService:
                 fk_count=stats.get(t.id, empty)["fk"],
                 references=stats.get(t.id, empty)["refs"],
                 edited=bool(t.edited_fields) or stats.get(t.id, empty)["edited"],
+                index_count=indexes.get(t.id, 0),
             )
             for t, n in rows
         ]

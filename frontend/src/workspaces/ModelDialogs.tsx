@@ -1,21 +1,26 @@
 "use client";
 
-import { Info, Trash2, UserRound } from "lucide-react";
+import { ArrowDown, ArrowUp, Info, Plus, Trash2, UserRound, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 import {
   ADDITIVITY_LABELS,
   FACT_TYPE_LABELS,
+  indexName,
   useCreateDwColumn,
+  useCreateDwIndex,
   useCreateDwTable,
   useDeleteDwColumn,
+  useDeleteDwIndex,
   useDeleteDwTable,
   useUpdateDwColumn,
+  useUpdateDwIndex,
   useUpdateDwTable,
   type CreateDwColumnRequest,
   type CreateDwTableRequest,
   type DwColumn,
+  type DwIndex,
   type DwLayer,
   type DwTable,
   type DwTableSummary,
@@ -35,6 +40,7 @@ import {
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import { Textarea } from "../components/ui/textarea";
+import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
 import { Callout, ErrorText, NativeSelect, checkClasses, monoClasses } from "./parts";
@@ -993,6 +999,16 @@ function EditColumnForm({
   const conflict = update.error instanceof ApiError && update.error.code === "version_conflict";
   const [role, setRole] = useState<ColumnRole>(column.role);
   const [additivity, setAdditivity] = useState<Additivity>(column.additivity ?? "additive");
+  const [confirming, setConfirming] = useState(false);
+  // Deleting the column deletes every index that uses it: the member confirms that first.
+  const using = (table.indexes ?? []).filter((i) => i.columns.some((c) => c.id === column.id));
+  const deleteColumn = () =>
+    remove.mutate(column.id, {
+      onSuccess: () => {
+        setConfirming(false);
+        onClose();
+      },
+    });
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1081,7 +1097,7 @@ function EditColumnForm({
           variant="ghost"
           className="me-auto text-danger-strong hover:text-danger-strong"
           disabled={remove.isPending}
-          onClick={() => remove.mutate(column.id, { onSuccess: onClose })}
+          onClick={() => (using.length > 0 ? setConfirming(true) : deleteColumn())}
         >
           <Trash2 aria-hidden />
           Delete column
@@ -1093,6 +1109,36 @@ function EditColumnForm({
           Save
         </Button>
       </FormFooter>
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+          <DialogHeader>
+            <DialogTitle>
+              Delete{" "}
+              <span className={monoClasses}>
+                {table.layer}.{table.name}.{column.name}
+              </span>
+              ?
+            </DialogTitle>
+            <DialogDescription>These indexes use it, so they are deleted too:</DialogDescription>
+          </DialogHeader>
+          <ul aria-label="Indexes deleted with it" className="m-0 flex flex-col gap-1 ps-5 text-sm">
+            {using.map((i) => (
+              <li key={i.id} className={cn(monoClasses, "break-all")}>
+                {i.name}
+              </li>
+            ))}
+          </ul>
+          {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button">Cancel</Button>
+            </DialogClose>
+            <Button type="button" variant="primary" disabled={remove.isPending} onClick={deleteColumn}>
+              Delete column and {using.length} {using.length === 1 ? "index" : "indexes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </form>
   );
 }
@@ -1156,5 +1202,287 @@ export function DeleteTableDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Add an index (`index` null) or edit one: the table's columns in order, named by DAWAM. A
+ * change is the member's edit; a deleted generated index is never suggested again.
+ */
+export function IndexDialog({
+  workspaceId,
+  table,
+  platform,
+  index,
+  open,
+  onOpenChange,
+  reload,
+}: {
+  workspaceId: string;
+  table: DwTable;
+  platform: string;
+  index: DwIndex | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  reload: () => void;
+}) {
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={index ? "Edit index" : "Add an index"}
+      description={
+        <span className={monoClasses}>
+          {table.layer}.{table.name}
+        </span>
+      }
+    >
+      {open && (
+        <IndexForm
+          // A new version (saved, or reloaded) refills the form.
+          key={index ? `${index.id}-${index.version}` : "new"}
+          workspaceId={workspaceId}
+          table={table}
+          platform={platform}
+          index={index}
+          onClose={() => onOpenChange(false)}
+          reload={reload}
+        />
+      )}
+    </FormDialog>
+  );
+}
+
+function IndexForm({
+  workspaceId,
+  table,
+  platform,
+  index,
+  onClose,
+  reload,
+}: {
+  workspaceId: string;
+  table: DwTable;
+  platform: string;
+  index: DwIndex | null;
+  onClose: () => void;
+  reload: () => void;
+}) {
+  const create = useCreateDwIndex(workspaceId, table.id);
+  const update = useUpdateDwIndex(workspaceId, table.id);
+  const remove = useDeleteDwIndex(workspaceId, table.id);
+  const [chosen, setChosen] = useState<string[]>(index ? index.columns.map((c) => c.id) : []);
+  const [pick, setPick] = useState("");
+  const save = index ? update : create;
+  const conflict = update.error instanceof ApiError && update.error.code === "version_conflict";
+  const byId = new Map(table.columns.map((c) => [c.id, c]));
+  const free = table.columns.filter((c) => !chosen.includes(c.id));
+  const names = chosen.map((id) => byId.get(id)?.name ?? "");
+  const unchanged = index !== null && chosen.join(",") === index.columns.map((c) => c.id).join(",");
+  const preview =
+    chosen.length === 0
+      ? `ix_${table.name}_…`
+      : unchanged
+        ? index.name
+        : (indexName(platform, table.name, names) ?? `ix_${table.name}_… (shortened on save)`);
+
+  const changed = () => {
+    create.reset();
+    update.reset();
+  };
+  const move = (at: number, by: number) => {
+    const next = [...chosen];
+    const [moved] = next.splice(at, 1) as [string];
+    next.splice(at + by, 0, moved);
+    setChosen(next);
+    changed();
+  };
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (chosen.length === 0) {
+      return;
+    }
+    if (unchanged) {
+      onClose();
+      return;
+    }
+    const done = {
+      onSuccess: () => {
+        toast.success("Saved.");
+        onClose();
+      },
+    };
+    if (index) {
+      update.mutate({ indexId: index.id, version: index.version, columns: chosen }, done);
+    } else {
+      create.mutate(chosen, done);
+    }
+  }
+
+  return (
+    <form
+      className={formClasses}
+      onSubmit={onSubmit}
+      aria-label={index ? `Edit ${index.name}` : "Add an index"}
+    >
+      <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+        <legend className={legendClasses}>Columns, in order</legend>
+        <ol
+          aria-label="Index columns"
+          className="m-0 flex list-none flex-col overflow-hidden rounded-lg border border-border-strong bg-surface-raised p-0"
+        >
+          {chosen.length === 0 ? (
+            <li className="p-3 text-sm text-subtle-foreground">
+              No column yet. Add the one queries filter on most first.
+            </li>
+          ) : (
+            chosen.map((id, at) => {
+              const column = byId.get(id);
+              return (
+                <li
+                  key={id}
+                  className="flex items-center gap-2 border-t border-muted py-1.5 ps-3 pe-1.5 text-sm first:border-t-0"
+                >
+                  <span className="w-4 text-subtle-foreground tabular-nums">{at + 1}</span>
+                  <span className={cn(monoClasses, "min-w-0 flex-1 break-all")}>
+                    {column?.name}
+                  </span>
+                  <span className={cn(monoClasses, "text-xs text-subtle-foreground")}>
+                    {column ? typeText(column.data_type) : ""}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Move ${column?.name} up`}
+                    disabled={at === 0}
+                    onClick={() => move(at, -1)}
+                  >
+                    <ArrowUp aria-hidden />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Move ${column?.name} down`}
+                    disabled={at === chosen.length - 1}
+                    onClick={() => move(at, 1)}
+                  >
+                    <ArrowDown aria-hidden />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove ${column?.name}`}
+                    onClick={() => {
+                      setChosen(chosen.filter((c) => c !== id));
+                      changed();
+                    }}
+                  >
+                    <X aria-hidden />
+                  </Button>
+                </li>
+              );
+            })
+          )}
+        </ol>
+        <div className="flex gap-2">
+          <NativeSelect
+            aria-label="Column to add"
+            value={pick}
+            onChange={(event) => setPick(event.target.value)}
+            className="font-mono"
+          >
+            <option value="">Add a column…</option>
+            {free.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </NativeSelect>
+          <Button
+            type="button"
+            disabled={pick === ""}
+            onClick={() => {
+              setChosen([...chosen, pick]);
+              setPick("");
+              changed();
+            }}
+          >
+            <Plus aria-hidden />
+            Add
+          </Button>
+        </div>
+        <span className={hintClasses}>
+          Order matters: an index helps queries that filter on its first column, or on its first
+          few together.
+        </span>
+      </fieldset>
+      <div className={fieldLabelClasses}>
+        Name
+        <div className="flex flex-col gap-0.5 rounded-lg border border-dashed border-border-strong px-3 py-2 font-normal">
+          <span className={cn(monoClasses, "break-all text-foreground")}>
+            {preview}
+          </span>
+          <span className={hintClasses}>
+            Named by DAWAM from the table and its columns, following your naming rules.
+          </span>
+        </div>
+      </div>
+      {index && (
+        <Callout
+          icon={<UserRound aria-hidden />}
+          className="bg-primary-subtle text-foreground [&>svg]:text-primary"
+        >
+          <p className="m-0 text-xs">
+            What you change here is marked as your edit. A later run never changes or removes an
+            index, and one you delete is never suggested again.
+          </p>
+        </Callout>
+      )}
+      {conflict ? (
+        <div role="alert" className="flex flex-col items-start gap-2 text-sm text-danger-strong">
+          <p>
+            Someone else changed this index since you opened it. Reload it to see their changes,
+            then edit again.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              update.reset();
+              reload();
+            }}
+          >
+            Reload
+          </Button>
+        </div>
+      ) : (
+        save.isError && <ErrorText>{save.error.message}</ErrorText>
+      )}
+      {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
+      <FormFooter>
+        {index && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="me-auto text-danger-strong hover:text-danger-strong"
+            disabled={remove.isPending}
+            onClick={() => remove.mutate(index.id, { onSuccess: onClose })}
+          >
+            <Trash2 aria-hidden />
+            Delete index
+          </Button>
+        )}
+        <DialogClose asChild>
+          <Button type="button">Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={chosen.length === 0 || save.isPending}>
+          {index ? "Save" : "Add index"}
+        </Button>
+      </FormFooter>
+    </form>
   );
 }

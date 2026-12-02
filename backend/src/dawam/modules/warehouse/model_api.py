@@ -191,6 +191,7 @@ class DwTableSummary(BaseModel):
     edited: bool = Field(
         default=False, description="A member overrode a field of it or of one of its columns."
     )
+    index_count: int = Field(default=0, description="Its indexes.")
 
 
 class DwTable(BaseModel):

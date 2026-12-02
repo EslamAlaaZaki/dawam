@@ -107,6 +107,7 @@ function summary(t: DwTable): DwTableSummary {
     fk_count: 0,
     references: [],
     edited: false,
+    index_count: 0,
   };
 }
 

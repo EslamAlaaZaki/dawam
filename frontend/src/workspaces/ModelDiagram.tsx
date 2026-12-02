@@ -3,6 +3,7 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
 
+import { useDataWarehouse } from "../api/dataWarehouse";
 import { useLayerModel } from "../api/dwDiagram";
 import type { ModelLayer } from "../api/dwGeneration";
 import { usePiiMarks } from "../api/piiView";
@@ -43,6 +44,7 @@ export function ModelDiagram({
 }) {
   const model = useLayerModel(workspaceId, layer);
   const pii = usePiiMarks(workspaceId);
+  const warehouse = useDataWarehouse(workspaceId);
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"keys" | "all">("keys");
   const [lines, setLines] = useState<"all" | "hover">("all");
@@ -113,6 +115,7 @@ export function ModelDiagram({
         tables={new Map(tables.map((t) => [t.id, t]))}
         onClose={() => setOpenId(null)}
         onOpenTable={setOpenId}
+        platform={warehouse.data?.target_platform ?? undefined}
         onEdit={
           tables.find((t) => t.id === openId)?.layer === layer
             ? (id) => {

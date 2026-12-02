@@ -133,6 +133,7 @@ function summary(table: DwTable): DwTableSummary {
     fk_count: columns.filter((c) => c.role === "fk").length,
     references: columns.flatMap((c) => (c.references_table_id ? [c.references_table_id] : [])),
     edited: false,
+    index_count: (table.indexes ?? []).length,
   } as DwTableSummary;
 }
 

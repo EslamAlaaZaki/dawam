@@ -32,6 +32,7 @@ import {
 import {
   ADDITIVITY_LABELS,
   FACT_TYPE_LABELS,
+  hasIndexes,
   useDwTable,
   useDwTables,
   type DwTable,
@@ -65,6 +66,7 @@ import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import {
+  ColumnChip,
   DwSuggestedTab,
   SuggestedTools,
   suggestionCounts,
@@ -80,6 +82,7 @@ import {
   DeleteTableDialog,
   EditColumnDialog,
   EditTableDialog,
+  IndexDialog,
   LAYER_LABELS,
   type Reference,
 } from "./ModelDialogs";
@@ -146,6 +149,9 @@ const DETAILS_TIP: readonly [ReactNode, string][] = [
 /** The Column | Type | Role | Details | edit grid of a table's columns. */
 const gridCols =
   "grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_8rem_minmax(0,1.7fr)_2rem] items-center gap-3";
+
+/** The Name | Columns, in order | Edit grid of a table's indexes. */
+const indexCols = "grid grid-cols-[minmax(0,1.6fr)_minmax(0,2fr)_4.5rem] items-center gap-3";
 
 const DESCRIPTION: Record<ModelLayer, string> = {
   core:
@@ -341,6 +347,8 @@ export function ModelPanel({
     ? `Built-in, ${dates.start_year} to ${dates.end_year}${dates.include_hijri ? ", Hijri attributes" : ""}. Facts point to it.`
     : undefined;
   const pendingFor = (name: string) => pending.filter((s) => s.table_name === name).length;
+  const targetPlatform = warehouse.data?.target_platform ?? undefined;
+  const indexed = hasIndexes(targetPlatform);
 
   const header = (
     <header className="flex flex-col gap-4 border-b border-border pb-5 xl:flex-row xl:items-start">
@@ -414,6 +422,7 @@ export function ModelPanel({
   ];
   const measures = list.reduce((n, t) => n + t.measure_count, 0);
   const fks = list.reduce((n, t) => n + t.fk_count, 0);
+  const indexCount = list.reduce((n, t) => n + (t.index_count ?? 0), 0);
   const coreDimensions = new Set(
     coreTables.filter((t) => t.kind === "dimension").map((t) => t.id),
   );
@@ -451,6 +460,7 @@ export function ModelPanel({
         <Big>{columnCount}</Big>
         <Note>
           {plural(measures, "measure", "measures")} · {plural(fks, "foreign key", "foreign keys")}
+          {indexed && ` · ${plural(indexCount, "index", "indexes")}`}
         </Note>
       </Stat>
       <Stat label={layer === "core" ? "Conformed dimensions" : "Core dimensions used"}>
@@ -610,11 +620,15 @@ export function ModelPanel({
           editable={editable && active}
           canDelete={canDelete && active}
           waiting={pendingFor(selected.name)}
+          waitingIndexes={
+            pending.filter((s) => s.kind === "index" && s.table_name === selected.name).length
+          }
+          platform={targetPlatform}
           running={running}
           onOpenMappings={onOpenMappings}
-          onShowSuggested={() => {
+          onShowSuggested={(only) => {
             setSuggestedSearch(selected.name);
-            setFilter("all");
+            setFilter(only ?? "all");
             setTab("suggested");
           }}
           onRegenerate={() => startRun(selected.id)}
@@ -895,6 +909,8 @@ function TableDetail({
   editable,
   canDelete,
   waiting,
+  waitingIndexes,
+  platform,
   running,
   onOpenMappings,
   onShowSuggested,
@@ -909,15 +925,21 @@ function TableDetail({
   editable: boolean;
   canDelete: boolean;
   waiting: number;
+  /** The index suggestions waiting for this table. */
+  waitingIndexes: number;
+  /** The target platform; indexes exist only on PostgreSQL, SQL Server and Oracle. */
+  platform: string | undefined;
   running: boolean;
   onOpenMappings: (tableId: string) => void;
-  onShowSuggested: () => void;
+  /** Opens Suggested for this table, showing only its index suggestions with `"index"`. */
+  onShowSuggested: (only?: "index") => void;
   onRegenerate: () => void;
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
-  const [dialog, setDialog] = useState<"edit" | "column" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "column" | "delete" | "index" | null>(null);
   const [editingColumn, setEditingColumn] = useState<string | null>(null);
+  const [editingIndex, setEditingIndex] = useState<string | null>(null);
   // A menu item that opens a dialog keeps the menu from taking focus back to its trigger,
   // which would close the dialog it just opened.
   const openingDialog = useRef(false);
@@ -968,7 +990,7 @@ function TableDetail({
           <button
             type="button"
             className="cursor-pointer rounded-md"
-            onClick={onShowSuggested}
+            onClick={() => onShowSuggested()}
           >
             <Badge variant="warning">{waiting} suggested</Badge>
           </button>
@@ -1212,6 +1234,15 @@ function TableDetail({
           </Button>
         </div>
       )}
+      <IndexSection
+        table={t}
+        platform={platform}
+        editable={editable}
+        waiting={waitingIndexes}
+        onShowSuggested={() => onShowSuggested("index")}
+        onAdd={() => setDialog("index")}
+        onEdit={setEditingIndex}
+      />
       {editable && (
         <>
           <EditTableDialog
@@ -1236,8 +1267,25 @@ function TableDetail({
             onOpenChange={(open) => !open && setEditingColumn(null)}
             reload={() => void table.refetch()}
           />
+          {platform && hasIndexes(platform) && (
+            <IndexDialog
+              workspaceId={workspace.id}
+              table={t}
+              platform={platform}
+              index={(t.indexes ?? []).find((i) => i.id === editingIndex) ?? null}
+              open={dialog === "index" || editingIndex !== null}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setDialog(null);
+                  setEditingIndex(null);
+                }
+              }}
+              reload={() => void table.refetch()}
+            />
+          )}
         </>
       )}
+
       {canDelete && (
         <DeleteTableDialog
           workspaceId={workspace.id}
@@ -1246,6 +1294,120 @@ function TableDetail({
           onOpenChange={(open) => setDialog(open ? "delete" : null)}
           onDeleted={onDeleted}
         />
+      )}
+    </section>
+  );
+}
+
+/** A table's indexes, under its columns: DAWAM's name, the columns in order, and an edit. */
+function IndexSection({
+  table,
+  platform,
+  editable,
+  waiting,
+  onShowSuggested,
+  onAdd,
+  onEdit,
+}: {
+  table: DwTable;
+  platform: string | undefined;
+  editable: boolean;
+  waiting: number;
+  onShowSuggested: () => void;
+  onAdd: () => void;
+  onEdit: (indexId: string) => void;
+}) {
+  const heading = <h6 className="m-0 text-sm font-medium">Indexes</h6>;
+  if (platform === undefined) {
+    return null;
+  }
+  if (!hasIndexes(platform)) {
+    const label = PLATFORM_LABELS[platform as keyof typeof PLATFORM_LABELS] ?? platform;
+    return (
+      <section aria-label={`Indexes of ${table.name}`} className="border-t border-border">
+        <div className="flex items-center gap-2 px-5 pt-3 pb-2">{heading}</div>
+        <p className="m-0 px-5 pb-3.5 text-sm text-muted-foreground">
+          {label} has no indexes, so DAWAM suggests and creates none for this Data Warehouse.
+        </p>
+      </section>
+    );
+  }
+  const indexes = table.indexes ?? [];
+  return (
+    <section aria-label={`Indexes of ${table.name}`} className="border-t border-border">
+      <div className="flex flex-wrap items-center gap-2 px-5 pt-3 pb-2">
+        {heading}
+        <Count>{indexes.length}</Count>
+        {waiting > 0 && (
+          <button type="button" className="cursor-pointer rounded-md" onClick={onShowSuggested}>
+            <Badge variant="warning">{waiting} suggested</Badge>
+          </button>
+        )}
+        <span className="ms-auto flex items-center gap-2">
+          <span className="text-xs text-subtle-foreground">Created with the table in the DDL.</span>
+          {editable && (
+            <Button type="button" variant="ghost" size="sm" onClick={onAdd}>
+              <Plus aria-hidden />
+              Add index
+            </Button>
+          )}
+        </span>
+      </div>
+      {indexes.length === 0 ? (
+        <p className="m-0 px-5 pb-3.5 text-sm text-subtle-foreground">
+          No indexes yet. Generate suggests them, or add one.
+        </p>
+      ) : (
+        <div role="table" aria-label={`Indexes of ${table.name}`}>
+          <div
+            role="row"
+            className={cn(
+              indexCols,
+              "border-t border-border px-5 py-2 text-xs font-medium text-muted-foreground",
+            )}
+          >
+            <span role="columnheader">Name</span>
+            <span role="columnheader">Columns, in order</span>
+            <span role="columnheader">
+              <span className="sr-only">Edit</span>
+            </span>
+          </div>
+          {indexes.map((index) => (
+            <div
+              role="row"
+              key={index.id}
+              className={cn(indexCols, "min-h-10 border-t border-muted px-5 py-1 text-sm")}
+            >
+              <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className={cn(monoClasses, "break-all")}>{index.name}</span>
+                {(index.edited_fields ?? []).length > 0 && (
+                  <Badge variant="accent" title="Your edit: a later run never changes it on its own">
+                    Edited
+                  </Badge>
+                )}
+              </span>
+              <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1">
+                {index.columns.map((column, i) => (
+                  <ColumnChip key={column.id} n={i + 1} name={column.name} />
+                ))}
+              </span>
+              <span role="cell" className="flex justify-end">
+                {editable && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Edit ${index.name}`}
+                    title="Edit index"
+                    onClick={() => onEdit(index.id)}
+                  >
+                    <Pencil aria-hidden />
+                  </Button>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
       )}
     </section>
   );

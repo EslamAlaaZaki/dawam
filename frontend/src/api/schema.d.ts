@@ -7713,6 +7713,12 @@ export interface components {
              * @default false
              */
             edited: boolean;
+            /**
+             * Index Count
+             * @description Its indexes.
+             * @default 0
+             */
+            index_count: number;
         };
         /** DwUnknownMember */
         DwUnknownMember: {

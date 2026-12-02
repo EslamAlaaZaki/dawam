@@ -50,6 +50,8 @@ def test_an_index_is_columns_in_order_named_by_dawam(warehouse):
     assert index["generated"] is False and index["edited_fields"] == ["columns"]
     [listed] = get_table(warehouse, table["id"])["indexes"]
     assert listed == index
+    summaries = warehouse.client("viewer").get(f"{base(warehouse)}/tables").json()["items"]
+    assert next(t for t in summaries if t["id"] == table["id"])["index_count"] == 1
 
 
 def test_reordering_an_index_renames_it_and_a_stale_version_is_refused(warehouse):

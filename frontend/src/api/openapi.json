@@ -25075,6 +25075,12 @@
             "title": "Edited",
             "description": "A member overrode a field of it or of one of its columns.",
             "default": false
+          },
+          "index_count": {
+            "type": "integer",
+            "title": "Index Count",
+            "description": "Its indexes.",
+            "default": 0
           }
         },
         "type": "object",

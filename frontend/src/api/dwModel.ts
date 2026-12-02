@@ -14,6 +14,7 @@ export type CreateDwTableRequest = components["schemas"]["CreateDwTableRequest"]
 export type UpdateDwColumnRequest = components["schemas"]["UpdateDwColumnRequest"];
 export type UpdateDwTableRequest = components["schemas"]["UpdateDwTableRequest"];
 export type CreateDwColumnRequest = components["schemas"]["CreateDwColumnRequest"];
+export type DwIndex = components["schemas"]["DwIndex"];
 
 export const FACT_TYPE_LABELS: Record<NonNullable<DwTable["fact_type"]>, string> = {
   transactional: "Transactional",
@@ -58,6 +59,32 @@ export const NEUTRAL_TYPES = [
   "uuid",
   "json",
 ] as const;
+
+const INDEX_PLATFORMS: ReadonlySet<string> = new Set(["postgresql", "sqlserver", "oracle"]);
+
+/** Whether the platform has indexes; Snowflake and BigQuery have none, so DAWAM makes none. */
+export function hasIndexes(platform: string | undefined): boolean {
+  return platform !== undefined && INDEX_PLATFORMS.has(platform);
+}
+
+/** Each platform's longest identifier (bytes), as the backend's platform profiles. */
+const IDENTIFIER_LIMITS: Readonly<Record<string, number>> = {
+  postgresql: 63,
+  sqlserver: 128,
+  oracle: 128,
+  snowflake: 255,
+  bigquery: 300,
+};
+
+/**
+ * DAWAM's name for an index, as the server gives it: `ix_<table>_<col>...`. A longer name is
+ * shortened with a hash the server computes; then `null` (show the server's name after save).
+ */
+export function indexName(platform: string, table: string, columns: readonly string[]) {
+  const name = ["ix", table, columns.join("_")].filter(Boolean).join("_");
+  const limit = IDENTIFIER_LIMITS[platform] ?? 63;
+  return new TextEncoder().encode(name).length <= limit ? name : null;
+}
 
 const root = (workspaceId: string) => ["workspace", workspaceId, "dw-model"] as const;
 const listKey = (workspaceId: string, layer: DwLayer) =>
@@ -276,6 +303,82 @@ export function useDeleteDwColumn(workspaceId: string, tableId: string) {
         {
           params: {
             path: { workspace_id: workspaceId, dw_table_id: tableId, dw_column_id: columnId },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+    },
+    onSuccess: refresh,
+  });
+}
+
+/** Add an index (columns in order); fails with `index_exists` or `indexes_unsupported` (409). */
+export function useCreateDwIndex(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  const refresh = useRefreshModel(workspaceId);
+  return useMutation({
+    mutationFn: async (columns: string[]) => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes",
+        {
+          params: { path: { workspace_id: workspaceId, dw_table_id: tableId } },
+          body: { columns },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    onSuccess: refresh,
+  });
+}
+
+/** Change an index's columns or order; fails with `version_conflict` or `index_exists` (409). */
+export function useUpdateDwIndex(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  const refresh = useRefreshModel(workspaceId);
+  return useMutation({
+    mutationFn: async ({
+      indexId,
+      version,
+      columns,
+    }: {
+      indexId: string;
+      version: number;
+      columns: string[];
+    }) => {
+      const { data, error, response } = await client.PATCH(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes/{dw_index_id}",
+        {
+          params: {
+            path: { workspace_id: workspaceId, dw_table_id: tableId, dw_index_id: indexId },
+          },
+          body: { version, columns },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    onSuccess: refresh,
+  });
+}
+
+/** Delete an index; a generated one is never suggested again. */
+export function useDeleteDwIndex(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  const refresh = useRefreshModel(workspaceId);
+  return useMutation({
+    mutationFn: async (indexId: string) => {
+      const { error, response } = await client.DELETE(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/indexes/{dw_index_id}",
+        {
+          params: {
+            path: { workspace_id: workspaceId, dw_table_id: tableId, dw_index_id: indexId },
           },
         },
       );

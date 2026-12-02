@@ -31,14 +31,15 @@ import { LAYER_LABELS } from "./ModelDialogs";
 import { EmptyState, ErrorText, monoClasses } from "./parts";
 
 type Kind = DwSuggestion["kind"];
-export type SuggestedFilter = "all" | "new" | "column" | "change" | "conflict";
+export type SuggestedFilter = "all" | "new" | "column" | "index" | "change" | "conflict";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-const TYPES: Record<Kind, [string, "success" | "neutral" | "warning"]> = {
+const TYPES: Record<Kind, [string, "success" | "neutral" | "warning" | "info"]> = {
   table: ["New table", "success"],
   date: ["New table", "success"],
   column: ["New column", "success"],
+  index: ["New index", "info"],
   change: ["Change", "neutral"],
   conflict: ["Conflict", "warning"],
 };
@@ -47,6 +48,7 @@ const FILTERS: [SuggestedFilter, string][] = [
   ["all", "All"],
   ["new", "New tables"],
   ["column", "New columns"],
+  ["index", "Indexes"],
   ["change", "Changes"],
   ["conflict", "Conflicts"],
 ];
@@ -98,6 +100,8 @@ const FIELDS: Record<string, string> = {
 /** The Change | Object | What changes | Needs | Decision grid. */
 const gridCols =
   "grid grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,2fr)_minmax(0,1fr)_10rem] items-center gap-3";
+/** A new table's indexes, in a row's detail. */
+const indexCols = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,2fr)] items-center gap-3";
 /** A new table's columns, in a row's detail. */
 const miniCols = "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,2fr)] items-center gap-3";
 
@@ -107,7 +111,14 @@ const matchesFilter = (s: DwSuggestion, filter: SuggestedFilter) =>
 
 /** How many of each kind, for the result strip. */
 export function suggestionCounts(list: DwSuggestion[]): Record<Kind, number> {
-  const counts: Record<Kind, number> = { table: 0, date: 0, column: 0, change: 0, conflict: 0 };
+  const counts: Record<Kind, number> = {
+    table: 0,
+    date: 0,
+    column: 0,
+    index: 0,
+    change: 0,
+    conflict: 0,
+  };
   list.forEach((s) => (counts[s.kind] += 1));
   return counts;
 }
@@ -119,6 +130,7 @@ export function suggestionSummary(k: Record<Kind, number>): string {
       k.table > 0 && plural(k.table, "new table", "new tables"),
       k.date > 0 && "the date dimension",
       k.column > 0 && plural(k.column, "new column", "new columns"),
+      k.index > 0 && plural(k.index, "new index", "new indexes"),
       k.change > 0 && plural(k.change, "change", "changes"),
       k.conflict > 0 && `${plural(k.conflict, "conflict", "conflicts")} with your edits`,
     ]
@@ -128,7 +140,12 @@ export function suggestionSummary(k: Record<Kind, number>): string {
 }
 
 const objectName = (s: DwSuggestion) =>
-  `${s.object_layer}.${s.table_name}${s.column_name ? `.${s.column_name}` : ""}`;
+  s.index
+    ? `${s.object_layer}.${s.index.name}`
+    : `${s.object_layer}.${s.table_name}${s.column_name ? `.${s.column_name}` : ""}`;
+
+/** What a row is about, in its Object cell and where another row needs it. */
+const shortName = (s: DwSuggestion) => s.index?.name ?? s.column_name ?? s.table_name;
 
 const changeLabel = (s: DwSuggestion) =>
   s.changes.map((c) => FIELDS[c.field] ?? c.field).join(", ");
@@ -138,6 +155,7 @@ function rowTitle(s: DwSuggestion): string {
   if (s.kind === "table") return `Create ${objectName(s)}`;
   if (s.kind === "date") return `Create ${objectName(s)} (built-in date dimension)`;
   if (s.kind === "column") return `Add ${objectName(s)}`;
+  if (s.kind === "index") return `Add index ${objectName(s)}`;
   return `${changeLabel(s)} of ${objectName(s)}`;
 }
 
@@ -423,9 +441,7 @@ export function DwSuggestedTab({
                             <Badge variant={typeVariant}>{typeLabel}</Badge>
                           </span>
                           <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                            <span className={cn(monoClasses, "break-all")}>
-                              {s.column_name ?? s.table_name}
-                            </span>
+                            <span className={cn(monoClasses, "break-all")}>{shortName(s)}</span>
                             {s.kind === "conflict" && (
                               <Badge variant="accent">You edited this</Badge>
                             )}
@@ -439,7 +455,7 @@ export function DwSuggestedTab({
                                 <span key={b.id}>
                                   {i > 0 && ", "}
                                   <span className={cn(monoClasses, "text-subtle-foreground")}>
-                                    {b.column_name ?? b.table_name}
+                                    {shortName(b)}
                                   </span>
                                 </span>
                               ))
@@ -453,7 +469,7 @@ export function DwSuggestedTab({
                                 <TooltipTrigger asChild>{acceptButton}</TooltipTrigger>
                                 <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
                                   Accept{" "}
-                                  {blocked.map((b) => b.column_name ?? b.table_name).join(", ")}{" "}
+                                  {blocked.map(shortName).join(", ")}{" "}
                                   first.
                                 </TooltipContent>
                               </Tooltip>
@@ -560,7 +576,17 @@ function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
       <>
         {KINDS[t.kind] ?? t.kind} · {t.kind === "fact" ? t.grain : `SCD ${t.scd_type ?? 1}`} ·{" "}
         {plural(t.columns.length, "column", "columns")}
+        {(t.indexes ?? []).length > 0 &&
+          ` · ${plural((t.indexes ?? []).length, "index", "indexes")}`}
         {t.is_aggregate ? " · aggregate" : ""}
+      </>
+    );
+  }
+  if (s.kind === "index" && s.index) {
+    return (
+      <>
+        On <span className={monoClasses}>({s.index.columns.join(", ")})</span>
+        {s.index.why && ` · ${s.index.why}`}
       </>
     );
   }
@@ -602,7 +628,18 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
+/** One column of an index, with its place in the index's order. */
+export function ColumnChip({ n, name }: { n: number; name: string }) {
+  return (
+    <span className="inline-flex h-5.5 items-center gap-1 rounded-md bg-muted px-1.5 text-xs">
+      <span className="font-medium text-subtle-foreground tabular-nums">{n}</span>
+      <span className={monoClasses}>{name}</span>
+    </span>
+  );
+}
+
 function columnDetails(c: SuggestedColumn): ReactNode {
+
   const parts: ReactNode[] = [
     c.additivity &&
       (ADDITIVITY_LABELS[c.additivity as keyof typeof ADDITIVITY_LABELS] ?? c.additivity),
@@ -683,11 +720,66 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
             })}
           </div>
         )}
+        {(t.indexes ?? []).length > 0 && (
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
+            <div
+              className={cn(
+                indexCols,
+                "border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground",
+              )}
+            >
+              <span>Index</span>
+              <span>Columns</span>
+              <span>Why</span>
+            </div>
+            {(t.indexes ?? []).map((i) => (
+              <div
+                key={i.name}
+                className={cn(indexCols, "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0")}
+              >
+                <span className={cn(monoClasses, "break-all")}>{i.name}</span>
+                <span className={cn(monoClasses, "text-muted-foreground")}>
+                  ({i.columns.join(", ")})
+                </span>
+                <span className="text-muted-foreground">{i.why || "—"}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {t.columns.some((c) => c.lookup.length > 0) && (
           <p className="m-0 text-xs text-subtle-foreground">
             Accepting also writes the lookups to {LAYER_LABELS[s.object_layer]} › Mappings.
           </p>
         )}
+      </>
+    );
+  }
+  if (s.kind === "index" && s.index) {
+    return (
+      <>
+        <div className="flex flex-wrap gap-6">
+          <Fact label="Name" mono>
+            {s.index.name}
+          </Fact>
+          <Fact label="Columns, in order">
+            <span className="flex flex-wrap gap-1">
+              {s.index.columns.map((name, i) => (
+                <ColumnChip key={name} n={i + 1} name={name} />
+              ))}
+            </span>
+          </Fact>
+          <Fact label="Why">{s.index.why || "—"}</Fact>
+        </div>
+        <p className="m-0 text-xs text-subtle-foreground">
+          {blocked[0] ? (
+            <>
+              Needs <span className={monoClasses}>{shortName(blocked[0])}</span>, which is still
+              waiting. Accept it first, or rejecting it rejects this too.
+            </>
+          ) : (
+            "DAWAM names it from the table and its columns. A later run never suggests removing an index."
+          )}
+        </p>
       </>
     );
   }

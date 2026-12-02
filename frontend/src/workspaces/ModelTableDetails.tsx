@@ -3,7 +3,7 @@
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { ADDITIVITY_LABELS, FACT_TYPE_LABELS, type DwTable } from "../api/dwModel";
+import { ADDITIVITY_LABELS, FACT_TYPE_LABELS, hasIndexes, type DwTable } from "../api/dwModel";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
@@ -53,6 +53,7 @@ export function ModelTableDetails({
   onClose,
   onOpenTable,
   onEdit,
+  platform,
 }: {
   table: DwTable | null;
   /** Every table the diagram draws, by id. */
@@ -61,6 +62,8 @@ export function ModelTableDetails({
   onOpenTable: (id: string) => void;
   /** Opens the table in Tables; left out for another Layer's table. */
   onEdit?: (id: string) => void;
+  /** The target platform: its Indexes show only where indexes exist. */
+  platform?: string;
 }) {
   return (
     <Dialog open={table !== null} onOpenChange={(open) => !open && onClose()}>
@@ -69,7 +72,13 @@ export function ModelTableDetails({
           aria-describedby={undefined}
           className="w-[min(1040px,calc(100%-2rem))] gap-4"
         >
-          <Details table={table} tables={tables} onOpenTable={onOpenTable} onEdit={onEdit} />
+          <Details
+            table={table}
+            tables={tables}
+            onOpenTable={onOpenTable}
+            onEdit={onEdit}
+            indexed={hasIndexes(platform)}
+          />
         </DialogContent>
       )}
     </Dialog>
@@ -81,11 +90,13 @@ function Details({
   tables,
   onOpenTable,
   onEdit,
+  indexed,
 }: {
   table: DwTable;
   tables: ReadonlyMap<string, DwTable>;
   onOpenTable: (id: string) => void;
   onEdit?: (id: string) => void;
+  indexed: boolean;
 }) {
   const name = (t: DwTable) => `${t.layer}.${t.name}`;
   const link = (id: string | null | undefined) => {
@@ -216,7 +227,31 @@ function Details({
         </Table>
       </Section>
 
+      {indexed && (
+        <Section title="Indexes" empty={(table.indexes ?? []).length === 0}>
+          <Table aria-label="Indexes">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Columns</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(table.indexes ?? []).map((index) => (
+                <TableRow key={index.id}>
+                  <TableCell mono>{index.name}</TableCell>
+                  <TableCell mono className="text-muted-foreground">
+                    ({index.columns.map((c) => c.name).join(", ")})
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Section>
+      )}
+
       <Section title="Relationships" empty={out.length + incoming.length === 0}>
+
         <Table aria-label="Table relationships">
           <TableHeader>
             <TableRow>
