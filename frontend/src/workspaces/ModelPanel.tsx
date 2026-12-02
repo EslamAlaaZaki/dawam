@@ -409,7 +409,7 @@ export function ModelPanel({
   const lastRun = job?.status === "succeeded" && job.finished_at ? job.finished_at : null;
 
   const stats = (
-    <div className="grid grid-cols-1 gap-3 min-[520px]:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Stat label="Tables">
         <Big>{list.length}</Big>
         <span aria-hidden className="flex h-1.5 gap-0.5 overflow-hidden rounded-sm">
