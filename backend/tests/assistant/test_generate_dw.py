@@ -8,7 +8,8 @@ for the job's turns in order."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -166,6 +167,8 @@ def run(
 ) -> dict[str, Any]:
     """Press Generate (or Regenerate this table); the job runs inline. Its final state."""
     script(fake_llm, *answers)
+    # Each run starts later than the last, so "the Layer's newest run" is this one.
+    roles.app.state.services.clock.advance(timedelta(seconds=1))
     path = f"tables/{table}/regenerate" if table else f"generation/{layer}"
     response = roles.client("editor").post(f"{dw(roles)}/{path}")
     assert response.status_code == 202, response.text
@@ -1461,3 +1464,100 @@ def test_the_built_in_date_dimension_gets_no_audit_columns(staged):
 
     for detail in (by_generation, response.json()):
         assert not [c for c in detail["columns"] if c["role"] == "audit"]
+
+
+# -- one run per Layer, and stale dependencies (review of #678) ------------------------------
+
+
+def queued_generation(roles: RoleClients):
+    """The DW generation jobs on a queue no worker reads: a started run stays queued."""
+    from dawam.modules.assistant import build_assistant_service
+
+    state = roles.app.state
+    queue = QueuedJobRunner()
+    queue.register(DW_GENERATE_JOB, lambda params, ctx: None)
+    return build_assistant_service(
+        state.engine,
+        state.settings,
+        state.services.clock,
+        jobs=queue,
+        storage=state.storage,
+        document_search=state.document_search,
+        change_set_handlers=state.change_set_handlers,
+        llm_adapters=state.services.llm_adapters,
+    ).dw_generation()
+
+
+def test_two_starts_at_once_queue_one_run(staged, model):
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = queued_generation(staged)
+
+    def start() -> str:
+        try:
+            return str(jobs.start(staged.user("editor"), staged.workspace_id, "core").id)
+        except ApiError as exc:
+            return exc.code
+
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = list(pool.map(lambda _: start(), range(2)))
+
+    assert outcomes.count("dw_generation_running") == 1
+    assert len([o for o in outcomes if o != "dw_generation_running"]) == 1
+
+
+def test_a_one_table_run_waits_for_its_layers_run(staged, model, fake_llm):
+    dim = generate_first(staged, fake_llm)["core.dim_customer"]
+    jobs = queued_generation(staged)
+    jobs.start(staged.user("editor"), staged.workspace_id, "core")
+
+    with pytest.raises(ApiError) as caught:
+        jobs.regenerate(staged.user("editor"), staged.workspace_id, dim["id"])
+
+    assert caught.value.code == "dw_generation_running"
+
+
+def test_a_one_table_rerun_leaves_no_stale_dependency(staged):
+    from dawam.modules.warehouse import DwSuggestionService
+    from dawam.modules.warehouse.tables import DataWarehouseRecord, DwSuggestionRecord
+
+    engine = staged.app.state.engine
+    regenerated, other = uuid.uuid4(), uuid.uuid4()
+    with Session(engine) as db, db.begin():
+        warehouse = db.scalars(sa.select(DataWarehouseRecord)).one()
+
+        def row(table_id: uuid.UUID, depends: list[str]) -> DwSuggestionRecord:
+            return DwSuggestionRecord(
+                id=uuid.uuid4(),
+                data_warehouse_id=warehouse.id,
+                layer="core",
+                kind="change",
+                position=0,
+                table_id=table_id,
+                table_name="t",
+                object_type="dw_table",
+                operation="update",
+                payload={"description": "x"},
+                depends_on=depends,
+                created_at=datetime.now(UTC),
+            )
+
+        needed = row(regenerated, [])
+        waiting = row(other, [str(needed.id)])
+        waiting_id = str(waiting.id)
+        db.add_all([needed, waiting])
+    state = staged.app.state
+    service = DwSuggestionService(
+        engine,
+        workspaces=WorkspaceService(engine, clock=state.services.clock),
+        clock=state.services.clock,
+    )
+
+    service.replace(
+        staged.workspace_id,
+        GenerationPlan("regeneration", [], table_id=regenerated),
+        layer="core",
+    )
+
+    [left] = suggested(staged)
+    assert left["id"] == waiting_id and left["depends_on"] == []

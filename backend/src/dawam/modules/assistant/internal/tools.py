@@ -3639,7 +3639,7 @@ def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
             "note": f"{exc.message} Nothing has changed yet: when it ends the member reviews "
             f"each suggestion in {layer.title()} > Model > Suggested.",
         }
-    layer = job_layer(job.title)
+    layer = str((job.params or {}).get("layer", args.layer or "core"))
     label = layer.title()
     note = (
         "A background job is generating "
@@ -3662,14 +3662,6 @@ def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
         },
         {"job_id": str(job.id), "title": job.title, "layer": layer},
     )
-
-
-def job_layer(title: str) -> str:
-    """The Layer of a DW generation job, from its title ("Generate the Core layer",
-    "Regenerate core.dim_x")."""
-    if title.startswith("Regenerate "):
-        return title.removeprefix("Regenerate ").split(".", 1)[0]
-    return "mart" if "Mart" in title else "core"
 
 
 MAPPING_DRAFT_TITLE = "Draft mappings"
@@ -4384,12 +4376,12 @@ TOOLS: tuple[Tool, ...] = (
         "the Core job only and tell the member to accept Core first, then ask for Mart; never "
         "start both. The member accepts or rejects each suggestion in that Layer's Model > "
         "Suggested; you never do, and no Change Set is made. It returns at once: answer then, "
-        "without waiting for the job. If a run is already going it says so.",
+        "without waiting for the job (in a job too: it starts its own). If a run is already "
+        "going it says so.",
         _GenerateDwSchema,
         "write",
         Action.EDIT_DW_SCHEMA,
         _generate_dw_schema,
-        chat_only=True,
         compact=True,
     ),
     Tool(

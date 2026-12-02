@@ -268,3 +268,25 @@ def test_a_specialists_expensive_call_pauses_the_job_and_resumes_the_specialist(
     [resumed] = jobs_of(roles)
     assert resumed["status"] == "succeeded", resumed["log"]
     assert "reindex_documents ok" in resumed["log"]
+
+
+def test_the_dw_modeler_starts_the_dw_generation_job(app, services, roles, model, fake_llm):
+    from tests.assistant.test_generate_dw import customer, sales, set_up, suggested
+
+    set_up(roles)
+    fake_llm.script(
+        Reply(tool_calls=(delegate("dw_modeler", "Generate the Core layer"),)),
+        Reply(tool_calls=(tool("generate_dw_schema", "s1"),)),  # the specialist starts it
+        Reply(tool_calls=(tool("generate_dw_schema", "r"),)),  # the DW job reads the inputs
+        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer(), sales()]),)),
+        Reply(text="Generated."),  # the DW job
+        Reply(text="Started the Core run."),  # the specialist's report
+        Reply(text="The Core layer is being generated."),  # the supervisor
+    )
+
+    job = submit(app, services, roles, task="Generate the Core layer")
+
+    assert job.status == "succeeded", job.log
+    assert "generate_dw_schema ok" in job.log
+    assert len(suggested(roles)) == 3
+    assert change_sets(roles) == []

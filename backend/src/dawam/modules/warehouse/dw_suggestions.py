@@ -129,14 +129,55 @@ def _split_fields(object_type: str, fields: Mapping[str, Any]) -> list[list[str]
     return [[f] for f in names]
 
 
+def _existing_names(
+    db: Session, items: Sequence[ProposedItem]
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, tuple[uuid.UUID, str, str]]]:
+    """The names of the existing tables and columns the items change, in one query: table id
+    -> name, and column id -> (table id, table name, column name)."""
+    table_ids = {
+        uuid.UUID(str(i.payload["table_id"]))
+        for i in items
+        if i.object_type == COLUMN and i.operation == "create"
+    } | {i.object_id for i in items if i.object_type == TABLE and i.object_id is not None}
+    column_ids = {i.object_id for i in items if i.object_type == COLUMN and i.object_id is not None}
+    tables: dict[uuid.UUID, str] = {}
+    columns: dict[uuid.UUID, tuple[uuid.UUID, str, str]] = {}
+    if not table_ids and not column_ids:
+        return tables, columns
+    for table_id, table_name, column_id, column_name in db.execute(
+        sa.select(DwTableRecord.id, DwTableRecord.name, DwColumnRecord.id, DwColumnRecord.name)
+        .outerjoin(
+            DwColumnRecord,
+            sa.and_(
+                DwColumnRecord.table_id == DwTableRecord.id,
+                DwColumnRecord.id.in_(column_ids),
+            ),
+        )
+        .where(sa.or_(DwTableRecord.id.in_(table_ids), DwColumnRecord.id.is_not(None)))
+    ):
+        tables[table_id] = table_name
+        if column_id is not None:
+            columns[column_id] = (table_id, table_name, column_name)
+    return tables, columns
+
+
 def suggestion_rows(
-    db: Session, plan: GenerationPlan, *, layer: str, at: datetime, job_id: uuid.UUID | None
+    db: Session,
+    warehouse: DataWarehouseRecord,
+    plan: GenerationPlan,
+    *,
+    layer: str,
+    at: datetime,
+    job_id: uuid.UUID | None,
 ) -> list[DwSuggestionRecord]:
     """The rows of a plan, in its order, with their dependencies as row ids. The items
     DAWAM derives (audit columns, ``is_conformed``) make no row."""
     rows: list[DwSuggestionRecord] = []
     by_key: dict[str, list[DwSuggestionRecord]] = {}
     needs: list[tuple[DwSuggestionRecord, Sequence[str]]] = []
+    items = [i for i in plan.items if not (i.key.startswith("a:") or i.key.endswith(":unconform"))]
+    tables, columns = _existing_names(db, items)
+    date_name = generated_table_name(_rules(warehouse), "date")
 
     def add(item: ProposedItem, **fields: Any) -> DwSuggestionRecord:
         row = DwSuggestionRecord(
@@ -155,16 +196,14 @@ def suggestion_rows(
         by_key.setdefault(item.key, []).append(row)
         return row
 
-    for item in plan.items:
-        if item.key.startswith("a:") or item.key.endswith(":unconform"):
-            continue
+    for item in items:
         if item.operation == "create" and item.object_type == TABLE:
             builtin = item.payload.get("builtin") is not None
             row = add(
                 item,
                 kind="date" if builtin else "table",
                 table_id=uuid.UUID(item.payload["id"]),
-                table_name=item.label.split(" (")[0].split(".", 1)[1],
+                table_name=date_name if builtin else item.payload["name"],
                 column_name=None,
                 payload=dict(item.payload),
                 base_values=None,
@@ -172,11 +211,14 @@ def suggestion_rows(
             needs.append((row, item.depends_on))
             continue
         if item.operation == "create":
+            table_id = uuid.UUID(str(item.payload["table_id"]))
+            if table_id not in tables:
+                continue
             row = add(
                 item,
                 kind="column",
-                table_id=uuid.UUID(item.payload["table_id"]),
-                table_name=item.label.split(" (")[0].split(".")[1],
+                table_id=table_id,
+                table_name=tables[table_id],
                 column_name=item.payload["name"],
                 payload=dict(item.payload),
                 base_values=None,
@@ -184,17 +226,13 @@ def suggestion_rows(
             needs.append((row, item.depends_on))
             continue
         if item.object_type == TABLE:
-            table_id, column_name = item.object_id, None
-            name = item.label.split(".", 1)[1]
-        else:
-            found = db.execute(
-                sa.select(DwColumnRecord.table_id, DwTableRecord.name, DwColumnRecord.name)
-                .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-                .where(DwColumnRecord.id == item.object_id)
-            ).first()
-            if found is None:
+            if item.object_id not in tables:
                 continue
-            table_id, name, column_name = found
+            table_id, name, column_name = item.object_id, tables[item.object_id], None
+        else:
+            if item.object_id not in columns:
+                continue
+            table_id, name, column_name = columns[item.object_id]
         base = dict(item.base_values or {})
         for group in _split_fields(item.object_type, item.payload):
             row = add(
@@ -279,7 +317,17 @@ class DwSuggestionService:
             )
             if plan.table_id is not None:
                 gone = gone.where(DwSuggestionRecord.table_id == plan.table_id)
-            db.execute(gone)
+            removed = {str(i) for i in db.scalars(gone.returning(DwSuggestionRecord.id))}
+            if plan.table_id is not None and removed:
+                # The Layer's other rows no longer wait on the ones this run replaced.
+                for other in db.scalars(
+                    sa.select(DwSuggestionRecord).where(
+                        DwSuggestionRecord.data_warehouse_id == warehouse.id,
+                        DwSuggestionRecord.layer == layer,
+                    )
+                ):
+                    if removed & set(other.depends_on):
+                        other.depends_on = [d for d in other.depends_on if d not in removed]
             start = 0
             if plan.table_id is not None:
                 start = (
@@ -291,7 +339,9 @@ class DwSuggestionService:
                     )
                     or 0
                 )
-            rows = suggestion_rows(db, plan, layer=layer, at=self._clock(), job_id=job_id)
+            rows = suggestion_rows(
+                db, warehouse, plan, layer=layer, at=self._clock(), job_id=job_id
+            )
             for row in rows:
                 row.data_warehouse_id = warehouse.id
                 row.position += start

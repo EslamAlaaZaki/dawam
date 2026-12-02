@@ -20,6 +20,7 @@ a time, a one-table run included: a second start is refused (409
 
 from __future__ import annotations
 
+import dataclasses
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -342,20 +343,22 @@ class DwGenerationJobs:
                     f"A {LAYER_LABELS[layer]} run is already going.",
                     {"job_id": str(current.id), "layer": layer},
                 )
-            return self._jobs.submit(
+            params = {
+                "layer": layer,
+                **extra,
+                "workspace_id": str(workspace_id),
+                "user_id": str(user.id),
+            }
+            job = self._jobs.submit(
                 workspace_id,
                 DW_GENERATE_JOB,
-                {
-                    "layer": layer,
-                    **extra,
-                    "workspace_id": str(workspace_id),
-                    "user_id": str(user.id),
-                },
+                params,
                 title=title,
                 created_by=user.id,
                 priority=PRIORITY_NORMAL,
                 db=db,
             )
+            return dataclasses.replace(job, params=params)  # the caller reads its Layer
 
     # -- the job ------------------------------------------------------------------------
 
