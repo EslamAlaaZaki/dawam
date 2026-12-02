@@ -1,10 +1,28 @@
 "use client";
 
-import { CalendarDays, Folder, Pencil, Table2 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import {
+  CalendarDays,
+  ExternalLink,
+  Folder,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  Route,
+  Table2,
+} from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 import { useDwTable, useDwTables, type DwTableSummary } from "../api/dwModel";
+import {
+  isDrafting,
+  useMappingDraft,
+  useMappingSuggestions,
+  useStartMappingDraft,
+  type MappingDraftJob,
+} from "../api/mappingDrafts";
 import {
   MAPPING_TYPE_LABELS,
   TABLE_LEVEL_MAPPING_TYPES,
@@ -20,17 +38,35 @@ import {
   type SaveColumnMappingRequest,
   type TableMapping,
 } from "../api/mappings";
+import { useMe } from "../api/queries";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
+  DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
+import { toast } from "../components/ui/sonner";
 import { Textarea } from "../components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
+import { relativeTime } from "../lib/relativeTime";
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
@@ -40,13 +76,13 @@ import {
   MappingsExplorer,
   StateDot,
 } from "./mappingParts";
-import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
 import {
-  EmptyState,
-  ErrorText,
-  h3Classes,
-  monoClasses,
-} from "./parts";
+  MappingSuggestedTab,
+  MappingSuggestedTools,
+  type MappingSuggestedFilter,
+} from "./MappingSuggestedTab";
+import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
+import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 
 type Layer = "core" | "mart";
 
@@ -100,27 +136,150 @@ const STATE_LABELS: Record<MappingType, string> = {
   not_in_branch: "Not in branch",
 };
 
+const time = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** A table run's tables are `layer.name`; the page shows the bare name. */
+const bare = (name: string) => name.slice(name.indexOf(".") + 1);
+
 /**
  * The Core or Mart Layer's Mappings page: the Layer's coverage, its tables, and each
- * table's column mappings, which editors and owners edit in place. `initialTableId`
- * preselects a table (the Model page links here with one).
+ * table's column mappings, which editors and owners edit in place. Draft {Layer} mappings
+ * (and Redraft mappings of one table) runs the AI as a background job whose suggestions wait
+ * in the Suggested tab. `initialTableId` preselects a table (the Model page links here with
+ * one).
  */
 export function LayerMappingsPanel({
   workspace,
   layer,
   initialTableId,
+  onOpenModel,
 }: {
   workspace: Workspace;
   layer: Layer;
   initialTableId?: string | null;
+  /** Opens the Layer's Model page with this table selected. */
+  onOpenModel?: (tableId: string) => void;
 }) {
+  const params = useSearchParams();
   const tables = useDwTables(workspace.id, layer);
   const coverage = useCoverage(workspace.id);
   const validation = useValidation(workspace.id);
+  const me = useMe();
+  const editable = allows(workspace, "dw_schema.edit");
+  const active = workspace.status === "active";
+  const draft = useMappingDraft(workspace.id, layer, editable);
+  const suggestions = useMappingSuggestions(workspace.id, layer, editable);
+  const start = useStartMappingDraft(workspace.id, layer);
   const [chosen, setChosen] = useState<string | null>(initialTableId ?? null);
   const [search, setSearch] = useState("");
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [tab, setTab] = useState<"mappings" | "suggested">(
+    params.get("tab") === "suggested" && editable ? "suggested" : "mappings",
+  );
+  const [suggestedSearch, setSuggestedSearch] = useState("");
+  const [filter, setFilter] = useState<MappingSuggestedFilter>("all");
+  const [confirming, setConfirming] = useState<{
+    tableId?: string;
+    tableName?: string;
+    waiting: number;
+  } | null>(null);
   const copy = COPY[layer];
+
+  const job = draft.data?.job ?? null;
+  const running = isDrafting(job);
+  const pending = suggestions.data ?? [];
+
+  // When a run seen running here ends, its suggestions and the coverage are fetched again.
+  const [watched, setWatched] = useState<string | null>(null);
+  if (job && running && watched !== job.job_id) {
+    setWatched(job.job_id);
+  }
+  const endedId =
+    job && !running && job.job_id === watched ? job.job_id : undefined;
+  const refetchSuggestions = suggestions.refetch;
+  const refetchCoverage = coverage.refetch;
+  useEffect(() => {
+    if (endedId !== undefined) {
+      void refetchSuggestions();
+      void refetchCoverage();
+    }
+    // Once per ended run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endedId]);
+
+  const startRun = (tableId?: string) => {
+    start.mutate(tableId, {
+      onSuccess: (started) => setWatched(started.job_id),
+      onError: (error) =>
+        toast.error(
+          error instanceof ApiError && error.code === "mapping_draft_running"
+            ? `A ${copy.name} run is already going.`
+            : `Could not start: ${error.message}`,
+        ),
+    });
+  };
+
+  const blocked = draft.data?.blocked ?? null;
+  const why = running
+    ? `A ${copy.name} run is already going.`
+    : blocked === "no_tables"
+      ? `Not available yet. Generate and accept the ${copy.name} layer first.`
+      : blocked === "no_model"
+        ? "Not available yet. This Workspace has no AI model: an owner chooses one in the Workspace's AI settings."
+        : blocked === "not_set_up"
+          ? "Not available yet. Set up the Data Warehouse first."
+          : !active
+            ? "This Workspace is archived."
+            : null;
+
+  /** Start a run, after a confirmation when suggestions of its scope still wait. */
+  const requestRun = (tableId?: string, tableName?: string) => {
+    if (why !== null) {
+      return;
+    }
+    const waiting = tableId
+      ? pending.filter((s) => s.table_id === tableId).length
+      : pending.length;
+    if (waiting > 0) {
+      setConfirming({ tableId, tableName, waiting });
+    } else {
+      startRun(tableId);
+    }
+  };
+
+  const draftButton = editable && (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="primary"
+          aria-disabled={why !== null || undefined}
+          className={cn(why !== null && "cursor-not-allowed opacity-50")}
+          disabled={start.isPending}
+          onClick={() => requestRun()}
+        >
+          {running || start.isPending ? (
+            <Loader2 aria-hidden className="motion-safe:animate-spin" />
+          ) : (
+            <Route aria-hidden />
+          )}
+          Draft {copy.name} mappings
+        </Button>
+      </TooltipTrigger>
+      {why && (
+        <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
+          {why}
+        </TooltipContent>
+      )}
+    </Tooltip>
+  );
+  const lastRun =
+    job?.status === "succeeded" && job.finished_at ? job.finished_at : null;
+  const lastTable =
+    job?.status === "succeeded" && job.tables?.length === 1 && job.tables[0]
+      ? bare(job.tables[0])
+      : null;
 
   const layerCoverage = coverage.data?.layers.find((l) => l.layer === layer);
   const total = layerCoverage?.coverage;
@@ -149,9 +308,12 @@ export function LayerMappingsPanel({
           url={(format) => layerMappingSheetUrl(workspace.id, layer, format)}
         />
       </div>
-      <LayerStrip
-        active={layer === "core" ? ["Staging", "Core"] : ["Core", "Mart"]}
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <LayerStrip
+          active={layer === "core" ? ["Staging", "Core"] : ["Core", "Mart"]}
+        />
+        {draftButton}
+      </div>
     </header>
   );
 
@@ -225,7 +387,12 @@ export function LayerMappingsPanel({
       {total && (
         <section
           aria-label="Coverage"
-          className="grid grid-cols-1 items-center gap-6 rounded-lg border border-border bg-surface-raised p-5 sm:grid-cols-2 xl:grid-cols-[minmax(16rem,1.4fr)_repeat(3,minmax(8.75rem,1fr))]"
+          className={cn(
+            "grid grid-cols-1 items-center gap-6 rounded-lg border border-border bg-surface-raised p-5 sm:grid-cols-2",
+            editable
+              ? "xl:grid-cols-[minmax(16rem,1.4fr)_repeat(4,minmax(8rem,1fr))]"
+              : "xl:grid-cols-[minmax(16rem,1.4fr)_repeat(3,minmax(8.75rem,1fr))]",
+          )}
         >
           <div className="flex flex-col gap-2.5 sm:col-span-2 xl:col-span-1">
             <span className="text-xs font-medium text-subtle-foreground">
@@ -283,9 +450,80 @@ export function LayerMappingsPanel({
           >
             type may not fit
           </Tile>
+          {editable && (
+            <Tile
+              label="Waiting in Suggested"
+              value={pending.length}
+              className={pending.length > 0 ? "text-warning-strong" : undefined}
+            >
+              {lastRun ? `from the run at ${time(lastRun)}` : "no run yet"}
+            </Tile>
+          )}
         </section>
       )}
-      {list.length === 0 ? (
+      {running && job && (
+        <RunningStrip
+          job={job}
+          layerName={copy.name}
+          byYou={job.created_by === me.data?.id}
+        />
+      )}
+      {list.length > 0 && (
+        <div className="flex flex-wrap items-end gap-3 border-b border-border">
+          <Tabs
+            value={tab}
+            onValueChange={(value) => setTab(value as "mappings" | "suggested")}
+          >
+            <TabsList className="gap-5 border-b-0 px-0">
+              <TabsTrigger
+                value="mappings"
+                className="flex items-center gap-1.5 text-sm"
+              >
+                Mappings
+                <Count>{list.length}</Count>
+              </TabsTrigger>
+              {editable && (
+                <TabsTrigger
+                  value="suggested"
+                  className="flex items-center gap-1.5 text-sm"
+                >
+                  Suggested
+                  {pending.length > 0 && (
+                    <span
+                      aria-hidden
+                      className="size-1.5 rounded-full bg-warning"
+                    />
+                  )}
+                  <Count>{pending.length}</Count>
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </Tabs>
+          {tab === "suggested" && editable && (
+            <div className="ms-auto flex flex-wrap items-center gap-2 pb-1.5">
+              <MappingSuggestedTools
+                suggestions={pending}
+                filter={filter}
+                onFilter={setFilter}
+                search={suggestedSearch}
+                onSearch={setSuggestedSearch}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {list.length > 0 && tab === "suggested" && editable ? (
+        <MappingSuggestedTab
+          workspaceId={workspace.id}
+          layer={layer}
+          suggestions={suggestions}
+          filter={filter}
+          search={suggestedSearch}
+          lastRun={lastRun}
+          lastTable={lastTable}
+          canDecide={active}
+        />
+      ) : list.length === 0 ? (
         <EmptyState title={`No ${copy.name} tables yet`}>
           Model the Layer on the Model page. Its mappings show here once its
           tables exist.
@@ -298,7 +536,12 @@ export function LayerMappingsPanel({
           search={search}
           onSearch={setSearch}
           empty={shown.length === 0}
-          legend={legend}
+          legend={[
+            ...legend,
+            ...(pending.length > 0
+              ? [{ label: "Suggestions waiting", className: "bg-warning" }]
+              : []),
+          ]}
           tree={groups.map(([kind, items]) => (
             <TreeGroup
               key={kind}
@@ -321,6 +564,9 @@ export function LayerMappingsPanel({
                 <TableLeaf
                   key={table.id}
                   table={table}
+                  waiting={
+                    pending.filter((s) => s.table_id === table.id).length
+                  }
                   coverage={byTable.get(table.id)}
                   active={table.id === selected?.id}
                   onSelect={() => setChosen(table.id)}
@@ -339,11 +585,122 @@ export function LayerMappingsPanel({
               workspace={workspace}
               table={selected}
               covered={byTable.get(selected.id)}
+              layerName={copy.name}
+              waiting={pending.filter((s) => s.table_id === selected.id).length}
+              canDraft={editable && why === null}
+              onRedraft={() => requestRun(selected.id, selected.name)}
+              onSeeSuggested={() => {
+                setTab("suggested");
+                setSuggestedSearch(selected.name);
+                setFilter("all");
+              }}
+              onOpenModel={onOpenModel && (() => onOpenModel(selected.id))}
             />
           )}
         </MappingsExplorer>
       )}
+      <Dialog
+        open={confirming !== null}
+        onOpenChange={(next) => !next && setConfirming(null)}
+      >
+        {confirming && (
+          <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+            <DialogHeader>
+              <DialogTitle>Draft the {copy.name} mappings again?</DialogTitle>
+              <DialogDescription>
+                {confirming.waiting === 1
+                  ? "1 suggestion is"
+                  : `${confirming.waiting} suggestions are`}{" "}
+                still waiting
+                {confirming.tableName && (
+                  <>
+                    {" "}
+                    for{" "}
+                    <span className={monoClasses}>{confirming.tableName}</span>
+                  </>
+                )}
+                . A new run replaces them with its own. Accepted mappings are
+                not touched unless the run suggests a change.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button">Cancel</Button>
+              </DialogClose>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  const tableId = confirming.tableId;
+                  setConfirming(null);
+                  startRun(tableId);
+                }}
+              >
+                Draft
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </section>
+  );
+}
+
+function Count({ children }: { children: ReactNode }) {
+  return (
+    <span className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums">
+      {children}
+    </span>
+  );
+}
+
+/** A run going for the Layer: what it drafts, how far it is, and that nothing changes yet. */
+function RunningStrip({
+  job,
+  layerName,
+  byYou,
+}: {
+  job: MappingDraftJob;
+  layerName: string;
+  byYou: boolean;
+}) {
+  const tables = job.tables ?? [];
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-start gap-2.5 rounded-pill border border-info bg-info-subtle px-4 py-3 text-sm"
+    >
+      <Loader2
+        aria-hidden
+        className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin"
+      />
+      <div className="min-w-0">
+        <span className="font-medium text-foreground">
+          Drafting{" "}
+          {tables.length === 1 && tables[0] ? (
+            <>
+              the mappings of{" "}
+              <span className={monoClasses}>{bare(tables[0])}</span>
+            </>
+          ) : tables.length > 1 ? (
+            `${tables.length} tables' mappings`
+          ) : (
+            `the ${layerName} mappings`
+          )}
+          …
+        </span>{" "}
+        <span className="text-muted-foreground">
+          {job.total != null && `${job.done ?? 0} of ${job.total} tables · `}
+          started by {byYou ? "you" : "another member"}{" "}
+          {relativeTime(job.created_at)}. You can leave this page; the job also
+          shows in the jobs icon, and the bell tells you when it ends.
+        </span>
+        <div className="text-xs text-subtle-foreground">
+          Nothing changes until you accept a suggestion.
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -386,11 +743,13 @@ function Tile({
 
 function TableLeaf({
   table,
+  waiting,
   coverage,
   active,
   onSelect,
 }: {
   table: DwTableSummary;
+  waiting: number;
   coverage: Counts | undefined;
   active: boolean;
   onSelect: () => void;
@@ -413,6 +772,17 @@ function TableLeaf({
       onOpen={onSelect}
       after={
         <>
+          {waiting > 0 && (
+            <>
+              <span
+                className="text-xs text-warning-strong tabular-nums"
+                title="Suggestions waiting"
+              >
+                {waiting}
+              </span>
+              <StateDot label="Suggestions waiting" className="bg-warning" />
+            </>
+          )}
           {!generated && coverage && (
             <span className="text-xs text-subtle-foreground tabular-nums">
               {Math.round(coverage.percent)}%
@@ -431,12 +801,62 @@ function TableMappingView({
   workspace,
   table,
   covered,
+  layerName,
+  waiting,
+  canDraft,
+  onRedraft,
+  onSeeSuggested,
+  onOpenModel,
 }: {
   workspace: Workspace;
   table: DwTableSummary;
   covered: Counts | undefined;
+  layerName: string;
+  /** This table's suggestions waiting in Suggested. */
+  waiting: number;
+  /** Whether a run may start now (an editor, nothing going). */
+  canDraft: boolean;
+  onRedraft: () => void;
+  onSeeSuggested: () => void;
+  onOpenModel?: () => void;
 }) {
   const generated = table.kind === "generated";
+  const editable = allows(workspace, "dw_schema.edit");
+  const menu = !generated && (editable || onOpenModel) && (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Table actions"
+        >
+          <MoreHorizontal aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-60">
+        {editable && (
+          <>
+            <DropdownMenuItem disabled={!canDraft} onSelect={onRedraft}>
+              <RefreshCw aria-hidden />
+              Redraft mappings
+            </DropdownMenuItem>
+            <p className="ps-8 pe-2 pb-1.5 text-xs leading-4 text-subtle-foreground">
+              Drafts this table only. Its waiting suggestions are replaced;
+              nothing changes until you accept.
+            </p>
+          </>
+        )}
+        {editable && onOpenModel && <DropdownMenuSeparator />}
+        {onOpenModel && (
+          <DropdownMenuItem onSelect={onOpenModel}>
+            <ExternalLink aria-hidden />
+            Open in Model
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   const header = (extra?: ReactNode) => (
     <div className="flex flex-col gap-3 border-b border-border px-5 py-4">
       <div className="flex flex-wrap items-center gap-2.5">
@@ -444,11 +864,25 @@ function TableMappingView({
         <Badge>{KIND_LABELS[table.kind] ?? table.kind}</Badge>
         {table.scd_type != null && <Badge>SCD {table.scd_type}</Badge>}
         {table.is_conformed && <Badge>Conformed</Badge>}
-        {!generated && covered && (
-          <span className="ms-auto text-sm text-muted-foreground tabular-nums">
-            {covered.covered} of {covered.total} columns covered
-          </span>
+        {waiting > 0 && (
+          <button
+            type="button"
+            className="cursor-pointer"
+            onClick={onSeeSuggested}
+          >
+            <Badge variant="warning" dot>
+              {waiting} suggested
+            </Badge>
+          </button>
         )}
+        <span className="ms-auto flex items-center gap-2">
+          {!generated && covered && (
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {covered.covered} of {covered.total} columns covered
+            </span>
+          )}
+          {menu}
+        </span>
       </div>
       {extra}
     </div>
@@ -479,6 +913,7 @@ function TableMappingView({
           workspace={workspace}
           tableId={table.id}
           tableName={table.name}
+          layerName={layerName}
           header={header}
         />
       )}
@@ -490,11 +925,13 @@ function MappedTable({
   workspace,
   tableId,
   tableName,
+  layerName,
   header,
 }: {
   workspace: Workspace;
   tableId: string;
   tableName: string;
+  layerName: string;
   header: (extra?: ReactNode) => ReactNode;
 }) {
   const mapping = useTableMapping(workspace.id, tableId);
@@ -531,6 +968,17 @@ function MappedTable({
   return (
     <>
       {header(<Integration mapping={m} />)}
+      {!branch && editable && (
+        <p className="m-0 border-b border-border bg-surface px-5 py-4 text-sm text-muted-foreground">
+          No branch yet. Press{" "}
+          <span className="font-medium text-foreground">
+            Draft {layerName} mappings
+          </span>
+          , or{" "}
+          <span className="font-medium text-foreground">Redraft mappings</span>{" "}
+          in this table&apos;s menu, and review the result in Suggested.
+        </p>
+      )}
       {branch && (
         <>
           <Tabs
@@ -878,6 +1326,13 @@ function ColumnRow({
         >
           {fromText(column)}
         </span>
+        {column.edited && (
+          <span className="flex">
+            <Badge variant="outline" title="Edited by hand">
+              edited
+            </Badge>
+          </span>
+        )}
         {column.validation.errors.map((e) => (
           <span key={e.code} className="text-xs text-warning-strong">
             {e.message}

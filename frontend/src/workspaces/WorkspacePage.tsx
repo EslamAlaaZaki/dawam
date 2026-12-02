@@ -454,6 +454,9 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               workspace={workspace.data}
               layer={mappingsLayer}
               initialTableId={table}
+              onOpenModel={(tableId) =>
+                select(`dw/${mappingsLayer}/model`, tableId)
+              }
             />
           ) : folder.id === "dw/score" ? (
             <FailedChecksPanel workspace={workspace.data} onAsk={ask} />
