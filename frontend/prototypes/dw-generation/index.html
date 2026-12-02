@@ -242,6 +242,53 @@ svg.lines path.hi{stroke-width:2.2;opacity:1}
 @media(max-width:520px){.stats{grid-template-columns:minmax(0,1fr)}.proto span{display:none}}
 .asst{width:min(420px,100vw)}
 .proto{bottom:calc(14px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 24px);flex-wrap:wrap}
+/* table and column forms */
+.dialog.form{width:min(600px,94vw);max-height:min(88vh,860px);overflow:auto;padding:0;gap:0}
+.dialog.form>header{padding:20px 20px 12px;display:flex;flex-direction:column;gap:4px}
+.dialog.form>header .sub{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--muted-foreground);font-size:13px}
+.fm{display:flex;flex-direction:column;gap:16px;padding:4px 20px 20px}
+.fm fieldset{border:0;margin:0;padding:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.fm legend,.fl{font-size:13px;font-weight:500;color:var(--foreground);padding:0;margin-bottom:6px}
+.fm legend .opt,.fl .opt{font-weight:400;color:var(--subtle-foreground)}
+.fld{display:flex;flex-direction:column;gap:6px;min-width:0}
+.fm .hint{font-size:12px;line-height:16px;color:var(--subtle-foreground)}
+.tx{height:32px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-raised);padding:0 10px;font:inherit;font-size:13px;color:var(--foreground);width:100%;min-width:0}
+textarea.tx{height:auto;min-height:60px;padding:7px 10px;resize:vertical;line-height:18px}
+.tx:focus{outline:2px solid var(--primary);outline-offset:1px}
+.tx.mono{font-family:"Geist Mono",ui-monospace,monospace}
+.pre{display:flex;align-items:stretch;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-raised);min-width:0}
+.pre:focus-within{outline:2px solid var(--primary);outline-offset:1px}
+.pre>span{display:flex;align-items:center;padding:0 2px 0 10px;color:var(--subtle-foreground);font-size:13px}
+.pre>.tx{border:0;padding-left:0;outline:0}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:start}
+.typerow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.card{position:relative;display:flex;flex-direction:column;gap:2px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface-raised);padding:10px 12px 10px 34px;cursor:pointer;font-size:13px;line-height:18px}
+.card:hover{background:var(--muted)}
+.card input{position:absolute;left:12px;top:12px;margin:0;accent-color:var(--primary)}
+.card b{font-weight:500}
+.card span{color:var(--muted-foreground);font-size:12px;line-height:16px}
+.card:has(input:checked){border-color:var(--primary);background:var(--primary-subtle)}
+.card:has(input:focus-visible){outline:2px solid var(--primary);outline-offset:1px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chipr{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 8px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-raised);cursor:pointer;font-size:13px}
+.chipr:hover{background:var(--muted)}
+.chipr input{margin:0;accent-color:var(--primary)}
+.chipr:has(input:checked){border-color:var(--primary);background:var(--primary-subtle)}
+.chipr:has(input:focus-visible){outline:2px solid var(--primary);outline-offset:1px}
+.panel{border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:12px}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer}
+.check input{margin:2px 0 0;accent-color:var(--primary)}
+.check span{display:flex;flex-direction:column}
+.check small{font-size:12px;color:var(--subtle-foreground);line-height:16px}
+.callout{display:flex;gap:8px;align-items:flex-start;border-radius:8px;padding:10px 12px;font-size:12px;line-height:16px;background:var(--info-subtle);color:var(--foreground)}
+.callout svg{color:var(--info-strong);margin-top:1px}
+.callout.mine{background:var(--primary-subtle)}.callout.mine svg{color:var(--primary)}
+.ferr{margin:0;color:var(--danger-strong);font-size:13px}
+.dialog.form>footer{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--border);background:var(--surface-raised)}
+.dialog.form>footer .lft{margin-right:auto}
+@media(max-width:520px){.typerow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.typerow>:first-child{grid-column:1/-1}.dialog.form>footer{flex-wrap:wrap}}
+
 /* prototype bar */
 .proto{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:90;display:flex;gap:10px;align-items:center;background:#16161A;color:#EDEDF0;border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 8px 24px #00000059}
 .proto b{color:#FBBF24;font-weight:600}
@@ -289,6 +336,8 @@ const P = {
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   folder:'<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
+  info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 };
 const ic = (n, c='') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -589,7 +638,7 @@ function renderLayer(layer){
       <div class="acts">
         <div class="layers" aria-label="Layers"><span class="on">Staging</span>${ic('arrow','s')}<span class="${layer==='core'?'on':'on'}">Core</span>${ic('arrow','s')}<span class="${layer==='mart'?'on':''}">Mart</span></div>
         <button class="iconbtn" aria-label="Refresh">${ic('refresh')}</button>
-        <button class="btn" data-act="stub" data-msg="Opens today's Add table form as a dialog.">${ic('plus')}Add table</button>
+        <button class="btn" data-act="add-table">${ic('plus')}Add table</button>
         ${genButton(layer)}
       </div>
     </header>`;
@@ -694,7 +743,7 @@ function tableDetail(layer, t){
       <span class="cell mono muted">${col.t}</span>
       <span class="cell"><span class="badge ${rc}">${rl}</span></span>
       <span class="cell muted">${det}</span>
-      <span class="cell">${col.sys?'':`<button class="iconbtn" aria-label="Edit ${col.n}" data-act="stub" data-msg="Opens today's column form as a dialog.">${ic('pencil','s')}</button>`}</span>
+      <span class="cell">${col.sys?'':`<button class="iconbtn" aria-label="Edit ${col.n}" data-act="edit-col" data-t="${t.name}" data-n="${col.n}">${ic('pencil','s')}</button>`}</span>
     </div>`;
   }).join('');
   return `<section aria-label="Table ${t.name}">
@@ -712,7 +761,7 @@ function tableDetail(layer, t){
         ${menu?`<div class="menu" role="menu">
           <button data-act="regen" data-n="${t.name}" ${S.run[layer]?'disabled':''}>${ic('layers','s')}Regenerate this table</button>
           <div class="hint">The AI redesigns only this table. Its suggestions replace this table's waiting ones.</div>
-          <button data-act="stub" data-msg="Opens today's Edit table form as a dialog.">${ic('pencil','s')}Edit table</button>
+          <button data-act="edit-table" data-n="${t.name}">${ic('pencil','s')}Edit table</button>
           <div class="sep"></div>
           <button class="btn danger" style="border:0;height:auto" data-act="del" data-n="${t.name}">${ic('trash','s')}Delete table</button>
         </div>`:''}</span>
@@ -726,7 +775,7 @@ function tableDetail(layer, t){
       <div class="grid cols ghead" role="row"><span>Column</span><span>Type</span><span>Role</span><span>Details</span><span class="sr">Edit</span></div>
       ${rows}
     </div>
-    <div class="addrow"><button class="btn ghost sm" data-act="stub" data-msg="Opens today's Add column form as a dialog.">${ic('plus','s')}Add column</button></div>
+    <div class="addrow"><button class="btn ghost sm" data-act="add-col" data-t="${t.name}">${ic('plus','s')}Add column</button></div>
   </section>`;
 }
 
@@ -909,6 +958,167 @@ function ask(q){
   render();
 }
 
+/* ---------- table and column forms ---------- */
+const TYPES = ['smallint','integer','bigint','decimal','float','double','boolean','char','string','text','binary','date','time','timestamp','timestamptz','uuid','json'];
+const LENGTH = ['char','string','binary'];
+const FACT_TYPES = [['Transactional','One row per event, such as a posted transaction.'],['Periodic snapshot','One row per period, such as month-end balances.'],['Accumulating snapshot','One row per process, updated as it moves on.'],['Factless','Records that something happened. No measures.']];
+const HISTORY = [[0,'Fixed','Values never change once loaded.'],[1,'Overwrite','Keeps only the latest value.'],[2,'Keep history','A new version on each change.']];
+const KINDS = [['fact','Fact','Events and numbers: transactions, balances, responses.'],['dimension','Dimension','Who, what, where: describes the facts.'],['bridge','Bridge','Links one fact row to many rows of a dimension.']];
+const ROLES_FOR = kind => [
+  ['nk','Natural key','pk','The business key from the source, such as account_no.'],
+  ['fk','Foreign key','fk','Points to a dimension.'],
+  ...(kind==='fact' ? [['measure','Measure','','A number to add up or average, such as amount.']] : []),
+  ['attribute','Attribute','','Describes the row, such as status or city.'],
+  ...(kind==='fact' ? [['degenerate','Degenerate dim.','','An identifier with no dimension of its own, such as an order number.']] : []),
+];
+const ADDITIVITY = [['Additive','Sums across everything, such as amount.'],['Semi-additive','Sums across some things but not time, such as a balance.'],['Non-additive','Never summed, such as a rate.']];
+function splitType(t){
+  const m = /^(\w+)(?:\((\d+)(?:,(\d+))?\))?$/.exec(t || 'string(100)');
+  return {type: m ? m[1] : 'string', a: (m && m[2]) || '', b: (m && m[3]) || ''};
+}
+const YOURS = () => `<div class="callout mine">${ic('user','s')}<div>What you change here is marked as your edit. A later run never changes it on its own: it suggests a change only as a conflict, for you to accept or reject.</div></div>`;
+const formShell = (title, sub, body, foot, act) => `<form class="dialog form" role="dialog" aria-modal="true" aria-label="${esc(title.replace(/<[^>]+>/g,''))}" data-form="${act}">
+  <header><h4>${title}</h4>${sub ? `<div class="sub">${sub}</div>` : ''}</header><div class="fm">${body}</div><footer>${foot}</footer></form>`;
+function formModal(html){
+  document.getElementById('modal-root').innerHTML = `<div class="scrim" data-act="scrim">${html}</div>`;
+  syncForm();
+  const first = document.querySelector('.dialog.form [name=name]');
+  if (first) first.focus();
+}
+const radioCards = (name, items, checked) => `<div class="cards">${items.map(([v,l,h]) => `<label class="card"><input type="radio" name="${name}" value="${v}" ${String(v)===String(checked)?'checked':''}><b>${l}</b><span>${h}</span></label>`).join('')}</div>`;
+
+function tableForm(layer, t){
+  const add = !t, kind = t ? t.kind : 'fact';
+  const body = `
+    ${add ? `<fieldset><legend>Kind</legend>${radioCards('kind', KINDS, kind)}</fieldset>` : `<input type="hidden" name="kind" value="${kind}"><input type="hidden" name="orig" value="${esc(t.name)}">`}
+    <div class="fld"><label class="fl" for="f-name">Name</label>
+      <div class="pre"><span class="mono">${layer}.</span><input id="f-name" name="name" class="tx mono" required maxlength="128" autocomplete="off" spellcheck="false" value="${esc(t ? t.name : '')}" placeholder="fact_loan_payments"></div>
+      <span class="hint">Follows your naming rules, such as fact_ and dim_ at the start. A name that breaks a rule is saved with a warning.</span></div>
+    <div class="fld"><label class="fl" for="f-desc">Description <span class="opt">optional</span></label>
+      <textarea id="f-desc" name="desc" class="tx" rows="2" maxlength="4000" placeholder="What one row holds, in the business's words.">${esc(t ? t.desc || '' : '')}</textarea></div>
+    <div class="panel" data-show="fact">
+      <div class="fld"><label class="fl" for="f-grain">Grain</label>
+        <input id="f-grain" name="grain" class="tx" maxlength="1000" placeholder="One row per…" value="${esc(t ? t.grain || '' : '')}">
+        <span class="hint">Exactly what one row is. Every measure and foreign key must fit it.</span></div>
+      <fieldset><legend>Fact type</legend>${radioCards('factType', FACT_TYPES.map(([l,h]) => [l,l,h]), (t && t.factType) || 'Transactional')}</fieldset>
+    </div>
+    <div class="panel" data-show="dimension">
+      <fieldset><legend>History</legend>${radioCards('scd', HISTORY.map(([v,l,h]) => [v,`SCD ${v} · ${l}`,h]), t ? t.scd : 1)}
+        <span class="hint" data-show-scd="2">DAWAM adds <span class="mono">valid_from</span>, <span class="mono">valid_to</span>, <span class="mono">is_current</span> and <span class="mono">row_hash</span>.</span></fieldset>
+      <label class="check"><input type="checkbox" name="conformed" ${t && conformed(t.name) ? 'checked' : ''}><span>Conformed dimension<small>Shared by several facts. DAWAM also marks it once two or more tables reference it.</small></span></label>
+    </div>
+    ${add ? `<div class="callout">${ic('info','s')}<div>DAWAM adds the surrogate key and the audit columns when you save. Add the other columns from the table's page.</div></div>` : YOURS()}`;
+  const title = add ? `Add a table to ${LAYER[layer]}` : `Edit <span class="mono">${layer}.${esc(t.name)}</span>`;
+  const sub = add ? `A fact, dimension or bridge of the ${LAYER[layer]} layer.` : `<span class="badge accent">${KIND[kind]}</span><span>A table's kind cannot change.</span>`;
+  formModal(formShell(title, sub, body,
+    `<button type="button" class="btn" data-act="close">Cancel</button><button type="submit" class="btn primary">${add ? 'Add table' : 'Save'}</button>`,
+    add ? 'add-table' : 'edit-table'));
+}
+
+function columnForm(layer, t, col){
+  const add = !col, tp = splitType(col ? col.t : 'string(100)'), role = col ? col.role : 'attribute';
+  const refs = layer === 'mart'
+    ? [...S.model.core.filter(x => x.kind !== 'fact').map(x => ['core.' + x.name, x.name]), ...S.model.mart.filter(x => x.kind !== 'fact').map(x => ['mart.' + x.name, x.name])]
+    : S.model.core.filter(x => x.kind !== 'fact' && x.name !== t.name).map(x => ['core.' + x.name, x.name]);
+  const roles = ROLES_FOR(t.kind);
+  const body = `
+    <div class="fld"><label class="fl" for="f-name">Name</label>
+      <input id="f-name" name="name" class="tx mono" required maxlength="128" autocomplete="off" spellcheck="false" value="${esc(col ? col.n : '')}" placeholder="loan_amount"></div>
+    <fieldset><legend>Type</legend><div class="typerow">
+      <select name="type" class="tx mono" aria-label="Data type">${TYPES.map(x => `<option ${x === tp.type ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <input name="a" class="tx mono num" inputmode="numeric" aria-label="Length or precision" placeholder="length" value="${tp.a}" data-show-type="sized">
+      <input name="b" class="tx mono num" inputmode="numeric" aria-label="Scale" placeholder="scale" value="${tp.b}" data-show-type="decimal">
+    </div>
+    <label class="check"><input type="checkbox" name="nullable" ${!col || col.nullable !== false ? 'checked' : ''}><span>Can be empty</span></label></fieldset>
+    <fieldset><legend>Role</legend><div class="chips">${roles.map(([v,l,cl]) => `<label class="chipr"><input type="radio" name="role" value="${v}" ${v === role ? 'checked' : ''}><span class="badge ${cl}">${l}</span></label>`).join('')}</div>
+      ${roles.map(([v,,,h]) => `<span class="hint" data-show-role="${v}">${h}</span>`).join('')}</fieldset>
+    <div class="panel" data-show-role="measure"><fieldset><legend>Additivity</legend>${radioCards('add', ADDITIVITY.map(([l,h]) => [l,l,h]), (col && col.add) || 'Additive')}</fieldset></div>
+    <div class="panel" data-show-role="fk"><div class="row">
+      <div class="fld"><label class="fl" for="f-ref">References</label>
+        <select id="f-ref" name="ref" class="tx mono">${refs.length ? refs.map(([lbl,v]) => `<option value="${v}" ${col && col.ref === v ? 'selected' : ''}>${lbl}</option>`).join('') : '<option value="">No dimension yet</option>'}</select></div>
+      <div class="fld"><label class="fl" for="f-rn">Role name <span class="opt">optional</span></label>
+        <input id="f-rn" name="roleName" class="tx mono" maxlength="128" placeholder="order_date" value="${esc((col && col.roleName) || '')}"></div></div>
+      <span class="hint">${layer === 'mart' ? "A Mart table points to Core's dimensions; it never copies them." : 'Give a role name when the fact uses one dimension twice, such as an opened and a resolved date.'}${t.kind === 'fact' && layer === 'core' ? ' The lookup that fills it is set in Core › Mappings.' : ''}</span></div>
+    <div class="row">
+      <div class="fld"><label class="fl" for="f-sem">Semantic type <span class="opt">optional</span></label><input id="f-sem" name="sem" class="tx" maxlength="64" placeholder="amount, quantity…" value="${esc((col && col.sem) || '')}"></div>
+      <div class="fld"><label class="fl" for="f-cd">Description <span class="opt">optional</span></label><input id="f-cd" name="cdesc" class="tx" maxlength="4000" value="${esc((col && col.desc) || '')}"></div>
+    </div>
+    ${add ? '' : YOURS()}
+    <input type="hidden" name="table" value="${esc(t.name)}">${add ? '' : `<input type="hidden" name="orig" value="${esc(col.n)}">`}`;
+  const title = add ? 'Add a column' : 'Edit column';
+  const sub = `<span class="mono">${layer}.${esc(t.name)}${add ? '' : '.' + esc(col.n)}</span>`;
+  formModal(formShell(title, sub, body,
+    `${add ? '' : `<button type="button" class="btn ghost danger lft" data-act="del-col" data-t="${esc(t.name)}" data-n="${esc(col.n)}">${ic('trash','s')}Delete column</button>`}<button type="button" class="btn" data-act="close">Cancel</button><button type="submit" class="btn primary">${add ? 'Add column' : 'Save'}</button>`,
+    add ? 'add-col' : 'edit-col'));
+}
+
+/* Show the parts of a form its choices need. */
+function syncForm(){
+  const f = document.querySelector('.dialog.form'); if (!f) return;
+  const v = n => { const el = f.querySelector(`[name=${n}]:checked`) || f.querySelector(`input[type=hidden][name=${n}], select[name=${n}]`); return el ? el.value : ''; };
+  f.querySelectorAll('[data-show]').forEach(el => { el.hidden = el.dataset.show !== v('kind'); });
+  f.querySelectorAll('[data-show-scd]').forEach(el => { el.hidden = el.dataset.showScd !== v('scd'); });
+  f.querySelectorAll('[data-show-role]').forEach(el => { el.hidden = el.dataset.showRole !== v('role'); });
+  const ty = v('type');
+  f.querySelectorAll('[data-show-type]').forEach(el => {
+    el.hidden = el.dataset.showType === 'sized' ? !(LENGTH.includes(ty) || ty === 'decimal') : ty !== 'decimal';
+    if (el.name === 'a') el.placeholder = ty === 'decimal' ? 'precision' : 'length';
+  });
+  const g = f.querySelector('[name=grain]'); if (g) g.required = v('kind') === 'fact';
+}
+
+function submitForm(f){
+  const d = Object.fromEntries(new FormData(f)); const layer = S.page, act = f.dataset.form;
+  const name = (d.name || '').trim();
+  const typeText = () => d.type === 'decimal' ? `decimal(${d.a || 18},${d.b || 2})` : (LENGTH.includes(d.type) && d.a ? `${d.type}(${d.a})` : d.type);
+  const mark = (o, field) => { o.edited = [...new Set([...(o.edited || []), field])]; };
+  if (act === 'add-table'){
+    if (S.model[layer].some(x => x.name === name)) return formError(f, 'Another table of this layer has that name.');
+    const kind = d.kind, base = name.replace(/^(dim|fact|bridge)_/, '');
+    const cols = kind === 'dimension' ? [c(base + '_key', 'bigint', 'sk', {sys:1})] : [];
+    if (kind === 'dimension' && +d.scd === 2) cols.push(c('valid_from','timestamp','history',{sys:1}), c('valid_to','timestamp','history',{sys:1}), c('is_current','boolean','history',{sys:1}), c('row_hash','char(64)','history',{sys:1}));
+    S.model[layer].push({name, kind, desc: d.desc, grain: kind === 'fact' ? d.grain : undefined, factType: kind === 'fact' ? d.factType : undefined, scd: kind === 'dimension' ? +d.scd : undefined, cols: [...cols, ...AUDIT()]});
+    S.sel[layer] = name; S.view[layer] = 'tables'; S.tab[layer] = 'model';
+  } else if (act === 'edit-table'){
+    const t = findT(layer, d.orig);
+    if (name !== t.name){
+      if (S.model[layer].some(x => x.name === name)) return formError(f, 'Another table of this layer has that name.');
+      t.name = name; mark(t, 'name'); S.sel[layer] = name;
+    }
+    if ((d.desc || '') !== (t.desc || '')){ t.desc = d.desc; mark(t, 'description'); }
+    if (t.kind === 'fact'){
+      if (d.grain !== t.grain){ t.grain = d.grain; mark(t, 'grain'); }
+      if (d.factType !== t.factType){ t.factType = d.factType; mark(t, 'fact_type'); }
+    }
+    if (t.kind === 'dimension' && +d.scd !== t.scd){ t.scd = +d.scd; mark(t, 'scd'); }
+  } else {
+    const t = findT(layer, d.table);
+    const fields = {n: name, t: typeText(), role: d.role, nullable: !!d.nullable, add: d.role === 'measure' ? d.add : undefined, ref: d.role === 'fk' ? d.ref : undefined, roleName: (d.role === 'fk' && d.roleName) || undefined, sem: d.sem || undefined, desc: d.cdesc || undefined};
+    if (act === 'add-col'){
+      if (t.cols.some(x => x.n === name)) return formError(f, 'Another column of this table has that name.');
+      const at = t.cols.findIndex(x => x.role === 'audit' || x.role === 'history');
+      t.cols.splice(at < 0 ? t.cols.length : at, 0, fields);
+    } else {
+      const col = t.cols.find(x => x.n === d.orig);
+      if (name !== col.n && t.cols.some(x => x.n === name)) return formError(f, 'Another column of this table has that name.');
+      if (col.nullable === undefined) col.nullable = true;
+      [['n','name'],['t','type'],['role','role'],['nullable','nullable'],['add','additivity'],['ref','references'],['roleName','role_name'],['sem','semantic_type'],['desc','description']].forEach(([k, field]) => {
+        if ((fields[k] ?? '') !== (col[k] ?? '')){ col[k] = fields[k]; mark(col, field); }
+      });
+    }
+  }
+  closeModal(); render(); toastPlain('Saved.');
+}
+function formError(f, msg){
+  let el = f.querySelector('.ferr');
+  if (!el){ el = document.createElement('p'); el.className = 'ferr'; el.setAttribute('role', 'alert'); f.querySelector('.fm').appendChild(el); }
+  el.textContent = msg;
+}
+function toastPlain(text){
+  const el = document.createElement('div'); el.className = 'toast'; el.textContent = text;
+  document.getElementById('toasts').appendChild(el); setTimeout(() => el.remove(), 2500);
+}
+
 /* ---------- small UI helpers ---------- */
 function modal(html){ document.getElementById('modal-root').innerHTML = `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true">${html}</div></div>`; }
 function closeModal(){ document.getElementById('modal-root').innerHTML = ''; }
@@ -953,12 +1163,20 @@ const A = {
   },
   'del-yes'(d){ const l=S.page; S.model[l]=S.model[l].filter(t=>t.name!==d.n); S.tomb[l].add(d.n); S.sugg[l]=S.sugg[l].filter(s=>s.table!==d.n); closeModal(); render(); },
   ask(d){ ask(d.q); },
+  'add-table'(){ S.menu=null; tableForm(S.page, null); },
+  'edit-table'(d){ S.menu=null; tableForm(S.page, findT(S.page, d.n)); },
+  'add-col'(d){ columnForm(S.page, findT(S.page, d.t), null); },
+  'edit-col'(d){ const t = findT(S.page, d.t); columnForm(S.page, t, t.cols.find(x => x.n===d.n)); },
+  'del-col'(d){ const t = findT(S.page, d.t); t.cols = t.cols.filter(x => x.n!==d.n); closeModal(); render(); },
   stub(d){ S.menu=null; modal(`<h4>Not part of this prototype</h4><p>${esc(d.msg)}</p><div class="f"><button class="btn primary" data-act="close">OK</button></div>`); },
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   const f = A[el.dataset.act]; if (f) f(el.dataset, e);
 });
+document.addEventListener('change', e => { if (e.target.closest('.dialog.form')) syncForm(); });
+document.addEventListener('submit', e => { const f = e.target.closest('.dialog.form'); if (!f) return; e.preventDefault(); submitForm(f); });
+document.addEventListener('keydown', e => { if (e.key==='Escape' && document.querySelector('#modal-root .scrim')) closeModal(); });
 document.addEventListener('input', e => {
   const k = e.target.dataset.input; if (!k) return;
   if (k==='search') S.search[S.page] = e.target.value; else S.sgSearch[S.page] = e.target.value;
