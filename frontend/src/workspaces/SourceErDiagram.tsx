@@ -23,7 +23,7 @@ import { filterGraph, relationshipEdges } from "./erGraph";
 import { EmptyState, ErrorText, Hint, Panel } from "./parts";
 
 /** Two or more buttons of which one is on (Keys only / All columns, All lines / On hover). */
-function Segmented<T extends string>({
+export function Segmented<T extends string>({
   label,
   value,
   options,

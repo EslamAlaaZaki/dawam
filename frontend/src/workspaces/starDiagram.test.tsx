@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DwColumn, DwTable, DwTableSummary } from "../api/dwModel";
@@ -111,7 +111,15 @@ function summary(t: DwTable): DwTableSummary {
   void created_at;
   void updated_at;
   void naming_violations;
-  return { ...rest, column_count: columns.length, naming_violation_count: 0 };
+  return {
+    ...rest,
+    column_count: columns.length,
+    naming_violation_count: 0,
+    measure_count: 0,
+    fk_count: 0,
+    references: [],
+    edited: false,
+  };
 }
 
 function backend(tables: DwTable[], pii: { id: string; pseudonymised: boolean }[] = []) {
@@ -170,6 +178,11 @@ function backend(tables: DwTable[], pii: { id: string; pseudonymised: boolean }[
   };
 }
 
+/** Model > Diagram: the star diagram sits behind the Tables | Diagram switch. */
+async function openDiagram() {
+  fireEvent.click(await screen.findByRole("button", { name: "Diagram" }));
+}
+
 let clearCookie: () => void;
 beforeEach(() => {
   clearCookie = setCsrfCookie();
@@ -179,6 +192,7 @@ afterEach(() => clearCookie());
 describe("the star diagram", () => {
   it("draws facts and dimensions with the FK role names", async () => {
     renderApp(backend([DATE, CUSTOMER, PRODUCT, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(within(diagram).getByText("fact_sales")).toBeInTheDocument();
@@ -201,6 +215,7 @@ describe("the star diagram", () => {
       ],
     });
     renderApp(backend([DATE, keyed, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(diagram).toHaveClass("dawam-flow");
@@ -222,6 +237,7 @@ describe("the star diagram", () => {
       { id: customer.columns[2]!.id, pseudonymised: true },
     ];
     renderApp(backend([DATE, customer, SALES], pii), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(await within(diagram).findByRole("img", { name: "PII-derived" })).toBeInTheDocument();
@@ -250,6 +266,7 @@ describe("the star diagram", () => {
           })
         : backend([DATE, customer, SALES])(r);
     renderApp(spy, `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(
@@ -265,12 +282,14 @@ describe("the star diagram", () => {
       columns: [column(10, id(2), "customer_sk", { role: "sk" }), column(11, id(2), "customer_id", { role: "nk" })],
     });
     renderApp(backend([DATE, keyed, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(diagram.querySelectorAll("svg.star-key")).toHaveLength(1);
   });
 
   it("draws no PII marker when nothing is PII-derived", async () => {
     renderApp(backend([DATE, CUSTOMER, SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(within(diagram).queryByRole("img", { name: /PII/ })).not.toBeInTheDocument();
@@ -279,6 +298,7 @@ describe("the star diagram", () => {
   it("includes the Core conformed dimensions a Mart fact points at", async () => {
     const mart = { ...SALES, layer: "mart" as const };
     renderApp(backend([DATE, CUSTOMER, PRODUCT, mart]), `${PATH}?folder=dw/mart/model`);
+    await openDiagram();
 
     const links = await screen.findByRole("list", { name: "Relationships" });
     expect(within(links).getByText("fact_sales → dim_date (order date)")).toBeInTheDocument();
@@ -297,6 +317,7 @@ describe("the star diagram", () => {
 describe("the bus matrix", () => {
   it("crosses facts with conformed dimensions, naming the roles", async () => {
     renderApp(backend([DATE, CUSTOMER, PRODUCT, SALES, RETURNS]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     const matrix = await screen.findByRole("table", { name: "Bus matrix" });
     expect(
@@ -318,6 +339,7 @@ describe("the bus matrix", () => {
 
   it("explains itself when there is nothing to cross", async () => {
     renderApp(backend([SALES]), `${PATH}?folder=dw/core/model`);
+    await openDiagram();
 
     expect(
       await screen.findByText(/needs at least one fact and one conformed dimension/),

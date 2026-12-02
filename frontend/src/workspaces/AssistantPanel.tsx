@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowRight,
   ArrowUp,
   ChevronDown,
   ChevronRight,
@@ -158,10 +159,13 @@ function JobProgress({
   workspaceId,
   jobId,
   title,
+  link,
 }: {
   workspaceId: string;
   jobId: string;
   title: string;
+  /** Where the job's output is reviewed, e.g. a Layer's Model > Suggested. */
+  link?: { href: string; label: string };
 }) {
   const job = useJob(jobId);
   const cancel = useCancelJob(workspaceId);
@@ -198,6 +202,15 @@ function JobProgress({
           )}
           {current.error && (
             <p className="w-full text-danger-strong">{current.error}</p>
+          )}
+          {link && (
+            <a
+              href={link.href}
+              className="inline-flex w-full items-center gap-1 font-medium text-primary hover:underline"
+            >
+              {link.label}
+              <ArrowRight aria-hidden className="size-3.5" />
+            </a>
           )}
           {current.status === "paused" && current.question && (
             <form
@@ -262,17 +275,36 @@ function JobProgress({
   );
 }
 
-function jobsOf(tools: readonly ToolCall[]) {
-  return tools.flatMap((tool) =>
-    tool.name === "start_job" && typeof tool.result?.job_id === "string"
-      ? [
-          {
-            id: tool.result.job_id,
-            title: String(tool.result.title ?? "Assistant job"),
+const LAYERS: Record<string, string> = { core: "Core", mart: "Mart" };
+
+/** The jobs a reply started: a long task (`start_job`), or a DW generation run
+ * (`generate_dw_schema`), whose card links to its Layer's Model > Suggested. */
+type StartedJob = { id: string; title: string; link?: { href: string; label: string } };
+
+function jobsOf(tools: readonly ToolCall[]): StartedJob[] {
+  return tools.flatMap((tool): StartedJob[] => {
+    if (tool.name === "start_job" && typeof tool.result?.job_id === "string") {
+      return [{ id: tool.result.job_id, title: String(tool.result.title ?? "Assistant job") }];
+    }
+    const layer = String(tool.result?.layer ?? "");
+    if (
+      tool.name === "generate_dw_schema" &&
+      typeof tool.result?.job_id === "string" &&
+      LAYERS[layer]
+    ) {
+      return [
+        {
+          id: tool.result.job_id,
+          title: String(tool.result.title ?? `Generate the ${LAYERS[layer]} layer`),
+          link: {
+            href: `?folder=dw/${layer}/model&tab=suggested`,
+            label: `Open ${LAYERS[layer]} › Model › Suggested`,
           },
-        ]
-      : [],
-  );
+        },
+      ];
+    }
+    return [];
+  });
 }
 
 function canWrite(tools: readonly ToolCall[]) {
@@ -393,6 +425,7 @@ function ToolNotes({
           workspaceId={workspaceId}
           jobId={job.id}
           title={job.title}
+          link={job.link}
         />
       ))}
       {!live && web.length > 0 && (

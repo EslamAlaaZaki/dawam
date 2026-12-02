@@ -390,6 +390,24 @@
   background: var(--primary-subtle);
 }
 
+/* Model > Diagram: another Layer's table is dashed; a filtered-out one fades; a table that opens
+   in Tables takes the pointer. */
+.dawam-flow .star-external {
+  border-style: dashed;
+}
+
+.dawam-flow .star-faded {
+  opacity: 0.35;
+}
+
+.dawam-flow .star-openable {
+  cursor: pointer;
+}
+
+.dawam-flow .star-openable:hover {
+  border-color: var(--primary);
+}
+
 .dawam-flow .star-name {
   font-weight: 600;
 }

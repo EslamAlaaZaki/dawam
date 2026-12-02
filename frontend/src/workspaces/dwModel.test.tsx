@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DwColumn, DwTable, DwTableSummary } from "../api/dwModel";
 import type { Me } from "../api/queries";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
+import { openMenu } from "../test/menus";
 import {
   apiError,
   json,
@@ -128,6 +129,10 @@ function summary(table: DwTable): DwTableSummary {
     ...rest,
     column_count: columns.length,
     naming_violation_count: naming_violations.length,
+    measure_count: columns.filter((c) => c.role === "measure").length,
+    fk_count: columns.filter((c) => c.role === "fk").length,
+    references: columns.flatMap((c) => (c.references_table_id ? [c.references_table_id] : [])),
+    edited: false,
   } as DwTableSummary;
 }
 
@@ -155,6 +160,11 @@ function backend(
         return json({ set_up: true, version: 1 });
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/systems`:
         return json({ items: [], next_cursor: null });
+      case `GET /api/v1/workspaces/${WORKSPACE_ID}/data-warehouse/generation/core`:
+      case `GET /api/v1/workspaces/${WORKSPACE_ID}/data-warehouse/generation/mart`:
+        return handle(r) ?? json({ job: null, blocked: null });
+      case `GET /api/v1/workspaces/${WORKSPACE_ID}/data-warehouse/suggestions`:
+        return handle(r) ?? json({ items: [] });
       case `GET ${TABLES}`:
         return (
           handle(r) ??
@@ -184,14 +194,19 @@ describe("the model folders", () => {
       `${PATH}?folder=dw/core/model`,
     );
 
-    const fact = await screen.findByRole("row", { name: /fact_sales/ });
+    const tree = await screen.findByRole("list", { name: "Core tables by kind" });
+    expect(within(tree).getByRole("button", { name: /Facts/ })).toBeInTheDocument();
+    fireEvent.click(within(tree).getByRole("button", { name: "fact_sales" }));
+    const fact = await screen.findByRole("region", { name: "Table fact_sales" });
     expect(fact).toHaveTextContent("Fact");
     expect(fact).toHaveTextContent("One row per order line");
-    // The bus matrix below also has a row (its header) naming dim_customer.
-    expect(screen.getByRole("button", { name: "dim_customer" }).closest("tr")).toHaveTextContent(
+    fireEvent.click(within(tree).getByRole("button", { name: "dim_customer" }));
+    expect(await screen.findByRole("region", { name: "Table dim_customer" })).toHaveTextContent(
       "SCD 2",
     );
-    expect(screen.queryByRole("form", { name: "Add table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Generate Core layer/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Suggested/ })).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and editors can edit the model.")).toBeInTheDocument();
   });
 
@@ -202,8 +217,9 @@ describe("the model folders", () => {
     );
 
     expect(
-      await screen.findByRole("row", { name: /fact_sales/ }),
+      await screen.findByRole("region", { name: "Table fact_sales" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mart model" })).toBeInTheDocument();
     expect(
       requests.some((r) => r.path === TABLES && r.query.layer === "mart"),
     ).toBe(true);
@@ -227,7 +243,7 @@ describe("the model folders", () => {
     const details = await screen.findByRole("region", {
       name: "Table dim_customer",
     });
-    expect(within(details).getByText(/Unknown member/)).toHaveTextContent("-1");
+    expect(within(details).getByText(/Unknown member/).closest("dl")).toHaveTextContent("-1");
     expect(
       within(details).getByRole("row", { name: /dim_customer_key/ }),
     ).toHaveTextContent("Surrogate key");
@@ -267,13 +283,10 @@ describe("naming violations", () => {
     };
     renderApp(backend("viewer", [bad]), `${PATH}?folder=dw/core/model`);
 
-    expect(
-      await screen.findByRole("row", { name: /customer/ }),
-    ).toHaveTextContent("Naming: 1 to fix");
-    fireEvent.click(screen.getByRole("button", { name: "customer" }));
     const details = await screen.findByRole("region", {
       name: "Table customer",
     });
+    expect(details).toHaveTextContent("Naming: 1 to fix");
     expect(
       within(details).getByRole("list", { name: "Naming violations" }),
     ).toHaveTextContent("should start with 'fact_'");
@@ -296,6 +309,7 @@ describe("adding a table", () => {
       `${PATH}?folder=dw/core/model`,
     );
 
+    fireEvent.click(await screen.findByRole("button", { name: "Add table" }));
     const form = await screen.findByRole("form", { name: "Add table" });
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "fact_sales" },
@@ -331,6 +345,7 @@ describe("adding a table", () => {
       `${PATH}?folder=dw/core/model`,
     );
 
+    fireEvent.click(await screen.findByRole("button", { name: "Add table" }));
     const form = await screen.findByRole("form", { name: "Add table" });
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "dim_customer" },
@@ -371,6 +386,7 @@ describe("adding a table", () => {
       `${PATH}?folder=dw/core/model`,
     );
 
+    fireEvent.click(await screen.findByRole("button", { name: "Add table" }));
     const form = await screen.findByRole("form", { name: "Add table" });
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "dim_customer" },
@@ -398,6 +414,7 @@ describe("editing a table", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add column" }));
     const form = await screen.findByRole("form", { name: "Add column" });
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "amount" },
@@ -442,6 +459,7 @@ describe("editing a table", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add column" }));
     const form = await screen.findByRole("form", { name: "Add column" });
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "order_date_key" },
@@ -491,9 +509,11 @@ describe("editing a table", () => {
       ),
     );
 
-    fireEvent.click(
-      within(details).getByRole("button", { name: "Delete table" }),
-    );
+    openMenu(within(details).getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete table" }));
+    const dialog = await screen.findByRole("dialog", { name: /Delete core.dim_customer/ });
+    expect(dialog).toHaveTextContent("never suggested again");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete table" }));
     await waitFor(() =>
       expect(
         requests.filter((r) => r.method === "DELETE").map((r) => r.path),
@@ -513,9 +533,9 @@ describe("editing a table", () => {
     expect(
       within(details).getByRole("button", { name: "Delete dim_customer_key" }),
     ).toBeTruthy();
-    expect(
-      within(details).queryByRole("button", { name: "Delete table" }),
-    ).toBeNull();
+    openMenu(within(details).getByRole("button", { name: "More actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Edit table" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Delete table" })).toBeNull();
   });
 
   it("saves a table's changes with its version", async () => {
@@ -529,6 +549,8 @@ describe("editing a table", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    openMenu(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit table" }));
     const form = await screen.findByRole("form", { name: "Edit fact_sales" });
     fireEvent.change(within(form).getByLabelText("Description"), {
       target: { value: "Sales" },
@@ -559,6 +581,8 @@ describe("editing a table", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    openMenu(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit table" }));
     const form = await screen.findByRole("form", { name: "Edit fact_sales" });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 

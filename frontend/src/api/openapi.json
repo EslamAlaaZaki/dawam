@@ -5231,6 +5231,197 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "List Suggestions",
+        "description": "The Layer's pending suggestions from its last runs, in order (owners and editors).",
+        "operationId": "listDwSuggestions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DwSuggestionList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/accept": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Accept Suggestion",
+        "description": "Apply one suggestion as the generator's and remove it (owners and editors). 409\n`suggestion_blocked` while a suggestion it needs is pending (\"Accept core.dim_x first.\");\n409 `suggestion_stale` when what it changes changed since; 422 when the model refuses\nit.",
+        "operationId": "acceptDwSuggestion",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/reject": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Reject Suggestion",
+        "description": "Remove one suggestion and every pending one that needs it (owners and editors).\nNothing is remembered: a later run may suggest it again.",
+        "operationId": "rejectDwSuggestion",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectedDwSuggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/data-warehouse/platforms": {
       "get": {
         "tags": [
@@ -18720,6 +18911,202 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}": {
+      "get": {
+        "tags": [
+          "data-warehouse-model"
+        ],
+        "summary": "Get Dw Generation",
+        "description": "The Layer's newest generation run and whether one may start (owners and editors).",
+        "operationId": "getDwGeneration",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DwGenerationState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "data-warehouse-model"
+        ],
+        "summary": "Start Dw Generation",
+        "description": "Generate the Layer with the AI, as a background job (owners and editors): its\nsuggestions replace the Layer's pending ones in Model > Suggested; nothing in the model\nchanges. 409 `dw_generation_unavailable` (not set up, no agent model, or Mart before Core\nhas a fact); 409 `dw_generation_running` while the Layer runs already.",
+        "operationId": "startDwGeneration",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DwGenerationJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate": {
+      "post": {
+        "tags": [
+          "data-warehouse-model"
+        ],
+        "summary": "Regenerate Dw Table",
+        "description": "Regenerate one Core or Mart table with the AI, as a background job in its Layer's run\nslot (owners and editors): its suggestions replace only that table's pending ones. As\nstarting a Layer; 422 `invalid_generation` for a table DAWAM maintains.",
+        "operationId": "regenerateDwTable",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DwGenerationJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
       "get": {
         "tags": [
@@ -23608,6 +23995,14 @@
             ],
             "title": "Pii Note",
             "description": "An optional handling note on a PII-derived column."
+          },
+          "edited_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edited Fields",
+            "description": "The fields a member overrode; a later generation suggests a change to one only as a conflict."
           }
         },
         "type": "object",
@@ -23682,6 +24077,315 @@
         ],
         "title": "DwDataType",
         "description": "A neutral data type, translated to the target platform only when DDL is produced."
+      },
+      "DwGenerationJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "E.g. \"Generate the Core layer\" or \"Regenerate core.dim_x\"."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the job failed; null otherwise."
+          },
+          "suggestions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestions",
+            "description": "Suggestions the run left in Model > Suggested; null until it succeeded."
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "description": "A one-table run's table, as `layer.name`."
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "title",
+          "status",
+          "error",
+          "suggestions",
+          "table",
+          "created_by",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "DwGenerationJob"
+      },
+      "DwGenerationState": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DwGenerationJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Layer's newest run; null if none ran."
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_set_up",
+                  "no_model",
+                  "no_core_fact"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked",
+            "description": "Why a run may not start now: the Data Warehouse is not set up, the Workspace has no agent model, or (Mart) Core has no fact yet. Null: it may."
+          }
+        },
+        "type": "object",
+        "required": [
+          "job",
+          "blocked"
+        ],
+        "title": "DwGenerationState"
+      },
+      "DwSuggestionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DwSuggestionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DwSuggestionList"
+      },
+      "DwSuggestionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "core",
+              "mart"
+            ],
+            "title": "Layer",
+            "description": "The Layer whose run suggested it."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "date",
+              "column",
+              "change",
+              "conflict"
+            ],
+            "title": "Kind",
+            "description": "`conflict`: a change to a field the member edited."
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "table_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Table Id"
+          },
+          "object_layer": {
+            "type": "string",
+            "enum": [
+              "core",
+              "mart"
+            ],
+            "title": "Object Layer"
+          },
+          "table_name": {
+            "type": "string",
+            "title": "Table Name"
+          },
+          "table_exists": {
+            "type": "boolean",
+            "title": "Table Exists",
+            "description": "The table is in the model already."
+          },
+          "table_kind": {
+            "type": "string",
+            "title": "Table Kind"
+          },
+          "column_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Name"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Depends On",
+            "description": "Pending suggestions to accept first; rejecting one rejects this too."
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedTable"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "column": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedColumn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "layer",
+          "kind",
+          "position",
+          "table_id",
+          "object_layer",
+          "table_name",
+          "table_exists",
+          "table_kind",
+          "column_name",
+          "depends_on",
+          "table",
+          "column",
+          "changes",
+          "job_id",
+          "created_at"
+        ],
+        "title": "DwSuggestionOut"
       },
       "DwTable": {
         "properties": {
@@ -23815,6 +24519,22 @@
             "title": "Status",
             "description": "`source_removed`: the source table is gone; the Staging Table stays, flagged.",
             "default": "present"
+          },
+          "edited_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edited Fields",
+            "description": "The fields a member overrode; a later generation suggests a change to one only as a conflict."
+          },
+          "source_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Tables",
+            "description": "The tables of the Layer below its mapping reads."
           }
         },
         "type": "object",
@@ -23995,6 +24715,33 @@
             "title": "Status",
             "description": "`source_removed`: the source table is gone; the Staging Table stays, flagged.",
             "default": "present"
+          },
+          "measure_count": {
+            "type": "integer",
+            "title": "Measure Count",
+            "description": "Its measure columns.",
+            "default": 0
+          },
+          "fk_count": {
+            "type": "integer",
+            "title": "Fk Count",
+            "description": "Its foreign keys.",
+            "default": 0
+          },
+          "references": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "References",
+            "description": "The tables its foreign keys point to."
+          },
+          "edited": {
+            "type": "boolean",
+            "title": "Edited",
+            "description": "A member overrode a field of it or of one of its columns.",
+            "default": false
           }
         },
         "type": "object",
@@ -31195,6 +31942,24 @@
         ],
         "title": "ReindexStarted"
       },
+      "RejectedDwSuggestions": {
+        "properties": {
+          "removed": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Removed",
+            "description": "The suggestion and every one that needed it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "title": "RejectedDwSuggestions"
+      },
       "RejectedKpiSuggestion": {
         "properties": {
           "key": {
@@ -35559,6 +36324,191 @@
           "sent_mode"
         ],
         "title": "StepResultOut"
+      },
+      "SuggestedChange": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "current": {
+            "title": "Current",
+            "description": "The value now (a referenced table by its name)."
+          },
+          "suggested": {
+            "title": "Suggested",
+            "description": "The AI's value."
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "current",
+          "suggested"
+        ],
+        "title": "SuggestedChange"
+      },
+      "SuggestedColumn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "data_type": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data Type",
+            "description": "`{type, length?, precision?, scale?}`."
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "additivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additivity"
+          },
+          "references": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "References",
+            "description": "The dimension a foreign key points to."
+          },
+          "role_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Name"
+          },
+          "lookup": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lookup",
+            "description": "A Core fact FK's staging natural-key columns."
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "An SCD2 lookup's staging date column."
+          },
+          "dawam": {
+            "type": "boolean",
+            "title": "Dawam",
+            "description": "DAWAM adds it (key, SCD2 history or audit column)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "data_type",
+          "role",
+          "additivity",
+          "references",
+          "role_name",
+          "lookup",
+          "as_of",
+          "dawam"
+        ],
+        "title": "SuggestedColumn"
+      },
+      "SuggestedTable": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "fact_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact Type"
+          },
+          "scd_type": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scd Type"
+          },
+          "is_aggregate": {
+            "type": "boolean",
+            "title": "Is Aggregate"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedColumn"
+            },
+            "type": "array",
+            "title": "Columns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "description",
+          "grain",
+          "fact_type",
+          "scd_type",
+          "is_aggregate",
+          "columns"
+        ],
+        "title": "SuggestedTable"
       },
       "SuggestionIds": {
         "properties": {

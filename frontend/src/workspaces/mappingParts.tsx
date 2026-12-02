@@ -32,17 +32,20 @@ const layerStep = (active: boolean) =>
 /** The Layer strip of a Mappings page: the Layers a Layer is built between are highlighted. */
 export function LayerStrip({
   active,
+  steps = LAYER_STEPS,
 }: {
   active: (typeof LAYER_STEPS)[number][];
+  /** The Layers shown; all four by default. */
+  steps?: readonly (typeof LAYER_STEPS)[number][];
 }) {
   return (
     <ol
       aria-label="Layers"
       className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
     >
-      {LAYER_STEPS.map((step, i) => {
+      {steps.map((step, i) => {
         const on = active.includes(step);
-        const next = LAYER_STEPS[i + 1];
+        const next = steps[i + 1];
         return (
           <li key={step} className="contents">
             <span className={layerStep(on)}>{step}</span>

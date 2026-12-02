@@ -1,0 +1,753 @@
+"use client";
+
+import { ArrowRight, CalendarDays, Check, ChevronRight, Search, Table2, X } from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
+
+import {
+  useAcceptDwSuggestion,
+  useRejectDwSuggestion,
+  type DwSuggestion,
+  type ModelLayer,
+  type SuggestedColumn,
+} from "../api/dwGeneration";
+import { ADDITIVITY_LABELS, FACT_TYPE_LABELS } from "../api/dwModel";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import { typeText } from "../lib/typeText";
+import { cn } from "../lib/utils";
+import { Loading } from "../shell/Loading";
+import { LAYER_LABELS } from "./ModelDialogs";
+import { EmptyState, ErrorText, monoClasses } from "./parts";
+
+type Kind = DwSuggestion["kind"];
+export type SuggestedFilter = "all" | "new" | "column" | "change" | "conflict";
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const TYPES: Record<Kind, [string, "success" | "neutral" | "warning"]> = {
+  table: ["New table", "success"],
+  date: ["New table", "success"],
+  column: ["New column", "success"],
+  change: ["Change", "neutral"],
+  conflict: ["Conflict", "warning"],
+};
+
+const FILTERS: [SuggestedFilter, string][] = [
+  ["all", "All"],
+  ["new", "New tables"],
+  ["column", "New columns"],
+  ["change", "Changes"],
+  ["conflict", "Conflicts"],
+];
+
+const KINDS: Record<string, string> = {
+  fact: "Fact",
+  dimension: "Dimension",
+  bridge: "Bridge",
+  generated: "Generated",
+};
+
+const ROLES: Record<string, [string, "pk" | "fk" | "neutral" | "outline"]> = {
+  sk: ["Surrogate key", "pk"],
+  nk: ["Natural key", "pk"],
+  fk: ["Foreign key", "fk"],
+  measure: ["Measure", "neutral"],
+  attribute: ["Attribute", "neutral"],
+  degenerate_dimension: ["Degenerate dim.", "neutral"],
+  audit: ["Audit", "outline"],
+  scd_valid_from: ["SCD2 history", "outline"],
+  scd_valid_to: ["SCD2 history", "outline"],
+  scd_current_flag: ["SCD2 history", "outline"],
+  row_hash: ["SCD2 history", "outline"],
+};
+
+const SCD: Record<number, string> = {
+  0: "SCD 0 (fixed)",
+  1: "SCD 1 (overwrite)",
+  2: "SCD 2 (keep history)",
+};
+
+const FIELDS: Record<string, string> = {
+  name: "Name",
+  description: "Description",
+  grain: "Grain",
+  fact_type: "Fact type",
+  is_aggregate: "Aggregate",
+  scd_type: "SCD type",
+  data_type: "Type",
+  is_nullable: "Nullable",
+  role: "Role",
+  additivity: "Additivity",
+  scd_type_override: "SCD type override",
+  references_table_id: "References",
+  role_name: "Role name",
+  semantic_type: "Semantic type",
+};
+
+/** The Change | Object | What changes | Needs | Decision grid. */
+const gridCols =
+  "grid grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,2fr)_minmax(0,1fr)_10rem] items-center gap-3";
+/** A new table's columns, in a row's detail. */
+const miniCols = "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,2fr)] items-center gap-3";
+
+const matchesFilter = (s: DwSuggestion, filter: SuggestedFilter) =>
+  filter === "all" ||
+  (filter === "new" ? s.kind === "table" || s.kind === "date" : s.kind === filter);
+
+/** How many of each kind, for the result strip. */
+export function suggestionCounts(list: DwSuggestion[]): Record<Kind, number> {
+  const counts: Record<Kind, number> = { table: 0, date: 0, column: 0, change: 0, conflict: 0 };
+  list.forEach((s) => (counts[s.kind] += 1));
+  return counts;
+}
+
+/** "2 new tables, the date dimension, 1 change, 1 conflict with your edits". */
+export function suggestionSummary(k: Record<Kind, number>): string {
+  return (
+    [
+      k.table > 0 && plural(k.table, "new table", "new tables"),
+      k.date > 0 && "the date dimension",
+      k.column > 0 && plural(k.column, "new column", "new columns"),
+      k.change > 0 && plural(k.change, "change", "changes"),
+      k.conflict > 0 && `${plural(k.conflict, "conflict", "conflicts")} with your edits`,
+    ]
+      .filter(Boolean)
+      .join(", ") || "nothing new"
+  );
+}
+
+const objectName = (s: DwSuggestion) =>
+  `${s.object_layer}.${s.table_name}${s.column_name ? `.${s.column_name}` : ""}`;
+
+const changeLabel = (s: DwSuggestion) =>
+  s.changes.map((c) => FIELDS[c.field] ?? c.field).join(", ");
+
+/** How a suggestion is listed when rejecting another one rejects it too. */
+function rowTitle(s: DwSuggestion): string {
+  if (s.kind === "table") return `Create ${objectName(s)}`;
+  if (s.kind === "date") return `Create ${objectName(s)} (built-in date dimension)`;
+  if (s.kind === "column") return `Add ${objectName(s)}`;
+  return `${changeLabel(s)} of ${objectName(s)}`;
+}
+
+/** The tools of the Suggested tab, beside the tabs: search, and the change filters. */
+export function SuggestedTools({
+  suggestions,
+  filter,
+  onFilter,
+  search,
+  onSearch,
+}: {
+  suggestions: DwSuggestion[];
+  filter: SuggestedFilter;
+  onFilter: (filter: SuggestedFilter) => void;
+  search: string;
+  onSearch: (value: string) => void;
+}) {
+  return (
+    <>
+      <div className="relative w-56 max-w-full">
+        <Search
+          aria-hidden
+          className="pointer-events-none absolute start-2.5 top-2 size-4 text-subtle-foreground"
+        />
+        <Input
+          type="search"
+          aria-label="Search suggestions"
+          placeholder="A table or column"
+          className="h-8 ps-8 text-sm"
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+        />
+      </div>
+      <div role="group" aria-label="Show" className="flex gap-0.5 rounded-lg bg-muted p-0.5">
+        {FILTERS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={filter === id}
+            onClick={() => onFilter(id)}
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors",
+              filter === id
+                ? "bg-surface-raised text-foreground ring-1 ring-border"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {label}
+            <span className="text-subtle-foreground tabular-nums">
+              {suggestions.filter((s) => matchesFilter(s, id)).length}
+            </span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+const time = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Model > Suggested: what the AI's runs of the Layer propose, one row per change, grouped by
+ * table, for owners and editors to accept or reject. A row that needs another pending one
+ * (a foreign key to a suggested dimension) can't be accepted before it; rejecting a row
+ * rejects the rows that need it, after a confirmation.
+ */
+export function DwSuggestedTab({
+  workspaceId,
+  layer,
+  suggestions,
+  filter,
+  search,
+  lastRun,
+  lastTable,
+  canDecide,
+}: {
+  workspaceId: string;
+  layer: ModelLayer;
+  suggestions: { data?: DwSuggestion[]; isPending: boolean; error: Error | null };
+  filter: SuggestedFilter;
+  search: string;
+  /** When the Layer's last run finished, if it succeeded. */
+  lastRun: string | null;
+  /** That run's table, for a one-table run. */
+  lastTable: string | null;
+  /** False in an archived Workspace: the rows show but cannot be decided. */
+  canDecide: boolean;
+}) {
+  const accept = useAcceptDwSuggestion(workspaceId);
+  const reject = useRejectDwSuggestion(workspaceId);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [rejecting, setRejecting] = useState<DwSuggestion | null>(null);
+
+  if (suggestions.isPending) {
+    return <Loading label="Loading suggestions…" className="p-0" />;
+  }
+  if (suggestions.error) {
+    return <ErrorText>Could not load the suggestions: {suggestions.error.message}</ErrorText>;
+  }
+  const all = suggestions.data ?? [];
+  if (all.length === 0) {
+    return (
+      <EmptyState icon={<Check />} title="No suggestions waiting">
+        {lastRun
+          ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
+          : `Press Generate ${LAYER_LABELS[layer]} layer. The AI's design lands here, one row per change, for you to accept or reject.`}
+      </EmptyState>
+    );
+  }
+  const byId = new Map(all.map((s) => [s.id, s]));
+  const dependents = (s: DwSuggestion): DwSuggestion[] => {
+    const found = new Set<string>();
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const other of all) {
+        if (
+          !found.has(other.id) &&
+          other.depends_on.some((d) => d === s.id || found.has(d))
+        ) {
+          found.add(other.id);
+          grew = true;
+        }
+      }
+    }
+    return all.filter((o) => found.has(o.id));
+  };
+  const needle = search.trim().toLowerCase();
+  const list = all.filter(
+    (s) => matchesFilter(s, filter) && (!needle || objectName(s).toLowerCase().includes(needle)),
+  );
+  const groups: [string, DwSuggestion[]][] = [];
+  for (const s of list) {
+    const key = `${s.object_layer}.${s.table_name}`;
+    const group = groups.find(([k]) => k === key);
+    if (group) {
+      group[1].push(s);
+    } else {
+      groups.push([key, [s]]);
+    }
+  }
+
+  const onReject = (s: DwSuggestion) => {
+    if (dependents(s).length > 0) {
+      setRejecting(s);
+    } else {
+      reject.mutate(s.id);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-sm text-muted-foreground">
+        From the{" "}
+        {lastTable && (
+          <>
+            <span className={monoClasses}>{lastTable}</span>{" "}
+          </>
+        )}
+        run at {lastRun ? time(lastRun) : "—"} · {all.length} waiting · accepted rows apply at
+        once and stay editable in Model. A new run replaces what is still waiting here.
+      </p>
+      {(accept.isError || reject.isError) && (
+        <ErrorText>{accept.error?.message ?? reject.error?.message}</ErrorText>
+      )}
+      <div className="overflow-x-auto rounded-pill">
+        <div
+          role="table"
+          aria-label="Suggested changes"
+          className="min-w-215 overflow-hidden rounded-pill border border-border bg-surface-raised"
+        >
+          <div
+            role="row"
+            className={cn(
+              gridCols,
+              "border-b border-border bg-surface px-5 py-2.5 text-xs font-medium text-muted-foreground",
+            )}
+          >
+            <span role="columnheader">Change</span>
+            <span role="columnheader">Object</span>
+            <span role="columnheader">What changes</span>
+            <span role="columnheader">Needs</span>
+            <span role="columnheader" className="text-end">
+              Decision
+            </span>
+          </div>
+          {list.length === 0 ? (
+            <p className="m-0 px-5 py-4 text-sm text-muted-foreground">
+              No suggestion matches this filter.
+            </p>
+          ) : (
+            groups.map(([key, items], index) => {
+              const first = items[0];
+              if (!first) {
+                return null;
+              }
+              return (
+                <Fragment key={key}>
+                  <div
+                    role="row"
+                    className={cn(
+                      "flex items-center gap-2 border-b border-border bg-surface px-5 py-2 text-sm [&_svg]:size-3.5",
+                      index > 0 && "border-t",
+                    )}
+                  >
+                    <span aria-hidden className="text-subtle-foreground">
+                      {first.table_kind === "generated" ? <CalendarDays /> : <Table2 />}
+                    </span>
+                    <span className={cn(monoClasses, "font-medium")}>{key}</span>
+                    <Badge>{KINDS[first.table_kind] ?? first.table_kind}</Badge>
+                    <span className="text-subtle-foreground">
+                      {first.table_exists ? "in the model" : "new"}
+                    </span>
+                    <span className="ms-auto text-subtle-foreground tabular-nums">
+                      {plural(items.length, "suggestion", "suggestions")}
+                    </span>
+                  </div>
+                  {items.map((s) => {
+                    const blocked = s.depends_on
+                      .map((d) => byId.get(d))
+                      .filter((d): d is DwSuggestion => d !== undefined);
+                    const isOpen = open.has(s.id);
+                    const [typeLabel, typeVariant] = TYPES[s.kind];
+                    const acceptButton = (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        aria-disabled={blocked.length > 0 || undefined}
+                        className={cn(blocked.length > 0 && "cursor-not-allowed opacity-50")}
+                        disabled={!canDecide || accept.isPending}
+                        onClick={() => {
+                          if (blocked.length === 0) {
+                            accept.mutate(s.id);
+                          }
+                        }}
+                      >
+                        <Check aria-hidden />
+                        Accept
+                      </Button>
+                    );
+                    return (
+                      <Fragment key={s.id}>
+                        <div
+                          role="row"
+                          aria-expanded={isOpen}
+                          tabIndex={0}
+                          onClick={(event) => {
+                            if ((event.target as HTMLElement).closest("[data-decision]")) {
+                              return;
+                            }
+                            setOpen((o) => {
+                              const next = new Set(o);
+                              if (!next.delete(s.id)) {
+                                next.add(s.id);
+                              }
+                              return next;
+                            });
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && event.target === event.currentTarget) {
+                              event.currentTarget.click();
+                            }
+                          }}
+                          className={cn(
+                            gridCols,
+                            "min-h-11 cursor-pointer border-b border-muted px-5 py-1.5 text-sm",
+                            isOpen ? "bg-primary-subtle" : "hover:bg-muted",
+                          )}
+                        >
+                          <span role="cell" className="flex items-center gap-1.5">
+                            <ChevronRight
+                              aria-hidden
+                              className={cn(
+                                "size-3.5 text-subtle-foreground transition-transform",
+                                isOpen && "rotate-90",
+                              )}
+                            />
+                            <Badge variant={typeVariant}>{typeLabel}</Badge>
+                          </span>
+                          <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className={cn(monoClasses, "break-all")}>
+                              {s.column_name ?? s.table_name}
+                            </span>
+                            {s.kind === "conflict" && (
+                              <Badge variant="accent">You edited this</Badge>
+                            )}
+                          </span>
+                          <span role="cell" className="min-w-0 text-muted-foreground">
+                            <WhatChanges s={s} />
+                          </span>
+                          <span role="cell" className="min-w-0">
+                            {blocked.length > 0 ? (
+                              blocked.map((b, i) => (
+                                <span key={b.id}>
+                                  {i > 0 && ", "}
+                                  <span className={cn(monoClasses, "text-subtle-foreground")}>
+                                    {b.column_name ?? b.table_name}
+                                  </span>
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-subtle-foreground">—</span>
+                            )}
+                          </span>
+                          <span role="cell" data-decision className="flex justify-end gap-1.5">
+                            {blocked.length > 0 ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>{acceptButton}</TooltipTrigger>
+                                <TooltipContent>
+                                  Accept{" "}
+                                  {blocked.map((b) => b.column_name ?? b.table_name).join(", ")}{" "}
+                                  first.
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              acceptButton
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={!canDecide || reject.isPending}
+                              onClick={() => onReject(s)}
+                            >
+                              <X aria-hidden />
+                              Reject
+                            </Button>
+                          </span>
+                        </div>
+                        {isOpen && (
+                          <div className="flex flex-col gap-3 border-b border-border bg-surface py-4 ps-14 pe-5 text-sm">
+                            <Detail s={s} blocked={blocked} />
+                          </div>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </Fragment>
+              );
+            })
+          )}
+        </div>
+      </div>
+      <Dialog open={rejecting !== null} onOpenChange={(next) => !next && setRejecting(null)}>
+        {rejecting && (
+          <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+            <DialogHeader>
+              <DialogTitle>
+                Reject <span className={monoClasses}>{objectName(rejecting)}</span>?
+              </DialogTitle>
+              <DialogDescription>These suggestions need it, so they are rejected too:</DialogDescription>
+            </DialogHeader>
+            <ul className={cn(monoClasses, "m-0 list-disc ps-5")}>
+              {dependents(rejecting).map((d) => (
+                <li key={d.id}>{rowTitle(d)}</li>
+              ))}
+            </ul>
+            <p className="m-0 text-xs text-subtle-foreground">
+              Rejected suggestions are not kept. A later run may suggest them again.
+            </p>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button">Cancel</Button>
+              </DialogClose>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  reject.mutate(rejecting.id);
+                  setRejecting(null);
+                }}
+              >
+                Reject {dependents(rejecting).length + 1} suggestions
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+    </div>
+  );
+}
+
+function value(field: string, v: unknown): ReactNode {
+  if (v === null || v === undefined || v === "") {
+    return "—";
+  }
+  if (field === "scd_type" || field === "scd_type_override") {
+    return `SCD ${String(v)}`;
+  }
+  if (field === "description" || field === "grain") {
+    return `“${String(v)}”`;
+  }
+  if (field === "fact_type") {
+    return FACT_TYPE_LABELS[v as keyof typeof FACT_TYPE_LABELS] ?? String(v);
+  }
+  if (field === "additivity") {
+    return ADDITIVITY_LABELS[v as keyof typeof ADDITIVITY_LABELS] ?? String(v);
+  }
+  if (typeof v === "boolean") {
+    return v ? "yes" : "no";
+  }
+  if (field === "data_type") {
+    return <span className={monoClasses}>{typeText(v as Parameters<typeof typeText>[0])}</span>;
+  }
+  return <span className={monoClasses}>{String(v)}</span>;
+}
+
+function WhatChanges({ s }: { s: DwSuggestion }) {
+  if (s.kind === "date") {
+    return <>Built-in; DAWAM fills it. Facts point to it.</>;
+  }
+  if (s.kind === "table" && s.table) {
+    const t = s.table;
+    return (
+      <>
+        {KINDS[t.kind] ?? t.kind} · {t.kind === "fact" ? t.grain : `SCD ${t.scd_type ?? 1}`} ·{" "}
+        {plural(t.columns.length, "column", "columns")}
+        {t.is_aggregate ? " · aggregate" : ""}
+      </>
+    );
+  }
+  if (s.kind === "column" && s.column) {
+    const c = s.column;
+    return (
+      <>
+        <span className={monoClasses}>{typeText(c.data_type as Parameters<typeof typeText>[0])}</span>{" "}
+        · {ROLES[c.role]?.[0] ?? c.role}
+        {c.references && (
+          <>
+            {" "}
+            → <span className={monoClasses}>{c.references}</span>
+          </>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      {s.changes.map((c, i) => (
+        <span key={c.field}>
+          {i > 0 && "; "}
+          {FIELDS[c.field] ?? c.field}:{" "}
+          <span className="text-subtle-foreground line-through">{value(c.field, c.current)}</span> →{" "}
+          {value(c.field, c.suggested)}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function Fact({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <dl className="m-0">
+      <dt className="text-xs font-medium text-subtle-foreground">{label}</dt>
+      <dd className={cn("mt-0.5", mono && monoClasses)}>{children}</dd>
+    </dl>
+  );
+}
+
+function columnDetails(c: SuggestedColumn): string {
+  return (
+    [
+      c.additivity && (ADDITIVITY_LABELS[c.additivity as keyof typeof ADDITIVITY_LABELS] ?? c.additivity),
+      c.references && `→ ${c.references}${c.role_name ? ` (${c.role_name})` : ""}`,
+      c.lookup.length > 0 && `lookup on ${c.lookup.join(", ")}`,
+      c.dawam && "added by DAWAM",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
+}
+
+function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
+  if ((s.kind === "table" || s.kind === "date") && s.table) {
+    const t = s.table;
+    return (
+      <>
+        <div className="flex flex-wrap gap-6">
+          <Fact label={t.kind === "fact" ? "Grain" : "Description"}>
+            {(t.kind === "fact" ? t.grain : t.description) || "—"}
+          </Fact>
+          {t.fact_type && (
+            <Fact label="Fact type">
+              {FACT_TYPE_LABELS[t.fact_type as keyof typeof FACT_TYPE_LABELS] ?? t.fact_type}
+            </Fact>
+          )}
+          {t.kind === "dimension" && <Fact label="History">{SCD[t.scd_type ?? 1]}</Fact>}
+        </div>
+        {t.columns.length > 0 && (
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
+            <div
+              className={cn(
+                miniCols,
+                "border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground",
+              )}
+            >
+              <span>Column</span>
+              <span>Type</span>
+              <span>Role</span>
+              <span>Details</span>
+            </div>
+            {t.columns.map((c) => {
+              const [roleLabel, roleVariant] = ROLES[c.role] ?? [c.role, "neutral"];
+              return (
+                <div
+                  key={c.name}
+                  className={cn(
+                    miniCols,
+                    "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0",
+                    c.dawam && "text-muted-foreground",
+                  )}
+                >
+                  <span className={cn(monoClasses, "break-all")}>{c.name}</span>
+                  <span className={cn(monoClasses, "text-muted-foreground")}>
+                    {typeText(c.data_type as Parameters<typeof typeText>[0])}
+                  </span>
+                  <span>
+                    <Badge variant={roleVariant}>{roleLabel}</Badge>
+                  </span>
+                  <span className="text-muted-foreground">{columnDetails(c)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {t.columns.some((c) => c.lookup.length > 0) && (
+          <p className="m-0 text-xs text-subtle-foreground">
+            Accepting also writes the lookups to {LAYER_LABELS[s.object_layer]} › Mappings.
+          </p>
+        )}
+      </>
+    );
+  }
+  if (s.kind === "column" && s.column) {
+    const c = s.column;
+    return (
+      <>
+        <div className="flex flex-wrap gap-6">
+          <Fact label="Column" mono>
+            {c.name}
+          </Fact>
+          <Fact label="Type" mono>
+            {typeText(c.data_type as Parameters<typeof typeText>[0])}
+          </Fact>
+          <Fact label="Role">{ROLES[c.role]?.[0] ?? c.role}</Fact>
+          {c.references && (
+            <Fact label="References" mono>
+              {c.references}
+            </Fact>
+          )}
+          {c.lookup.length > 0 && (
+            <Fact label="Lookup" mono>
+              {c.lookup.join(", ")}
+            </Fact>
+          )}
+        </div>
+        {blocked[0] && (
+          <p className="m-0 text-xs text-subtle-foreground">
+            Needs <span className={monoClasses}>{blocked[0].column_name ?? blocked[0].table_name}</span>,
+            which is still waiting. Accept it first, or rejecting it rejects this too.
+          </p>
+        )}
+      </>
+    );
+  }
+  const mine = s.kind === "conflict";
+  const mono = s.changes.some((c) => ["name", "data_type"].includes(c.field));
+  const shown = (field: string, v: unknown) =>
+    field === "scd_type" ? SCD[v as number] ?? String(v) : value(field, v);
+  return (
+    <>
+      <div className="grid max-w-215 grid-cols-[minmax(0,1fr)_1.75rem_minmax(0,1fr)] items-stretch gap-2.5">
+        <div
+          className={cn(
+            "flex flex-col gap-1 rounded-lg border bg-surface-raised px-3 py-2.5",
+            mine ? "border-primary" : "border-border",
+          )}
+        >
+          <span className="text-xs font-medium text-subtle-foreground">
+            {mine ? "Your value · edited by you" : "Current value"}
+          </span>
+          {s.changes.map((c) => (
+            <span key={c.field} className={cn(mono && monoClasses)}>
+              {s.changes.length > 1 && `${FIELDS[c.field] ?? c.field}: `}
+              {shown(c.field, c.current)}
+            </span>
+          ))}
+        </div>
+        <div aria-hidden className="grid place-items-center text-subtle-foreground">
+          <ArrowRight className="size-4" />
+        </div>
+        <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface-raised px-3 py-2.5">
+          <span className="text-xs font-medium text-subtle-foreground">The AI suggests</span>
+          {s.changes.map((c) => (
+            <span key={c.field} className={cn(mono && monoClasses)}>
+              {s.changes.length > 1 && `${FIELDS[c.field] ?? c.field}: `}
+              {shown(c.field, c.suggested)}
+            </span>
+          ))}
+        </div>
+      </div>
+      <p className="m-0 text-xs text-subtle-foreground">
+        {mine
+          ? "Accepting replaces your edit. Rejecting keeps it; this row is simply removed."
+          : "You never edited this field, so the AI may change it, but only if you accept."}
+        {s.changes.some((c) => c.field === "name") &&
+          " Mappings that read this column follow the rename."}
+      </p>
+    </>
+  );
+}
