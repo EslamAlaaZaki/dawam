@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { useLayerModel } from "../api/dwDiagram";
 import type { ModelLayer } from "../api/dwGeneration";
-import { piiMarkLabel, usePiiMarks } from "../api/piiView";
+import { usePiiMarks } from "../api/piiView";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import {
@@ -59,10 +59,6 @@ export function ModelDiagram({
   const external = model.tables.filter((t) => t.layer !== layer && referenced.has(t.id));
   const tables = [...own, ...external];
   const links = linksOf(tables);
-  const marked = tables.flatMap((t) =>
-    t.columns.filter((c) => pii.get(c.id)?.kind === "derived").map((c) => ({ t, c })),
-  );
-  const influenced = tables.filter((t) => pii.get(t.id)?.kind === "influenced");
 
   return (
     <div className="flex flex-col gap-3">
@@ -130,18 +126,6 @@ export function ModelDiagram({
         Drag a table to move it. Click a table to see its columns and relationships.
         {layer === "mart" && " Dashed tables are Core dimensions this Layer references."}
       </p>
-      {(marked.length > 0 || influenced.length > 0) && (
-        <ul aria-label="PII in the model" className="font-mono text-mono text-muted-foreground">
-          {marked.map(({ t, c }) => (
-            <li key={c.id}>
-              {t.name}.{c.name} ({piiMarkLabel(pii.get(c.id)!)})
-            </li>
-          ))}
-          {influenced.map((t) => (
-            <li key={t.id}>{t.name} (PII-influenced)</li>
-          ))}
-        </ul>
-      )}
       <section aria-labelledby="model-relationships" className="mt-3 flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h4 id="model-relationships" className="flex items-center gap-2 text-lg font-semibold">

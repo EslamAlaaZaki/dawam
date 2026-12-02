@@ -251,7 +251,7 @@ describe("the star diagram", () => {
     expect(within(diagram).getByText(/customer_sk/)).toBeInTheDocument();
   });
 
-  it("marks PII-derived columns, with a label and in the list", async () => {
+  it("marks PII-derived columns on the canvas, with a label", async () => {
     const customer = table(2, "dim_customer", {
       is_conformed: true,
       columns: [
@@ -270,9 +270,8 @@ describe("the star diagram", () => {
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(await within(diagram).findByRole("img", { name: "PII-derived" })).toBeInTheDocument();
     expect(within(diagram).getByRole("img", { name: "PII-derived, pseudonymised" })).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "PII in the model" });
-    expect(within(list).getByText("dim_customer.email (PII-derived)")).toBeInTheDocument();
-    expect(within(list).getByText("dim_customer.phone (PII-derived, pseudonymised)")).toBeInTheDocument();
+    // The marks are on the canvas only; no text list under it.
+    expect(screen.queryByRole("list", { name: "PII in the model" })).not.toBeInTheDocument();
   });
 
   it("marks a PII-influenced table and counts its PII-derived columns", async () => {
@@ -301,7 +300,6 @@ describe("the star diagram", () => {
       await within(diagram).findByRole("img", { name: "2 PII-derived columns: email, phone" }),
     ).toBeInTheDocument();
     expect(within(diagram).getByRole("img", { name: "PII-influenced table" })).toBeInTheDocument();
-    expect(screen.getByText("dim_date (PII-influenced)")).toBeInTheDocument();
   });
 
   it("tags keys PK and foreign keys FK, and a fact's header Fact", async () => {
