@@ -83,7 +83,7 @@ import {
   LAYER_LABELS,
   type Reference,
 } from "./ModelDialogs";
-import { EmptyState, ErrorText, Hint, h3Classes, monoClasses } from "./parts";
+import { EmptyState, ErrorText, Hint, InfoTip, h3Classes, monoClasses } from "./parts";
 import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -127,6 +127,37 @@ export const ROLES: Record<
   scd_current_flag: ["SCD2 history", "outline"],
   row_hash: ["SCD2 history", "outline"],
 };
+
+/** The Role header's ⓘ tooltip: each role badge and what it means. */
+const ROLE_TIP: readonly [string, "pk" | "fk" | "neutral" | "outline", string][] = [
+  ["Surrogate key", "pk", "The table's own key, numbered by DAWAM. Facts point to it."],
+  ["Natural key", "pk", "The business key from the source, such as account_id."],
+  ["Foreign key", "fk", "Points to a dimension's surrogate key."],
+  ["Measure", "neutral", "A number you add up or average, such as amount."],
+  ["Attribute", "neutral", "Describes the row, such as status or city."],
+  [
+    "Degenerate dim.",
+    "neutral",
+    "An identifier kept on the fact with no dimension of its own, such as an order number.",
+  ],
+  ["Audit", "outline", "When and from where the row was loaded. DAWAM adds it."],
+  ["SCD2 history", "outline", "Keeps each version of a row over time. DAWAM maintains it."],
+];
+
+/** The Details header's ⓘ tooltip: each detail and what it means. */
+const DETAILS_TIP: readonly [ReactNode, string][] = [
+  ["Additive", "A measure you can sum across everything, such as amount."],
+  ["Semi-additive", "Sums across some things but not time, such as a balance."],
+  ["Non-additive", "Never summed, such as a rate or a percentage."],
+  [
+    <>
+      → <span className={monoClasses}>dim_date</span> (order_date)
+    </>,
+    "The dimension a foreign key points to, and its role when one dimension is used twice.",
+  ],
+  ["SCD 1 / SCD 2", "This column keeps history differently from its table."],
+  ["DAWAM", "DAWAM adds and maintains this column, so it cannot be edited."],
+];
 
 /** The Column | Type | Role | Details | edit grid of a table's columns. */
 const gridCols =
@@ -1069,8 +1100,49 @@ function TableDetail({
           >
             <span role="columnheader">Column</span>
             <span role="columnheader">Type</span>
-            <span role="columnheader">Role</span>
-            <span role="columnheader">Details</span>
+            <span role="columnheader" className="inline-flex items-center">
+              Role
+              <InfoTip
+                label="Role"
+                ariaLabel="What are the roles?"
+                contentClassName="max-w-xs font-normal"
+              >
+                <p className="m-0">
+                  <span className="font-semibold">Role</span>: what the column does in the table.
+                </p>
+                <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                  {ROLE_TIP.map(([label, variant, text]) => (
+                    <li key={label}>
+                      <Badge variant={variant} className="me-1.5">
+                        {label}
+                      </Badge>
+                      {text}
+                    </li>
+                  ))}
+                </ul>
+              </InfoTip>
+            </span>
+            <span role="columnheader" className="inline-flex items-center">
+              Details
+              <InfoTip
+                label="Details"
+                ariaLabel="What are the details?"
+                contentClassName="max-w-xs font-normal"
+              >
+                <p className="m-0">
+                  <span className="font-semibold">Details</span>: more about the column, when
+                  there is any.
+                </p>
+                <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                  {DETAILS_TIP.map(([shown, text], i) => (
+                    <li key={i}>
+                      <span className="me-1.5 font-medium">{shown}</span>
+                      {text}
+                    </li>
+                  ))}
+                </ul>
+              </InfoTip>
+            </span>
             <span role="columnheader">
               <span className="sr-only">Edit</span>
             </span>

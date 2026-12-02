@@ -245,6 +245,10 @@ describe("the model folders", () => {
     });
     // The unknown member (-1) is DAWAM's own convention: it is in the DDL, not on the page.
     expect(within(details).queryByText(/Unknown member/)).toBeNull();
+    expect(within(details).getByRole("button", { name: "What are the roles?" })).toBeInTheDocument();
+    expect(
+      within(details).getByRole("button", { name: "What are the details?" }),
+    ).toBeInTheDocument();
     expect(
       within(details).getByRole("row", { name: /dim_customer_key/ }),
     ).toHaveTextContent("Surrogate key");
