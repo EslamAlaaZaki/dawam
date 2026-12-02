@@ -40,6 +40,7 @@ from dawam.modules.jobs import (
 )
 from dawam.modules.llm import Message, RoleService, ToolSpec, WorkspaceAiService
 from dawam.modules.warehouse import (
+    MAX_MAPPING_DRAFT_INPUT_TABLES,
     DraftBranch,
     DraftColumn,
     DraftNote,
@@ -47,8 +48,8 @@ from dawam.modules.warehouse import (
     MappingDraftPlan,
     MappingDraftService,
     MappingSuggestionService,
+    PlannedTable,
 )
-from dawam.modules.warehouse.mapping_draft import MAX_INPUT_TABLES, PlannedTable
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
@@ -148,12 +149,12 @@ class _DraftTableMappings(BaseModel):
 class _JobDraft(BaseModel):
     tables: list[str] | None = Field(
         default=None,
-        max_length=MAX_INPUT_TABLES,
+        max_length=MAX_MAPPING_DRAFT_INPUT_TABLES,
         description="Read the inputs of these tables of the run (at most 10).",
     )
     drafts: list[_DraftTableMappings] | None = Field(
         default=None,
-        max_length=MAX_INPUT_TABLES,
+        max_length=MAX_MAPPING_DRAFT_INPUT_TABLES,
         description="The mappings of tables you read. Drafting a table again replaces it.",
     )
 
@@ -271,8 +272,8 @@ class ScopedMappingTools:
                 return {
                     "tables": self._tables,
                     "drafted": sorted(p.name for p in self.planned.values()),
-                    "note": f"Call again with `tables` set to at most {MAX_INPUT_TABLES} of "
-                    "these to read their inputs.",
+                    "note": "Call again with `tables` set to at most "
+                    f"{MAX_MAPPING_DRAFT_INPUT_TABLES} of these to read their inputs.",
                 }
             other = self._ours(args.tables)
             if other:

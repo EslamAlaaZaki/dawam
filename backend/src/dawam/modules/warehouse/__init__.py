@@ -213,12 +213,16 @@ from .lineage_graph import LineageEdge, LineageNode, lineage_edges, lineage_node
 from .lineage_sql import DIALECTS as SQL_DIALECTS
 from .lineage_sql import Renames, rename_in_sql, sql_reads
 from .mapping_draft import (
+    MAX_INPUT_TABLES as MAX_MAPPING_DRAFT_INPUT_TABLES,
+)
+from .mapping_draft import (
     DraftBranch,
     DraftColumn,
     DraftNote,
     DraftTable,
     MappingDraftPlan,
     MappingDraftService,
+    PlannedTable,
 )
 from .mapping_export import MappingExportService, MappingSheet
 from .mapping_export_api import MappingExportServiceDep, SheetFormat, SheetLayer
@@ -289,6 +293,7 @@ from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
+    "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_KEY",
     "PLATFORM_PROFILES",
     "RENAMED_ENTITY_TYPES",
@@ -359,6 +364,7 @@ __all__ = [
     "NamingRules",
     "PiiHashingService",
     "PiiPropagation",
+    "PlannedTable",
     "PlatformPlan",
     "PlatformProfile",
     "Propagation",
