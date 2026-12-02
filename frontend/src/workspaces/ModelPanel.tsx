@@ -321,6 +321,10 @@ export function ModelPanel({
       layer === "mart" && t.layer === "core" ? `core.${t.name}` : t.name,
     ]),
   );
+  const dates = warehouse.data?.date_dimension;
+  const dateLine = dates
+    ? `Built-in, ${dates.start_year} to ${dates.end_year}${dates.include_hijri ? ", Hijri attributes" : ""}. Facts point to it.`
+    : undefined;
   const pendingFor = (name: string) => pending.filter((s) => s.table_name === name).length;
 
   const header = (
@@ -405,7 +409,7 @@ export function ModelPanel({
   const lastRun = job?.status === "succeeded" && job.finished_at ? job.finished_at : null;
 
   const stats = (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 min-[520px]:grid-cols-2 lg:grid-cols-4">
       <Stat label="Tables">
         <Big>{list.length}</Big>
         <span aria-hidden className="flex h-1.5 gap-0.5 overflow-hidden rounded-sm">
@@ -450,7 +454,7 @@ export function ModelPanel({
   const tabsRow = (
     <div className="flex flex-wrap items-end gap-3 border-b border-border">
       <Tabs value={tab} onValueChange={(value) => setTab(value as "model" | "suggested")}>
-        <TabsList className="border-b-0 px-0">
+        <TabsList className="gap-5 border-b-0 px-0">
           <TabsTrigger value="model" className="flex items-center gap-1.5 text-sm">
             Model
             <Count>{list.length}</Count>
@@ -492,7 +496,7 @@ export function ModelPanel({
     <EmptyState icon={<Table2 />} title={`No tables in the ${label} Layer yet`}>
       {layer === "core"
         ? "Press Generate Core layer and the AI designs facts and dimensions from the staging tables, the Source Schemas, your KPIs and the documents. Its design waits in Suggested for you to accept. You can also add tables by hand."
-        : blocked === "no_core_fact"
+        : !coreTables.some((t) => t.kind === "fact")
           ? "Mart builds on Core. Generate the Core layer and accept at least one fact first."
           : "Press Generate Mart layer and the AI designs aggregates for your KPIs on the Core tables you accepted."}
       {pending.length > 0 && (
@@ -531,7 +535,7 @@ export function ModelPanel({
           <TreeGroup
             key={kind}
             label={groupLabel}
-            icon={<Layers />}
+            icon={null}
             count={items.length}
             level={0}
             open={needle !== "" || !closed.has(key)}
@@ -601,11 +605,7 @@ export function ModelPanel({
           onRegenerate={() => startRun(selected.id)}
           onDeleted={() => setChosen(null)}
         />
-      ) : (
-        <EmptyState className="m-5" title="No table matches.">
-          Try another search.
-        </EmptyState>
-      )}
+      ) : null}
     </MappingsExplorer>
   );
 
@@ -630,6 +630,7 @@ export function ModelPanel({
             filter={filter}
             search={suggestedSearch}
             canDecide={active}
+            dateLine={dateLine}
           />
         ) : list.length === 0 ? (
           empty
@@ -738,7 +739,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
     <div
       role="group"
       aria-label={label}
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-surface-raised p-4"
+      className="flex min-w-0 flex-col gap-2 rounded-pill border border-border bg-surface-raised p-4"
     >
       <span className="text-sm font-medium text-muted-foreground">{label}</span>
       {children}

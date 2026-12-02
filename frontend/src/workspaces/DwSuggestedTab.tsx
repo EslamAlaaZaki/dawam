@@ -214,6 +214,7 @@ export function DwSuggestedTab({
   lastRun,
   lastTable,
   canDecide,
+  dateLine = "Built-in; DAWAM fills it. Facts point to it.",
 }: {
   workspaceId: string;
   layer: ModelLayer;
@@ -226,6 +227,8 @@ export function DwSuggestedTab({
   lastTable: string | null;
   /** False in an archived Workspace: the rows show but cannot be decided. */
   canDecide: boolean;
+  /** What the date dimension's row says, from the warehouse's date settings. */
+  dateLine?: string;
 }) {
   const accept = useAcceptDwSuggestion(workspaceId);
   const reject = useRejectDwSuggestion(workspaceId);
@@ -428,7 +431,7 @@ export function DwSuggestedTab({
                             )}
                           </span>
                           <span role="cell" className="min-w-0 text-muted-foreground">
-                            <WhatChanges s={s} />
+                            <WhatChanges s={s} dateLine={dateLine} />
                           </span>
                           <span role="cell" className="min-w-0">
                             {blocked.length > 0 ? (
@@ -448,7 +451,7 @@ export function DwSuggestedTab({
                             {blocked.length > 0 ? (
                               <Tooltip>
                                 <TooltipTrigger asChild>{acceptButton}</TooltipTrigger>
-                                <TooltipContent>
+                                <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
                                   Accept{" "}
                                   {blocked.map((b) => b.column_name ?? b.table_name).join(", ")}{" "}
                                   first.
@@ -547,9 +550,9 @@ function value(field: string, v: unknown): ReactNode {
   return <span className={monoClasses}>{String(v)}</span>;
 }
 
-function WhatChanges({ s }: { s: DwSuggestion }) {
+function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
   if (s.kind === "date") {
-    return <>Built-in; DAWAM fills it. Facts point to it.</>;
+    return <>{dateLine}</>;
   }
   if (s.kind === "table" && s.table) {
     const t = s.table;
@@ -599,17 +602,32 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-function columnDetails(c: SuggestedColumn): string {
-  return (
-    [
-      c.additivity && (ADDITIVITY_LABELS[c.additivity as keyof typeof ADDITIVITY_LABELS] ?? c.additivity),
-      c.references && `→ ${c.references}${c.role_name ? ` (${c.role_name})` : ""}`,
-      c.lookup.length > 0 && `lookup on ${c.lookup.join(", ")}`,
-      c.dawam && "added by DAWAM",
-    ]
-      .filter(Boolean)
-      .join(" · ") || "—"
-  );
+function columnDetails(c: SuggestedColumn): ReactNode {
+  const parts: ReactNode[] = [
+    c.additivity &&
+      (ADDITIVITY_LABELS[c.additivity as keyof typeof ADDITIVITY_LABELS] ?? c.additivity),
+    c.references && (
+      <>
+        → <span className={monoClasses}>{c.references}</span>
+        {c.role_name ? ` (${c.role_name})` : ""}
+      </>
+    ),
+    c.lookup.length > 0 && (
+      <>
+        lookup on <span className={monoClasses}>{c.lookup.join(", ")}</span>
+      </>
+    ),
+    c.dawam && "added by DAWAM",
+  ].filter(Boolean);
+  if (parts.length === 0) {
+    return "—";
+  }
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && " · "}
+      {part}
+    </Fragment>
+  ));
 }
 
 function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {

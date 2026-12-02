@@ -219,7 +219,8 @@ describe("the star diagram", () => {
 
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(diagram).toHaveClass("dawam-flow");
-    expect(diagram.querySelectorAll("svg.star-key")).toHaveLength(1);
+    // The prototype's PK tag on both keys of the dimension.
+    expect(diagram.querySelectorAll(".star-tag-pk")).toHaveLength(2);
     expect(within(diagram).getByText(/customer_sk/)).toBeInTheDocument();
   });
 
@@ -276,7 +277,7 @@ describe("the star diagram", () => {
     expect(screen.getByText("dim_date (PII-influenced)")).toBeInTheDocument();
   });
 
-  it("puts the key icon on surrogate keys only", async () => {
+  it("tags keys PK and foreign keys FK, and a fact's header Fact", async () => {
     const keyed = table(2, "dim_customer", {
       is_conformed: true,
       columns: [column(10, id(2), "customer_sk", { role: "sk" }), column(11, id(2), "customer_id", { role: "nk" })],
@@ -284,7 +285,9 @@ describe("the star diagram", () => {
     renderApp(backend([DATE, keyed, SALES]), `${PATH}?folder=dw/core/model`);
     await openDiagram();
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
-    expect(diagram.querySelectorAll("svg.star-key")).toHaveLength(1);
+    expect(diagram.querySelectorAll(".star-tag-pk")).toHaveLength(2);
+    expect(diagram.querySelectorAll(".star-tag-fk").length).toBeGreaterThan(0);
+    expect(within(diagram).getByText("Fact")).toBeInTheDocument();
   });
 
   it("draws no PII marker when nothing is PII-derived", async () => {

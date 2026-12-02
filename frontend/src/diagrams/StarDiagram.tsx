@@ -1,28 +1,31 @@
 "use client";
 
-import { KeyRound } from "lucide-react";
+import { CalendarDays, Table2 } from "lucide-react";
 import { useState } from "react";
 import { Background, Controls, MarkerType, ReactFlow, type Edge, type Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
 import type { DwTable } from "../api/dwModel";
 import { NO_PII, piiMarkLabel, type PiiMarks } from "../api/piiView";
+import { Badge } from "../components/ui/badge";
+import { typeText } from "../lib/typeText";
 import { PiiMarker } from "./PiiMarker";
 import { isFact, linksOf, ranks } from "./starModel";
 
-const NODE_WIDTH = 220;
+const NODE_WIDTH = 236;
 const COLUMN_GAP = 60;
 const ROW_GAP = 90;
 const ROW_HEIGHT = 170;
-const HEAD = 34;
-const LINE = 18;
+const HEAD = 33;
+const LINE = 22;
 const MAX_LINES = 6;
 
-/** The columns worth drawing: keys, and a fact's measures (``all``: every column). */
+/** The columns drawn: the keys (surrogate, natural, foreign), and PII-derived ones so they
+ * can be marked (``all``: every column). */
 function keyColumns(t: DwTable, pii: PiiMarks, all = false) {
   return all
     ? t.columns
-    : t.columns.filter((c) => ["sk", "nk", "fk", "measure"].includes(c.role) || pii.has(c.id));
+    : t.columns.filter((c) => ["sk", "nk", "fk"].includes(c.role) || pii.has(c.id));
 }
 
 /** React Flow draws the Layer's tables as nodes and its foreign keys as role-labelled edges.
@@ -71,7 +74,7 @@ export function StarDiagram({
         y: r * (ROW_HEIGHT + ROW_GAP),
       },
       width: NODE_WIDTH,
-      height: HEAD + LINE * Math.min(keyColumns(t, pii, allColumns).length, lines),
+      height: HEAD + LINE * Math.min(keyColumns(t, pii, allColumns).length, lines) + 6,
       data: {
         label: (
           <TableCard
@@ -93,16 +96,26 @@ export function StarDiagram({
       draggable: false,
     };
   });
+  const touches = (l: (typeof links)[number]) => l.from.id === hovered || l.to.id === hovered;
   const edges: Edge[] = links
-    .filter((l) => !linesOnHover || l.from.id === hovered || l.to.id === hovered)
-    .map((l) => ({
-      id: l.id,
-      source: l.from.id,
-      target: l.to.id,
-      label: l.label,
-      style: { stroke: "var(--muted-foreground)" },
-      markerEnd: { type: MarkerType.ArrowClosed, color: "var(--muted-foreground)" },
-    }));
+    .filter((l) => !linesOnHover || touches(l))
+    .map((l) => {
+      // Hovering a table brings its lines forward and dims the rest.
+      const lit = hovered !== null && touches(l);
+      const dim = hovered !== null && !lit && !linesOnHover;
+      return {
+        id: l.id,
+        source: l.from.id,
+        target: l.to.id,
+        label: l.label,
+        style: {
+          stroke: "var(--info)",
+          strokeWidth: lit ? 2.2 : 1.4,
+          opacity: dim ? 0.12 : lit ? 1 : 0.75,
+        },
+        markerEnd: { type: MarkerType.ArrowClosed, color: "var(--info)" },
+      };
+    });
 
   return (
     <div className="dawam-flow" role="group" aria-label="Star diagram" style={{ height: 520 }}>
@@ -153,29 +166,38 @@ function TableCard({
     .join("; ");
   return (
     <div className="star-card">
-      <strong className="star-name font-mono text-mono">
-        {external ? `${table.layer}.` : ""}
-        {table.name}
-      </strong>
-      {tableLabel ? <PiiMarker label={tableLabel} /> : null}
-      <small className="star-kind">
-        {" "}
-        {table.kind}
-        {table.is_conformed ? " · conformed" : ""}
-      </small>
+      <div className="star-head">
+        <span aria-hidden className="star-icon">
+          {table.kind === "generated" ? <CalendarDays /> : <Table2 />}
+        </span>
+        <strong className="star-name font-mono text-mono">
+          {external ? `${table.layer}.` : ""}
+          {table.name}
+        </strong>
+        {tableLabel ? <PiiMarker label={tableLabel} /> : null}
+        {external ? (
+          <Badge variant="outline">{table.layer === "core" ? "Core" : "Mart"}</Badge>
+        ) : isFact(table) ? (
+          <Badge variant="accent">Fact</Badge>
+        ) : null}
+      </div>
       <ul>
         {keyColumns(table, pii, all)
           .slice(0, lines)
           .map((c) => (
-            <li key={c.id} className="font-mono text-mono">
-              {c.role === "sk" ? (
-                <KeyRound aria-hidden className="star-key" />
-              ) : null}
-              {c.name}
+            <li key={c.id} className="star-row">
+              {c.role === "sk" || c.role === "nk" ? (
+                <span className="star-tag star-tag-pk">PK</span>
+              ) : c.role === "fk" ? (
+                <span className="star-tag star-tag-fk">FK</span>
+              ) : (
+                <span aria-hidden className="star-tag-space" />
+              )}
+              <span className="star-column font-mono text-mono">{c.name}</span>
               {pii.get(c.id)?.kind === "derived" ? (
                 <PiiMarker label={piiMarkLabel(pii.get(c.id)!)} />
               ) : null}
-              {c.role === "sk" ? " (SK)" : c.role === "fk" ? " (FK)" : ""}
+              <span className="star-type font-mono text-mono">{typeText(c.data_type)}</span>
             </li>
           ))}
       </ul>

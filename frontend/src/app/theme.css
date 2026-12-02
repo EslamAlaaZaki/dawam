@@ -379,59 +379,93 @@
   font-weight: 600;
 }
 
-/* Star: a table card; keys carry an amber key marker, facts a primary edge. */
+/* Star: a table card as the Model diagram draws it: a header (icon, mono name, Fact or Layer
+   badge; a fact's on primary-subtle), then one row per column: a PK/FK tag, the name and the
+   type. */
 .dawam-flow .star-node {
-  padding: 8px 10px;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
   text-align: left;
 }
 
-.dawam-flow .star-fact {
-  border-color: var(--primary);
+.dawam-flow .star-fact .star-head {
   background: var(--primary-subtle);
 }
 
-/* Model > Diagram: another Layer's table is dashed; a filtered-out one fades; a table that opens
-   in Tables takes the pointer. */
-.dawam-flow .star-external {
-  border-style: dashed;
+.dawam-flow .star-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
 }
 
-.dawam-flow .star-faded {
-  opacity: 0.35;
+.dawam-flow .star-icon {
+  display: inline-flex;
+  color: var(--subtle-foreground);
 }
 
-.dawam-flow .star-openable {
-  cursor: pointer;
-}
-
-.dawam-flow .star-openable:hover {
-  border-color: var(--primary);
+.dawam-flow .star-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .dawam-flow .star-name {
-  font-weight: 600;
-}
-
-.dawam-flow .star-kind {
-  color: var(--muted-foreground);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
+  flex: 1;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dawam-flow .star-card ul {
-  margin: 4px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: 0 0 6px;
   list-style: none;
-  line-height: 18px;
 }
 
-.dawam-flow .star-key {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  margin-right: 4px;
-  vertical-align: -1px;
-  color: var(--warning-strong);
+.dawam-flow .star-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 10px;
+}
+
+.dawam-flow .star-column {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dawam-flow .star-type {
+  color: var(--subtle-foreground);
+}
+
+.dawam-flow .star-tag {
+  padding: 0 4px;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.dawam-flow .star-tag-pk {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
+.dawam-flow .star-tag-fk {
+  background: var(--info-subtle);
+  color: var(--info-strong);
+}
+
+.dawam-flow .star-tag-space {
+  width: 19px;
 }
 
 /* The PII marker (a shield icon with a label) in diagrams: danger-strong reads on background, primary-subtle
