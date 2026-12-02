@@ -148,7 +148,7 @@ class ToolContext:
     """The conversation's reasoning effort; a job started from it keeps it."""
     budget: QueryBudget = field(default_factory=QueryBudget)
     """The source-query seconds this run has left (one budget per run)."""
-    proposals: Proposals | None = None
+    in_job: bool = False
     """Set for a job's run."""
     web_urls: set[str] = field(default_factory=set)
     """What ``web_fetch`` may read: URLs the member wrote and the run's web search results,
@@ -1081,19 +1081,7 @@ def _update_plan(ctx: ToolContext, args: _UpdatePlan) -> Any:
 
 
 def _in_job(ctx: ToolContext) -> bool:
-    return ctx.proposals is not None
-
-
-class Proposals:
-    """Marks a job's run. No tool collects changes for a job's Change Set any more: mapping
-    drafts land as suggestions (#680). A checkpoint keeps an empty record, and an older
-    checkpoint's collected drafts are dropped on resume."""
-
-    def to_json(self) -> dict[str, Any]:
-        return {}
-
-    def restore(self, data: dict[str, Any]) -> None:
-        """Nothing to take back (an older checkpoint's mapping drafts, #680, are dropped)."""
+    return ctx.in_job
 
 
 def _redacted(value: Any, *, entities: bool = True) -> Any:
@@ -4548,8 +4536,8 @@ class ToolRegistry:
         job: bool = False,
         effort: str | None = None,
     ) -> BoundTools:
-        """The tools of one run. ``job``: a background job's tools (no ``start_job``; its
-        proposed changes are held for one Change Set, see ``BoundTools.submit_proposals``)."""
+        """The tools of one run. ``job``: a background job's tools (no ``start_job``; the
+        job-only tools such as ``ask_member``)."""
         ctx = ToolContext(
             user,
             workspace_id,
@@ -4558,7 +4546,7 @@ class ToolRegistry:
             conversation_id,
             effort,
             QueryBudget(self._source_query_seconds),
-            Proposals() if job else None,
+            job,
         )
         return BoundTools(self, ctx, policy)
 
@@ -4619,13 +4607,8 @@ class BoundTools:
             t.name for t in self._registry.all() if t.kind == "write" and self._offered(t)
         )
 
-    def check_proposals(self) -> list[str] | None:
-        """Validate a job's proposals as the whole they will be: ``None``, as no tool
-        collects any (mapping drafts land as suggestions, #680)."""
-        return None
-
     def _offered(self, tool: Tool) -> bool:
-        in_job = self._ctx.proposals is not None
+        in_job = self._ctx.in_job
         if (tool.chat_only and in_job) or (tool.job_only and not in_job):
             return False
         return tool.offered is None or tool.offered(self._ctx)
@@ -4635,11 +4618,6 @@ class BoundTools:
         for text in texts:
             self._ctx.web_urls.update(urls_in(text))
 
-    def saved_proposals(self) -> dict[str, Any] | None:
-        """A job's proposals so far, for its checkpoint; ``None`` outside a job."""
-        proposals = self._ctx.proposals
-        return proposals.to_json() if proposals is not None else None
-
     def saved_plan(self) -> list[dict[str, Any]]:
         """The job's plan so far, for its checkpoint and the job's UI."""
         return [dict(step) for step in self._ctx.plan]
@@ -4647,16 +4625,6 @@ class BoundTools:
     def restore_plan(self, plan: Sequence[dict[str, Any]]) -> None:
         """Take back the plan a resumed job had written."""
         self._ctx.plan[:] = [dict(step) for step in plan]
-
-    def restore_proposals(self, data: dict[str, Any]) -> None:
-        """Take back the proposals a resumed job had collected before its worker died."""
-        if self._ctx.proposals is not None:
-            self._ctx.proposals.restore(data)
-
-    def submit_proposals(self, title: str) -> int:
-        """Make the changes a job collected into one Change Set: none are collected any more
-        (mapping drafts land as suggestions, #680), so there is never one."""
-        return 0
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
         """Whether this call saves nothing, so it may run beside other reads of its turn. By
@@ -4680,7 +4648,7 @@ class BoundTools:
         code, in a job only: a chat run is not gated (it cannot wait; the jobs it starts are). A
         source query without a ``LIMIT``/``TOP``/``FETCH`` of at most the row cap (or one that
         does not parse), re-indexing a whole Workspace."""
-        if self._ctx.proposals is None:
+        if not self._ctx.in_job:
             return None
         if name == "run_source_query":
             sql = arguments.get("sql")

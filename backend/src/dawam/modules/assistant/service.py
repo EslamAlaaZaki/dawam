@@ -1092,17 +1092,14 @@ class AssistantService:
                 user, workspace_id, self._ai.policy(workspace_id), conversation_id, job=True
             )
             if resume and saved:
-                tools.restore_proposals(saved["proposals"])
                 tools.restore_plan(saved.get("plan") or [])
             latest = {"run": saved.get("run") if resume and saved else None}
 
             def write() -> None:
-                # Stored like the run's other records: redacted (ADR 0002). The proposals stay
-                # as they are; they become the Change Set's items.
+                # Stored like the run's other records: redacted (ADR 0002).
                 data = {
                     "mode": "supervisor" if supervisor is not None else "single",
                     "run": latest["run"],
-                    "proposals": tools.saved_proposals(),
                     "plan": redact_json(tools.saved_plan()),
                     "models": redact_json(gateway.run_state()),
                 }
@@ -1125,7 +1122,7 @@ class AssistantService:
             supervisor: Supervisor | None = None
             system = SYSTEM_PROMPT + JOB_PROMPT + today_line()
             toolset: Any = tools
-            verify = Verify(tools.written_names(), check=tools.check_proposals)
+            verify = Verify(tools.written_names())
             # ADR 0009: behind a flag, off by default. A resumed job keeps the mode it began
             # in (a checkpoint from before modes were stored is a single agent's).
             mode = (saved.get("mode") or "single") if resume and saved else None
@@ -1145,7 +1142,7 @@ class AssistantService:
                 )
                 system = SYSTEM_PROMPT + SUPERVISOR_PROMPT + today_line()
                 toolset = supervisor
-                verify = Verify(frozenset({DELEGATE}), check=tools.check_proposals)
+                verify = Verify(frozenset({DELEGATE}))
 
             finished = Finished("completed", "", [], 0, 0)
             for event in run_agent(
@@ -1213,24 +1210,10 @@ class AssistantService:
                 f"{JOB_FAILED} {title}. {reason} No changes were proposed.",
             )
             raise RuntimeError(reason)
-        try:
-            proposed = tools.submit_proposals(title)
-        except ApiError as exc:
-            ctx.log(f"The Change Set was refused: {exc.message}")
-            self._post(
-                workspace_id,
-                conversation_id,
-                f"{JOB_FAILED} {title}. The proposed changes were refused: {exc.message} "
-                "No changes were proposed.",
-            )
-            raise RuntimeError(exc.message) from exc
         summary = redact_text(finished.text).strip() or "The job has finished."
         outcome = f"{JOB_FINISHED} {summary}"
         if took_over:
             outcome += "\n\n" + " ".join(redact_text(f"{line}.") for line in took_over)
-        if proposed:
-            ctx.log(f"Proposed one Change Set with {proposed} items.")
-            outcome += f"\n\nIt proposed {proposed} changes for your review."
         self._post(workspace_id, conversation_id, outcome)
 
     def _post(
