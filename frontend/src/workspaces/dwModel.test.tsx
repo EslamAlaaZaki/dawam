@@ -504,7 +504,7 @@ describe("editing a table", () => {
     openMenu(within(details).getByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete table" }));
     const dialog = await screen.findByRole("dialog", { name: /Delete core.dim_customer/ });
-    expect(dialog).toHaveTextContent("never suggested again");
+    expect(dialog).toHaveTextContent("a later run may suggest it again");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete table" }));
     await waitFor(() =>
       expect(

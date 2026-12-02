@@ -443,7 +443,7 @@
       "title": "System behaviour (verified)",
       "items": [
         "Staging is made by software (stg_<system>_<schema>_<table>, direct mappings), re-synced after every new Snapshot as a Change Set.",
-        "AI output is never applied directly: generate_dw_schema and draft_mappings end in a Change Set; the model never sees ids (handles).",
+        "AI output is never applied directly: generate_dw_schema, draft_core_mappings and draft_mart_mappings start jobs whose output waits as suggestions to accept or reject; the model never sees ids (handles).",
         "Mapping SQL is parsed with sqlglot on save and lineage edges are derived from it.",
         "Every committed design change rescores the warehouse (debounced) and revokes an approval of the changed Layer."
       ]

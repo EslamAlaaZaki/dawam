@@ -657,7 +657,7 @@
       "title": "The AI assistant",
       "items": [
         "A chat panel available at every step, acting with the user's permissions; the dashed arrows show what it reads or proposes at each step.",
-        "It answers from DAWAM's real data through tools: search_documents (RAG), describe_image, get_profile, run_source_query (guarded, PII-masked), suggest_kpis, generate_dw_schema, draft_mappings, evaluate_dw, render_diagram.",
+        "It answers from DAWAM's real data through tools: search_documents (RAG), describe_image, get_profile, run_source_query (guarded, PII-masked), suggest_kpis, generate_dw_schema, draft_core_mappings, draft_mart_mappings, evaluate_dw, render_diagram.",
         "Nothing it produces is applied directly: changes arrive as Change Sets the user reviews; evaluation findings never feed the score.",
         "See the AI architecture diagrams for the loop, the LLM gateway and RAG."
       ]

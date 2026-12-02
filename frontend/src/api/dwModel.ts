@@ -368,7 +368,7 @@ export function useUpdateDwIndex(workspaceId: string, tableId: string) {
   });
 }
 
-/** Delete an index; a generated one is never suggested again. */
+/** Delete an index; a later run may suggest it again. */
 export function useDeleteDwIndex(workspaceId: string, tableId: string) {
   const client = useApiClient();
   const refresh = useRefreshModel(workspaceId);
