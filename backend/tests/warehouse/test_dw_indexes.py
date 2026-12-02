@@ -7,7 +7,14 @@ import pytest
 import sqlalchemy as sa
 
 from tests.roles import RoleClients
-from tests.warehouse.test_core_mart_model import base, code_of, column, fact, get_table
+from tests.warehouse.test_core_mart_model import (
+    base,
+    code_of,
+    column,
+    dimension,
+    fact,
+    get_table,
+)
 
 
 def set_up(roles: RoleClients, platform: str = "postgresql") -> RoleClients:
@@ -163,3 +170,37 @@ def test_deleting_a_generated_index_leaves_a_tombstone_and_a_hand_made_one_none(
             sa.text("select object_type, name from tombstones where object_type = 'dw_index'")
         ).all()
     assert [tuple(t) for t in tombstones] == [("dw_index", "core.fact_sales(order_no)")]
+
+
+def test_dropping_scd2_drops_the_indexes_on_its_history_columns(warehouse):
+    dim = dimension(warehouse, scd_type=2)
+    detail = get_table(warehouse, dim["id"])
+    ids = {c["name"]: c["id"] for c in detail["columns"]}
+    flag = next(c["id"] for c in detail["columns"] if c["role"] == "scd_current_flag")
+    nk = column(warehouse, dim["id"], name="customer_no", data_type={"type": "integer"}, role="nk")[
+        "id"
+    ]
+    assert add_index(warehouse, dim["id"], [nk, flag]).status_code == 201
+    assert add_index(warehouse, dim["id"], [nk]).status_code == 201
+    assert ids  # the history columns are there
+
+    response = warehouse.client("editor").patch(
+        f"{base(warehouse)}/tables/{dim['id']}",
+        json={"version": get_table(warehouse, dim["id"])["version"], "scd_type": 1},
+    )
+
+    assert response.status_code == 200, response.text
+    # The index on the current flag goes with the flag; it never shrinks into a copy.
+    [left] = get_table(warehouse, dim["id"])["indexes"]
+    assert [c["name"] for c in left["columns"]] == ["customer_no"]
+
+
+def test_indexes_are_dormant_on_a_platform_without_them(warehouse):
+    table, ids = sales(warehouse)
+    add_index(warehouse, table["id"], [ids["region"]])
+    with warehouse.app.state.engine.begin() as connection:  # switched since (a Change Set)
+        connection.execute(sa.text("update data_warehouses set target_platform = 'snowflake'"))
+
+    assert get_table(warehouse, table["id"])["indexes"] == []
+    summaries = warehouse.client("viewer").get(f"{base(warehouse)}/tables").json()["items"]
+    assert next(t for t in summaries if t["id"] == table["id"])["index_count"] == 0

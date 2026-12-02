@@ -13,6 +13,7 @@ user deleted (a Tombstone, by its qualified name) is never suggested again.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -64,9 +65,18 @@ def duplicate() -> ApiError:
     return ApiError(409, "index_exists", DUPLICATE_MESSAGE, {"field": "columns"})
 
 
+TOMBSTONE_NAME_LENGTH = 300
+"""``TombstoneRecord.name``'s length."""
+
+
 def tombstone_name(layer: str, table: str, columns: Sequence[str]) -> str:
-    """How a deleted generated index is remembered: ``core.fact_x(col_a,col_b)``."""
-    return f"{layer}.{table}({','.join(columns)})".lower()
+    """How a deleted generated index is remembered: ``core.fact_x(col_a,col_b)``; a name
+    past the Tombstone's length ends in a stable hash of the whole."""
+    name = f"{layer}.{table}({','.join(columns)})".lower()
+    if len(name) <= TOMBSTONE_NAME_LENGTH:
+        return name
+    digest = hashlib.sha1(name.encode()).hexdigest()[:16]
+    return f"{name[: TOMBSTONE_NAME_LENGTH - 18]}#{digest}"
 
 
 def table_indexes(
@@ -100,6 +110,11 @@ def table_indexes(
 def index_views(
     db: Session, platform: str, table: DwTableRecord, columns: Sequence[DwColumnRecord]
 ) -> list[ModelIndex]:
+    """The table's indexes as the editor shows them. On a platform without indexes (one the
+    Data Warehouse switched to) they are dormant: kept, shown and emitted again only if it
+    switches back."""
+    if not has_indexes(platform):
+        return []
     names = {c.id: c.name for c in columns}
     return [
         _view(platform, table, index, ids, names)
