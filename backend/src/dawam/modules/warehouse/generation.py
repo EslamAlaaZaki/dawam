@@ -98,6 +98,9 @@ GENERATION = "generation"
 """``payload[PROVENANCE]`` of an item the generator proposed: accepting it takes the AI's
 value (the field is no longer an override). Any other accepted change to a generated object
 counts as a user edit."""
+_KEPT_WHEN_LEFT_OUT = frozenset({"description", "semantic_type"})
+"""Fields a run never clears: a model that leaves one out keeps what is there, so a rerun
+never suggests blanking a description."""
 DATE_HANDLE = "date"
 """What the model calls the date dimension when there is none yet."""
 SIMILAR_COLUMNS = 0.8
@@ -496,6 +499,12 @@ class GenerationService:
                     if c.references_table_id
                     else None,
                     "role_name": c.role_name,
+                    # What a rerun keeps unless it means to change it: left out, the model
+                    # could not repeat it, and the column would look changed.
+                    "description": c.description or None,
+                    "semantic_type": c.semantic_type,
+                    "is_nullable": False if not c.is_nullable else None,
+                    "scd_type_override": c.scd_type_override,
                 }.items()
                 if v is not None
             }
@@ -1408,6 +1417,8 @@ class _Planner:
             current = _plain(getattr(record, name))
             if value == current:
                 continue
+            if name in _KEPT_WHEN_LEFT_OUT and not value and current:
+                continue  # the model left it out; it never clears what is there
             if record.generation_key is None:
                 conflict[name] = value
             elif name in record.edited_fields:

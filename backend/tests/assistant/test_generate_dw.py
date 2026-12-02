@@ -574,6 +574,33 @@ def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
     )
 
 
+def test_a_rerun_that_leaves_out_descriptions_never_suggests_blanking_them(staged, model, fake_llm):
+    described = customer()
+    described["columns"] = [
+        {**c, "description": "As the customer gave it.", "semantic_type": "city"}
+        if c["name"] == "city"
+        else c
+        for c in described["columns"]
+    ]
+    job = run(staged, fake_llm, [described, sales()])
+    assert job["status"] == "succeeded", job["error"]
+    accept_all(staged)
+
+    # The model sees what it would otherwise have to repeat blind.
+    existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
+    city = next(c for c in existing["columns"] if c["name"] == "city")
+    assert city["description"] == "As the customer gave it."
+    assert city["semantic_type"] == "city"
+
+    # A rerun of the same design without the descriptions suggests nothing.
+    dim_id = tables(staged)["core.dim_customer"]["id"]
+    run(staged, fake_llm, [again(staged, description="")], table=dim_id)
+    assert suggested(staged) == []
+    columns = {c["name"]: c for c in tables(staged)["core.dim_customer"]["columns"]}
+    assert columns["city"]["description"] == "As the customer gave it."
+    assert tables(staged)["core.dim_customer"]["description"] == "One row per customer version."
+
+
 def test_an_accepted_conflict_takes_the_ai_value_and_ends_the_override(staged, model, fake_llm):
     dim = generate_first(staged, fake_llm)["core.dim_customer"]
     staged.client("editor").patch(
