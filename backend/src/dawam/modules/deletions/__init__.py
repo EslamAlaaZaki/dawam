@@ -12,7 +12,7 @@ Public interface. Other modules import only what is re-exported here:
   Source Objects, Snapshots, Staging Tables, staging mappings, documents and files go with
   it, its KPIs linked to DW columns are re-homed to the Data Warehouse and the rest deleted,
   and the branches reading its Staging Tables stay, broken; ``table_deletion`` /
-  ``purge_table`` (owners only, ``TableDeletion``) for a DW table, whose Tombstone stays.
+  ``purge_table`` (owners only, ``TableDeletion``) for a DW table; nothing remembers it.
   A purge is one transaction; stored file bytes are deleted once it has committed.
 - ``router``: ``GET /workspaces/{workspace_id}/deleted``,
   ``GET|DELETE /workspaces/{workspace_id}/deleted/systems/{system_id}`` and

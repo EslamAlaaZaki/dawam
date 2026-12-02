@@ -148,7 +148,7 @@ def test_a_viewer_cannot_add_an_index(warehouse):
     assert add_index(warehouse, table["id"], [ids["region"]], role="viewer").status_code == 403
 
 
-def test_deleting_a_generated_index_leaves_a_tombstone_and_a_hand_made_one_none(warehouse):
+def test_a_generated_index_is_deleted_like_a_hand_made_one(warehouse):
     table, ids = sales(warehouse)
     made = add_index(warehouse, table["id"], [ids["region"]]).json()
     generated = add_index(warehouse, table["id"], [ids["order_no"]]).json()
@@ -165,11 +165,6 @@ def test_deleting_a_generated_index_leaves_a_tombstone_and_a_hand_made_one_none(
         assert response.status_code == 204, response.text
 
     assert get_table(warehouse, table["id"])["indexes"] == []
-    with warehouse.app.state.engine.connect() as connection:
-        tombstones = connection.execute(
-            sa.text("select object_type, name from tombstones where object_type = 'dw_index'")
-        ).all()
-    assert [tuple(t) for t in tombstones] == [("dw_index", "core.fact_sales(order_no)")]
 
 
 def test_dropping_scd2_drops_the_indexes_on_its_history_columns(warehouse):

@@ -1,17 +1,19 @@
-"""AI mapping drafts (spec §6.9, story 101): the ``draft_mappings`` tool drafts branches,
-column mappings and lookups of Core tables as a Change Set. The model is the scripted fake
-provider. Several tables run as a job; one table is drafted in the chat. Jobs run inline in
-tests: the fake model is asked for the job's turns in order."""
+"""AI mapping drafts (spec §6.9 "AI generation", story 101): Draft Core mappings and Draft
+Mart mappings start a background job per Layer (Redraft mappings: one table); the Assistant's
+``draft_core_mappings`` and ``draft_mart_mappings`` start the same job. The drafts land as
+suggestions in Mappings > Suggested, which owners and editors accept or reject one by one; no
+Change Set is made. The model is the scripted fake provider; jobs run inline in tests."""
 
 from __future__ import annotations
 
-import uuid
+from datetime import timedelta
 from typing import Any
 
-from dawam.modules.assistant.internal.tools import Proposals
-from dawam.modules.changesets import ProposedItem
+import sqlalchemy as sa
+
+from dawam.modules.assistant import MAPPING_DRAFT_JOB
+from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import Reply
-from dawam.modules.warehouse import MappingDraftPlan
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_generate_dw import (
     CUSTOMERS,
@@ -19,16 +21,16 @@ from tests.assistant.test_generate_dw import (
     change_sets,
     dw,
     generate_first,
-    results,
 )
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
-from tests.assistant.test_jobs import jobs_of
 from tests.assistant.test_jobs import model as model
 
+CUSTOMER = "core.dim_customer"
 
-def customer_draft(**overrides: Any) -> dict[str, Any]:
+
+def customer_draft(name: str = "Shop", **overrides: Any) -> dict[str, Any]:
     branch = {
-        "name": "Shop",
+        "name": name,
         "driving_input": CUSTOMERS,
         "columns": [
             {
@@ -80,186 +82,333 @@ def sales_draft() -> dict[str, Any]:
     }
 
 
+def two_systems() -> dict[str, Any]:
+    """dim_customer fed by two branches, with its table rule."""
+    draft = customer_draft()
+    draft["branches"].append(customer_draft("Web")["branches"][0])
+    draft["integration_rule"] = "One row per customer number; the shop wins."
+    draft["match_keys"] = ["customer_no"]
+    return draft
+
+
+def script(fake_llm, *drafts: list[dict[str, Any]]) -> None:
+    """A mapping draft job whose model sends each of ``drafts`` in turn."""
+    fake_llm.script(
+        *(
+            Reply(tool_calls=(tool("draft_mappings", f"d{n}", drafts=tables),))
+            for n, tables in enumerate(drafts)
+        ),
+        Reply(text="Drafted."),
+    )
+
+
+def status(roles, layer: str = "core") -> dict[str, Any]:
+    response = roles.client("editor").get(f"{dw(roles)}/mapping-drafts/{layer}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def run(roles, fake_llm, *drafts, layer: str = "core", tables=None) -> dict[str, Any]:
+    """Press Draft Core mappings (or Redraft mappings of ``tables``); the job runs inline."""
+    script(fake_llm, *drafts)
+    roles.app.state.services.clock.advance(timedelta(seconds=1))
+    body = {"tables": tables} if tables else None
+    response = roles.client("editor").post(f"{dw(roles)}/mapping-drafts/{layer}", json=body)
+    assert response.status_code == 202, response.text
+    return status(roles, layer)["job"]
+
+
+def suggested(roles, layer: str = "core") -> list[dict[str, Any]]:
+    response = roles.client("editor").get(
+        f"{dw(roles)}/mapping-suggestions", params={"layer": layer}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def accept(roles, suggestion_id: str, status_code: int = 204):
+    response = roles.client("editor").post(
+        f"{dw(roles)}/mapping-suggestions/{suggestion_id}/accept"
+    )
+    assert response.status_code == status_code, response.text
+    return response
+
+
+def reject(roles, suggestion_id: str) -> list[str]:
+    response = roles.client("editor").post(
+        f"{dw(roles)}/mapping-suggestions/{suggestion_id}/reject"
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["removed"]
+
+
+def accept_all(roles, layer: str = "core") -> None:
+    while rows := suggested(roles, layer):
+        accept(roles, next(r for r in rows if not r["depends_on"])["id"])
+
+
 def mapping(roles, table_id: str) -> dict[str, Any]:
     response = roles.client("viewer").get(f"{dw(roles)}/tables/{table_id}/mapping")
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def generated(app, services, roles, fake_llm) -> dict[str, dict[str, Any]]:
-    return generate_first(roles, fake_llm)
+def columns(roles, table_id: str, branch: str = "Shop") -> dict[str, dict[str, Any]]:
+    [found] = [b for b in mapping(roles, table_id)["branches"] if b["name"] == branch]
+    return {c["column_name"]: c for c in found["columns"]}
 
 
-def pending(roles) -> dict[str, Any]:
-    [change_set] = [c for c in change_sets(roles) if c["status"] == "pending"]
-    response = roles.client("editor").get(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set['id']}"
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
+def provenance(roles, mapping_id: str) -> tuple[Any, Any]:
+    """A deliberate storage-property check: the provenance the API shows only as a flag."""
+    with roles.app.state.engine.connect() as connection:
+        return connection.execute(
+            sa.text("select generated, edited_fields from column_mappings where id = :id"),
+            {"id": mapping_id},
+        ).one()
 
 
-def accept(roles, change_set_id: str) -> dict[str, Any]:
-    response = roles.client("editor").post(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set_id}/accept", json={}
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
+# -- starting a run ------------------------------------------------------------------------
 
 
-# -- one table, in the chat ----------------------------------------------------------------
+def test_draft_core_mappings_runs_a_job_whose_drafts_land_as_suggestions(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+
+    job = run(staged, fake_llm, [customer_draft(), sales_draft()])
+
+    assert job["status"] == "succeeded", job["error"]
+    assert job["title"] == "Draft the Core mappings" and job["suggestions"] == 2
+    rows = suggested(staged)
+    assert [(r["kind"], r["table_name"], r["branch_name"]) for r in rows] == [
+        ("branch", "dim_customer", "Shop"),
+        ("branch", "fact_sales", "Shop"),
+    ]
+    shop = {c["column_name"]: c for c in rows[0]["branch"]["columns"]}
+    assert shop["name"]["sql_expression"] == f"TRIM({CUSTOMERS}.name)"
+    assert change_sets(staged) == []  # no Change Set, and nothing mapped yet
+    assert mapping(staged, core[CUSTOMER]["id"])["branches"] == []
+    [notice] = [
+        n
+        for n in staged.client("editor").get("/api/v1/notifications").json()["items"]
+        if n["ref_type"] == "mapping_core_suggestions"
+    ]
+    assert notice["message"].startswith("Core mappings: 2 suggestions.")
+
+    accept_all(staged)
+
+    by_name = columns(staged, core["core.fact_sales"]["id"])
+    assert by_name["dim_customer_key"]["lookup"]["dimension_name"] == "dim_customer"
+    assert by_name["amount"]["sql_expression"] == f"{ORDERS}.amount"
+    assert by_name["amount"]["edited"] is False
+    generated, edited = provenance(staged, by_name["amount"]["id"])
+    assert generated["sql_expression"] == f"{ORDERS}.amount" and edited == []
 
 
-def test_one_table_is_drafted_in_the_chat_as_a_change_set(app, services, staged, model, fake_llm):
-    core = generated(app, services, staged, fake_llm)
+def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
     fake_llm.script(
-        Reply(tool_calls=(tool("draft_mappings", "r", tables=["dim_customer"]),)),
-        Reply(tool_calls=(tool("draft_mappings", "d", drafts=[customer_draft()]),)),
-        Reply(text="Drafted."),
+        Reply(tool_calls=(tool("draft_core_mappings", tables=["dim_customer"]),)),  # the chat
+        Reply(tool_calls=(tool("draft_mappings", "d", drafts=[customer_draft()]),)),  # the job
+        Reply(text="Drafted."),  # the job's summary
+        Reply(text="Drafting started."),  # the chat's answer
     )
     editor = staged.client("editor")
 
     events = ask(editor, staged, conversation(editor, staged), "Draft the customer mappings")
 
-    assert [e[1]["status"] for e in events if e[0] == "tool"] == ["ok", "ok"]
-    seen = fake_llm.calls[1].messages[-1].content or ""  # what the read returned
-    assert CUSTOMERS in seen and core["core.dim_customer"]["id"] not in seen
-    detail = pending(staged)
-    change_set = detail["change_set"]
-    assert change_set["origin"] == "ai" and change_set["scope"]["kind"] == "mapping_draft"
-    [item] = detail["items"]
-    assert item["label"] == "core.dim_customer: Shop" and item["operation"] == "create"
-    assert [c["column_name"] for c in item["payload"]["columns"]] == [
-        "customer_no",
-        "name",
-        "city",
-    ]
-    # Nothing is stored before the member accepts.
-    assert mapping(staged, core["core.dim_customer"]["id"])["branches"] == []
-
-    accept(staged, change_set["id"])
-
-    view = mapping(staged, core["core.dim_customer"]["id"])
-    [branch] = view["branches"]
-    assert branch["name"] == "Shop" and branch["driving_input"] == CUSTOMERS
-    by_name = {c["column_name"]: c for c in branch["columns"]}
-    assert by_name["customer_no"]["mapping_type"] == "direct"
-    assert by_name["name"]["mapping_type"] == "derived"
-    assert by_name["city"]["rule_text"] == ""
+    [(_, started)] = [e for e in events if e[0] == "tool"]
+    assert started["name"] == "draft_core_mappings" and started["status"] == "ok"
+    told = [c.messages[-1].content or "" for c in fake_llm.calls if c.kind == "chat"][-1]
+    assert '"started"' in told and "Core > Mappings > Suggested" in told
+    job = status(staged)["job"]
+    assert job["status"] == "succeeded" and job["tables"] == [CUSTOMER]
+    assert [r["kind"] for r in suggested(staged)] == ["branch"]
+    assert change_sets(staged) == []
 
 
-def test_a_second_draft_never_overwrites_mapped_columns(app, services, staged, model, fake_llm):
-    generated(app, services, staged, fake_llm)
-    fake_llm.script(
-        Reply(tool_calls=(tool("draft_mappings", "d", drafts=[customer_draft()]),)),
-        Reply(text="Drafted."),
-        Reply(tool_calls=(tool("draft_mappings", "e", drafts=[customer_draft()]),)),
-        Reply(text="Again."),
+def test_a_run_already_going_is_refused_and_the_assistant_reports_it(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    queue = QueuedJobRunner()
+    queue.register(MAPPING_DRAFT_JOB, lambda params, ctx: None)
+    state = staged.app.state
+    waiting = JobService(state.engine, runner=queue, clock=state.services.clock).submit(
+        staged.workspace_id,
+        MAPPING_DRAFT_JOB,
+        {"layer": "core", "workspace_id": str(staged.workspace_id)},
+        title="Draft the Core mappings",
+        created_by=staged.user("editor").id,
     )
+
+    response = staged.client("editor").post(f"{dw(staged)}/mapping-drafts/core")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "mapping_draft_running"
+
+    fake_llm.script(Reply(tool_calls=(tool("draft_core_mappings"),)), Reply(text="It runs."))
     editor = staged.client("editor")
-    ask(editor, staged, conversation(editor, staged), "Draft the customer mappings")
-    accept(staged, pending(staged)["change_set"]["id"])
-
-    ask(editor, staged, conversation(editor, staged), "Draft them again")
-
-    [answer] = [m for m in results(fake_llm) if "nothing_to_draft" in m]
-    assert "already_mapped" in answer and "branch_exists" in answer
-    assert [c for c in change_sets(staged) if c["status"] == "pending"] == []
+    ask(editor, staged, conversation(editor, staged), "Draft the core mappings")
+    told = [c.messages[-1].content or "" for c in fake_llm.calls if c.kind == "chat"][-1]
+    assert '"already_running"' in told and str(waiting.id) in told
 
 
-def test_problems_are_reported_and_nothing_is_collected(app, services, staged, model, fake_llm):
-    generated(app, services, staged, fake_llm)
+def test_a_layer_without_tables_cannot_be_drafted(staged, model):
+    assert status(staged)["blocked"] == "no_tables"
+    response = staged.client("editor").post(f"{dw(staged)}/mapping-drafts/core")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "mapping_draft_unavailable"
+
+
+def test_viewers_cannot_draft_or_review(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    viewer = staged.client("viewer")
+    assert viewer.post(f"{dw(staged)}/mapping-drafts/core").status_code == 403
+    response = viewer.get(f"{dw(staged)}/mapping-suggestions", params={"layer": "core"})
+    assert response.status_code == 403
+
+
+def test_problems_are_reported_to_the_model_and_fixed(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
     bad = customer_draft()
     bad["branches"][0]["columns"][1]["sql_expression"] = f"{CUSTOMERS}.no_such_column"
-    bad["branches"][0]["columns"].append(
-        {"column": "no_column", "mapping_type": "direct", "sql_expression": f"{CUSTOMERS}.city"}
-    )
-    fake_llm.script(
-        Reply(tool_calls=(tool("draft_mappings", "d", drafts=[bad]),)),
-        Reply(text="Could not draft."),
-    )
-    editor = staged.client("editor")
 
-    ask(editor, staged, conversation(editor, staged), "Draft the customer mappings")
+    job = run(staged, fake_llm, [bad], [customer_draft()])
 
-    [answer] = results(fake_llm)
-    assert "not_collected" in answer and "no_such_column" in answer and "no_column" in answer
-    assert change_sets(staged) == []  # DW generation makes none either
+    assert job["status"] == "succeeded", job["error"]
+    answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
+    assert "not_collected" in answers[0] and "no_such_column" in answers[0]
+    assert [r["kind"] for r in suggested(staged)] == ["branch"]
 
 
-# -- several tables, as a job --------------------------------------------------------------
+# -- what a rerun suggests -----------------------------------------------------------------
 
 
-def test_several_tables_run_as_a_job_that_ends_in_one_change_set(
-    app, services, staged, model, fake_llm
+def test_a_rerun_suggests_changes_to_the_ais_mappings_and_conflicts_with_edits(
+    staged, model, fake_llm
 ):
-    core = generated(app, services, staged, fake_llm)
-    fake_llm.script(
-        Reply(tool_calls=(tool("draft_mappings", "c", tables=["dim_customer", "fact_sales"]),)),
-        Reply(tool_calls=(tool("draft_mappings", "r", tables=["dim_customer", "fact_sales"]),)),
-        Reply(tool_calls=(tool("draft_mappings", "d", drafts=[customer_draft(), sales_draft()]),)),
-        Reply(text="Drafted both."),  # the job's summary
-        Reply(text="Drafting started."),  # the chat's answer
+    core = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [customer_draft()])
+    accept_all(staged)
+    by_name = columns(staged, core[CUSTOMER]["id"])
+    # A member edits city by hand: the save marks it edited.
+    [shop] = mapping(staged, core[CUSTOMER]["id"])["branches"]
+    response = staged.client("editor").put(
+        f"{dw(staged)}/tables/{core[CUSTOMER]['id']}/mapping/branches/{shop['id']}"
+        f"/columns/{by_name['city']['column_id']}",
+        json={
+            "mapping_type": "derived",
+            "sql_expression": f"UPPER({CUSTOMERS}.city)",
+            "version": by_name["city"]["version"],
+        },
     )
-    editor = staged.client("editor")
+    assert response.status_code == 200, response.text
+    assert columns(staged, core[CUSTOMER]["id"])["city"]["edited"] is True
 
-    events = ask(editor, staged, conversation(editor, staged), "Draft all the mappings")
+    changed = customer_draft()
+    changed["branches"][0]["columns"][1]["sql_expression"] = f"UPPER(TRIM({CUSTOMERS}.name))"
+    run(staged, fake_llm, [changed])
 
-    [(_, started)] = [e for e in events if e[0] == "tool"]
-    assert started["name"] == "draft_mappings" and started["status"] == "ok"
-    [job] = [j for j in jobs_of(staged) if j["title"] == "Draft mappings"]
-    assert job["status"] == "succeeded"
-    assert job["log"].count("draft_mappings ok") == 2
-    detail = pending(staged)
-    assert detail["change_set"]["scope"]["kind"] == "mapping_draft"
-    assert [i["label"] for i in detail["items"]] == [
-        "core.dim_customer: Shop",
-        "core.fact_sales: Shop",
+    rows = suggested(staged)
+    # customer_no is unchanged: nothing; name is the AI's: a change; city was edited: a conflict.
+    assert [(r["kind"], r["column_name"]) for r in rows] == [
+        ("change", "name"),
+        ("conflict", "city"),
+    ]
+    assert rows[1]["current"]["sql_expression"] == f"UPPER({CUSTOMERS}.city)"
+    assert rows[1]["mapping"]["sql_expression"] == f"{CUSTOMERS}.city"
+
+    accept(staged, rows[1]["id"])  # the member takes the AI's value back
+
+    city = columns(staged, core[CUSTOMER]["id"])["city"]
+    assert city["sql_expression"] == f"{CUSTOMERS}.city" and city["edited"] is False
+
+
+def test_a_suggestion_whose_mapping_changed_since_is_stale(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [customer_draft()])
+    accept_all(staged)
+    changed = customer_draft()
+    changed["branches"][0]["columns"][1]["sql_expression"] = f"UPPER({CUSTOMERS}.name)"
+    run(staged, fake_llm, [changed])
+    [row] = suggested(staged)
+    by_name = columns(staged, core[CUSTOMER]["id"])
+    [shop] = mapping(staged, core[CUSTOMER]["id"])["branches"]
+    response = staged.client("editor").put(
+        f"{dw(staged)}/tables/{core[CUSTOMER]['id']}/mapping/branches/{shop['id']}"
+        f"/columns/{by_name['name']['column_id']}",
+        json={
+            "mapping_type": "derived",
+            "sql_expression": f"LOWER({CUSTOMERS}.name)",
+            "version": by_name["name"]["version"],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    error = accept(staged, row["id"], 409).json()["error"]
+
+    assert error["code"] == "suggestion_stale"
+    assert error["message"] == (
+        "The mappings changed since this was suggested: reject it, or redraft dim_customer."
+    )
+
+
+def test_a_table_rule_needs_its_branches_and_a_reject_cascades(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    run(staged, fake_llm, [two_systems()])
+
+    rows = suggested(staged)
+    assert [(r["kind"], r["branch_name"]) for r in rows] == [
+        ("branch", "Shop"),
+        ("branch", "Web"),
+        ("rule", None),
+    ]
+    rule = rows[2]
+    assert set(rule["depends_on"]) == {rows[0]["id"], rows[1]["id"]}
+    assert rule["rule"] == {
+        "integration_rule": "One row per customer number; the shop wins.",
+        "match_keys": ["customer_no"],
+    }
+    error = accept(staged, rule["id"], 409).json()["error"]
+    assert error["code"] == "suggestion_blocked"
+
+    assert set(reject(staged, rows[1]["id"])) == {rows[1]["id"], rule["id"]}
+    assert [r["branch_name"] for r in suggested(staged)] == ["Shop"]
+
+
+def test_an_accepted_table_rule_applies(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [two_systems()])
+
+    accept_all(staged)
+
+    view = mapping(staged, core[CUSTOMER]["id"])
+    assert [b["name"] for b in view["branches"]] == ["Shop", "Web"]
+    assert view["integration_rule"] == "One row per customer number; the shop wins."
+    assert view["match_keys"] == ["customer_no"]
+
+
+def test_a_rerun_replaces_waiting_rows_and_a_table_run_only_its_own(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    run(staged, fake_llm, [customer_draft(), sales_draft()])
+    first = {r["table_name"]: r["id"] for r in suggested(staged)}
+
+    job = run(staged, fake_llm, [customer_draft("Store")], tables=["dim_customer"])
+
+    assert job["title"] == f"Draft the mappings of {CUSTOMER}"
+    rows = suggested(staged)
+    assert [(r["table_name"], r["branch_name"]) for r in rows] == [
+        ("fact_sales", "Shop"),
+        ("dim_customer", "Store"),
+    ]
+    assert rows[0]["id"] == first["fact_sales"]  # the other table's row waits on
+
+    run(staged, fake_llm, [customer_draft()])  # the whole Layer: every waiting row goes
+
+    assert [(r["table_name"], r["branch_name"]) for r in suggested(staged)] == [
+        ("dim_customer", "Shop")
     ]
 
-    accept(staged, detail["change_set"]["id"])
 
-    [branch] = mapping(staged, core["core.fact_sales"]["id"])["branches"]
-    by_name = {c["column_name"]: c for c in branch["columns"]}
-    lookup = by_name["dim_customer_key"]
-    assert lookup["mapping_type"] == "lookup"
-    assert lookup["lookup"]["nk_inputs"] == [f"{CUSTOMERS}.customer_no"]
-    assert lookup["lookup"]["dimension_name"] == "dim_customer"
-    assert by_name["amount"]["sql_expression"] == f"{ORDERS}.amount"
-    lineage = staged.client("viewer").get(
-        f"{dw(staged)}/lineage/columns/{by_name['amount']['column_id']}"
+def test_a_table_run_takes_only_tables_of_its_layer(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    response = staged.client("editor").post(
+        f"{dw(staged)}/mapping-drafts/mart", json={"tables": ["dim_customer"]}
     )
-    assert lineage.status_code == 200, lineage.text
-    # Upstream also reaches the staging mappings; the one edge into the column is the draft's.
-    [edge] = [
-        e
-        for e in lineage.json()["edges"]
-        if e["kind"] == "value" and e["to_id"] == by_name["amount"]["column_id"]
-    ]
-    assert edge["from_label"].endswith("orders.amount")
-
-
-# -- the job's collection, without a database -----------------------------------------------
-
-
-def item(table_id: uuid.UUID, key: str = "map0") -> ProposedItem:
-    return ProposedItem(
-        key=key,
-        object_type="mapping_draft",
-        operation="create",
-        payload={"table_id": str(table_id), "branch": {}, "columns": []},
-    )
-
-
-def test_drafting_a_table_again_replaces_its_earlier_items():
-    one, two = uuid.uuid4(), uuid.uuid4()
-    proposals = Proposals()
-    proposals.add_mapping_draft(MappingDraftPlan([item(one), item(two, "map1")], [one, two]))
-
-    total = proposals.add_mapping_draft(MappingDraftPlan([item(one)], [one]))
-
-    plan = proposals.mapping_draft()
-    assert total == 2
-    assert [i.payload["table_id"] for i in plan.items] == [str(two), str(one)]
-    assert [i.key for i in plan.items] == ["map0", "map1"]  # keys stay unique
-    assert plan.scope == {"kind": "mapping_draft", "table_ids": sorted([str(one), str(two)])}
+    assert response.status_code in (409, 422), response.text

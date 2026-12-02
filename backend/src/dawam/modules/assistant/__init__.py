@@ -53,6 +53,8 @@ from .internal.tools import ASSISTANT_JOB, ToolRegistry, ToolServices
 from .kpi_job_api import dw_router as dw_kpi_job_router
 from .kpi_job_api import router as kpi_job_router
 from .kpi_suggestions import KPI_SUGGEST_JOB, KpiSuggestionJobs
+from .mapping_draft_api import router as mapping_draft_router
+from .mapping_drafts import MAPPING_DRAFT_JOB, MappingDraftJobs
 from .service import (
     AssistantService,
     ChatMessage,
@@ -75,6 +77,7 @@ router.include_router(admin_router)
 router.include_router(kpi_job_router)
 router.include_router(dw_kpi_job_router)
 router.include_router(dw_generation_router)
+router.include_router(mapping_draft_router)
 
 __all__ = [
     "ASSISTANT_JOB",
@@ -82,6 +85,7 @@ __all__ = [
     "DEFAULT_MAX_TOOL_CALLS",
     "DW_GENERATE_JOB",
     "KPI_SUGGEST_JOB",
+    "MAPPING_DRAFT_JOB",
     "AssistantService",
     "ChatMessage",
     "Completed",
@@ -91,6 +95,7 @@ __all__ = [
     "FeedbackItem",
     "FeedbackView",
     "KpiSuggestionJobs",
+    "MappingDraftJobs",
     "PageContext",
     "RunView",
     "Sender",

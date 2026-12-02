@@ -123,6 +123,8 @@ class ColumnMappingView:
     lookup: dict[str, Any] | None
     """A lookup's spec with its ``dimension_id`` and ``dimension_name``; ``sql_expression``
     then shows the SQL that resolves the key (derived, never stored)."""
+    edited: bool = False
+    """A member changed it by hand since the AI wrote it."""
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,15 @@ def _snapshot(record: ColumnMappingRecord) -> dict[str, Any]:
         "sql_expression": record.sql_expression,
         "lookup": record.lookup,
     }
+
+
+def mark_edited(
+    record: ColumnMappingRecord | MappingBranchRecord | TableMappingRecord, fields: list[str]
+) -> None:
+    """A hand save changed ``fields``: a later mapping draft suggests a change to one only as
+    a conflict (spec §6.9 "AI generation")."""
+    if fields:
+        record.edited_fields = sorted({*(record.edited_fields or []), *fields})
 
 
 def purge_edges_reading(db: Session, column_ids: list[uuid.UUID]) -> None:
@@ -403,6 +414,7 @@ class MappingService:
             self._note_new_inputs(db, workspace_id, table, read_before)
             after = _snapshot(record)
             changed = [f for f in after if before is None or before[f] != after[f]]
+            mark_edited(record, changed)
             if before is None or changed:
                 record_audit(
                     db,
@@ -481,6 +493,7 @@ class MappingService:
             after = self._table_snapshot(mapping)
             changed = [f for f in after if before[f] != after[f]]
             if changed:
+                mark_edited(mapping, changed)
                 mapping.version += 1
                 mapping.updated_at = now
                 record_audit(
@@ -566,6 +579,7 @@ class MappingService:
             if changed:
                 for f in changed:
                     setattr(branch, f, values[f])
+                mark_edited(branch, changed)
                 read_before = table_inputs(db, table.id)
                 self._replace_branch_edges(db, warehouse, table, branch, parts)
                 self._note_new_inputs(db, workspace_id, table, read_before)
@@ -1178,6 +1192,7 @@ class MappingService:
             validation=record.validation,
             version=record.version,
             lookup=lookup,
+            edited=bool(record.edited_fields),
         )
 
     def _view(self, db: Session, table: DwTableRecord) -> TableMappingView:

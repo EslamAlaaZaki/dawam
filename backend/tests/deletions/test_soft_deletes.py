@@ -275,7 +275,7 @@ def test_purging_a_table_names_the_kpis_that_lose_their_links(warehouse: RoleCli
     assert links["items"] == []
 
 
-def test_a_deleted_generated_or_staging_table_keeps_a_tombstone(warehouse: RoleClients):
+def test_a_purged_staging_table_comes_back_at_the_next_generation(warehouse: RoleClients):
     system = add_system(warehouse, "crm")
     seed(warehouse, system, "public", {"customers": CUSTOMER})
     assert generate(warehouse).status_code == 200
@@ -283,12 +283,11 @@ def test_a_deleted_generated_or_staging_table_keeps_a_tombstone(warehouse: RoleC
     owner = warehouse.client("owner")
 
     assert owner.delete(f"{base(warehouse)}/tables/{staging['id']}").status_code == 204
+    assert generate(warehouse).json()["tables_created"] == 0  # deleted, not yet purged
     assert owner.delete(f"{deleted(warehouse)}/tables/{staging['id']}").status_code == 204
 
-    assert [r[0] for r in query(warehouse, "select object_type from tombstones")] == [
-        "staging_table"
-    ]
-    assert generate(warehouse).json()["tables_created"] == 0
+    # Nothing remembers the delete (#680).
+    assert generate(warehouse).json()["tables_created"] == 1
 
 
 def test_an_unknown_or_present_object_cannot_be_purged(warehouse: RoleClients):

@@ -30,7 +30,6 @@ from .tables import (
     DwTableRecord,
     MappingBranchRecord,
     TableMappingRecord,
-    TombstoneRecord,
 )
 
 _UPPER = {below: layer for layer, below in SOURCE_LAYER.items()}
@@ -262,8 +261,8 @@ def purge_dw_table(
     db: Session, workspace_id: uuid.UUID, table_id: uuid.UUID, *, actor_id: uuid.UUID, at: datetime
 ) -> DeletedDwTable | None:
     """Delete a soft-deleted table for good, with its columns and mapping; ``None`` if it is
-    not a soft-deleted table of the Workspace. Its Tombstone (a Staging Table or a generated
-    table) stays, so sync and regeneration never bring it back."""
+    not a soft-deleted table of the Workspace. Nothing remembers it: sync and the AI's runs
+    may bring it back."""
     table = _deleted_table(db, workspace_id, table_id, lock=True)
     if table is None:
         return None
@@ -323,17 +322,9 @@ def purge_staging(
     at: datetime,
 ) -> None:
     """Delete the Staging Tables of the given Source Tables (a deleted Source System's) for
-    good, with their columns and staging mappings, and drop their Tombstones: the Source
-    Tables they stood for are going too. Branches reading them stay, broken."""
+    good, with their columns and staging mappings: the Source Tables they stood for are going
+    too. Branches reading them stay, broken."""
     warehouse, tables = _staging_of(db, workspace_id, source_table_ids, lock=True)
     if warehouse is None:
         return
     _delete_tables(db, workspace_id, tables, actor_id=actor_id, at=at)
-    if source_table_ids:
-        db.execute(
-            sa.delete(TombstoneRecord).where(
-                TombstoneRecord.data_warehouse_id == warehouse.id,
-                TombstoneRecord.object_type == "staging_table",
-                TombstoneRecord.src_object_id.in_(list(source_table_ids)),
-            )
-        )

@@ -151,8 +151,7 @@ def drop_removed_staging(
 ) -> ProposedChangeSet:
     """Propose a **drop removed** Change Set (owners and editors may ask; only an owner can
     accept its items): delete the `source_removed` staging tables and columns that no mapping
-    reads. A Staging Table deleted this way keeps a Tombstone. 404 `not_set_up` before the Data
-    Warehouse is set up."""
+    reads. 404 `not_set_up` before the Data Warehouse is set up."""
     return _proposed(staging.drop_removed(user, workspace_id))
 
 

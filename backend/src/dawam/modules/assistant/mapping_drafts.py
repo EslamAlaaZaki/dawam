@@ -1,0 +1,558 @@
+"""Mapping drafts as a background job, one per Layer (spec §6.9 "AI generation", story 101).
+
+An owner or editor presses **Draft Core mappings** on Core > Mappings, or **Draft Mart
+mappings** on Mart > Mappings (``start``); **Redraft mappings** in an open table's menu runs
+the same job for that table only (``start`` with ``tables``). The Assistant's
+``draft_core_mappings`` and ``draft_mart_mappings`` start the same jobs, with the same checks,
+for the whole Layer or a list of its tables. A ``mapping_draft`` job (``run`` is its handler)
+runs the agent loop as that member: the model reads the inputs a few tables at a time with
+``draft_mappings`` (``tables``), looks up what helps, then sends those tables' mappings in
+``drafts``; ``MappingDraftService.plan`` checks them as a save would and the model fixes what it
+reports. When the job ends, the drafts are stored as suggestions
+(``MappingSuggestionService.replace``) for the member to accept or reject in Mappings >
+Suggested. Nothing changes until then; no Change Set is made.
+
+One run per Layer at a time, a table run included: a second start is refused (409
+``mapping_draft_running``). Mart does not wait for Core's mappings.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import time
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import sqlalchemy as sa
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.orm import Session
+
+from dawam.modules.auth import User
+from dawam.modules.jobs import (
+    PRIORITY_NORMAL,
+    FinishedNotice,
+    Job,
+    JobCancelledError,
+    JobContext,
+    JobService,
+)
+from dawam.modules.llm import Message, RoleService, ToolSpec, WorkspaceAiService
+from dawam.modules.warehouse import (
+    DraftBranch,
+    DraftColumn,
+    DraftNote,
+    DraftTable,
+    MappingDraftPlan,
+    MappingDraftService,
+    MappingSuggestionService,
+)
+from dawam.modules.warehouse.mapping_draft import MAX_INPUT_TABLES, PlannedTable
+from dawam.modules.workspaces import Action, WorkspaceService
+from dawam.platform.errors import ApiError
+from dawam.platform.pii_validators import redact_text
+
+from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
+from .internal.prompt import SYSTEM_PROMPT, today_line
+from .internal.tools import ToolRegistry, _drop_titles, _json
+
+MAPPING_DRAFT_JOB = "mapping_draft"
+LAYER_LABELS = {"core": "Core", "mart": "Mart"}
+MAX_TOOL_CALLS = 60
+STOP_POLL_SECONDS = 1.0
+DRAFT = "draft_mappings"
+LOOKUPS = frozenset(
+    {"search_workspace", "get_object", "get_relationships", "search_documents", "list_kpis"}
+)
+
+MAPPING_DRAFT_NOTE = (
+    "Draft each target table as one or more branches (a table fed by several staging tables or "
+    "systems has one branch for each; branches are combined with UNION ALL). A branch names "
+    "its `driving_input` (a table of the Layer below: staging for Core, Core for Mart), its "
+    "`joins` and `filters` (SQL parts in the target platform's dialect) and, for an aggregate "
+    "table, `group_by`. Map each column in `columns` with a plain-language `rule_text` and, for "
+    "direct, derived or constant, a `sql_expression` in the dialect, writing every input as "
+    "table.column of the Layer below. `direct` is one column; `constant` reads none. A Core "
+    "fact's foreign key (role fk) is a `lookup` with the staging natural-key columns of its "
+    "dimension (and the as-of date for an SCD2 one) as `staging_table.column`; give no SQL. "
+    "Use `not_in_branch` for a column a branch cannot supply (it becomes NULL). Skip surrogate "
+    "keys and SCD or audit columns: DAWAM maps them. A table fed by two or more branches also "
+    "gets its `integration_rule` (how the branches combine, in plain words) and `match_keys` "
+    "(its columns that identify one row across them). Reuse an existing branch's name to fill "
+    "its unmapped columns; keep a mapping that is right as it is (`mapped` shows it): a "
+    "different value is suggested as a change, and a member's edit is never overwritten "
+    "unless they accept."
+)
+
+JOB_PROMPT = """\
+
+
+Background job, mapping drafts:
+- You draft the mappings of the Data Warehouse tables named in the task.
+- Call draft_mappings with `tables` (at most 10 at a time) to read their inputs. Look up \
+source tables, relationships or documents with your other tools where that helps.
+- Then call draft_mappings with `drafts` for the tables you read. If it lists problems, fix \
+them and call it again for those tables. Repeat until every table is drafted.
+- Your drafts are not applied: the member accepts or rejects each change they make.
+- Finish with one short sentence.\
+"""
+
+
+class _DraftLookup(BaseModel):
+    nk_inputs: list[str] = Field(
+        min_length=1,
+        max_length=10,
+        description="The dimension's natural-key staging columns, as `staging_table.column`.",
+    )
+    as_of_input: str | None = Field(
+        default=None,
+        max_length=300,
+        description="SCD2: the date column, as `staging_table.column`.",
+    )
+
+
+class _DraftColumn(BaseModel):
+    column: str = Field(min_length=1, max_length=128, description="The target column's name.")
+    mapping_type: Literal["direct", "derived", "constant", "lookup", "not_in_branch"]
+    sql_expression: str = Field(default="", max_length=20000)
+    rule_text: str = Field(default="", max_length=4000)
+    lookup: _DraftLookup | None = None
+
+
+class _DraftBranch(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    driving_input: str = Field(min_length=1, max_length=500)
+    joins: str = Field(default="", max_length=20000)
+    filters: str = Field(default="", max_length=20000)
+    group_by: str | None = Field(default=None, max_length=20000)
+    having: str | None = Field(default=None, max_length=20000)
+    columns: list[_DraftColumn] = Field(default_factory=list, max_length=300)
+
+
+class _DraftTableMappings(BaseModel):
+    table: str = Field(min_length=1, max_length=300, description="`name` or `layer.name`.")
+    branches: list[_DraftBranch] = Field(min_length=1, max_length=20)
+    integration_rule: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Two or more branches only: how they combine into one row per key.",
+    )
+    match_keys: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Two or more branches only: the columns that identify one row.",
+    )
+
+
+class _JobDraft(BaseModel):
+    tables: list[str] | None = Field(
+        default=None,
+        max_length=MAX_INPUT_TABLES,
+        description="Read the inputs of these tables of the run (at most 10).",
+    )
+    drafts: list[_DraftTableMappings] | None = Field(
+        default=None,
+        max_length=MAX_INPUT_TABLES,
+        description="The mappings of tables you read. Drafting a table again replaces it.",
+    )
+
+
+def _draft_table(table: _DraftTableMappings) -> DraftTable:
+    return DraftTable(
+        table.table,
+        [
+            DraftBranch(
+                **branch.model_dump(exclude={"columns"}),
+                columns=[
+                    DraftColumn(
+                        **column.model_dump(exclude={"lookup"}),
+                        lookup=column.lookup.model_dump() if column.lookup else None,
+                    )
+                    for column in branch.columns
+                ],
+            )
+            for branch in table.branches
+        ],
+        integration_rule=table.integration_rule,
+        match_keys=table.match_keys,
+    )
+
+
+def _spec() -> ToolSpec:
+    schema = _JobDraft.model_json_schema()
+    _drop_titles(schema)
+    return ToolSpec(
+        DRAFT,
+        "Read the inputs of some of this run's tables (`tables`), then send their mappings "
+        "(`drafts`): DAWAM checks them and lists any problem to fix. Nothing is applied: the "
+        "member reviews each change.",
+        schema,
+    )
+
+
+@dataclass(frozen=True)
+class MappingDraftStatus:
+    job: Job | None
+    blocked: str | None
+    """Why a run may not start: ``not_set_up``, ``no_model`` or ``no_tables``."""
+
+
+def _unavailable(reason: str, layer: str) -> ApiError:
+    messages = {
+        "not_set_up": "The Data Warehouse has not been set up yet.",
+        "no_model": "This Workspace has no agent model. An owner chooses it in the "
+        "Workspace's AI settings.",
+        "no_tables": f"Generate and accept the {LAYER_LABELS[layer]} layer first: it has no "
+        "table to map.",
+    }
+    return ApiError(409, "mapping_draft_unavailable", messages[reason], {"reason": reason})
+
+
+class ScopedMappingTools:
+    """A job's bound tools narrowed to the lookups and this run's ``draft_mappings``, whose
+    tables the job pins. The last checked draft of each table is kept."""
+
+    def __init__(
+        self,
+        tools: Any,
+        *,
+        drafts: MappingDraftService,
+        user: User,
+        workspace_id: uuid.UUID,
+        tables: Sequence[str],
+        on_drafted: Callable[[int, int], None] = lambda done, total: None,
+    ) -> None:
+        self._tools = tools
+        self._drafts = drafts
+        self._user = user
+        self._workspace_id = workspace_id
+        self._tables = list(tables)
+        self._allowed = {t.lower() for t in tables}
+        self._on_drafted = on_drafted
+        self.planned: dict[uuid.UUID, PlannedTable] = {}
+        self.notes: list[DraftNote] = []
+
+    def specs(self) -> Sequence[ToolSpec]:
+        return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
+
+    def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
+        if name == DRAFT:
+            return arguments.get("drafts") is None
+        return name in LOOKUPS
+
+    def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
+        if name in LOOKUPS:
+            return self._tools.execute(name, arguments)  # as the member, authorised again
+        if name != DRAFT:
+            return ToolOutcome(f"There is no tool called `{name}`.", "error")
+        try:
+            args = _JobDraft.model_validate(arguments)
+        except ValidationError as exc:
+            problems = "; ".join(
+                f"{'.'.join(str(p) for p in e['loc']) or 'arguments'}: {e['msg']}"
+                for e in exc.errors()
+            )
+            return ToolOutcome(f"Invalid arguments for `{name}`: {problems}", "error")
+        try:
+            return ToolOutcome(_json(self._draft(args)), "ok")
+        except ApiError as exc:
+            status = "refused" if exc.status_code in (401, 403) else "error"
+            return ToolOutcome(f"{exc.code}: {exc.message}", status)
+
+    def _ours(self, names: Sequence[str]) -> list[str]:
+        """The names that are not tables of this run."""
+        known = {t.rpartition(".")[2] for t in self._allowed} | self._allowed
+        return [n for n in names if n.strip().lower() not in known]
+
+    def _draft(self, args: _JobDraft) -> dict[str, Any]:
+        if args.drafts is None:
+            if not args.tables:
+                return {
+                    "tables": self._tables,
+                    "drafted": sorted(p.name for p in self.planned.values()),
+                    "note": f"Call again with `tables` set to at most {MAX_INPUT_TABLES} of "
+                    "these to read their inputs.",
+                }
+            other = self._ours(args.tables)
+            if other:
+                raise ApiError(
+                    422, "invalid_mapping_draft", f"Not tables of this run: {', '.join(other)}."
+                )
+            inputs = self._drafts.inputs(self._user, self._workspace_id, args.tables)
+            inputs["note"] = MAPPING_DRAFT_NOTE
+            return inputs
+        other = self._ours([d.table for d in args.drafts])
+        if other:
+            raise ApiError(
+                422, "invalid_mapping_draft", f"Not tables of this run: {', '.join(other)}."
+            )
+        try:
+            plan = self._drafts.plan(
+                self._user, self._workspace_id, [_draft_table(t) for t in args.drafts]
+            )
+        except ApiError as exc:
+            if exc.code != "invalid_mapping_draft":
+                raise
+            return {
+                "status": "not_collected",
+                "problems": (exc.details or {}).get("problems", []),
+                "note": f"{exc.message} Call again with the whole draft of these tables.",
+            }
+        for table in plan.tables:
+            self.planned[table.table_id] = table
+        self.notes.extend(plan.notes)
+        self._on_drafted(len(self.planned), len(self._tables))
+        left = len(self._tables) - len(self.planned)
+        return {
+            "status": "collected",
+            "drafted": len(self.planned),
+            "left": left,
+            "notes": [dataclasses.asdict(n) for n in plan.notes],
+            "note": "When the job ends these become suggestions the member accepts or rejects; "
+            "nothing has changed. Drafting a table again replaces its draft."
+            + (f" {left} table(s) are still to draft." if left else ""),
+        }
+
+
+class MappingDraftJobs:
+    """Starts, reads and runs ``mapping_draft`` jobs. Every method that acts for a user
+    authorizes through the workspaces module's policy."""
+
+    def __init__(
+        self,
+        engine: sa.Engine,
+        *,
+        workspaces: WorkspaceService,
+        roles: RoleService,
+        ai: WorkspaceAiService,
+        jobs: JobService,
+        drafts: MappingDraftService,
+        suggestions: MappingSuggestionService,
+        users: Callable[[uuid.UUID], User | None],
+        tools: ToolRegistry | None = None,
+        timer: Callable[[], float] = time.monotonic,
+        max_tool_calls: int = MAX_TOOL_CALLS,
+    ) -> None:
+        """``tools``: the assistant's registry, needed only to run a job."""
+        self._engine = engine
+        self._workspaces = workspaces
+        self._roles = roles
+        self._ai = ai
+        self._jobs = jobs
+        self._drafts = drafts
+        self._suggestions = suggestions
+        self._users = users
+        self._tools = tools
+        self._timer = timer
+        self._cap = max_tool_calls
+
+    def _authorize(self, user: User, workspace_id: uuid.UUID) -> None:
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
+
+    def _blocked(self, workspace_id: uuid.UUID, layer: str) -> str | None:
+        readiness = self._suggestions.readiness(workspace_id, layer)
+        if not readiness.set_up:
+            return "not_set_up"
+        try:
+            self._roles.gateway_for_role("agent", workspace_id=workspace_id)
+        except ApiError:
+            return "no_model"
+        if not readiness.has_tables:
+            return "no_tables"
+        return None
+
+    def status(self, user: User, workspace_id: uuid.UUID, layer: str) -> MappingDraftStatus:
+        """The Layer's newest run, and why a run may not start (owners and editors)."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        job = self._jobs.latest(workspace_id, MAPPING_DRAFT_JOB, {"layer": layer})
+        return MappingDraftStatus(job, self._blocked(workspace_id, layer))
+
+    def start(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        layer: str,
+        tables: Sequence[str] | None = None,
+    ) -> Job:
+        """Queue a run of the whole Layer, or of ``tables`` of it (ids, names or
+        ``layer.name``), for owners and editors who may ask the assistant. 409
+        ``mapping_draft_unavailable`` (not set up, no agent model, no table in the Layer);
+        409 ``mapping_draft_running`` while the Layer runs already; 422
+        ``invalid_mapping_draft`` for a table that is not one of the Layer's."""
+        self._authorize(user, workspace_id)
+        blocked = self._blocked(workspace_id, layer)
+        if blocked is not None:
+            raise _unavailable(blocked, layer)
+        label = LAYER_LABELS[layer]
+        if tables:
+            found = dict(self._drafts.resolve(user, workspace_id, list(tables)))
+            names = list(found.values())
+            other = [n for n in names if not n.startswith(f"{layer}.")]
+            if other:
+                raise ApiError(
+                    422,
+                    "invalid_mapping_draft",
+                    f"Not {label} tables: {', '.join(other)}.",
+                )
+            title = (
+                f"Draft the mappings of {names[0]}"
+                if len(names) == 1
+                else f"Draft the mappings of {len(names)} {label} tables"
+            )
+            extra: dict[str, Any] = {"tables": names, "table_ids": [str(i) for i in found]}
+        else:
+            self._drafts.resolve(user, workspace_id, layer=layer)
+            title = f"Draft the {label} mappings"
+            extra = {}
+        return self._submit(user, workspace_id, layer, extra, title=title)
+
+    def _submit(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        layer: str,
+        extra: Mapping[str, Any],
+        *,
+        title: str,
+    ) -> Job:
+        with Session(self._engine) as db, db.begin():
+            # One run per Layer: two clicks at once queue one job.
+            key = f"mapping_draft:{workspace_id}:{layer}"
+            db.execute(sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0))))
+            current = self._jobs.latest(
+                workspace_id, MAPPING_DRAFT_JOB, {"layer": layer}, db=db, active=True
+            )
+            if current is not None:
+                raise ApiError(
+                    409,
+                    "mapping_draft_running",
+                    f"A {LAYER_LABELS[layer]} mapping draft is already going.",
+                    {"job_id": str(current.id), "layer": layer},
+                )
+            params = {
+                "layer": layer,
+                **extra,
+                "workspace_id": str(workspace_id),
+                "user_id": str(user.id),
+            }
+            job = self._jobs.submit(
+                workspace_id,
+                MAPPING_DRAFT_JOB,
+                params,
+                title=title,
+                created_by=user.id,
+                priority=PRIORITY_NORMAL,
+                db=db,
+            )
+            return dataclasses.replace(job, params=params)  # the caller reads its Layer
+
+    # -- the job ------------------------------------------------------------------------
+
+    @staticmethod
+    def finished_notice(
+        title: str, params: Mapping[str, Any], result: Mapping[str, Any] | None
+    ) -> FinishedNotice:
+        """The finish notification: how many suggestions wait, linked to the Layer's
+        Mappings > Suggested."""
+        layer = str(params["layer"])
+        made = int((result or {}).get("suggestions", 0))
+        noun = "suggestion" if made == 1 else "suggestions"
+        return FinishedNotice(
+            f"{LAYER_LABELS[layer]} mappings: {made} {noun}. Nothing changes until you accept "
+            "them.",
+            f"mapping_{layer}_suggestions",
+            uuid.UUID(str(params["workspace_id"])),
+        )
+
+    def run(self, params: Mapping[str, Any], ctx: JobContext) -> None:
+        """The ``mapping_draft`` job handler: the agent loop over the scoped tools, as the
+        member who started it; its drafts become the Layer's (or the tables') suggestions."""
+        if self._tools is None:  # pragma: no cover - wiring
+            raise RuntimeError("Mapping drafts need the assistant's tools.")
+        workspace_id = uuid.UUID(str(params["workspace_id"]))
+        layer = str(params["layer"])
+        only = [str(t) for t in params.get("tables") or []]
+        user = self._users(uuid.UUID(str(params["user_id"])))
+        if user is None or not user.is_active:
+            raise RuntimeError("The member who started this job can no longer sign in.")
+        try:
+            self._authorize(user, workspace_id)
+            blocked = self._blocked(workspace_id, layer)
+            if blocked is not None:
+                raise _unavailable(blocked, layer)
+            names = only or [n for _, n in self._drafts.resolve(user, workspace_id, layer=layer)]
+            gateway = self._roles.gateway_for_role(
+                "agent", workspace_id=workspace_id, user_id=user.id
+            )
+        except ApiError as exc:
+            raise RuntimeError(exc.message) from exc
+
+        def drafted(done: int, total: int) -> None:
+            ctx.set_result({"done": done, "total": total})
+
+        bound = self._tools.bind(user, workspace_id, self._ai.policy(workspace_id), job=True)
+        tools = ScopedMappingTools(
+            bound,
+            drafts=self._drafts,
+            user=user,
+            workspace_id=workspace_id,
+            tables=names,
+            on_drafted=drafted,
+        )
+        ctx.set_result({"done": 0, "total": len(names)})
+        task = (
+            f"Draft the mappings of these {LAYER_LABELS[layer]} tables: {', '.join(names)}. "
+            "Read their inputs with draft_mappings (`tables`, at most 10 at a time), then send "
+            "their drafts. Repeat until every table is drafted."
+        )
+        ctx.log(f"Started: {', '.join(names)[:200]}.")
+        finished = Finished("completed", "", [], 0, 0)
+        calls = 0
+        try:
+            for event in run_agent(
+                gateway,
+                tools,
+                system=SYSTEM_PROMPT + JOB_PROMPT + today_line(),
+                history=[Message("user", task)],
+                max_tool_calls=self._cap,
+                is_cancelled=lambda: ctx.cancelled,
+                timer=self._timer,
+                delta_poll_seconds=STOP_POLL_SECONDS,
+            ):
+                if isinstance(event, ToolFinished):
+                    calls += 1
+                    ctx.log(f"{event.call.name} {event.call.status}")
+                    ctx.progress(min(95, calls * 100 // self._cap))
+                elif isinstance(event, Finished):
+                    finished = event
+                    break
+        except ApiError as exc:
+            finished = Finished("failed", "", [], 0, 0, exc.code, exc.message)
+        if finished.status == "cancelled":
+            raise JobCancelledError
+        if finished.status == "failed":
+            raise RuntimeError(
+                redact_text(finished.error_message or "The assistant could not finish.")
+            )
+        if not tools.planned:
+            raise RuntimeError("The AI ended without a draft that DAWAM could check.")
+        plan = MappingDraftPlan(list(tools.planned.values()), tools.notes)
+        ids = self._suggestions.replace(
+            workspace_id,
+            plan,
+            layer=layer,
+            table_ids=[uuid.UUID(str(i)) for i in params.get("table_ids") or []] if only else None,
+            job_id=ctx.job_id,
+        )
+        ctx.log(f"Done: {len(ids)} suggestions.")
+        ctx.set_result(
+            {
+                "suggestions": len(ids),
+                "layer": layer,
+                "tables": only or None,
+                "done": len(tools.planned),
+                "total": len(names),
+            }
+        )

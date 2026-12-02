@@ -180,7 +180,7 @@ class DeletionService:
 
     def purge_table(self, user: User, workspace_id: uuid.UUID, table_id: uuid.UUID) -> None:
         """Delete a soft-deleted DW table for good, with its columns and mapping (owners
-        only). Its Tombstone stays; branches that read it stay, broken."""
+        only). Branches that read it stay, broken; nothing remembers it."""
         self._workspaces.authorize(user, Action.DELETE_OBJECTS, workspace_id)
         now = self._clock()
         with Session(self._engine) as db, db.begin():

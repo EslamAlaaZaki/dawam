@@ -35,7 +35,7 @@ from dawam.modules.llm import (
     WorkspaceAiService,
     in_ai_call_context,
 )
-from dawam.modules.warehouse import DwSuggestionService
+from dawam.modules.warehouse import DwSuggestionService, MappingSuggestionService
 from dawam.modules.workspaces import Action, WorkspaceScope, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -87,6 +87,7 @@ from .internal.structured import strip_cards
 from .internal.supervisor import DELEGATE, SUPERVISOR_PROMPT, SpecialistAsked, Supervisor
 from .internal.tools import ToolRegistry
 from .kpi_suggestions import KpiSuggestionJobs
+from .mapping_drafts import MappingDraftJobs
 from .tables import (
     ERROR_MAX_LENGTH,
     FEEDBACK_COMMENT_MAX_LENGTH,
@@ -435,6 +436,25 @@ class AssistantService:
                 self._engine, workspaces=self._workspaces, clock=self._clock
             ),
             kpis=services.kpis,
+            users=self._users,
+            tools=self._tools,
+            timer=self._timer,
+        )
+
+    def mapping_drafts(self) -> MappingDraftJobs:
+        """The mapping draft jobs (one per Layer, or some of its tables), on this assistant's
+        model and tools."""
+        services = self._tools.services
+        return MappingDraftJobs(
+            self._engine,
+            workspaces=self._workspaces,
+            roles=self._roles,
+            ai=self._ai,
+            jobs=services.jobs,
+            drafts=services.mapping_drafts,
+            suggestions=MappingSuggestionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
             users=self._users,
             tools=self._tools,
             timer=self._timer,

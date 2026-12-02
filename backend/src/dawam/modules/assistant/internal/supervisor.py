@@ -97,14 +97,15 @@ SPECIALISTS: Mapping[str, Specialist] = {
         ),
         Specialist(
             "mapper",
-            "the mapper: drafts the source-to-DW mappings of DW tables",
+            "the mapper: starts the Core and Mart mapping drafts and reviews mappings",
             _LOOKUP
             | {
                 "get_profile",
                 "get_relationships",
                 "explore_graph",
                 "run_validation",
-                "draft_mappings",
+                "draft_core_mappings",
+                "draft_mart_mappings",
             },
         ),
         Specialist(

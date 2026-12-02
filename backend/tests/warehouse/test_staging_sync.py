@@ -317,7 +317,7 @@ def test_a_removed_source_table_is_kept_and_flagged(warehouse: RoleClients):
     assert sync(warehouse, system)["items"] == 0
 
 
-def test_a_deleted_staging_table_is_never_proposed_again(warehouse: RoleClients):
+def test_a_deleted_staging_table_is_not_proposed_again_until_purged(warehouse: RoleClients):
     system = add_system(warehouse)
     staged(warehouse, system, {"customers": CUSTOMER, "orders": [("id", "integer")]})
     orders = staging_tables(warehouse)["stg_crm_public_orders"]
@@ -329,8 +329,11 @@ def test_a_deleted_staging_table_is_never_proposed_again(warehouse: RoleClients)
     assert proposed["change_set_id"] is None
     assert generate(warehouse).json()["tables_created"] == 0
     assert set(staging_tables(warehouse)) == {"stg_crm_public_customers"}
-    [tombstone] = query(warehouse, "select object_type from tombstones")
-    assert tombstone[0] == "staging_table"
+    purged = warehouse.client("owner").delete(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/deleted/tables/{orders['id']}"
+    )
+    assert purged.status_code == 204, purged.text
+    assert sync(warehouse, system)["change_set_id"] is not None  # nothing remembers it
 
 
 def test_a_renamed_source_table_keeps_its_staging_identity(warehouse: RoleClients):
@@ -406,8 +409,6 @@ def test_drop_removed_proposes_owner_only_deletes_of_unused_removed_objects(
     remaining = staging_tables(warehouse)
     assert set(remaining) == {"stg_crm_public_customers", "stg_crm_public_orders"}
     assert "name" not in columns_of(warehouse, remaining["stg_crm_public_customers"])
-    [tombstone] = query(warehouse, "select src_object_id from tombstones")
-    assert tombstone[0] == ids["legacy"]["id"]
     assert sync(warehouse, system)["change_set_id"] is None
 
 

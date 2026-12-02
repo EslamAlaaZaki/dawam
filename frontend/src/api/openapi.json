@@ -5083,7 +5083,7 @@
           "data-warehouse-staging"
         ],
         "summary": "Drop Removed Staging",
-        "description": "Propose a **drop removed** Change Set (owners and editors may ask; only an owner can\naccept its items): delete the `source_removed` staging tables and columns that no mapping\nreads. A Staging Table deleted this way keeps a Tombstone. 404 `not_set_up` before the Data\nWarehouse is set up.",
+        "description": "Propose a **drop removed** Change Set (owners and editors may ask; only an owner can\naccept its items): delete the `source_removed` staging tables and columns that no mapping\nreads. 404 `not_set_up` before the Data Warehouse is set up.",
         "operationId": "dropRemovedStaging",
         "parameters": [
           {
@@ -5621,6 +5621,197 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RejectedDwSuggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-mappings"
+        ],
+        "summary": "List Mapping Suggestions",
+        "description": "The Layer's waiting mapping suggestions, in order (owners and editors).",
+        "operationId": "listMappingSuggestions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingSuggestionList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions/{suggestion_id}/accept": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-mappings"
+        ],
+        "summary": "Accept Mapping Suggestion",
+        "description": "Apply one suggestion as the AI's and remove it (owners and editors). 409\n`suggestion_blocked` while a branch it needs waits (\"Accept branch x first.\"); 409\n`suggestion_stale` when what it changes changed since; 422 when a save would refuse it.",
+        "operationId": "acceptMappingSuggestion",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions/{suggestion_id}/reject": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-mappings"
+        ],
+        "summary": "Reject Mapping Suggestion",
+        "description": "Remove one suggestion and every waiting one that needs it (owners and editors).\nNothing is remembered: a later run may suggest it again.",
+        "operationId": "rejectMappingSuggestion",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectedMappingSuggestions"
                 }
               }
             }
@@ -19333,6 +19524,155 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}": {
+      "get": {
+        "tags": [
+          "data-warehouse-mappings"
+        ],
+        "summary": "Get Mapping Draft",
+        "description": "The Layer's newest mapping draft run and whether one may start (owners and editors).",
+        "operationId": "getMappingDraft",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingDraftState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "data-warehouse-mappings"
+        ],
+        "summary": "Start Mapping Draft",
+        "description": "Draft the Layer's mappings with the AI (or only `tables`), as a background job (owners\nand editors): its suggestions replace the Layer's waiting ones (a table run: only those\ntables') in Mappings > Suggested; nothing changes. 409 `mapping_draft_unavailable` (not\nset up, no agent model, or no table in the Layer); 409 `mapping_draft_running` while the\nLayer runs already.",
+        "operationId": "startMappingDraft",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StartMappingDraft"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingDraftJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
       "get": {
         "tags": [
@@ -21919,6 +22259,12 @@
             "type": "integer",
             "title": "Version",
             "description": "0 until first saved."
+          },
+          "edited": {
+            "type": "boolean",
+            "title": "Edited",
+            "description": "A member changed it by hand since the AI wrote it: a later mapping draft suggests a change to it only as a conflict.",
+            "default": false
           }
         },
         "type": "object",
@@ -29680,6 +30026,177 @@
         ],
         "title": "MappingBranch"
       },
+      "MappingDraftJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "E.g. \"Draft the Core mappings\" or \"Draft the mappings of core.dim_x\"."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the job failed; null otherwise."
+          },
+          "suggestions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestions",
+            "description": "Suggestions the run left in Mappings > Suggested; null until it succeeded."
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables",
+            "description": "A table run's tables, as `layer.name`; null for the whole Layer."
+          },
+          "done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done",
+            "description": "Tables drafted so far."
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Tables the run drafts."
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "title",
+          "status",
+          "error",
+          "suggestions",
+          "tables",
+          "done",
+          "total",
+          "created_by",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "MappingDraftJob"
+      },
+      "MappingDraftState": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MappingDraftJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Layer's newest run; null if none ran."
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_set_up",
+                  "no_model",
+                  "no_tables"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked",
+            "description": "Why a run may not start now: the Data Warehouse is not set up, the Workspace has no agent model, or the Layer has no table yet. Null: it may."
+          }
+        },
+        "type": "object",
+        "required": [
+          "job",
+          "blocked"
+        ],
+        "title": "MappingDraftState"
+      },
       "MappingImportIssue": {
         "properties": {
           "sheet": {
@@ -29816,6 +30333,195 @@
           "column_name"
         ],
         "title": "MappingInput"
+      },
+      "MappingSuggestionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MappingSuggestionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "MappingSuggestionList"
+      },
+      "MappingSuggestionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "core",
+              "mart"
+            ],
+            "title": "Layer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "branch",
+              "mapping",
+              "rule",
+              "change",
+              "conflict"
+            ],
+            "title": "Kind",
+            "description": "`branch`: a new branch with its mappings; `mapping`: an unmapped column of an existing branch; `rule`: the integration rule and match keys; `change` / `conflict`: a different value for a mapping or table rule (`conflict`: a member edited it)."
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "table_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Table Id"
+          },
+          "table_name": {
+            "type": "string",
+            "title": "Table Name"
+          },
+          "table_kind": {
+            "type": "string",
+            "title": "Table Kind"
+          },
+          "branch_count": {
+            "type": "integer",
+            "title": "Branch Count",
+            "description": "The table's branches today."
+          },
+          "branch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Name"
+          },
+          "column_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Name",
+            "description": "Null for a branch or a table rule."
+          },
+          "depends_on": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Depends On",
+            "description": "Waiting suggestions to accept first; rejecting one rejects this too."
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedBranch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mapping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedMapping"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The AI's mapping of the column."
+          },
+          "current": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current",
+            "description": "A change or conflict: the mapping or table rule as it is now."
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedRule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The AI's table rule."
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "layer",
+          "kind",
+          "position",
+          "table_id",
+          "table_name",
+          "table_kind",
+          "branch_count",
+          "branch_name",
+          "column_name",
+          "depends_on",
+          "branch",
+          "mapping",
+          "current",
+          "rule",
+          "job_id",
+          "created_at"
+        ],
+        "title": "MappingSuggestionOut"
       },
       "MappingValidation": {
         "properties": {
@@ -32455,6 +33161,24 @@
           "decided_at"
         ],
         "title": "RejectedKpiSuggestion"
+      },
+      "RejectedMappingSuggestions": {
+        "properties": {
+          "removed": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Removed",
+            "description": "The suggestion and every one that needed it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "title": "RejectedMappingSuggestions"
       },
       "Relationship": {
         "properties": {
@@ -36558,6 +37282,28 @@
         ],
         "title": "StarMeasure"
       },
+      "StartMappingDraft": {
+        "properties": {
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables",
+            "description": "Only these tables of the Layer (ids or names); leave out for all of it."
+          }
+        },
+        "type": "object",
+        "title": "StartMappingDraft"
+      },
       "StartProfilingRequest": {
         "properties": {
           "table_ids": {
@@ -36704,6 +37450,117 @@
         ],
         "title": "StepResultOut"
       },
+      "SuggestedBranch": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "driving_input": {
+            "type": "string",
+            "title": "Driving Input"
+          },
+          "joins": {
+            "type": "string",
+            "title": "Joins"
+          },
+          "filters": {
+            "type": "string",
+            "title": "Filters"
+          },
+          "group_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group By"
+          },
+          "having": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Having"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedBranchColumn"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "Every mappable column of the table; `unmapped` where the branch has none."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "driving_input",
+          "joins",
+          "filters",
+          "group_by",
+          "having",
+          "columns"
+        ],
+        "title": "SuggestedBranch"
+      },
+      "SuggestedBranchColumn": {
+        "properties": {
+          "mapping_type": {
+            "type": "string",
+            "title": "Mapping Type"
+          },
+          "rule_text": {
+            "type": "string",
+            "title": "Rule Text"
+          },
+          "sql_expression": {
+            "type": "string",
+            "title": "Sql Expression",
+            "description": "In the target dialect; empty for a lookup."
+          },
+          "lookup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lookup",
+            "description": "A lookup's `{nk_inputs, as_of_input?, unknown_key}`."
+          },
+          "column_name": {
+            "type": "string",
+            "title": "Column Name"
+          },
+          "data_type": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data Type",
+            "description": "`{type, length?, precision?, scale?}`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "mapping_type",
+          "rule_text",
+          "sql_expression",
+          "lookup",
+          "column_name",
+          "data_type"
+        ],
+        "title": "SuggestedBranchColumn"
+      },
       "SuggestedChange": {
         "properties": {
           "field": {
@@ -36845,6 +37702,72 @@
           "why"
         ],
         "title": "SuggestedIndex"
+      },
+      "SuggestedMapping": {
+        "properties": {
+          "mapping_type": {
+            "type": "string",
+            "title": "Mapping Type"
+          },
+          "rule_text": {
+            "type": "string",
+            "title": "Rule Text"
+          },
+          "sql_expression": {
+            "type": "string",
+            "title": "Sql Expression",
+            "description": "In the target dialect; empty for a lookup."
+          },
+          "lookup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lookup",
+            "description": "A lookup's `{nk_inputs, as_of_input?, unknown_key}`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "mapping_type",
+          "rule_text",
+          "sql_expression",
+          "lookup"
+        ],
+        "title": "SuggestedMapping"
+      },
+      "SuggestedRule": {
+        "properties": {
+          "integration_rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integration Rule"
+          },
+          "match_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Match Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "integration_rule",
+          "match_keys"
+        ],
+        "title": "SuggestedRule"
       },
       "SuggestedTable": {
         "properties": {

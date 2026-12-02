@@ -8,10 +8,12 @@ Source Schema.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
-from dawam.modules.changesets import ChangeSetService, ProposedItem
-from dawam.modules.notifications import NotificationService
+from dawam.modules.warehouse import MappingDraftPlan, MappingSuggestionService
+from dawam.modules.warehouse.mapping_draft import PlannedBranch, PlannedTable
 from dawam.modules.workspaces import WorkspaceService
 from tests.kpis.test_kpis import kpis_path
 from tests.roles import RoleClients
@@ -529,7 +531,7 @@ def test_a_source_removed_input_is_unmapped_never_deleted(layered, warehouse: Ro
     assert problems(warehouse, "removed_input") == []
 
 
-def test_accepting_a_mapping_draft_offers_to_re_point_kpis_like_a_save(warehouse):
+def test_accepting_a_mapping_suggestion_offers_to_re_point_kpis_like_a_save(warehouse):
     fact = table(warehouse, "fact_sales", "core", "fact")
     measure = {"type": "decimal", "precision": 18, "scale": 2}
     amount = column(warehouse, fact["id"], "amount", measure, role="measure", additivity="additive")
@@ -545,42 +547,31 @@ def test_accepting_a_mapping_draft_offers_to_re_point_kpis_like_a_save(warehouse
     )
     state = warehouse.app.state
     clock = state.services.clock
-    ChangeSetService(
-        state.engine,
-        workspaces=WorkspaceService(state.engine, clock=clock),
-        handlers=state.change_set_handlers,
-        notifications=NotificationService(state.engine, clock=clock),
-        clock=clock,
-    ).propose(
-        warehouse.user("editor"),
-        warehouse.workspace_id,
-        origin="ai",
-        scope={"kind": "mapping_draft", "table_ids": [mart["id"]]},
-        title="Draft mappings",
-        items=[
-            ProposedItem(
-                key="map0",
-                object_type="mapping_draft",
-                operation="create",
-                label="mart.fact_sales_m: Core",
-                payload={
-                    "table_id": mart["id"],
-                    "branch": {"name": "Core", "driving_input": "fact_sales", "id": None},
-                    "columns": [
-                        {
-                            "column_id": amount_m["id"],
-                            "column_name": "amount",
-                            "mapping_type": "direct",
-                            "sql_expression": "fact_sales.amount",
-                        }
-                    ],
-                },
-            )
-        ],
+    branch = {"name": "Core", "driving_input": "fact_sales", "joins": "", "filters": ""}
+    column_entry = {
+        "column_id": amount_m["id"],
+        "column_name": "amount",
+        "mapping_type": "direct",
+        "rule_text": "",
+        "sql_expression": "fact_sales.amount",
+        "lookup": None,
+    }
+    planned = PlannedTable(
+        uuid.UUID(mart["id"]),
+        "mart",
+        "fact_sales_m",
+        [PlannedBranch({**branch, "group_by": None, "having": None}, [column_entry], False)],
+        None,
     )
-    [draft] = warehouse.client("editor").get(change_sets(warehouse)).json()["items"]
+    [suggestion] = MappingSuggestionService(
+        state.engine, workspaces=WorkspaceService(state.engine, clock=clock), clock=clock
+    ).replace(warehouse.workspace_id, MappingDraftPlan([planned], []), layer="mart")
 
-    accept(warehouse, draft["id"])
+    response = warehouse.client("editor").post(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/data-warehouse/mapping-suggestions/"
+        f"{suggestion}/accept"
+    )
+    assert response.status_code == 204, response.text
 
     [item] = only_propagation(warehouse)["items"]
     assert item["label"] == "[KPIs] KPI Revenue: re-point to the Mart"
