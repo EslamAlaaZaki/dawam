@@ -302,7 +302,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 93. As an editor, I want to link fact foreign keys to dimensions, give an FK a role name when one dimension plays several roles (e.g. `order_date` and `ship_date` both pointing at `dim_date`), and mark a dimension as conformed and reuse it across facts, so that the star schema and integration are captured.
 93a. As an editor, I want Mart facts and aggregates to reference Core conformed dimensions directly, without copying dimensions into the Mart, so that each dimension exists once.
 94. As a member, I want a visual star/snowflake diagram per Layer, so that I can review the design.
-95. As a member, I want a bus matrix (facts × conformed dimensions), so that the enterprise view is clear.
+95. As a member, I want the Model diagram to list the Layer's relationships as the ER diagram does (each foreign key → the key it references, with its role name, a table name opening that table's details), so that the joins are clear. (The bus matrix was dropped, #678.)
 96. As an editor, I want naming conventions per Data Warehouse (prefixes such as `dim_`/`fact_`, case style) to be validated, so that the model is consistent.
 97. As a member, I want to generate DDL for the DW Schema in the target platform's dialect, so that the design is deployable.
 98. As an editor, I want to ask for the DW Schema to be regenerated after a mandatory input changes (a new Snapshot, KPI changes, Source Schema enhancements such as classifications, SCD hints or relationships), receiving suggestions against the current model that keep every field I overrode unless I accept a change to it (shown as a conflict), so that regeneration never wipes my work.
@@ -1130,7 +1130,7 @@ GET    /jobs/{id}              POST /jobs/{id}/cancel   POST /jobs/{id}/answer
 
 **Phase 3: Source Analysis & PII** (Epics D, E, F, G, P scanning and review). Connector interface with PostgreSQL, MySQL/MariaDB, SQL Server and Oracle; Schema Import with templates and helper queries; encrypted credentials; background jobs; extraction incl. routines and views; Snapshots & diff; Source Schema browsing; profiling; relationship inference incl. routine JOIN parsing; ER diagram; documentation; documents with text extraction and search; PII scans, review queue and custom rules; AI source exploration, drafting and gaps reports.
 
-**Phase 4: KPIs, DW Modeling & Mapping model** (Epics H, I, J, R, and the mapping data model and editor from K). KPIs with AI suggestions; "Set up Data Warehouse"; staging generation and sync; table mappings, branches, lookups and the mapping editor (AI generation of Core and Mart needs them); stored lineage edges; AI generation of Core and Mart; model editor & diagrams; bus matrix; DDL export with seeds; file areas.
+**Phase 4: KPIs, DW Modeling & Mapping model** (Epics H, I, J, R, and the mapping data model and editor from K). KPIs with AI suggestions; "Set up Data Warehouse"; staging generation and sync; table mappings, branches, lookups and the mapping editor (AI generation of Core and Mart needs them); stored lineage edges; AI generation of Core and Mart; model editor & diagrams; DDL export with seeds; file areas.
 
 **Phase 5: Mapping workflow, Lineage & Propagation** (rest of Epic K, Epics L, N, P propagation and hashing). AI mapping drafts, validation, coverage, XLSX import/export, lineage graph and impact report, change propagation, audit trail, PII propagation and hashing, comments and mentions.
 

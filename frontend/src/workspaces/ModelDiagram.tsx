@@ -6,18 +6,28 @@ import { useState } from "react";
 import { useLayerModel } from "../api/dwDiagram";
 import type { ModelLayer } from "../api/dwGeneration";
 import { piiMarkLabel, usePiiMarks } from "../api/piiView";
+import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
-import { BusMatrix } from "../diagrams/BusMatrix";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 import { StarDiagram } from "../diagrams/StarDiagram";
 import { linksOf } from "../diagrams/starModel";
 import { Loading } from "../shell/Loading";
 import { ModelTableDetails } from "./ModelTableDetails";
-import { ErrorText, h4Classes } from "./parts";
+import { EmptyState, ErrorText, Hint, TableCard } from "./parts";
+import { RelationshipVisual } from "./RelationshipVisual";
 import { Segmented } from "./SourceErDiagram";
 
 /**
  * Model > Diagram: the Layer's star diagram (stories 94, 95) under the ER diagram page's
- * toolbar (search, Keys only / All columns, All lines / On hover), then its bus matrix.
+ * toolbar (search, Keys only / All columns, All lines / On hover), then its relationships as
+ * the ER diagram lists them.
  * As on the ER diagram, tables can be dragged and a click opens a table's details in a dialog
  * (columns with their descriptions, relationships), from which Open in Tables edits it. A Mart
  * diagram also draws, dashed, the Core dimensions it references.
@@ -120,14 +130,6 @@ export function ModelDiagram({
         Drag a table to move it. Click a table to see its columns and relationships.
         {layer === "mart" && " Dashed tables are Core dimensions this Layer references."}
       </p>
-      {/* The canvas is a picture: the same relationships, readable. */}
-      <ul aria-label="Relationships" className="font-mono text-mono text-muted-foreground">
-        {links.map((l) => (
-          <li key={l.id}>
-            {l.from.name} → {l.to.name} ({l.label})
-          </li>
-        ))}
-      </ul>
       {(marked.length > 0 || influenced.length > 0) && (
         <ul aria-label="PII in the model" className="font-mono text-mono text-muted-foreground">
           {marked.map(({ t, c }) => (
@@ -140,11 +142,69 @@ export function ModelDiagram({
           ))}
         </ul>
       )}
-      <section aria-labelledby="bus-title" className="mt-3 flex flex-col gap-3">
-        <h4 id="bus-title" className={h4Classes}>
-          Bus matrix
-        </h4>
-        <BusMatrix tables={tables} />
+      <section aria-labelledby="model-relationships" className="mt-3 flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h4 id="model-relationships" className="flex items-center gap-2 text-lg font-semibold">
+            Relationships
+            <Badge className="tabular-nums">{links.length}</Badge>
+          </h4>
+          <Hint>
+            The foreign keys between this Layer&apos;s tables
+            {layer === "mart" && ", and to the Core dimensions it references"}. Each points from a
+            fact&apos;s or dimension&apos;s key column to the key of the table it references.
+          </Hint>
+        </div>
+        {links.length === 0 ? (
+          <EmptyState>No relationships yet.</EmptyState>
+        ) : (
+          <TableCard>
+            <Table aria-label="Relationships">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Relationship</TableHead>
+                  <TableHead>Role</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {links.map((l) => {
+                  const column = l.from.columns.find((c) => c.id === l.id);
+                  const key =
+                    l.to.columns.find((c) => c.role === "sk") ??
+                    l.to.columns.find((c) => c.role === "nk");
+                  return (
+                    <TableRow key={l.id}>
+                      <TableCell className="whitespace-normal">
+                        <RelationshipVisual
+                          from={{
+                            tableId: l.from.id,
+                            schema: l.from.layer,
+                            table: l.from.name,
+                            columns: column?.name ?? l.label,
+                            tag: "FK",
+                          }}
+                          to={{
+                            tableId: l.to.id,
+                            schema: l.to.layer,
+                            table: l.to.name,
+                            columns: key?.name ?? "key",
+                            tag: "PK",
+                          }}
+                          cardinality="N:1"
+                          onOpenTable={setOpenId}
+                        />
+                      </TableCell>
+                      <TableCell mono>
+                        {column?.role_name ?? (
+                          <span className="font-sans text-subtle-foreground">—</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableCard>
+        )}
       </section>
     </div>
   );

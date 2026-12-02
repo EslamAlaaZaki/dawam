@@ -93,18 +93,6 @@ const SALES = table(4, "fact_sales", {
     column(5, id(4), "amount", { role: "measure" }),
   ],
 });
-const RETURNS = table(5, "fact_returns", {
-  kind: "fact",
-  fact_type: "transactional",
-  scd_type: null,
-  columns: [
-    column(6, id(5), "customer_key", {
-      role: "fk",
-      references_table_id: id(2),
-    }),
-  ],
-});
-
 function summary(t: DwTable): DwTableSummary {
   const { columns, unknown_member, created_at, updated_at, naming_violations, ...rest } = t;
   void unknown_member;
@@ -199,11 +187,21 @@ describe("the star diagram", () => {
     expect(within(diagram).getByText("dim_date")).toBeInTheDocument();
     expect(within(diagram).getByText("dim_customer")).toBeInTheDocument();
 
-    const links = screen.getByRole("list", { name: "Relationships" });
-    expect(within(links).getByText("fact_sales → dim_date (order date)")).toBeInTheDocument();
-    expect(within(links).getByText("fact_sales → dim_date (ship date)")).toBeInTheDocument();
-    // Without a role name the column stands in.
-    expect(within(links).getByText("fact_sales → dim_customer (customer_key)")).toBeInTheDocument();
+    // The ER diagram's relationships table: FK column → the referenced table, with the role.
+    const links = screen.getByRole("table", { name: "Relationships" });
+    const rows = within(links).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent("core.fact_sales.order_date_key");
+    expect(rows[0]).toHaveTextContent("core.dim_date");
+    expect(rows[0]).toHaveTextContent("order date");
+    expect(rows[1]).toHaveTextContent("ship date");
+    // Without a role name, a dash.
+    expect(rows[2]).toHaveTextContent("core.fact_sales.customer_key");
+    expect(rows[2]).toHaveTextContent("—");
+    expect(screen.queryByRole("heading", { name: /Bus matrix/ })).not.toBeInTheDocument();
+    // A table name in it opens that table's details.
+    fireEvent.click(within(rows[2]!).getByRole("button", { name: "core.dim_customer" }));
+    expect(await screen.findByRole("dialog", { name: "core.dim_customer" })).toBeInTheDocument();
   });
 
   it("opens a table's details in a dialog, as the ER diagram does", async () => {
@@ -332,10 +330,11 @@ describe("the star diagram", () => {
     renderApp(backend([DATE, CUSTOMER, PRODUCT, mart]), `${PATH}?folder=dw/mart/model`);
     await openDiagram();
 
-    const links = await screen.findByRole("list", { name: "Relationships" });
-    expect(within(links).getByText("fact_sales → dim_date (order date)")).toBeInTheDocument();
+    const links = await screen.findByRole("table", { name: "Relationships" });
+    expect(links).toHaveTextContent("mart.fact_sales.order_date_key");
+    expect(links).toHaveTextContent("core.dim_date");
     // dim_product is not conformed, so a Mart cannot see it.
-    expect(within(links).queryByText(/dim_product/)).not.toBeInTheDocument();
+    expect(links).not.toHaveTextContent("dim_product");
   });
 
   it("has no diagram without tables, nor in Staging", async () => {
@@ -346,35 +345,3 @@ describe("the star diagram", () => {
   });
 });
 
-describe("the bus matrix", () => {
-  it("crosses facts with conformed dimensions, naming the roles", async () => {
-    renderApp(backend([DATE, CUSTOMER, PRODUCT, SALES, RETURNS]), `${PATH}?folder=dw/core/model`);
-    await openDiagram();
-
-    const matrix = await screen.findByRole("table", { name: "Bus matrix" });
-    expect(
-      within(matrix)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Fact", "dim_customer", "dim_date"]);
-
-    const sales = within(matrix).getByRole("row", { name: /fact_sales/ });
-    expect(sales).toHaveTextContent("order date, ship date");
-    expect(sales).toHaveTextContent("●");
-    const returns = within(matrix).getByRole("row", { name: /fact_returns/ });
-    expect(
-      within(returns)
-        .getAllByRole("cell")
-        .map((c) => c.textContent),
-    ).toEqual(["● customer_key", ""]);
-  });
-
-  it("explains itself when there is nothing to cross", async () => {
-    renderApp(backend([SALES]), `${PATH}?folder=dw/core/model`);
-    await openDiagram();
-
-    expect(
-      await screen.findByText(/needs at least one fact and one conformed dimension/),
-    ).toBeInTheDocument();
-  });
-});

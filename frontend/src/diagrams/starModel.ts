@@ -41,14 +41,3 @@ export function ranks(tables: DwTable[], links: Link[]): Map<string, number> {
   tables.forEach((t) => !rank.has(t.id) && rank.set(t.id, last));
   return rank;
 }
-
-/** Facts and conformed dimensions, and the roles a dimension plays for a fact. */
-export function busMatrix(tables: DwTable[]) {
-  const byName = (a: DwTable, b: DwTable) => a.name.localeCompare(b.name);
-  const facts = tables.filter(isFact).sort(byName);
-  const dimensions = tables.filter((t) => t.kind === "dimension" && t.is_conformed).sort(byName);
-  const links = linksOf(tables);
-  const roles = (fact: DwTable, dimension: DwTable) =>
-    links.filter((l) => l.from === fact && l.to === dimension).map((l) => l.label);
-  return { facts, dimensions, roles };
-}

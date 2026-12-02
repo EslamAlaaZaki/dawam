@@ -1,4 +1,4 @@
-// The star/snowflake diagram and bus matrix read the whole model of a Layer (stories 94, 95).
+// The star/snowflake diagram reads the whole model of a Layer (story 94).
 import { useQueries } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
