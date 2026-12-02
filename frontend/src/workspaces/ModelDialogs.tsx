@@ -9,13 +9,17 @@ import {
   FACT_TYPE_LABELS,
   useCreateDwColumn,
   useCreateDwTable,
+  useDeleteDwColumn,
   useDeleteDwTable,
+  useUpdateDwColumn,
   useUpdateDwTable,
   type CreateDwColumnRequest,
   type CreateDwTableRequest,
+  type DwColumn,
   type DwLayer,
   type DwTable,
   type DwTableSummary,
+  type UpdateDwColumnRequest,
 } from "../api/dwModel";
 import { Button } from "../components/ui/button";
 import {
@@ -485,6 +489,276 @@ export function AddColumnDialog({
         </DialogFooter>
       </form>
     </FormDialog>
+  );
+}
+
+type DataType = DwColumn["data_type"];
+
+/** Two spellings of one type (a missing number or null) compare equal. */
+const sameType = (a: DataType, b: DataType) =>
+  a.type === b.type &&
+  (a.length ?? null) === (b.length ?? null) &&
+  (a.precision ?? null) === (b.precision ?? null) &&
+  (a.scale ?? null) === (b.scale ?? null);
+
+/**
+ * Edit one column (owners and editors): the Add column fields, filled in. Only the fields
+ * you change are sent, so only those count as your edits. Delete column lives here too.
+ */
+export function EditColumnDialog({
+  workspaceId,
+  table,
+  column,
+  references,
+  onOpenChange,
+  reload,
+}: {
+  workspaceId: string;
+  table: DwTable;
+  /** The column being edited; null keeps the dialog closed. */
+  column: DwColumn | null;
+  references: Reference[];
+  onOpenChange: (open: boolean) => void;
+  reload: () => void;
+}) {
+  return (
+    <FormDialog
+      open={column !== null}
+      onOpenChange={onOpenChange}
+      title="Edit column"
+      description={column ? `${table.name}.${column.name}` : undefined}
+    >
+      {column && (
+        <EditColumnForm
+          // A new version (saved, or reloaded) refills the inputs.
+          key={`${column.id}-${column.version}`}
+          workspaceId={workspaceId}
+          table={table}
+          column={column}
+          references={references}
+          onClose={() => onOpenChange(false)}
+          reload={reload}
+        />
+      )}
+    </FormDialog>
+  );
+}
+
+function EditColumnForm({
+  workspaceId,
+  table,
+  column,
+  references,
+  onClose,
+  reload,
+}: {
+  workspaceId: string;
+  table: DwTable;
+  column: DwColumn;
+  references: Reference[];
+  onClose: () => void;
+  reload: () => void;
+}) {
+  const update = useUpdateDwColumn(workspaceId, table.id);
+  const remove = useDeleteDwColumn(workspaceId, table.id);
+  const conflict = update.error instanceof ApiError && update.error.code === "version_conflict";
+  const [dataType, setDataType] = useState<string>(column.data_type.type);
+  const [role, setRole] = useState<string>(column.role);
+  const roles: string[] = (
+    Object.keys(COLUMN_ROLE_LABELS) as (keyof typeof COLUMN_ROLE_LABELS)[]
+  ).filter((r) => table.kind === "fact" || (r !== "measure" && r !== "degenerate_dimension"));
+  if (!roles.includes(column.role)) {
+    roles.unshift(column.role);
+  }
+  const roleLabel = (r: string) =>
+    (COLUMN_ROLE_LABELS as Record<string, string>)[r] ?? r.replaceAll("_", " ");
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const get = (name: string) => String(data.get(name) ?? "").trim();
+    const body: UpdateDwColumnRequest = { version: column.version };
+    if (get("name") !== column.name) {
+      body.name = get("name");
+    }
+    const type = readDataType(data, dataType);
+    if (!sameType(type, column.data_type)) {
+      body.data_type = type;
+    }
+    if (role !== column.role) {
+      body.role = role as UpdateDwColumnRequest["role"];
+    }
+    const nullable = data.get("is_nullable") !== null;
+    if (nullable !== column.is_nullable) {
+      body.is_nullable = nullable;
+    }
+    if (role === "measure") {
+      const additivity = (get("additivity") || null) as DwColumn["additivity"];
+      if (additivity !== (column.additivity ?? null)) {
+        body.additivity = additivity;
+      }
+    }
+    if (role === "fk") {
+      const target = get("references_table_id") || null;
+      if (target !== (column.references_table_id ?? null)) {
+        body.references_table_id = target;
+      }
+      const roleName = get("role_name") || null;
+      if (roleName !== (column.role_name ?? null)) {
+        body.role_name = roleName;
+      }
+    }
+    const semantic = get("semantic_type") || null;
+    if (semantic !== (column.semantic_type ?? null)) {
+      body.semantic_type = semantic;
+    }
+    if (get("description") !== (column.description ?? "")) {
+      body.description = get("description");
+    }
+    if (Object.keys(body).length === 1) {
+      onClose();
+      return;
+    }
+    update.mutate(
+      { columnId: column.id, body },
+      {
+        onSuccess: () => {
+          toast.success("Saved.");
+          onClose();
+        },
+      },
+    );
+  }
+
+  return (
+    <form className={formClasses} onSubmit={onSubmit} aria-label={`Edit ${column.name}`}>
+      <label className={labelClasses}>
+        Name
+        <Input
+          name="name"
+          required
+          maxLength={128}
+          defaultValue={column.name}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+        />
+      </label>
+      <DataTypeFields type={dataType} onTypeChange={setDataType} initial={column.data_type} />
+      <label className={labelClasses}>
+        Role
+        <NativeSelect name="role" value={role} onChange={(e) => setRole(e.target.value)}>
+          {roles.map((value) => (
+            <option key={value} value={value}>
+              {roleLabel(value)}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      {role === "measure" && (
+        <label className={labelClasses}>
+          Additivity
+          <NativeSelect name="additivity" defaultValue={column.additivity ?? ""}>
+            <option value="">Not declared</option>
+            {Object.entries(ADDITIVITY_LABELS).map(([value, text]) => (
+              <option key={value} value={value}>
+                {text}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
+      {role === "fk" && (
+        <>
+          <label className={labelClasses}>
+            References
+            <NativeSelect
+              name="references_table_id"
+              required
+              defaultValue={column.references_table_id ?? ""}
+            >
+              <option value="" disabled>
+                Choose a dimension…
+              </option>
+              {references.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({LAYER_LABELS[r.layer]})
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className={labelClasses}>
+            Role name
+            <Input
+              name="role_name"
+              maxLength={128}
+              placeholder="order_date"
+              defaultValue={column.role_name ?? ""}
+            />
+          </label>
+        </>
+      )}
+      <label className={labelClasses}>
+        Semantic type
+        <Input
+          name="semantic_type"
+          maxLength={64}
+          placeholder="amount, quantity…"
+          defaultValue={column.semantic_type ?? ""}
+        />
+      </label>
+      <label className={labelClasses}>
+        Description
+        <Input name="description" maxLength={4000} defaultValue={column.description ?? ""} />
+      </label>
+      <label className={checkLabelClasses}>
+        <input
+          type="checkbox"
+          className={checkClasses}
+          name="is_nullable"
+          defaultChecked={column.is_nullable}
+        />{" "}
+        Nullable
+      </label>
+      {conflict ? (
+        <div role="alert" className="flex flex-col items-start gap-2 text-sm text-danger-strong">
+          <p>
+            Someone else changed this column since you opened it. Reload it to see their changes,
+            then edit again.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              update.reset();
+              reload();
+            }}
+          >
+            Reload
+          </Button>
+        </div>
+      ) : (
+        update.isError && <ErrorText>{update.error.message}</ErrorText>
+      )}
+      {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="destructive"
+          className="sm:me-auto"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate(column.id, { onSuccess: onClose })}
+        >
+          Delete column
+        </Button>
+        <DialogClose asChild>
+          <Button type="button">Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={update.isPending}>
+          Save
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 

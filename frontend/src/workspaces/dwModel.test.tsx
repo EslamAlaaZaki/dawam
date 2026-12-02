@@ -501,8 +501,10 @@ describe("editing a table", () => {
       name: "Table dim_customer",
     });
     fireEvent.click(
-      within(details).getByRole("button", { name: "Delete dim_customer_key" }),
+      within(details).getByRole("button", { name: "Edit dim_customer_key" }),
     );
+    const columnForm = await screen.findByRole("form", { name: "Edit dim_customer_key" });
+    fireEvent.click(within(columnForm).getByRole("button", { name: "Delete column" }));
     await waitFor(() =>
       expect(requests.find((r) => r.method === "DELETE")?.path).toBe(
         `${TABLES}/${CUSTOMER.id}/columns/${KEY.id}`,
@@ -531,7 +533,7 @@ describe("editing a table", () => {
       name: "Table dim_customer",
     });
     expect(
-      within(details).getByRole("button", { name: "Delete dim_customer_key" }),
+      within(details).getByRole("button", { name: "Edit dim_customer_key" }),
     ).toBeTruthy();
     openMenu(within(details).getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Edit table" })).toBeInTheDocument();
@@ -567,6 +569,52 @@ describe("editing a table", () => {
         grain: "One row per order line",
         fact_type: "transactional",
       },
+    });
+  });
+
+  it("renames a column, sending only what changed", async () => {
+    const requests = renderApp(
+      backend("editor", [CUSTOMER], (r) =>
+        r.method === "PATCH"
+          ? json({ ...KEY, name: "customer_key", version: 2 })
+          : undefined,
+      ),
+      `${PATH}?folder=dw/core/model`,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "dim_customer" }));
+    const details = await screen.findByRole("region", { name: "Table dim_customer" });
+    fireEvent.click(within(details).getByRole("button", { name: "Edit dim_customer_key" }));
+    const form = await screen.findByRole("form", { name: "Edit dim_customer_key" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "customer_key" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    const patch = requests.find((r) => r.method === "PATCH");
+    expect(patch?.path).toBe(`${TABLES}/${CUSTOMER.id}/columns/${KEY.id}`);
+    expect(patch?.body).toEqual({ version: 1, name: "customer_key" });
+  });
+
+  it("renames a table from its menu", async () => {
+    const requests = renderApp(
+      backend("editor", [SALES], (r) =>
+        r.method === "PATCH" ? json({ ...SALES, name: "fact_order", version: 2 }) : undefined,
+      ),
+      `${PATH}?folder=dw/core/model`,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    openMenu(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit table" }));
+    const form = await screen.findByRole("form", { name: "Edit fact_sales" });
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "fact_order" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(requests.find((r) => r.method === "PATCH")?.body).toMatchObject({
+      name: "fact_order",
     });
   });
 

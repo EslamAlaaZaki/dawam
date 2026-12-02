@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
@@ -32,7 +32,6 @@ import {
 import {
   ADDITIVITY_LABELS,
   FACT_TYPE_LABELS,
-  useDeleteDwColumn,
   useDwTable,
   useDwTables,
   type DwColumn,
@@ -79,6 +78,7 @@ import {
   AddColumnDialog,
   AddTableDialog,
   DeleteTableDialog,
+  EditColumnDialog,
   EditTableDialog,
   LAYER_LABELS,
   type Reference,
@@ -901,8 +901,15 @@ function TableDetail({
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
-  const removeColumn = useDeleteDwColumn(workspace.id, tableId);
   const [dialog, setDialog] = useState<"edit" | "column" | "delete" | null>(null);
+  const [editingColumn, setEditingColumn] = useState<string | null>(null);
+  // A menu item that opens a dialog keeps the menu from taking focus back to its trigger,
+  // which would close the dialog it just opened.
+  const openingDialog = useRef(false);
+  const openDialog = (next: "edit" | "delete") => {
+    openingDialog.current = true;
+    setDialog(next);
+  };
 
   if (table.isPending) {
     return <Loading />;
@@ -978,13 +985,22 @@ function TableDetail({
             </a>
           </Button>
           {editable && (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="icon" aria-label="More actions">
                   <MoreHorizontal aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56">
+              <DropdownMenuContent
+                align="end"
+                className="min-w-56"
+                onCloseAutoFocus={(event) => {
+                  if (openingDialog.current) {
+                    event.preventDefault();
+                    openingDialog.current = false;
+                  }
+                }}
+              >
                 {t.kind !== "generated" && (
                   <>
                     <DropdownMenuItem disabled={running} onSelect={onRegenerate}>
@@ -997,14 +1013,14 @@ function TableDetail({
                     </p>
                   </>
                 )}
-                <DropdownMenuItem onSelect={() => setDialog("edit")}>
+                <DropdownMenuItem onSelect={() => openDialog("edit")}>
                   <Pencil aria-hidden />
                   Edit table
                 </DropdownMenuItem>
                 {canDelete && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="danger" onSelect={() => setDialog("delete")}>
+                    <DropdownMenuItem variant="danger" onSelect={() => openDialog("delete")}>
                       <Trash2 aria-hidden />
                       Delete table
                     </DropdownMenuItem>
@@ -1131,12 +1147,11 @@ function TableDetail({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label={`Delete ${column.name}`}
-                      title="Delete column"
-                      disabled={removeColumn.isPending}
-                      onClick={() => removeColumn.mutate(column.id)}
+                      aria-label={`Edit ${column.name}`}
+                      title="Edit column"
+                      onClick={() => setEditingColumn(column.id)}
                     >
-                      <Trash2 aria-hidden />
+                      <Pencil aria-hidden />
                     </Button>
                   )}
                 </span>
@@ -1145,11 +1160,6 @@ function TableDetail({
           })}
         </div>
       </div>
-      {removeColumn.isError && (
-        <div className="border-t border-border px-5 py-2">
-          <ErrorText>{removeColumn.error.message}</ErrorText>
-        </div>
-      )}
       {editable && (
         <div className="border-t border-border px-5 py-2.5">
           <Button type="button" variant="ghost" size="sm" onClick={() => setDialog("column")}>
@@ -1173,6 +1183,14 @@ function TableDetail({
             references={references.filter((r) => r.id !== t.id)}
             open={dialog === "column"}
             onOpenChange={(open) => setDialog(open ? "column" : null)}
+          />
+          <EditColumnDialog
+            workspaceId={workspace.id}
+            table={t}
+            column={t.columns.find((c) => c.id === editingColumn) ?? null}
+            references={references.filter((r) => r.id !== t.id)}
+            onOpenChange={(open) => !open && setEditingColumn(null)}
+            reload={() => void table.refetch()}
           />
         </>
       )}
