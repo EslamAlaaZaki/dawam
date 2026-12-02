@@ -1,0 +1,980 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>DW generation prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Prototype only: DESIGN.md tokens as CSS variables (light on :root, dark on .dark). */
+:root{
+  --background:#FFFFFF;--surface:#FAFAFA;--surface-raised:#FFFFFF;--muted:#F4F4F5;
+  --border:#E6E6E9;--border-strong:#D4D4D8;--foreground:#16161A;--muted-foreground:#5F5F6B;--subtle-foreground:#71717A;
+  --primary:#5B5BD6;--primary-foreground:#FFFFFF;--primary-subtle:#EEEEFC;
+  --success:#16A34A;--warning:#D97706;--danger:#DC2626;--info:#0284C7;
+  --success-subtle:#16A34A1A;--warning-subtle:#D977061A;--danger-subtle:#DC26261A;--info-subtle:#0284C71A;
+  --success-strong:#15803D;--warning-strong:#B45309;--danger-strong:#B91C1C;--info-strong:#0369A1;
+  --ai-from:#6E56CF;--ai-to:#0EA5E9;--ai-subtle:#F5F3FF;
+  --shadow:0 8px 24px #0000001F;
+}
+.dark{
+  --background:#0B0B0F;--surface:#111116;--surface-raised:#17171D;--muted:#1C1C23;
+  --border:#25252D;--border-strong:#34343D;--foreground:#EDEDF0;--muted-foreground:#A1A1AA;--subtle-foreground:#8B8B95;
+  --primary:#8B8BF5;--primary-foreground:#0B0B0F;--primary-subtle:#1E1E3A;
+  --success:#4ADE80;--warning:#FBBF24;--danger:#F87171;--info:#38BDF8;
+  --success-subtle:#4ADE801F;--warning-subtle:#FBBF241F;--danger-subtle:#F871711F;--info-subtle:#38BDF81F;
+  --success-strong:#4ADE80;--warning-strong:#FBBF24;--danger-strong:#F87171;--info-strong:#38BDF8;
+  --ai-subtle:#1A1630;--shadow:0 8px 24px #00000080;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:Geist,system-ui,sans-serif;font-size:14px;line-height:20px;color:var(--foreground);background:var(--background)}
+button{font:inherit;color:inherit}
+.mono{font-family:"Geist Mono",ui-monospace,monospace}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--muted-foreground)}.subtle{color:var(--subtle-foreground)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg.i.s{width:14px;height:14px}
+
+/* shell */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);height:100vh}
+.sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:auto}
+.logo{height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;font-weight:600;border-bottom:1px solid var(--border)}
+.logo b{width:20px;height:20px;border-radius:6px;background:var(--primary);display:inline-block}
+.ws{margin:12px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface-raised);font-weight:500;display:flex;justify-content:space-between}
+.tree{list-style:none;margin:0;padding:4px 8px 16px}
+.tree li a{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;color:var(--muted-foreground);text-decoration:none;cursor:pointer;font-size:13px}
+.tree li a:hover{background:var(--muted);color:var(--foreground)}
+.tree li a.on{background:var(--primary-subtle);color:var(--primary);font-weight:500}
+.tree .l1{padding-left:24px}.tree .l2{padding-left:40px}
+.tree .ai{margin-top:8px;color:var(--foreground)}
+.tree .ai .mark{background:linear-gradient(135deg,var(--ai-from),var(--ai-to));-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:600}
+.main{display:flex;flex-direction:column;min-width:0}
+.topbar{height:48px;flex:none;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 24px;gap:8px}
+.crumbs{font-size:13px;color:var(--subtle-foreground)}.crumbs b{color:var(--foreground);font-weight:500}
+.topbar .right{margin-left:auto;display:flex;gap:4px;align-items:center}
+.iconbtn{width:32px;height:32px;display:inline-grid;place-items:center;border-radius:6px;border:0;background:none;color:var(--muted-foreground);cursor:pointer;position:relative}
+.iconbtn:hover{background:var(--muted);color:var(--foreground)}
+.iconbtn .dot{position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--info)}
+.avatar{width:26px;height:26px;border-radius:50%;background:var(--muted);display:grid;place-items:center;font-size:11px;font-weight:600;margin-left:6px}
+.page{flex:1;overflow:auto;padding:24px 24px 120px}
+
+/* atoms */
+.btn{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface-raised);font-weight:500;font-size:13px;cursor:pointer;transition:background .12s;white-space:nowrap}
+.btn:hover{background:var(--muted)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-foreground)}
+.btn.primary:hover{filter:brightness(.95)}
+.btn.ghost{border-color:transparent;background:none}.btn.ghost:hover{background:var(--muted)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.btn.danger{color:var(--danger-strong)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.btn.link{border:0;background:none;color:var(--primary);padding:0;height:auto}.btn.link:hover{text-decoration:underline;background:none}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:500;background:var(--muted);color:var(--muted-foreground);white-space:nowrap}
+.badge.accent,.badge.pk{background:var(--primary-subtle);color:var(--primary)}
+.badge.success{background:var(--success-subtle);color:var(--success-strong)}
+.badge.warning{background:var(--warning-subtle);color:var(--warning-strong)}
+.badge.danger{background:var(--danger-subtle);color:var(--danger-strong)}
+.badge.info,.badge.fk{background:var(--info-subtle);color:var(--info-strong)}
+.badge.outline{background:none;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--muted-foreground)}
+.badge .d{width:6px;height:6px;border-radius:50%;background:currentColor}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.bg-warning{background:var(--warning)}.bg-primary{background:var(--primary)}.bg-success{background:var(--success)}.bg-info{background:var(--info)}.bg-border{background:var(--border-strong)}
+.input{height:32px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-raised);padding:0 10px 0 32px;font:inherit;font-size:13px;color:var(--foreground);width:100%}
+.input:focus,.btn:focus-visible,.iconbtn:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.searchwrap{position:relative}.searchwrap svg{position:absolute;left:10px;top:8px;color:var(--subtle-foreground)}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:var(--muted)}
+.seg button{height:28px;border:0;background:none;padding:0 10px;border-radius:6px;font-size:13px;font-weight:500;color:var(--muted-foreground);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.seg button[aria-pressed=true]{background:var(--surface-raised);color:var(--foreground);box-shadow:0 0 0 1px var(--border)}
+.seg button .c{color:var(--subtle-foreground);font-variant-numeric:tabular-nums}
+.segb{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden}
+.segb button{height:30px;border:0;background:var(--surface-raised);padding:0 10px;font-size:13px;color:var(--muted-foreground);cursor:pointer}
+.segb button+button{border-left:1px solid var(--border-strong)}
+.segb button[aria-pressed=true]{background:var(--primary-subtle);color:var(--primary);font-weight:500}
+[data-tip]{position:relative}
+[data-tip]:hover::after{content:attr(data-tip);position:absolute;z-index:50;top:calc(100% + 6px);right:0;width:max-content;max-width:280px;white-space:normal;background:var(--surface-raised);color:var(--foreground);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:6px;padding:8px 10px;font-size:12px;line-height:16px;font-weight:400;text-align:left}
+
+/* page header */
+.ph{display:flex;gap:16px;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:20px;flex-wrap:wrap}
+.ph .t{flex:1;min-width:320px;display:flex;flex-direction:column;gap:8px}
+.ph h3{margin:0;font-size:24px;line-height:32px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ph p{margin:0;color:var(--muted-foreground);max-width:760px}
+.ph .acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.layers{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted-foreground);margin-right:4px}
+.layers span{padding:2px 8px;border-radius:6px;border:1px solid var(--border)}
+.layers span.on{border-color:transparent;background:var(--primary-subtle);color:var(--primary);font-weight:500}
+.stack{display:flex;flex-direction:column;gap:24px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stat{border:1px solid var(--border);border-radius:10px;background:var(--surface-raised);padding:16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.stat .l{font-size:13px;font-weight:500;color:var(--muted-foreground)}
+.stat .big{font-size:30px;line-height:36px;font-weight:600;font-variant-numeric:tabular-nums}
+.stat .big small{font-size:15px;font-weight:400;color:var(--muted-foreground)}
+.stat .n{font-size:13px;color:var(--subtle-foreground)}
+.bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted-foreground);list-style:none;margin:0;padding:0}
+.legend li{display:flex;align-items:center;gap:6px}
+.legend .sq{width:8px;height:8px;border-radius:2px}
+.strip{border:1px solid var(--border);border-radius:10px;background:var(--surface-raised);padding:12px 16px;display:flex;gap:10px;align-items:flex-start;font-size:13px}
+.strip.run{border-color:var(--info);background:var(--info-subtle)}
+.strip .x{margin-left:auto}
+.spin{animation:spin 1s linear infinite;color:var(--info)}@keyframes spin{to{transform:rotate(360deg)}}
+
+/* tabs */
+.tabsrow{display:flex;align-items:flex-end;gap:12px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.tabs{display:flex;gap:20px}
+.tab{border:0;background:none;padding:10px 0;margin-bottom:-1px;border-bottom:2px solid transparent;font-weight:500;color:var(--muted-foreground);cursor:pointer;display:flex;align-items:center;gap:6px;font-size:14px}
+.tab[aria-selected=true]{color:var(--foreground);border-color:var(--primary)}
+.tab .cnt{border-radius:6px;background:var(--muted);padding:0 6px;font-size:12px;font-weight:400;color:var(--subtle-foreground)}
+.tabsrow .tools{margin-left:auto;display:flex;gap:8px;align-items:center;padding-bottom:6px;flex-wrap:wrap}
+
+/* explorer (Staging mappings pattern) */
+.explorer{display:grid;grid-template-columns:minmax(0,19rem) minmax(0,1fr);border:1px solid var(--border);border-radius:10px;overflow:hidden;min-height:520px}
+.ex-left{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;min-width:0}
+.ex-left .s{padding:12px;border-bottom:1px solid var(--border)}
+.ex-tree{list-style:none;margin:0;padding:8px;flex:1;overflow:auto}
+.grp{display:flex;align-items:center;gap:6px;height:30px;padding:0 6px;font-size:12px;font-weight:500;color:var(--muted-foreground);cursor:pointer;border-radius:6px;user-select:none}
+.grp:hover{background:var(--muted)}
+.grp .c{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--subtle-foreground)}
+.leaf{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px 0 24px;border-radius:6px;cursor:pointer;font-size:13px;min-width:0}
+.leaf:hover{background:var(--muted)}
+.leaf.on{background:var(--primary-subtle);color:var(--primary)}
+.leaf .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.leaf .k{font-size:11px;color:var(--warning-strong);font-variant-numeric:tabular-nums}
+.ex-left .lg{border-top:1px solid var(--border);padding:8px 16px 12px}
+.ex-right{background:var(--surface-raised);min-width:0;display:flex;flex-direction:column}
+.dh{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:16px 20px;border-bottom:1px solid var(--border)}
+.dh h5{margin:0;font-size:20px;line-height:28px;font-weight:500;word-break:break-all}
+.dh .meta{margin-left:auto;font-size:13px;color:var(--muted-foreground);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dsub{padding:12px 20px;border-bottom:1px solid var(--border);display:flex;gap:24px;flex-wrap:wrap;font-size:13px}
+.dsub dt{font-size:12px;color:var(--subtle-foreground);font-weight:500}.dsub dd{margin:2px 0 0}
+.dsub dl{margin:0}
+.grid{display:grid;gap:12px;align-items:center}
+.cols{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 8rem minmax(0,1.7fr) 2rem}
+.ghead{padding:10px 20px;border-bottom:1px solid var(--border);font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.grow{padding:4px 20px;min-height:40px;border-bottom:1px solid var(--muted);font-size:13px}
+.grow:last-child{border-bottom:0}
+.grow.sys{color:var(--muted-foreground)}
+.cell{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.cell .mono{word-break:break-all}
+.addrow{padding:10px 20px;border-top:1px solid var(--border)}
+
+/* menu */
+.menuwrap{position:relative}
+.menu{position:absolute;right:0;top:36px;z-index:40;min-width:220px;background:var(--surface-raised);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);padding:4px}
+.menu button{width:100%;display:flex;align-items:center;gap:8px;border:0;background:none;text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer;font-size:13px}
+.menu button:hover{background:var(--muted)}
+.menu .sep{height:1px;background:var(--border);margin:4px 0}
+.menu .hint{font-size:12px;color:var(--subtle-foreground);padding:0 8px 6px 32px;line-height:16px}
+
+/* suggested list */
+.sg{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface-raised)}
+.sgc{grid-template-columns:7.5rem minmax(0,1.3fr) minmax(0,2fr) minmax(0,1fr) 10rem}
+.sg .ghead{background:var(--surface)}
+.sgg{display:flex;align-items:center;gap:8px;padding:8px 20px;background:var(--surface);border-bottom:1px solid var(--border);border-top:1px solid var(--border);font-size:13px}
+.sg .sgg:first-of-type{border-top:0}
+.sgr{padding:6px 20px;min-height:44px;border-bottom:1px solid var(--muted);font-size:13px;cursor:pointer}
+.sgr:hover{background:var(--muted)}
+.sgr.open{background:var(--primary-subtle)}
+.sgr .acts{display:flex;gap:6px;justify-content:flex-end}
+.chev{transition:transform .12s;color:var(--subtle-foreground)}.open .chev{transform:rotate(90deg)}
+.det{padding:16px 20px 20px 56px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;gap:12px;font-size:13px}
+.mini{border:1px solid var(--border);border-radius:8px;background:var(--surface-raised);overflow:hidden}
+.mini .ghead{padding:8px 14px}.mini .grow{padding:2px 14px;min-height:34px}
+.cmp{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr);gap:10px;align-items:stretch;max-width:860px}
+.cmp .box{border:1px solid var(--border);border-radius:8px;background:var(--surface-raised);padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.cmp .box .h{font-size:12px;font-weight:500;color:var(--subtle-foreground)}
+.cmp .box.mine{border-color:var(--primary)}
+.cmp .ar{display:grid;place-items:center;color:var(--subtle-foreground)}
+.note{font-size:12px;color:var(--subtle-foreground)}
+.empty{border:1px dashed var(--border-strong);border-radius:10px;padding:40px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px}
+.empty h4{margin:0;font-size:15px;font-weight:500}.empty p{margin:0;color:var(--muted-foreground);max-width:520px}
+
+/* diagram (ER diagram pattern) */
+.dg{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}
+.dg .tb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border);background:var(--surface-raised)}
+.canvas{position:relative;overflow:auto;height:640px;background-image:radial-gradient(var(--border) 1px,transparent 1px);background-size:16px 16px}
+.node{position:absolute;width:236px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface-raised);font-size:12px;cursor:pointer;box-shadow:0 1px 0 #0000000A}
+.node:hover,.node.on{border-color:var(--primary)}
+.node.ext{border-style:dashed}
+.node .nh{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--border);font-weight:500}
+.node .nh .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.node.fact .nh{background:var(--primary-subtle)}
+.node .nr{display:flex;gap:6px;align-items:center;height:22px;padding:0 10px}
+.node .nr .mono{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.node .nr .ty{color:var(--subtle-foreground)}
+.tag{font-size:10px;font-weight:600;padding:0 4px;border-radius:4px;line-height:15px}
+.tag.pk{background:var(--primary-subtle);color:var(--primary)}.tag.fk{background:var(--info-subtle);color:var(--info-strong)}
+svg.lines{position:absolute;left:0;top:0;pointer-events:none}
+svg.lines path{fill:none;stroke:var(--info);stroke-width:1.4;opacity:.75}
+svg.lines path.dim{opacity:.12}
+svg.lines path.hi{stroke-width:2.2;opacity:1}
+
+/* dialog, toast */
+.scrim{position:fixed;inset:0;background:#0000004D;display:grid;place-items:center;z-index:80}
+.dialog{width:min(520px,92vw);background:var(--surface-raised);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:20px;display:flex;flex-direction:column;gap:12px}
+.dialog h4{margin:0;font-size:18px;line-height:28px;font-weight:600}
+.dialog p{margin:0;color:var(--muted-foreground)}
+.dialog ul{margin:0;padding-left:18px}
+.dialog .f{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.toasts{position:fixed;right:20px;bottom:76px;display:flex;flex-direction:column;gap:8px;z-index:70}
+.toast{background:var(--surface-raised);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);padding:12px 14px;display:flex;gap:10px;align-items:flex-start;width:340px;font-size:13px}
+
+/* assistant (the only place with gradient and the mark) */
+.asst{position:fixed;top:0;right:0;bottom:0;width:420px;background:var(--surface-raised);border-left:1px solid var(--border);box-shadow:var(--shadow);display:flex;flex-direction:column;z-index:60}
+.asst .ah{padding:12px 16px;display:flex;align-items:center;gap:8px;font-weight:600;border-bottom:1px solid transparent;border-image:linear-gradient(135deg,var(--ai-from),var(--ai-to)) 1}
+.asst .mark{background:linear-gradient(135deg,var(--ai-from),var(--ai-to));-webkit-background-clip:text;background-clip:text;color:transparent}
+.asst .msgs{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:88%;padding:10px 12px;border-radius:10px;font-size:13px}
+.msg.u{align-self:flex-end;background:var(--muted)}
+.msg.a{align-self:flex-start;background:var(--ai-subtle)}
+.msg.a .who{font-size:12px;font-weight:600;margin-bottom:4px}
+.job{margin-top:8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-raised);padding:10px;display:flex;flex-direction:column;gap:6px}
+.asst .chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 8px}
+.chip{border:1px solid var(--border-strong);border-radius:999px;background:var(--surface-raised);padding:4px 10px;font-size:12px;cursor:pointer}
+.chip:hover{background:var(--muted)}
+.asst .in{margin:0 16px 16px;border:1px solid var(--border-strong);border-radius:10px;padding:10px 12px;color:var(--subtle-foreground);font-size:13px}
+
+/* narrow widths */
+.page{padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}
+.ex-right{overflow-x:auto}
+.ex-right>section{min-width:640px}
+.sgwrap{overflow-x:auto;border-radius:10px}
+.sgwrap .sg{min-width:860px}
+@media(max-width:1000px){.app{grid-template-columns:minmax(0,1fr)}.sidebar{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.explorer{grid-template-columns:minmax(0,1fr)}.ex-left{border-right:0;border-bottom:1px solid var(--border);max-height:280px}.page{padding-left:16px;padding-right:16px}.ph .t{min-width:0}.tabsrow .tools{margin-left:0}}
+@media(max-width:520px){.stats{grid-template-columns:minmax(0,1fr)}.proto span{display:none}}
+.asst{width:min(420px,100vw)}
+.proto{bottom:calc(14px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 24px);flex-wrap:wrap}
+/* prototype bar */
+.proto{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:90;display:flex;gap:10px;align-items:center;background:#16161A;color:#EDEDF0;border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 8px 24px #00000059}
+.proto b{color:#FBBF24;font-weight:600}
+.proto select,.proto button{font:inherit;font-size:12px;background:#25252D;color:#EDEDF0;border:1px solid #34343D;border-radius:6px;height:26px;padding:0 8px;cursor:pointer}
+</style>
+<div class="app">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar" id="topbar"></header>
+    <main class="page" id="page"></main>
+  </div>
+</div>
+<div id="asst-root"></div>
+<div id="modal-root"></div>
+<div class="toasts" id="toasts"></div>
+<div class="proto" role="region" aria-label="Prototype controls">
+  <b>PROTOTYPE</b><span>throwaway, data in memory</span>
+  <label>Start from <select id="scenario">
+    <option value="first">First run: Core and Mart empty</option>
+    <option value="rerun">Rerun: Core accepted, then edited</option>
+  </select></label>
+  <label>Page <select id="pagesel"><option value="core">Core › Model</option><option value="mart">Mart › Model</option></select></label>
+  <button data-act="reset">Reset</button>
+  <button data-act="asst">Assistant</button>
+  </div>
+
+<script>
+/* ---------- icons ---------- */
+const P = {
+  db:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+  table:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+  chev:'<path d="m9 18 6-6-6-6"/>', down:'<path d="m6 9 6 6 6-6"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  refresh:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  layers:'<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
+  more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  pencil:'<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>', x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  arrow:'<path d="M5 12h14M12 5l7 7-7 7"/>', loader:'<path d="M21 12a9 9 0 1 1-6.2-8.6"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  jobs:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>', trash:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  link:'<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  fork:'<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v1a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9M12 12v3"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  folder:'<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
+  lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+};
+const ic = (n, c='') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- the AI's target design (what a run proposes) ---------- */
+const AUDIT = () => [c('dw_created_ts','timestamptz','audit',{sys:1}), c('dw_updated_ts','timestamptz','audit',{sys:1}), c('source_system','string(10)','audit',{sys:1})];
+function c(n,t,role,x={}){ return {n,t,role,...x}; }
+function dim(name, scd, nk, attrs, x){
+  const base = name.replace(/^dim_/,'');
+  const cols = [c(base+'_key','bigint','sk',{sys:1}), c(nk[0],nk[1],'nk'), ...attrs.map(a=>c(a[0],a[1],'attribute'))];
+  if (scd===2) cols.push(c('valid_from','timestamp','history',{sys:1}),c('valid_to','timestamp','history',{sys:1}),c('is_current','boolean','history',{sys:1}),c('row_hash','char(64)','history',{sys:1}));
+  return {name, kind:'dimension', scd, cols:[...cols, ...AUDIT()], ...x};
+}
+function fact(name, x, cols){ return {name, kind:'fact', cols:[...cols, ...AUDIT()], ...x}; }
+const fk = (n, ref, x={}) => c(n,'bigint','fk',{ref,...x});
+const DATE = () => ({name:'dim_date', kind:'generated', desc:'Built-in date dimension: 2024 to 2026, Hijri attributes, weekend Friday and Saturday. Seeded by DAWAM.',
+  cols:[c('date_key','integer','sk',{sys:1}),c('full_date','date','attribute',{sys:1}),c('day_of_week','smallint','attribute',{sys:1}),c('is_weekend','boolean','attribute',{sys:1}),c('month','smallint','attribute',{sys:1}),c('quarter','smallint','attribute',{sys:1}),c('year','smallint','attribute',{sys:1}),c('hijri_date','string(10)','attribute',{sys:1}),c('hijri_month','smallint','attribute',{sys:1}),c('hijri_year','smallint','attribute',{sys:1})]});
+
+function coreTarget(){
+  return [
+    dim('dim_branch',1,['branch_code','string(10)'],[['branch_name','string(100)'],['city','string(60)'],['region','string(60)'],['opened_on','date']],{desc:'One row per branch of the bank.',src:['stg_cbs_banking_branches']}),
+    dim('dim_account_type',0,['account_type_code','string(10)'],[['account_type_name','string(100)'],['is_deposit','boolean']],{desc:'Account products. Codes never change once issued.',src:['stg_cbs_banking_account_types']}),
+    dim('dim_txn_type',1,['txn_type_code','string(10)'],[['description','string(200)'],['direction','string(10)']],{desc:'Transaction types: deposit, withdrawal, transfer, fee.',src:['stg_cbs_banking_txn_types']}),
+    dim('dim_customer',2,['customer_no','string(20)'],[['full_name','string(200)'],['segment','string(20)'],['status','string(20)'],['home_branch_code','string(10)'],['relationship_manager','string(100)'],['preferred_language','string(10)']],{desc:'One row per customer version, from Core Banking customers and CRM contacts, matched on the customer number.',src:['stg_cbs_banking_customers','stg_crm_crm_contacts']}),
+    dim('dim_account',2,['account_no','string(34)'],[['status','string(20)'],['currency','char(3)'],['opened_on','date'],['closed_on','date']],{desc:'One row per account version.',src:['stg_cbs_banking_accounts']}),
+    dim('dim_campaign',1,['campaign_code','string(20)'],[['campaign_name','string(200)'],['start_date','date'],['end_date','date']],{desc:'Marketing campaigns from CRM.',src:['stg_crm_crm_campaigns']}),
+    dim('dim_channel',1,['channel_code','string(20)'],[['channel_name','string(60)']],{desc:'The channel a customer responded through (branch, SMS, app, email).',src:['stg_crm_crm_campaign_responses']}),
+    dim('dim_complaint_category',1,['category_code','string(10)'],[['category_name','string(100)'],['sla_days','integer']],{desc:'Complaint categories and their SLA.',src:['stg_crm_crm_complaint_categories']}),
+    DATE(),
+    fact('fact_transactions',{factType:'Transactional',grain:'One row per posted transaction.',desc:'Every posted transaction on an account.',src:['stg_cbs_banking_transactions']},[
+      fk('account_key','dim_account',{lookup:'stg_cbs_banking_transactions.account_no'}),
+      fk('customer_key','dim_customer',{lookup:'stg_cbs_banking_accounts.customer_no',asOf:'stg_cbs_banking_transactions.txn_date'}),
+      fk('branch_key','dim_branch',{lookup:'stg_cbs_banking_accounts.branch_id'}),
+      fk('txn_type_key','dim_txn_type',{lookup:'stg_cbs_banking_transactions.txn_type_code'}),
+      fk('txn_date_key','dim_date',{roleName:'txn_date'}),
+      c('transaction_ref','string(30)','degenerate',{was:'txn_id'}),
+      c('amount','decimal(19,4)','measure',{add:'Additive'}),
+      c('balance_after','decimal(19,4)','measure',{add:'Semi-additive'}),
+    ]),
+    fact('fact_campaign_responses',{factType:'Transactional',grain:'One row per customer response to a campaign.',desc:'Responses to CRM campaigns.',src:['stg_crm_crm_campaign_responses']},[
+      fk('customer_key','dim_customer',{lookup:'stg_crm_crm_contacts.core_customer_no'}),
+      fk('campaign_key','dim_campaign',{lookup:'stg_crm_crm_campaign_responses.campaign_id'}),
+      fk('channel_key','dim_channel',{lookup:'stg_crm_crm_campaign_responses.channel'}),
+      fk('response_date_key','dim_date',{roleName:'response_date'}),
+      c('response_type','string(20)','degenerate'),
+      c('offer_amount','decimal(18,2)','measure',{add:'Additive'}),
+    ]),
+    fact('fact_complaints',{factType:'Accumulating snapshot',grain:'One row per complaint, from opened to resolved, with its latest status.',desc:'Complaints and how long they took.',src:['stg_crm_crm_complaints']},[
+      fk('customer_key','dim_customer',{lookup:'stg_crm_crm_contacts.core_customer_no'}),
+      fk('category_key','dim_complaint_category',{lookup:'stg_crm_crm_complaints.category_code'}),
+      fk('opened_date_key','dim_date',{roleName:'opened'}),
+      fk('resolved_date_key','dim_date',{roleName:'resolved'}),
+      c('complaint_no','string(20)','degenerate'),
+      c('days_to_resolve','integer','measure',{add:'Non-additive'}),
+    ]),
+  ];
+}
+function martTarget(){
+  return [
+    fact('fact_deposits_monthly',{factType:'Periodic snapshot',aggregate:true,grain:'One row per branch and customer per month.',desc:'Month-end deposits, for the Total deposits KPI.'},[
+      fk('branch_key','dim_branch'), fk('customer_key','dim_customer'), fk('month_key','dim_date',{roleName:'month'}),
+      c('total_deposits','decimal(19,4)','measure',{add:'Additive'}), c('closing_balance','decimal(19,4)','measure',{add:'Semi-additive'}), c('active_accounts','integer','measure',{add:'Additive'})]),
+    fact('fact_complaints_monthly',{factType:'Periodic snapshot',aggregate:true,grain:'One row per complaint category per month.',desc:'For the complaints within SLA KPI.'},[
+      fk('category_key','dim_complaint_category'), fk('month_key','dim_date',{roleName:'month'}),
+      c('complaints_opened','integer','measure',{add:'Additive'}), c('resolved_within_sla','integer','measure',{add:'Additive'}), c('avg_days_to_resolve','decimal(9,2)','measure',{add:'Non-additive'})]),
+    fact('fact_campaign_results',{factType:'Periodic snapshot',aggregate:true,grain:'One row per campaign and channel per month.',desc:'For the campaign response rate KPI.'},[
+      fk('campaign_key','dim_campaign'), fk('channel_key','dim_channel'), fk('month_key','dim_date',{roleName:'month'}),
+      c('responses','integer','measure',{add:'Additive'}), c('conversions','integer','measure',{add:'Additive'}), c('response_rate','decimal(9,4)','measure',{add:'Non-additive'})]),
+  ];
+}
+const clone = o => JSON.parse(JSON.stringify(o));
+
+/* The Core a member accepted earlier and then edited (rerun scenario). */
+function coreAcceptedV1(){
+  const t = clone(coreTarget()).filter(x => x.name !== 'dim_channel');
+  const get = n => t.find(x => x.name === n);
+  get('fact_campaign_responses').cols = get('fact_campaign_responses').cols.filter(x => x.n !== 'channel_key');
+  get('dim_customer').cols = get('dim_customer').cols.filter(x => x.n !== 'preferred_language');
+  const seg = get('dim_customer').cols.find(x => x.n === 'segment'); seg.t = 'string(30)'; seg.edited = ['type'];
+  const ft = get('fact_transactions');
+  ft.cols.forEach(x => { if (x.n==='amount'||x.n==='balance_after') x.t='decimal(18,2)'; if (x.n==='transaction_ref'){ x.n='txn_id'; delete x.was; } });
+  get('fact_complaints').grain = 'One row per complaint.';
+  get('dim_account_type').scd = 1;
+  const br = get('dim_branch'); br.desc = 'Branches of the bank, including closed ones.'; br.edited = ['description'];
+  t.forEach(x => x.cols.forEach(y => delete y.was));
+  return t;
+}
+
+/* ---------- state ---------- */
+let S;
+function reset(){
+  const sc = document.getElementById('scenario').value;
+  S = {
+    page:'core', tab:{core:'model',mart:'model'}, view:{core:'tables',mart:'tables'},
+    sel:{core:null,mart:null}, search:{core:'',mart:''}, sgSearch:{core:'',mart:''}, filter:{core:'all',mart:'all'},
+    model:{core: sc==='rerun' ? coreAcceptedV1() : [], mart:[]},
+    sugg:{core:[],mart:[]}, run:{core:null,mart:null}, last:{core:null,mart:null}, result:{core:null,mart:null},
+    open:new Set(), tomb:{core:new Set(),mart:new Set()}, menu:null, keys:'keys', lines:'all', hover:null,
+    asst:false, chat:[], bell:false, collapsed:new Set(),
+  };
+  if (sc==='rerun'){ S.sel.core='dim_customer'; }
+  render();
+}
+
+/* ---------- derived ---------- */
+const LAYER = {core:'Core', mart:'Mart'};
+const allTables = () => [...S.model.core, ...S.model.mart];
+const findT = (layer, n) => S.model[layer].find(t => t.name === n);
+function conformed(name){
+  const refs = new Set();
+  allTables().forEach(t => t.cols.forEach(x => { if (x.role==='fk' && x.ref===name) refs.add(t.name); }));
+  return refs.size >= 2;
+}
+const coreHasFact = () => S.model.core.some(t => t.kind==='fact');
+const ROLE = {sk:['Surrogate key','pk'],nk:['Natural key','pk'],fk:['Foreign key','fk'],measure:['Measure',''],attribute:['Attribute',''],degenerate:['Degenerate dim.',''],audit:['Audit','outline'],history:['SCD2 history','outline']};
+const KIND = {fact:'Fact', dimension:'Dimension', bridge:'Bridge', generated:'Generated'};
+const SCD = {0:'SCD 0 (fixed)',1:'SCD 1 (overwrite)',2:'SCD 2 (keep history)'};
+const tableNote = t => t.kind==='fact' ? (t.grain||'') : t.kind==='dimension' ? `SCD ${t.scd}${conformed(t.name)?' · conformed':''}` : 'Generated by DAWAM';
+
+/* ---------- a run: diff the AI's design against the model ---------- */
+function plan(layer, only){
+  const target = (layer==='core' ? coreTarget() : martTarget()).filter(t => !only || t.name===only);
+  const model = S.model[layer]; const out = [];
+  const newIds = {};
+  target.forEach(t => { if (!model.some(m => m.name===t.name) && !S.tomb[layer].has(t.name)) newIds[t.name] = `${layer}:table:${t.name}`; });
+  const depFor = col => {
+    if (col.role!=='fk') return null;
+    if (layer==='mart') return null;
+    return newIds[col.ref] || null;
+  };
+  // Mart builds on accepted Core only: a foreign key to a Core table that isn't there is left out.
+  const keep = col => layer!=='mart' || col.role!=='fk' || S.model.core.some(t => t.name===col.ref);
+  target.forEach(t => {
+    t.cols = t.cols.filter(keep);
+    const m = model.find(x => x.name===t.name);
+    if (!m){
+      if (S.tomb[layer].has(t.name)) return;
+      const deps = [...new Set(t.cols.map(depFor).filter(Boolean))].filter(d => d!==newIds[t.name]);
+      out.push({id:newIds[t.name], layer, type: t.kind==='generated'?'date':'table', table:t.name, spec:t, deps});
+      return;
+    }
+    [['description','desc','Description'],['grain','grain','Grain'],['scd','scd','SCD type']].forEach(([f,k,label]) => {
+      if (t[k]===undefined || t[k]===m[k]) return;
+      const mine = (m.edited||[]).includes(f);
+      out.push({id:`${layer}:${mine?'conflict':'change'}:${t.name}:${f}`, layer, type: mine?'conflict':'change', table:t.name, field:f, key:k, label, from:m[k], to:t[k], deps:[]});
+    });
+    t.cols.forEach(col => {
+      const mc = m.cols.find(x => x.n===col.n) || (col.was && m.cols.find(x => x.n===col.was));
+      if (!mc){
+        if (col.sys) return;
+        const d = depFor(col);
+        out.push({id:`${layer}:column:${t.name}:${col.n}`, layer, type:'column', table:t.name, column:col.n, col, deps:d?[d]:[]});
+        return;
+      }
+      if (col.was && mc.n===col.was){
+        const mine = (mc.edited||[]).includes('name');
+        out.push({id:`${layer}:${mine?'conflict':'change'}:${t.name}:${mc.n}:name`, layer, type:mine?'conflict':'change', table:t.name, column:mc.n, field:'name', label:'Name', from:mc.n, to:col.n, deps:[]});
+      }
+      if (col.t!==mc.t){
+        const mine = (mc.edited||[]).includes('type');
+        out.push({id:`${layer}:${mine?'conflict':'change'}:${t.name}:${mc.n}:type`, layer, type:mine?'conflict':'change', table:t.name, column:mc.n, field:'type', label:'Type', from:mc.t, to:col.t, deps:[]});
+      }
+    });
+  });
+  // Dimensions first, then facts, as they would be accepted.
+  const rank = s => s.type==='date'?0 : s.type==='table' && s.spec.kind==='dimension'?1 : s.type==='table'?2 : 3;
+  return out.sort((a,b) => rank(a)-rank(b));
+}
+
+function startRun(layer, only, from){
+  if (S.run[layer]) return {already:true};
+  if (layer==='mart' && !coreHasFact()) return {blocked:true};
+  S.run[layer] = {only, from, at:new Date()};
+  S.result[layer] = null;
+  render();
+  setTimeout(() => finishRun(layer), 2600);
+  return {started:true};
+}
+function finishRun(layer){
+  const r = S.run[layer]; if (!r) return;
+  const fresh = plan(layer, r.only);
+  // A rerun replaces the pending rows: all of the Layer's, or only that table's.
+  S.sugg[layer] = r.only ? [...S.sugg[layer].filter(s => s.table!==r.only), ...fresh] : fresh;
+  S.last[layer] = {at:r.at, only:r.only};
+  S.result[layer] = {n:fresh.length, only:r.only, counts:countTypes(fresh)};
+  S.run[layer] = null; S.bell = true;
+  toast(`<b>${LAYER[layer]} layer${r.only?` · <span class="mono">${r.only}</span>`:''}:</b> ${fresh.length} ${fresh.length===1?'suggestion':'suggestions'}. Nothing changes until you accept them.`, layer);
+  if (S.asst) S.chat.push({a:`The ${LAYER[layer]} run finished with ${fresh.length} suggestions. Review them in ${LAYER[layer]} › Model › Suggested.`});
+  render();
+}
+function countTypes(list){
+  const k = {table:0,date:0,column:0,change:0,conflict:0}; list.forEach(s => k[s.type]++); return k;
+}
+function summaryOf(k){
+  return [k.table&&`${k.table} new ${k.table===1?'table':'tables'}`, k.date&&'the date dimension', k.column&&`${k.column} new ${k.column===1?'column':'columns'}`, k.change&&`${k.change} ${k.change===1?'change':'changes'}`, k.conflict&&`${k.conflict} ${k.conflict===1?'conflict':'conflicts'} with your edits`].filter(Boolean).join(', ') || 'nothing new';
+}
+
+/* ---------- accept / reject ---------- */
+const pendingDeps = s => s.deps.filter(d => S.sugg[s.layer].some(x => x.id===d));
+function dependents(s, acc=new Set()){
+  S.sugg[s.layer].forEach(x => { if (x.deps.includes(s.id) && !acc.has(x.id)){ acc.add(x.id); dependents(x, acc); } });
+  return acc;
+}
+function accept(id){
+  const layer = S.page; const s = S.sugg[layer].find(x => x.id===id); if (!s || pendingDeps(s).length) return;
+  if (s.type==='table' || s.type==='date'){ S.model[layer].push(clone(s.spec)); }
+  else {
+    const t = findT(layer, s.table);
+    if (s.type==='column'){ t.cols.splice(t.cols.findIndex(x => x.role==='audit'), 0, clone(s.col)); }
+    else if (s.column){
+      const col = t.cols.find(x => x.n===s.column);
+      if (s.field==='type') col.t = s.to; else col.n = s.to;
+      col.edited = (col.edited||[]).filter(f => f!==s.field);
+    } else {
+      t[s.key] = s.to; t.edited = (t.edited||[]).filter(f => f!==s.field);
+    }
+  }
+  S.sugg[layer] = S.sugg[layer].filter(x => x.id!==id);
+  S.open.delete(id);
+  render();
+}
+function reject(id, confirmed){
+  const layer = S.page; const s = S.sugg[layer].find(x => x.id===id); if (!s) return;
+  const deps = [...dependents(s)];
+  if (deps.length && !confirmed){
+    const rows = deps.map(d => S.sugg[layer].find(x => x.id===d)).map(x => `<li>${esc(rowTitle(x))}</li>`).join('');
+    modal(`<h4>Reject <span class="mono">${esc(rowObject(s))}</span>?</h4>
+      <p>These suggestions need it, so they are rejected too:</p><ul class="mono">${rows}</ul>
+      <p class="note">Rejected suggestions are not kept. A later run may suggest them again.</p>
+      <div class="f"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="reject-yes" data-id="${esc(id)}">Reject ${deps.length+1} suggestions</button></div>`);
+    return;
+  }
+  const gone = new Set([id, ...deps]);
+  S.sugg[layer] = S.sugg[layer].filter(x => !gone.has(x.id));
+  closeModal(); render();
+}
+
+/* ---------- rendering ---------- */
+function render(){
+  renderSidebar(); renderTop();
+  const p = document.getElementById('page');
+  const active = document.activeElement && document.activeElement.id; const pos = active && document.activeElement.selectionStart;
+  p.innerHTML = renderLayer(S.page);
+  document.getElementById('asst-root').innerHTML = S.asst ? renderAssistant() : '';
+  if (active){ const el = document.getElementById(active); if (el){ el.focus(); if (pos!=null && el.setSelectionRange) el.setSelectionRange(pos,pos); } }
+  if (S.tab[S.page]==='model' && S.view[S.page]==='diagram') drawLines();
+}
+function renderSidebar(){
+  const ps = document.getElementById('pagesel'); if (ps) ps.value = S.page;
+  const a = (lbl, cls, act, on, icon='folder') => `<li><a class="${cls} ${on?'on':''}" ${act?`data-act="${act}"`:''}>${ic(icon,'s')}${lbl}</a></li>`;
+  document.getElementById('sidebar').innerHTML = `
+    <div class="logo"><b></b>DAWAM</div>
+    <div class="ws"><span>Al Noor Bank demo</span>${ic('down','s')}</div>
+    <ul class="tree">
+      ${a('Systems','',null,false)}${a('Core Banking','l1',null,false,'db')}${a('CRM','l1',null,false,'db')}
+      ${a('Data Warehouse','',null,false)}
+      ${a('Staging','l1',null,false)}${a('Mappings','l2',null,false,'list')}${a('Evaluation','l2',null,false,'check')}
+      ${a('Core','l1',null,false)}${a('Model','l2','go-core',S.page==='core','table')}${a('Mappings','l2',null,false,'list')}${a('Evaluation','l2',null,false,'check')}
+      ${a('Mart','l1',null,false)}${a('Model','l2','go-mart',S.page==='mart','table')}${a('Mappings','l2',null,false,'list')}${a('Evaluation','l2',null,false,'check')}
+      ${a('KPIs','l1',null,false,'list')}${a('Lineage','l1',null,false,'fork')}${a('Score','l1',null,false,'check')}${a('Files','l1',null,false)}
+      <li><a class="ai" data-act="asst"><span class="mark">✦</span>Assistant</a></li>
+    </ul>`;
+}
+function renderTop(){
+  const running = S.run.core || S.run.mart;
+  document.getElementById('topbar').innerHTML = `
+    <div class="crumbs">Al Noor Bank demo › Data Warehouse › ${LAYER[S.page]} › <b>Model</b></div>
+    <div class="right">
+      <button class="iconbtn" aria-label="Jobs" title="${running?'1 job running':'Jobs'}">${ic('jobs')}${running?'<span class="dot"></span>':''}</button>
+      <button class="iconbtn" aria-label="Notifications" data-act="bell">${ic('bell')}${S.bell?'<span class="dot" style="background:var(--primary)"></span>':''}</button>
+      <span class="avatar">EZ</span>
+    </div>`;
+}
+
+function genButton(layer){
+  const run = S.run[layer];
+  let why = '';
+  if (run) why = `A ${LAYER[layer]} run is already going.`;
+  else if (layer==='mart' && !coreHasFact()) why = 'Not available yet. Generate and accept the Core layer first: Mart builds on Core facts.';
+  const btn = `<button class="btn primary" data-act="generate" data-layer="${layer}" ${why?'disabled':''}>${run?ic('loader','spin'):ic('layers')}Generate ${LAYER[layer]} layer</button>`;
+  return why ? `<span data-tip="${esc(why)}">${btn}</span>` : btn;
+}
+
+function renderLayer(layer){
+  const tables = S.model[layer];
+  const cols = tables.reduce((n,t) => n+t.cols.length, 0);
+  const sug = S.sugg[layer];
+  const head = `
+    <header class="ph">
+      <div class="t">
+        <h3>${LAYER[layer]} model ${tables.length && !sug.length ? '' : ''}</h3>
+        <p>${layer==='core'
+          ? 'Kimball facts and dimensions built on the Staging Layer. Generate asks the AI for a design of this Layer; what it proposes waits in Suggested until you accept it. Everything you accept stays editable.'
+          : 'Facts and aggregates for your KPIs, built on the Core Layer you accepted. Mart tables reference Core\'s conformed dimensions instead of copying them.'}</p>
+        <p class="num">${tables.length} ${tables.length===1?'table':'tables'} · ${cols} columns · PostgreSQL</p>
+      </div>
+      <div class="acts">
+        <div class="layers" aria-label="Layers"><span class="on">Staging</span>${ic('arrow','s')}<span class="${layer==='core'?'on':'on'}">Core</span>${ic('arrow','s')}<span class="${layer==='mart'?'on':''}">Mart</span></div>
+        <button class="iconbtn" aria-label="Refresh">${ic('refresh')}</button>
+        <button class="btn" data-act="stub" data-msg="Opens today's Add table form as a dialog.">${ic('plus')}Add table</button>
+        ${genButton(layer)}
+      </div>
+    </header>`;
+  return `<section class="stack">${head}${strips(layer)}${stats(layer)}${tabsRow(layer)}${S.tab[layer]==='model' ? modelTab(layer) : suggestedTab(layer)}</section>`;
+}
+
+function strips(layer){
+  const r = S.run[layer], res = S.result[layer];
+  let out = '';
+  if (r){
+    const replaces = r.only ? S.sugg[layer].filter(s => s.table===r.only).length : S.sugg[layer].length;
+    out += `<div class="strip run" role="status">${ic('loader','spin')}
+      <div><b>${r.only?`Regenerating <span class="mono">${layer}.${r.only}</span>…`:`Generating the ${LAYER[layer]} layer…`}</b>
+      <div class="muted">${layer==='core'?'The AI reads the staging tables, the Source Schemas, the KPIs and the documents.':'The AI reads the Core tables you accepted and the KPIs.'}
+      ${replaces?` When it ends, its suggestions replace the ${replaces} waiting${r.only?' for this table':''}.`:''} Started by ${r.from==='assistant'?'the Assistant for you':'you'} · just now.</div></div></div>`;
+  }
+  if (res){
+    out += `<div class="strip" role="status"><span class="badge success">Generated</span>
+      <div>${res.n} ${res.n===1?'suggestion':'suggestions'}${res.only?` for <span class="mono">${layer}.${res.only}</span>`:''}: ${summaryOf(res.counts)}. Nothing changes until you accept them.
+      ${res.n?` <button class="btn link" data-act="tab" data-tab="suggested">Review suggestions</button>`:''}</div>
+      <button class="iconbtn x" aria-label="Dismiss" data-act="dismiss">${ic('x')}</button></div>`;
+  }
+  return out;
+}
+
+function stats(layer){
+  const t = S.model[layer];
+  const n = k => t.filter(x => x.kind===k).length;
+  const segs = [['fact','Facts','bg-primary'],['dimension','Dimensions','bg-info'],['generated','Generated','bg-border']].filter(([k]) => n(k));
+  const measures = t.reduce((a,x) => a + x.cols.filter(c => c.role==='measure').length, 0);
+  const fks = t.reduce((a,x) => a + x.cols.filter(c => c.role==='fk').length, 0);
+  const conf = layer==='core' ? t.filter(x => x.kind==='dimension' && conformed(x.name)).length : new Set(t.flatMap(x => x.cols.filter(c => c.role==='fk' && c.ref!=='dim_date').map(c => c.ref))).size;
+  const sug = S.sugg[layer].length;
+  return `<div class="stats">
+    <div class="stat"><span class="l">Tables</span><span class="big">${t.length}</span>
+      <span class="bar">${segs.map(([k,,cl]) => `<span class="${cl}" style="flex-grow:${n(k)}"></span>`).join('') || '<span class="bg-border" style="flex-grow:1;opacity:.4"></span>'}</span>
+      <ul class="legend num">${[['fact','Facts','bg-primary'],['dimension','Dimensions','bg-info'],['generated','Generated','bg-border']].map(([k,l,cl]) => `<li><span class="sq ${cl}"></span>${n(k)} ${l.toLowerCase()}</li>`).join('')}</ul></div>
+    <div class="stat"><span class="l">Columns</span><span class="big">${t.reduce((a,x)=>a+x.cols.length,0)}</span><span class="n">${measures} measures · ${fks} foreign keys</span></div>
+    <div class="stat"><span class="l">${layer==='core'?'Conformed dimensions':'Core dimensions used'}</span><span class="big">${conf}</span><span class="n">${layer==='core'?'shared by two or more tables':'referenced, not copied'}</span></div>
+    <div class="stat"><span class="l">Waiting in Suggested</span><span class="big" style="color:${sug?'var(--warning-strong)':'inherit'}">${sug}</span><span class="n">${S.last[layer]?`from the run at ${time(S.last[layer].at)}`:'no run yet'}</span></div>
+  </div>`;
+}
+const time = d => d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
+function tabsRow(layer){
+  const sug = S.sugg[layer].length, m = S.model[layer].length;
+  const tab = (id, label, cnt, dot) => `<button role="tab" class="tab" aria-selected="${S.tab[layer]===id}" data-act="tab" data-tab="${id}">${label}${dot?'<span class="dot bg-warning"></span>':''}<span class="cnt num">${cnt}</span></button>`;
+  const tools = S.tab[layer]==='model'
+    ? `<div class="seg" role="group" aria-label="View">
+        <button aria-pressed="${S.view[layer]==='tables'}" data-act="view" data-view="tables">${ic('list','s')}Tables</button>
+        <button aria-pressed="${S.view[layer]==='diagram'}" data-act="view" data-view="diagram">${ic('fork','s')}Diagram</button></div>`
+    : sugFilters(layer);
+  return `<div class="tabsrow"><div class="tabs" role="tablist">${tab('model','Model',m,false)}${tab('suggested','Suggested',sug,sug>0)}</div><div class="tools">${tools}</div></div>`;
+}
+
+/* ---------- Model tab: Tables (explorer) ---------- */
+function modelTab(layer){
+  const t = S.model[layer];
+  if (!t.length){
+    return `<div class="empty">${ic('table')}<h4>No tables in the ${LAYER[layer]} Layer yet</h4>
+      <p>${layer==='core'
+        ? 'Press Generate Core layer and the AI designs facts and dimensions from the staging tables, the Source Schemas, your KPIs and the documents. Its design waits in Suggested for you to accept. You can also add tables by hand.'
+        : coreHasFact() ? 'Press Generate Mart layer and the AI designs aggregates for your KPIs on the Core tables you accepted.' : 'Mart builds on Core. Generate the Core layer and accept at least one fact first.'}</p>
+      ${S.sugg[layer].length?`<button class="btn" data-act="tab" data-tab="suggested">Review ${S.sugg[layer].length} suggestions</button>`:''}</div>`;
+  }
+  return S.view[layer]==='diagram' ? diagram(layer) : explorer(layer);
+}
+function explorer(layer){
+  const q = S.search[layer].trim().toLowerCase();
+  const tables = S.model[layer].filter(t => !q || t.name.includes(q) || t.cols.some(c => c.n.includes(q)));
+  const sel = tables.find(t => t.name===S.sel[layer]) || tables[0];
+  if (sel) S.sel[layer] = sel.name;
+  const groups = [['fact','Facts'],['dimension','Dimensions'],['bridge','Bridges'],['generated','Generated']];
+  const pend = n => S.sugg[layer].filter(s => s.table===n).length;
+  const tree = groups.map(([k,l]) => {
+    const items = tables.filter(t => t.kind===k); if (!items.length) return '';
+    const closed = S.collapsed.has(layer+k) && !q;
+    return `<li><div class="grp" data-act="grp" data-k="${layer+k}">${ic(closed?'chev':'down','s')}${l}<span class="c">${items.length}</span></div>
+      ${closed?'':items.map(t => `<div class="leaf ${t===sel?'on':''}" data-act="sel" data-n="${t.name}" title="${t.name}">${ic(t.kind==='generated'?'cal':'table','s')}<span class="nm mono">${t.name}</span>
+        ${pend(t.name)?`<span class="k num" title="${pend(t.name)} suggested">${pend(t.name)}</span><span class="dot bg-warning" role="img" aria-label="Suggestions waiting"></span>`:''}
+        ${hasEdits(t)?'<span class="dot bg-primary" role="img" aria-label="Edited by you"></span>':''}</div>`).join('')}</li>`;
+  }).join('');
+  return `<div class="explorer">
+    <div class="ex-left">
+      <div class="s"><div class="searchwrap">${ic('search')}<input id="q-${layer}" class="input" type="search" placeholder="A table or column" value="${esc(S.search[layer])}" data-input="search"></div></div>
+      ${tables.length?`<ul class="ex-tree" aria-label="${LAYER[layer]} tables by kind">${tree}</ul>`:'<p style="padding:16px" class="muted">No table matches.</p>'}
+      <div class="lg"><ul class="legend"><li><span class="dot bg-warning"></span>Suggestions waiting</li><li><span class="dot bg-primary"></span>Edited by you</li></ul></div>
+    </div>
+    <div class="ex-right">${sel ? tableDetail(layer, sel) : ''}</div>
+  </div>`;
+}
+const hasEdits = t => (t.edited||[]).length || t.cols.some(c => (c.edited||[]).length);
+function tableDetail(layer, t){
+  const pend = S.sugg[layer].filter(s => s.table===t.name).length;
+  const menu = S.menu===t.name;
+  const refName = r => (layer==='mart' && S.model.core.some(x => x.name===r)) ? `core.${r}` : r;
+  const rows = t.cols.map(col => {
+    const [rl, rc] = ROLE[col.role];
+    const det = [col.add, col.ref && `→ <span class="mono">${refName(col.ref)}</span>${col.roleName?` (${col.roleName})`:''}`, col.lookup && `lookup on <span class="mono">${col.lookup}</span>${col.asOf?` as of <span class="mono">${col.asOf.split('.')[1]}</span>`:''}`, col.sys && 'DAWAM'].filter(Boolean).join(' · ') || '—';
+    return `<div class="grid cols grow ${col.sys?'sys':''}" role="row">
+      <span class="cell"><span class="mono" style="font-weight:${col.sys?400:500}">${col.n}</span>${(col.edited||[]).length?'<span class="badge accent" title="Your edit: a later run suggests a change to it only as a conflict">Edited</span>':''}</span>
+      <span class="cell mono muted">${col.t}</span>
+      <span class="cell"><span class="badge ${rc}">${rl}</span></span>
+      <span class="cell muted">${det}</span>
+      <span class="cell">${col.sys?'':`<button class="iconbtn" aria-label="Edit ${col.n}" data-act="stub" data-msg="Opens today's column form as a dialog.">${ic('pencil','s')}</button>`}</span>
+    </div>`;
+  }).join('');
+  return `<section aria-label="Table ${t.name}">
+    <div class="dh">
+      <h5 class="mono">${t.name}</h5>
+      <span class="badge accent">${KIND[t.kind]}</span>
+      ${t.kind==='dimension'?`<span class="badge">SCD ${t.scd}</span>`:''}
+      ${t.kind==='dimension' && conformed(t.name)?'<span class="badge success"><span class="d"></span>Conformed</span>':''}
+      ${t.aggregate?'<span class="badge">Aggregate</span>':''}
+      ${(t.edited||[]).length?'<span class="badge accent">Edited</span>':''}
+      ${pend?`<button class="badge warning" style="border:0;cursor:pointer" data-act="goto-sugg" data-n="${t.name}">${pend} suggested</button>`:''}
+      <span class="meta">${(t.src||[]).length?`from ${t.src.map(s=>`<span class="mono">${s}</span>`).join(', ')} ·`:''} <span class="num">${t.cols.length} columns</span>
+        <button class="btn ghost sm" data-act="stub" data-msg="Opens ${LAYER[layer]} › Mappings with this table selected (exists today).">Open in Mappings ${ic('link','s')}</button>
+        <span class="menuwrap"><button class="iconbtn" aria-label="More actions" data-act="menu" data-n="${t.name}">${ic('more')}</button>
+        ${menu?`<div class="menu" role="menu">
+          <button data-act="regen" data-n="${t.name}" ${S.run[layer]?'disabled':''}>${ic('layers','s')}Regenerate this table</button>
+          <div class="hint">The AI redesigns only this table. Its suggestions replace this table's waiting ones.</div>
+          <button data-act="stub" data-msg="Opens today's Edit table form as a dialog.">${ic('pencil','s')}Edit table</button>
+          <div class="sep"></div>
+          <button class="btn danger" style="border:0;height:auto" data-act="del" data-n="${t.name}">${ic('trash','s')}Delete table</button>
+        </div>`:''}</span>
+      </span>
+    </div>
+    <div class="dsub"><dl><dt>${t.kind==='fact'?'Grain':'Description'}</dt><dd>${esc(t.kind==='fact'?t.grain:t.desc)}${(t.edited||[]).includes('description')?' <span class="badge accent">Edited</span>':''}</dd></dl>
+      ${t.kind==='fact'?`<dl><dt>Fact type</dt><dd>${t.factType}</dd></dl>`:''}
+      ${t.kind==='dimension'?`<dl><dt>History</dt><dd>${SCD[t.scd]}</dd></dl>`:''}
+      ${t.kind==='dimension'?`<dl><dt>Unknown member</dt><dd class="mono">-1</dd></dl>`:''}</div>
+    <div role="table" aria-label="Columns of ${t.name}">
+      <div class="grid cols ghead" role="row"><span>Column</span><span>Type</span><span>Role</span><span>Details</span><span class="sr">Edit</span></div>
+      ${rows}
+    </div>
+    <div class="addrow"><button class="btn ghost sm" data-act="stub" data-msg="Opens today's Add column form as a dialog.">${ic('plus','s')}Add column</button></div>
+  </section>`;
+}
+
+/* ---------- Model tab: Diagram (ER diagram pattern) ---------- */
+let LAYOUT = null;
+function diagram(layer){
+  const own = S.model[layer];
+  const ext = layer==='mart' ? S.model.core.filter(t => own.some(o => o.cols.some(c => c.ref===t.name))) : [];
+  const nodes = [...own.map(t => ({t, ext:false})), ...ext.map(t => ({t, ext:true}))];
+  const facts = nodes.filter(n => n.t.kind==='fact'), others = nodes.filter(n => n.t.kind!=='fact');
+  const shown = t => S.keys==='keys' ? t.cols.filter(c => ['sk','nk','fk'].includes(c.role)) : t.cols;
+  const h = t => 33 + shown(t).length*22 + 6;
+  const W = 236, pos = {};
+  let y = 24; facts.forEach(n => { pos[n.t.name] = {x:392, y}; y += h(n.t) + 40; });
+  let yl = 24, yr = 24;
+  others.forEach((n,i) => { if (i%2===0){ pos[n.t.name] = {x:40, y:yl}; yl += h(n.t)+28; } else { pos[n.t.name] = {x:744, y:yr}; yr += h(n.t)+28; } });
+  const height = Math.max(y, yl, yr) + 24;
+  LAYOUT = {pos, nodes, shown, W, height};
+  const q = S.search[layer].trim().toLowerCase();
+  const node = ({t, ext}) => {
+    const p = pos[t.name]; const dimmed = q && !t.name.includes(q) && !t.cols.some(c => c.n.includes(q));
+    return `<div class="node ${t.kind==='fact'?'fact':''} ${ext?'ext':''} ${S.sel[layer]===t.name?'on':''}" style="left:${p.x}px;top:${p.y}px;opacity:${dimmed?.35:1}" data-act="${ext?'':'open-node'}" data-n="${t.name}" data-hover="${t.name}">
+      <div class="nh">${ic(t.kind==='generated'?'cal':'table','s')}<span class="mono">${ext?'core.':''}${t.name}</span>${ext?'<span class="badge outline">Core</span>':t.kind==='fact'?'<span class="badge accent">Fact</span>':''}</div>
+      ${shown(t).map(c => `<div class="nr">${c.role==='sk'||c.role==='nk'?'<span class="tag pk">PK</span>':c.role==='fk'?'<span class="tag fk">FK</span>':'<span style="width:19px"></span>'}<span class="mono">${c.n}</span><span class="mono ty">${c.t}</span></div>`).join('')}
+    </div>`;
+  };
+  return `<div class="dg">
+    <div class="tb">
+      <div class="searchwrap" style="width:260px">${ic('search')}<input id="d-${layer}" class="input" type="search" placeholder="Search tables or columns" value="${esc(S.search[layer])}" data-input="search"></div>
+      <span style="flex:1"></span>
+      <div class="segb" role="group" aria-label="Columns shown"><button aria-pressed="${S.keys==='keys'}" data-act="keys" data-v="keys">Keys only</button><button aria-pressed="${S.keys==='all'}" data-act="keys" data-v="all">All columns</button></div>
+      <div class="segb" role="group" aria-label="Relationship lines"><button aria-pressed="${S.lines==='all'}" data-act="lines" data-v="all">All lines</button><button aria-pressed="${S.lines==='hover'}" data-act="lines" data-v="hover">On hover</button></div>
+    </div>
+    <div class="canvas" id="canvas"><div style="position:relative;width:1030px;height:${height}px">
+      <svg class="lines" id="lines" width="1030" height="${height}"></svg>${nodes.map(node).join('')}</div></div>
+  </div>
+  <p class="note" style="margin:0">Click a table to open it in Tables. ${layer==='mart'?'Dashed tables are Core dimensions this Layer references.':''}</p>`;
+}
+function drawLines(){
+  const svg = document.getElementById('lines'); if (!svg || !LAYOUT) return;
+  const {pos, nodes, shown, W} = LAYOUT; let out = '';
+  nodes.forEach(({t}) => shown(t).forEach((c, i) => {
+    if (c.role!=='fk' || !pos[c.ref]) return;
+    const a = pos[t.name], b = pos[c.ref];
+    const y1 = a.y + 33 + i*22 + 11, y2 = b.y + 16;
+    const right = b.x > a.x;
+    const x1 = right ? a.x + W : a.x, x2 = right ? b.x : b.x + W;
+    const dx = Math.max(40, Math.abs(x2-x1)/2) * (right?1:-1);
+    const on = S.hover && (S.hover===t.name || S.hover===c.ref);
+    const cls = S.lines==='hover' ? (on?'hi':'dim') : (S.hover ? (on?'hi':'dim') : '');
+    if (S.lines==='hover' && !on) return;
+    out += `<path class="${cls}" d="M${x1},${y1} C${x1+dx},${y1} ${x2-dx},${y2} ${x2},${y2}"/>`;
+  }));
+  svg.innerHTML = out;
+}
+
+/* ---------- Suggested tab ---------- */
+const TYPE = {table:['New table','success'], date:['New table','success'], column:['New column','success'], change:['Change',''], conflict:['Conflict','warning']};
+const FILTERS = [['all','All'],['new','New tables'],['column','New columns'],['change','Changes'],['conflict','Conflicts']];
+const fMatch = (s, f) => f==='all' || (f==='new' ? (s.type==='table'||s.type==='date') : s.type===f);
+function sugFilters(layer){
+  const list = S.sugg[layer];
+  return `<div class="searchwrap" style="width:220px">${ic('search')}<input id="sq-${layer}" class="input" type="search" placeholder="A table or column" value="${esc(S.sgSearch[layer])}" data-input="sgsearch"></div>
+    <div class="seg" role="group" aria-label="Show">${FILTERS.map(([id,l]) => `<button aria-pressed="${S.filter[layer]===id}" data-act="filter" data-f="${id}">${l}<span class="c">${list.filter(s => fMatch(s,id)).length}</span></button>`).join('')}</div>`;
+}
+const rowObject = s => s.column ? `${s.layer}.${s.table}.${s.column}` : s.type==='column' ? `${s.layer}.${s.table}.${s.col.n}` : `${s.layer}.${s.table}`;
+function rowTitle(s){
+  if (s.type==='table') return `Create ${s.layer}.${s.table}`;
+  if (s.type==='date') return `Create ${s.layer}.${s.table} (built-in date dimension)`;
+  if (s.type==='column') return `Add ${s.layer}.${s.table}.${s.col.n}`;
+  return `${s.label} of ${rowObject(s)}`;
+}
+function rowWhat(s){
+  const user = s.spec ? s.spec.cols.filter(c => !c.sys).length : 0;
+  if (s.type==='table'){ const t = s.spec; return `${KIND[t.kind]} · ${t.kind==='fact'?esc(t.grain):`SCD ${t.scd}`} · ${t.cols.length} columns${t.aggregate?' · aggregate':''}`; }
+  if (s.type==='date') return 'Built-in, 2024 to 2026, Hijri attributes. Facts point to it.';
+  if (s.type==='column'){ const c = s.col; return `<span class="mono">${c.t}</span> · ${ROLE[c.role][0]}${c.ref?` → <span class="mono">${c.ref}</span>`:''}`; }
+  const v = x => s.field==='scd' ? `SCD ${x}` : s.field==='description'||s.field==='grain' ? `“${esc(x)}”` : `<span class="mono">${esc(x)}</span>`;
+  return `${s.label}: <span style="text-decoration:line-through;color:var(--subtle-foreground)">${v(s.from)}</span> → ${v(s.to)}`;
+}
+function suggestedTab(layer){
+  const all = S.sugg[layer];
+  if (!all.length){
+    return `<div class="empty">${ic('check')}<h4>No suggestions waiting</h4><p>${S.last[layer]
+      ? `Everything from the run at ${time(S.last[layer].at)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
+      : `Press Generate ${LAYER[layer]} layer. The AI's design lands here, one row per change, for you to accept or reject.`}</p></div>`;
+  }
+  const q = S.sgSearch[layer].trim().toLowerCase();
+  const list = all.filter(s => fMatch(s, S.filter[layer]) && (!q || rowObject(s).includes(q)));
+  const byTable = [];
+  list.forEach(s => { let g = byTable.find(x => x[0]===s.table); if (!g){ g = [s.table, []]; byTable.push(g); } g[1].push(s); });
+  const rows = byTable.map(([tn, items]) => {
+    const inModel = findT(layer, tn);
+    const kind = inModel ? inModel.kind : (items.find(i => i.spec) || {spec:{kind:'dimension'}}).spec.kind;
+    return `<div class="sgg">${ic(kind==='generated'?'cal':'table','s')}<span class="mono" style="font-weight:500">${layer}.${tn}</span><span class="badge">${KIND[kind]}</span>
+      ${inModel?'<span class="subtle">in the model</span>':'<span class="subtle">new</span>'}<span class="subtle num" style="margin-left:auto">${items.length} ${items.length===1?'suggestion':'suggestions'}</span></div>
+      ${items.map(sugRow).join('')}`;
+  }).join('');
+  return `<p class="muted" style="margin:0">From the ${S.last[layer]&&S.last[layer].only?`<span class="mono">${S.last[layer].only}</span> `:''}run at ${S.last[layer]?time(S.last[layer].at):'—'} · ${all.length} waiting · accepted rows apply at once and stay editable in Model. A new run replaces what is still waiting here.</p>
+  <div class="sgwrap"><div class="sg" role="table" aria-label="Suggested changes">
+    <div class="grid sgc ghead" role="row"><span>Change</span><span>Object</span><span>What changes</span><span>Needs</span><span style="text-align:right">Decision</span></div>
+    ${list.length ? rows : '<p style="padding:16px 20px;margin:0" class="muted">No suggestion matches this filter.</p>'}
+  </div></div>`;
+}
+function sugRow(s){
+  const [tl, tc] = TYPE[s.type];
+  const blocked = pendingDeps(s);
+  const open = S.open.has(s.id);
+  const needs = blocked.length
+    ? blocked.map(d => `<span class="mono subtle">${d.split(':').pop()}</span>`).join(', ')
+    : s.deps.length ? '<span class="subtle">ready</span>' : '<span class="subtle">—</span>';
+  const acc = `<button class="btn sm" data-act="accept" data-id="${esc(s.id)}" ${blocked.length?'disabled':''}>${ic('check','s')}Accept</button>`;
+  return `<div class="grid sgc sgr ${open?'open':''}" role="row" data-act="toggle" data-id="${esc(s.id)}">
+      <span class="cell">${ic('chev','s chev')}<span class="badge ${tc}">${tl}</span></span>
+      <span class="cell"><span class="mono">${s.type==='column'?s.col.n:s.column||s.table}</span>${s.type==='conflict'?'<span class="badge accent">You edited this</span>':''}</span>
+      <span class="cell muted">${rowWhat(s)}</span>
+      <span class="cell">${needs}</span>
+      <span class="acts">${blocked.length?`<span data-tip="Accept ${esc(blocked.map(b=>b.split(':').pop()).join(', '))} first.">${acc}</span>`:acc}
+        <button class="btn sm ghost" data-act="reject" data-id="${esc(s.id)}">${ic('x','s')}Reject</button></span>
+    </div>${open?`<div class="det">${detail(s)}</div>`:''}`;
+}
+function detail(s){
+  if (s.type==='table' || s.type==='date'){
+    const t = s.spec;
+    return `<div class="dsub" style="padding:0;border:0"><dl><dt>${t.kind==='fact'?'Grain':'Description'}</dt><dd>${esc(t.kind==='fact'?t.grain:t.desc)}</dd></dl>
+      ${t.factType?`<dl><dt>Fact type</dt><dd>${t.factType}</dd></dl>`:''}${t.kind==='dimension'?`<dl><dt>History</dt><dd>${SCD[t.scd]}</dd></dl>`:''}
+      ${(t.src||[]).length?`<dl><dt>Built from</dt><dd>${t.src.map(x=>`<span class="mono">${x}</span>`).join(', ')}</dd></dl>`:''}</div>
+      <div class="mini"><div class="grid cols ghead" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 8rem minmax(0,2fr)"><span>Column</span><span>Type</span><span>Role</span><span>Details</span></div>
+      ${t.cols.map(c => `<div class="grid grow ${c.sys?'sys':''}" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 8rem minmax(0,2fr)"><span class="mono">${c.n}</span><span class="mono muted">${c.t}</span><span><span class="badge ${ROLE[c.role][1]}">${ROLE[c.role][0]}</span></span>
+        <span class="muted">${[c.add, c.ref&&`→ <span class="mono">${s.layer==='mart'?'core.':''}${c.ref}</span>${c.roleName?` (${c.roleName})`:''}`, c.lookup&&`lookup on <span class="mono">${c.lookup}</span>`, c.sys&&'added by DAWAM'].filter(Boolean).join(' · ')||'—'}</span></div>`).join('')}</div>
+      ${t.cols.some(c=>c.lookup)?`<p class="note" style="margin:0">Accepting also writes the lookups to ${LAYER[s.layer]} › Mappings.</p>`:''}`;
+  }
+  if (s.type==='column'){
+    const c = s.col;
+    return `<div class="dsub" style="padding:0;border:0"><dl><dt>Column</dt><dd class="mono">${c.n}</dd></dl><dl><dt>Type</dt><dd class="mono">${c.t}</dd></dl><dl><dt>Role</dt><dd>${ROLE[c.role][0]}</dd></dl>
+      ${c.ref?`<dl><dt>References</dt><dd class="mono">${c.ref}</dd></dl>`:''}${c.lookup?`<dl><dt>Lookup</dt><dd class="mono">${c.lookup}</dd></dl>`:''}</div>
+      ${s.deps.length&&pendingDeps(s).length?`<p class="note" style="margin:0">Needs <span class="mono">${s.deps[0].split(':').pop()}</span>, which is still waiting. Accept it first, or rejecting it rejects this too.</p>`:''}`;
+  }
+  const mine = s.type==='conflict';
+  const v = x => s.field==='scd' ? SCD[x] : esc(x);
+  const mono = s.field==='type'||s.field==='name';
+  return `<div class="cmp"><div class="box ${mine?'mine':''}"><span class="h">${mine?'Your value · edited by you on 28 Nov':'Current value'}</span><span class="${mono?'mono':''}">${v(s.from)}</span></div>
+    <div class="ar">${ic('arrow')}</div><div class="box"><span class="h">The AI suggests</span><span class="${mono?'mono':''}">${v(s.to)}</span></div></div>
+    <p class="note" style="margin:0">${mine?'Accepting replaces your edit. Rejecting keeps it; this row is simply removed.':'You never edited this field, so the AI may change it, but only if you accept.'}${s.field==='name'?' Mappings that read this column follow the rename.':''}</p>`;
+}
+
+/* ---------- assistant ---------- */
+function renderAssistant(){
+  return `<aside class="asst" aria-label="Assistant">
+    <div class="ah"><span class="mark">✦</span>Assistant<button class="iconbtn" style="margin-left:auto" aria-label="Close" data-act="asst">${ic('x')}</button></div>
+    <div class="msgs">${S.chat.map(m => m.u ? `<div class="msg u">${esc(m.u)}</div>` : `<div class="msg a"><div class="who"><span class="mark">✦</span> Assistant</div>${m.a}${m.job?jobCard(m.job):''}</div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Ask the Assistant. It starts the same jobs as the Generate buttons, and never accepts suggestions itself.</p>'}</div>
+    <div class="chips">${['Generate the Core layer','Generate the Core and Mart layers','Generate the Mart layer','Regenerate core.dim_customer'].map(t => `<button class="chip" data-act="ask" data-q="${t}">${t}</button>`).join('')}</div>
+    <div class="in">Ask about your Workspace…</div>
+  </aside>`;
+}
+function jobCard(j){
+  const running = S.run[j.layer];
+  return `<div class="job"><div style="display:flex;gap:8px;align-items:center">${running?ic('loader','spin'):ic('check','s')}<b>${j.title}</b>
+    <span class="badge ${running?'info':'success'}" style="margin-left:auto">${running?'Running':'Finished'}</span></div>
+    <button class="btn link" style="align-self:flex-start" data-act="open-sugg" data-layer="${j.layer}">Open ${LAYER[j.layer]} › Model › Suggested ${ic('arrow','s')}</button></div>`;
+}
+function ask(q){
+  S.chat.push({u:q});
+  const go = (layer, only) => {
+    const r = startRun(layer, only, 'assistant');
+    if (r.already) return {a:`A ${LAYER[layer]} run is already going, so I did not start another. Its suggestions will be in ${LAYER[layer]} › Model › Suggested.`, job:{layer, title:`Generate the ${LAYER[layer]} layer`}};
+    if (r.blocked) return {a:'I can\'t start the Mart run yet: Mart builds on the Core tables you accepted, and Core has no fact. Generate the Core layer and accept its facts first.'};
+    return {a:`I started the ${only?`regeneration of <span class="mono">${layer}.${only}</span>`:`${LAYER[layer]} layer run`}. It runs in the background; nothing changes until you accept its suggestions.`, job:{layer, title: only?`Regenerate ${layer}.${only}`:`Generate the ${LAYER[layer]} layer`}};
+  };
+  if (q==='Generate the Core layer') S.chat.push(go('core'));
+  else if (q==='Generate the Mart layer') S.chat.push(go('mart'));
+  else if (q.startsWith('Regenerate')){
+    if (!findT('core','dim_customer')) S.chat.push({a:'There is no <span class="mono">core.dim_customer</span> in the model yet. Accept it from Suggested first, or generate the Core layer.'});
+    else S.chat.push(go('core','dim_customer'));
+  } else {
+    const m = go('core');
+    m.a += ' Mart is a separate run on the Core you accept: once you have accepted the Core facts, ask me to generate the Mart layer, or press Generate Mart layer.';
+    S.chat.push(m);
+  }
+  render();
+}
+
+/* ---------- small UI helpers ---------- */
+function modal(html){ document.getElementById('modal-root').innerHTML = `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true">${html}</div></div>`; }
+function closeModal(){ document.getElementById('modal-root').innerHTML = ''; }
+function toast(html, layer){
+  const el = document.createElement('div'); el.className = 'toast';
+  el.innerHTML = `${ic('bell')}<div style="flex:1">${html}<div><button class="btn link" data-act="open-sugg" data-layer="${layer}">Review in Suggested</button></div></div><button class="iconbtn" aria-label="Dismiss">${ic('x','s')}</button>`;
+  el.querySelector('.iconbtn').onclick = () => el.remove();
+  document.getElementById('toasts').appendChild(el); setTimeout(() => el.remove(), 7000);
+}
+
+/* ---------- events ---------- */
+const A = {
+  reset, theme(){ document.documentElement.classList.toggle('dark'); },
+  'go-core'(){ S.page='core'; S.menu=null; render(); }, 'go-mart'(){ S.page='mart'; S.menu=null; render(); },
+  asst(){ S.asst=!S.asst; render(); }, bell(){ S.bell=false; render(); },
+  tab(d){ S.tab[S.page]=d.tab; render(); }, view(d){ S.view[S.page]=d.view; render(); },
+  sel(d){ S.sel[S.page]=d.n; S.menu=null; render(); },
+  grp(d){ S.collapsed.has(d.k)?S.collapsed.delete(d.k):S.collapsed.add(d.k); render(); },
+  'open-node'(d){ if (!d.n) return; S.sel[S.page]=d.n; S.view[S.page]='tables'; render(); },
+  keys(d){ S.keys=d.v; render(); }, lines(d){ S.lines=d.v; render(); },
+  filter(d){ S.filter[S.page]=d.f; render(); },
+  toggle(d, e){ if (e.target.closest('.acts')) return; S.open.has(d.id)?S.open.delete(d.id):S.open.add(d.id); render(); },
+  accept(d){ accept(d.id); }, reject(d){ reject(d.id); }, 'reject-yes'(d){ reject(d.id, true); },
+  close: closeModal, scrim(d, e){ if (e.target.classList.contains('scrim')) closeModal(); },
+  dismiss(){ S.result[S.page]=null; render(); },
+  menu(d){ S.menu = S.menu===d.n ? null : d.n; render(); },
+  'goto-sugg'(d){ S.tab[S.page]='suggested'; S.sgSearch[S.page]=d.n; S.filter[S.page]='all'; render(); },
+  'open-sugg'(d){ S.page=d.layer; S.tab[d.layer]='suggested'; render(); },
+  generate(d){
+    const layer = d.layer, n = S.sugg[layer].length;
+    if (n){
+      modal(`<h4>Generate the ${LAYER[layer]} layer again?</h4><p>The new run's suggestions replace the ${n} still waiting in Suggested. What you already accepted stays in the model, and your edits come back only as conflicts.</p>
+        <div class="f"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="generate-yes" data-layer="${layer}">Generate</button></div>`);
+    } else startRun(layer, null, 'button');
+  },
+  'generate-yes'(d){ closeModal(); startRun(d.layer, null, 'button'); },
+  regen(d){ S.menu=null; startRun(S.page, d.n, 'button'); },
+  del(d){
+    S.menu=null;
+    modal(`<h4>Delete <span class="mono">${S.page}.${d.n}</span>?</h4><p>Owners only, as today. A generated table you delete is never suggested again by a later run.</p>
+      <div class="f"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="del-yes" data-n="${d.n}">Delete table</button></div>`);
+  },
+  'del-yes'(d){ const l=S.page; S.model[l]=S.model[l].filter(t=>t.name!==d.n); S.tomb[l].add(d.n); S.sugg[l]=S.sugg[l].filter(s=>s.table!==d.n); closeModal(); render(); },
+  ask(d){ ask(d.q); },
+  stub(d){ S.menu=null; modal(`<h4>Not part of this prototype</h4><p>${esc(d.msg)}</p><div class="f"><button class="btn primary" data-act="close">OK</button></div>`); },
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
+  const f = A[el.dataset.act]; if (f) f(el.dataset, e);
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.input; if (!k) return;
+  if (k==='search') S.search[S.page] = e.target.value; else S.sgSearch[S.page] = e.target.value;
+  render();
+});
+document.addEventListener('mouseover', e => {
+  const n = e.target.closest('[data-hover]'); const v = n ? n.dataset.hover : null;
+  if (v !== S.hover){ S.hover = v; drawLines(); }
+});
+document.getElementById('scenario').addEventListener('change', reset);
+document.getElementById('pagesel').addEventListener('change', e => { S.page = e.target.value; S.menu = null; render(); });
+{
+  const root = document.documentElement;
+  const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const sync = () => { const t = root.getAttribute('data-theme'); const dark = t ? t==='dark' : !!(mq && mq.matches); root.classList.toggle('dark', dark); };
+  try { sync(); new MutationObserver(sync).observe(root, {attributes:true, attributeFilter:['data-theme']}); if (mq) mq.addEventListener('change', sync); } catch(e) {}
+}
+reset();
+</script>
