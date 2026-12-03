@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, X } from "lucide-react";
+import { MoreHorizontal, Plus, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
@@ -26,6 +26,13 @@ import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
 import {
   Sheet,
@@ -46,7 +53,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
-import { KpiFields, readKpiFields } from "./KpiForm";
+import { DocumentedUnder, KpiFields, KpiSelect, readKpiFields } from "./KpiForm";
 import {
   SystemFilterSelect,
   UnderBadge,
@@ -64,7 +71,6 @@ import {
   EmptyState,
   ErrorText,
   Hint,
-  NativeSelect,
   TableCard,
   h3Classes,
   labelClasses,
@@ -343,12 +349,30 @@ function KpiActions({
       </Button>
     );
   }
+  if (compact) {
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon" aria-label={`Actions for ${kpi.name}`}>
+            <MoreHorizontal aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => handlers.onEdit(kpi)}>Edit</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="danger" onSelect={() => handlers.onDelete(kpi)}>
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
   return (
     <>
       <Button
         type="button"
         size={size}
-        variant={compact ? "ghost" : "secondary"}
+        variant="secondary"
         onClick={() => handlers.onEdit(kpi)}
       >
         Edit
@@ -356,7 +380,7 @@ function KpiActions({
       <Button
         type="button"
         size={size}
-        variant={compact ? "ghost" : "secondary"}
+        variant="secondary"
         className="text-danger-strong"
         onClick={() => handlers.onDelete(kpi)}
       >
@@ -987,7 +1011,8 @@ function AddKpiDialog({
         }
         onOpenChange(next);
       }}
-      wide
+      sectioned
+      meta={<DocumentedUnder name={documentedUnder} />}
       title={crossSystem ? "Add cross-system KPI" : "Add KPI"}
       description={
         crossSystem
@@ -999,7 +1024,7 @@ function AddKpiDialog({
       pending={create.isPending}
       error={problem ? new Error(problem) : create.error}
     >
-      <KpiFields documentedUnder={documentedUnder} owners={owners} />
+      <KpiFields owners={owners} />
     </EntityFormDialog>
   );
 }
@@ -1105,7 +1130,8 @@ function EditKpiDialog({
         }
         onOpenChange(next);
       }}
-      wide
+      sectioned
+      meta={<DocumentedUnder name={documentedUnder} />}
       title="Edit KPI"
       description={kpi.name}
       submitLabel="Save"
@@ -1119,16 +1145,16 @@ function EditKpiDialog({
             : update.error
       }
     >
-      <KpiFields initial={kpi} documentedUnder={documentedUnder} owners={owners}>
+      <KpiFields initial={kpi} owners={owners}>
         <label className={labelClasses}>
           Status
-          <NativeSelect name="status" defaultValue={kpi.status}>
+          <KpiSelect name="status" defaultValue={kpi.status}>
             {STATUSES.map((status) => (
               <option key={status} value={status}>
                 {KPI_STATUS_LABELS[status]}
               </option>
             ))}
-          </NativeSelect>
+          </KpiSelect>
         </label>
       </KpiFields>
     </EntityFormDialog>

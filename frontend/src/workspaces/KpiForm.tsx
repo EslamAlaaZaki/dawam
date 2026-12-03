@@ -1,13 +1,14 @@
 "use client";
 
-import { Plus, X } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { ChevronDown, Database, Plus, Server, X } from "lucide-react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import type { Kpi, KpiTarget } from "../api/kpis";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
+import { cn } from "../lib/utils";
 import { NativeSelect, labelClasses, monoClasses } from "./parts";
 
 const AGGREGATIONS = [
@@ -43,7 +44,10 @@ const REFRESH_FREQUENCIES = [
 /** The select value that shows the "type your own" input. */
 const OTHER = "__other";
 
-const sectionHeading = "m-0 text-xs font-medium tracking-wide text-subtle-foreground";
+const sectionClasses = "grid grid-cols-1 gap-4 border-t border-border p-6 md:grid-cols-[200px_minmax(0,1fr)] md:gap-8";
+const sectionHeading = "m-0 text-md font-medium";
+const sectionHint = "m-0 mt-1 text-sm text-subtle-foreground";
+const sectionBody = "flex min-w-0 flex-col gap-4";
 const hintClasses = "text-xs font-normal text-subtle-foreground";
 
 /** The form's values, as the API takes them. */
@@ -57,6 +61,35 @@ export interface KpiFormValues {
   owner: string;
   refresh_frequency: string;
   targets: KpiTarget[];
+}
+
+/** The "Documented under" line for the dialog header: the Source System or the Data Warehouse. */
+export function DocumentedUnder({ name }: { name: string }) {
+  const Icon = name === "Data Warehouse" ? Database : Server;
+  return (
+    <p className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
+      Documented under{" "}
+      <Badge variant="neutral">
+        <Icon className="size-3" aria-hidden />
+        {name}
+      </Badge>
+    </p>
+  );
+}
+
+/** A native select with a chevron, as the prototype draws it. */
+export function KpiSelect({ className, children, ...props }: ComponentProps<"select">) {
+  return (
+    <span className="relative block">
+      <NativeSelect className={cn("h-9 appearance-none pe-8", className)} {...props}>
+        {children}
+      </NativeSelect>
+      <ChevronDown
+        className="pointer-events-none absolute end-2.5 top-2.5 size-4 text-subtle-foreground"
+        aria-hidden
+      />
+    </span>
+  );
 }
 
 /** The label above a control, with "(optional)" on the optional ones. */
@@ -105,7 +138,7 @@ function PickField({
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <NativeSelect
+      <KpiSelect
         id={id}
         name={`${name}_choice`}
         value={choice}
@@ -128,7 +161,7 @@ function PickField({
               </option>
             ))}
         <option value={OTHER}>Other…</option>
-      </NativeSelect>
+      </KpiSelect>
       {choice === OTHER && (
         <Input
           name={`${name}_other`}
@@ -152,9 +185,20 @@ function TargetRows({ initial }: { initial: readonly KpiTarget[] }) {
   );
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="overflow-hidden rounded-pill border border-border">
+      <div
+        aria-hidden
+        className="grid h-8 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2 border-b border-border bg-surface ps-3 pe-2 text-xs font-medium text-muted-foreground"
+      >
+        <span>Label</span>
+        <span>Value</span>
+        <span />
+      </div>
       {rows.map((row) => (
-        <div key={row.key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2">
+        <div
+          key={row.key}
+          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2 pt-2 ps-3 pe-2"
+        >
           <Input
             name="target_label"
             aria-label="Target label"
@@ -179,10 +223,12 @@ function TargetRows({ initial }: { initial: readonly KpiTarget[] }) {
           </Button>
         </div>
       ))}
-      <div>
+      <div className="px-2 pt-1 pb-2">
         <Button
           type="button"
           size="sm"
+          variant="ghost"
+          className="text-primary"
           onClick={() => setRows((all) => [...all, { label: "", value: "", key: nextRowKey++ }])}
         >
           <Plus aria-hidden />
@@ -194,18 +240,16 @@ function TargetRows({ initial }: { initial: readonly KpiTarget[] }) {
 }
 
 /**
- * The Add / Edit KPI fields, in sections. `documentedUnder` is the Source System's name or
- * "Data Warehouse"; `owners` are the owners already in use, offered as suggestions;
+ * The Add / Edit KPI fields, in sections ("Documented under" shows in the dialog header,
+ * see `DocumentedUnder`). `owners` are the owners already in use, offered as suggestions;
  * `children` is extra content for the Ownership section (the Edit form's Status).
  */
 export function KpiFields({
   initial,
-  documentedUnder,
   owners,
   children,
 }: {
   initial?: Kpi;
-  documentedUnder: string;
   owners: readonly string[];
   children?: ReactNode;
 }) {
@@ -214,86 +258,110 @@ export function KpiFields({
   const sqlHintId = useId();
   const ownerHintId = useId();
 
+  const sqlId = useId();
   return (
-    <div className="flex flex-col gap-5">
-      <p className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
-        Documented under <Badge variant="neutral">{documentedUnder}</Badge>
-      </p>
-
-      <section className="flex flex-col gap-3">
-        <h4 className={sectionHeading}>What it measures</h4>
-        <label className={labelClasses}>
-          Name
-          <Input
-            name="name"
-            required
-            maxLength={200}
-            defaultValue={initial?.name}
-            placeholder="e.g. Customer churn rate"
-          />
-        </label>
-        <label className={labelClasses}>
-          <span>
-            Business definition
-            <span className="font-normal text-subtle-foreground"> (optional)</span>
-          </span>
-          <Textarea
-            name="definition"
-            rows={3}
-            maxLength={4000}
-            defaultValue={initial?.definition}
-            placeholder="What the number means to the business"
-          />
-        </label>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <h4 className={sectionHeading}>How it is calculated</h4>
-        <label className={labelClasses}>
-          <span>
-            Formula in words
-            <span className="font-normal text-subtle-foreground"> (optional)</span>
-          </span>
-          <Textarea
-            name="formula_text"
-            rows={2}
-            maxLength={4000}
-            defaultValue={initial?.formula_text}
-            placeholder="e.g. Customers lost ÷ customers at the start of the period"
-          />
-        </label>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <PickField
-            name="aggregation"
-            label="Aggregation"
-            options={AGGREGATIONS}
-            value={initial?.aggregation ?? ""}
-          />
-          <PickField name="unit" label="Unit" groups={UNITS} value={initial?.unit ?? ""} />
+    <div className="flex flex-col">
+      <section className={sectionClasses}>
+        <div>
+          <h4 className={sectionHeading}>What it measures</h4>
+          <p className={sectionHint}>The name people search for and what the number means.</p>
         </div>
-        <label className={labelClasses}>
-          <span>
-            Formula SQL
-            <span className="font-normal text-subtle-foreground"> (optional)</span>
-          </span>
-          <Textarea
-            name="formula_sql"
-            rows={4}
-            maxLength={20000}
-            className={monoClasses}
-            defaultValue={initial?.formula_sql ?? ""}
-            placeholder="SELECT … FROM core.fact_…"
-            aria-describedby={sqlHintId}
-          />
-          <span id={sqlHintId} className={hintClasses}>
-            Written against the DW Schema, so it can wait until the Data Warehouse exists.
-          </span>
-        </label>
+        <div className={sectionBody}>
+          <label className={labelClasses}>
+            Name
+            <Input
+              name="name"
+              required
+              maxLength={200}
+              defaultValue={initial?.name}
+              placeholder="e.g. Customer churn rate"
+            />
+          </label>
+          <label className={labelClasses}>
+            <span>
+              Business definition
+              <span className="font-normal text-subtle-foreground"> (optional)</span>
+            </span>
+            <Textarea
+              name="definition"
+              rows={3}
+              maxLength={4000}
+              defaultValue={initial?.definition}
+              placeholder="What the number means to the business"
+            />
+          </label>
+        </div>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <h4 className={sectionHeading}>Ownership</h4>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <section className={sectionClasses}>
+        <div>
+          <h4 className={sectionHeading}>How it is calculated</h4>
+          <p className={sectionHint}>In words first. The SQL can wait until the Data Warehouse exists.</p>
+        </div>
+        <div className={sectionBody}>
+          <label className={labelClasses}>
+            <span>
+              Formula in words
+              <span className="font-normal text-subtle-foreground"> (optional)</span>
+            </span>
+            <Textarea
+              name="formula_text"
+              rows={2}
+              maxLength={4000}
+              defaultValue={initial?.formula_text}
+              placeholder="e.g. Customers lost ÷ customers at the start of the period"
+            />
+          </label>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <PickField
+              name="aggregation"
+              label="Aggregation"
+              options={AGGREGATIONS}
+              value={initial?.aggregation ?? ""}
+            />
+            <PickField name="unit" label="Unit" groups={UNITS} value={initial?.unit ?? ""} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <FieldLabel htmlFor={sqlId} optional>Formula SQL</FieldLabel>
+            <div className="overflow-hidden rounded-md border border-control-edge bg-surface focus-within:border-primary focus-within:outline-2 focus-within:outline-primary">
+              <div
+                aria-hidden
+                className="flex h-7 items-center justify-between border-b border-border bg-muted px-3 text-xs text-subtle-foreground"
+              >
+                <span className={cn(monoClasses, "text-xs text-muted-foreground")}>sql</span>
+                <span>DW Schema</span>
+              </div>
+              <Textarea
+                id={sqlId}
+                name="formula_sql"
+                rows={4}
+                maxLength={20000}
+                className={cn(
+                  monoClasses,
+                  "block rounded-none border-0 bg-transparent focus-visible:outline-none",
+                )}
+                defaultValue={initial?.formula_sql ?? ""}
+                placeholder="SELECT … FROM core.fact_…"
+                aria-describedby={sqlHintId}
+              />
+            </div>
+            <span id={sqlHintId} className={hintClasses}>
+              Written against the DW Schema, so it can wait until the Data Warehouse exists.
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section className={sectionClasses}>
+        <div>
+          <h4 className={sectionHeading}>Ownership</h4>
+          <p className={sectionHint}>
+            {children
+              ? "Who answers for the number, how often it refreshes and where it stands."
+              : "Who answers for the number and how often it refreshes."}
+          </p>
+        </div>
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-1.5">
             <FieldLabel htmlFor={ownerId}>Owner</FieldLabel>
             <Input
@@ -324,10 +392,13 @@ export function KpiFields({
         </div>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <h4 className={sectionHeading}>
-          Targets <span className="font-normal"> (optional)</span>
-        </h4>
+      <section className={sectionClasses}>
+        <div>
+          <h4 className={sectionHeading}>
+            Targets <span className="text-sm font-normal text-subtle-foreground">(optional)</span>
+          </h4>
+          <p className={sectionHint}>One row per period or threshold.</p>
+        </div>
         <TargetRows initial={initial?.targets ?? []} />
       </section>
     </div>

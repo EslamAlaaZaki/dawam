@@ -6,6 +6,7 @@ import type { Kpi, RejectedRuleSuggestion, RuleSuggestion } from "../api/kpis";
 import type { Me } from "../api/queries";
 import type { SourceSystem } from "../api/systems";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
+import { openMenu } from "../test/menus";
 import {
   apiError,
   json,
@@ -215,7 +216,8 @@ async function openAddKpi() {
 
 /** Opens the Edit popup from the one KPI's row. */
 async function openEditKpi() {
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  openMenu(await screen.findByRole("button", { name: /^Actions for / }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
   return screen.findByRole("dialog", { name: "Edit KPI" });
 }
 
@@ -647,7 +649,8 @@ describe("editing a KPI", () => {
     );
 
     const row = await screen.findByRole("row", { name: /Cost to income/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    openMenu(within(row).getByRole("button", { name: /^Actions for / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Cost to income?" });
     expect(dialog).toHaveTextContent(
       /came from a suggestion. It moves to Rejected as “Removed by you”/,
@@ -670,7 +673,8 @@ describe("editing a KPI", () => {
     );
 
     const row = await screen.findByRole("row", { name: /Net interest margin/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    openMenu(within(row).getByRole("button", { name: /^Actions for / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Net interest margin?" });
     expect(dialog).toHaveTextContent("This KPI was added by hand. It is removed for good.");
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
@@ -780,7 +784,8 @@ describe("rule suggestions on the Data Warehouse page", () => {
     );
 
     const row = await screen.findByRole("row", { name: /Sum of fee/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    openMenu(within(row).getByRole("button", { name: /^Actions for / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Sum of fee (fact_loan)?" });
     expect(dialog).toHaveTextContent("It moves to Rejected as “Removed by you”");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete KPI" }));
