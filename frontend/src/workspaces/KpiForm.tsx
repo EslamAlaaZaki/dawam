@@ -44,7 +44,7 @@ const REFRESH_FREQUENCIES = [
 /** The select value that shows the "type your own" input. */
 const OTHER = "__other";
 
-const sectionClasses = "grid grid-cols-1 gap-4 border-t border-border p-6 sm:grid-cols-[200px_minmax(0,1fr)] sm:gap-8";
+const sectionClasses = "grid grid-cols-1 gap-4 border-t border-border p-6 md:grid-cols-[200px_minmax(0,1fr)] md:gap-8";
 const sectionHeading = "m-0 text-md font-medium";
 const sectionHint = "m-0 mt-1 text-sm text-subtle-foreground";
 const sectionBody = "flex min-w-0 flex-col gap-4";
@@ -322,7 +322,7 @@ export function KpiFields({
             <PickField name="unit" label="Unit" groups={UNITS} value={initial?.unit ?? ""} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <FieldLabel htmlFor={sqlId}>Formula SQL</FieldLabel>
+            <FieldLabel htmlFor={sqlId} optional>Formula SQL</FieldLabel>
             <div className="overflow-hidden rounded-md border border-control-edge bg-surface focus-within:border-primary focus-within:outline-2 focus-within:outline-primary">
               <div
                 aria-hidden
