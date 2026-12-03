@@ -48,6 +48,7 @@ ocr-gpu = ["onnxruntime-gpu[cuda,cudnn]>=1.17,<2"]
 dev = [
     "dawam[ocr-cpu]",
     "pytest>=8.2",
+    "pytest-split>=0.10",
     "httpx2>=2.13",
     "testcontainers[postgres,mssql,mysql]>=4.15",
     "ruff>=0.6",

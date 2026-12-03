@@ -19,11 +19,68 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The suite is split round-robin over 4 runners (`--shard`, tests/conftest.py); each
-  # starts its own containers.
+  # Which areas a pull request touches. Every other job `needs` this and still starts, so it
+  # reports its required check name (a job skipped with a job-level `if` would leave the
+  # check pending); when its area didn't change it skips its STEPS (`env.RUN`) and passes in
+  # seconds. Push and manual runs set every flag, so they stay full.
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      backend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.backend == 'true' }}
+      frontend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.frontend == 'true' }}
+      api-client: ${{ github.event_name != 'pull_request' || steps.filter.outputs.api-client == 'true' }}
+      e2e: ${{ github.event_name != 'pull_request' || steps.filter.outputs.e2e == 'true' }}
+      edge: ${{ github.event_name != 'pull_request' || steps.filter.outputs.edge == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              # Read by backend tests and tools from outside backend/:
+              - '.github/workflows/**'
+              - 'docs/architecture/database/**'
+              - 'frontend/src/api/openapi.json'
+              - 'compose.yaml'
+              - 'deploy/docker-compose.yaml'
+              - 'deploy/crawl4ai/**'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            api-client:
+              - 'backend/**'
+              - 'frontend/**'
+              - 'scripts/check-api-client.sh'
+              - '.github/workflows/ci.yml'
+            e2e:
+              - 'backend/**'
+              - 'frontend/**'
+              - 'e2e/**'
+              - 'compose*.yaml'
+              - 'Dockerfile'
+              - 'deploy/**'
+              - 'samples/**'
+              - '.github/workflows/ci.yml'
+            edge:
+              - 'deploy/nginx/**'
+              - '.github/workflows/ci.yml'
+
+  # The suite is split over 4 runners by recorded duration (pytest-split, the committed
+  # backend/.test_durations); each starts its own containers. Each shard uploads its own
+  # durations as `test-durations-K`; refresh the file from a green run with
+  # `python tools/update_test_durations.py <run-id>` (see CONTRIBUTING.md).
   backend:
     name: Backend lint + tests (${{ matrix.shard }}/4)
+    needs: changes
     runs-on: ubuntu-latest
+    env:
+      RUN: ${{ needs.changes.outputs.backend }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,29 +90,45 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - uses: actions/setup-python@v7
+        if: env.RUN == 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
       - run: pip install -e ".[dev]"
+        if: env.RUN == 'true'
       - name: Lint (ruff)
+        if: env.RUN == 'true'
         run: |
           ruff check .
           ruff format --check .
       - name: No provider API key in any workflow
+        if: env.RUN == 'true'
         run: python tools/check_workflow_keys.py ../.github/workflows
       - name: Tests (pytest, PostgreSQL 16 and SQL Server 2022 via Testcontainers)
-        run: pytest --shard ${{ matrix.shard }}/4
+        if: env.RUN == 'true'
+        # --clean-durations: the file written (and uploaded) holds only this shard's tests.
+        run: >
+          pytest --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration
+          --store-durations --clean-durations
+      - uses: actions/upload-artifact@v7
+        if: always() && env.RUN == 'true'
+        with:
+          name: test-durations-${{ matrix.shard }}
+          path: backend/.test_durations
+          include-hidden-files: true
+          if-no-files-found: ignore
       # The real Docling engine (layout parsing, OCR with RapidOCR) on tiny fixtures, once
       # (shard 1). Model files are cached, keyed on the Docling version, so they are not
       # downloaded on every run.
       - name: Docling version (cache key)
-        if: matrix.shard == 1
+        if: env.RUN == 'true' && matrix.shard == 1
         id: docling
         run: echo "pin=$(grep -m1 -o '"docling[<>=~!][^"]*"' pyproject.toml | tr -d '"')" >> "$GITHUB_OUTPUT"
       - name: Cache Docling models
-        if: matrix.shard == 1
+        if: env.RUN == 'true' && matrix.shard == 1
         uses: actions/cache@v4
         with:
           path: |
@@ -63,26 +136,26 @@ jobs:
             ~/.cache/rapidocr
           key: docling-ocr-en-ar-models-${{ steps.docling.outputs.pin }}
       - name: Real Docling engine tests
-        if: matrix.shard == 1
+        if: env.RUN == 'true' && matrix.shard == 1
         run: pytest -m docling tests/files/test_layout_parsing.py tests/files/test_ocr.py
       # The real NER engines (Presidio, spaCy, CAMeL Tools) on a tiny fixture, once (shard 1),
       # after the other tests so the `ner` extra does not change their environment. The
       # spaCy model wheel and the CAMeL BERT model (pinned to a revision) are cached, keyed on
       # the model versions and the installed Presidio and CAMeL Tools versions.
       - name: Install the NER extra
-        if: matrix.shard == 1
+        if: env.RUN == 'true' && matrix.shard == 1
         id: ner
         run: |
           pip install -e ".[ner]"
           echo "versions=presidio-$(pip show presidio-analyzer | sed -n 's/^Version: //p')-camel-$(pip show camel-tools | sed -n 's/^Version: //p')" >> "$GITHUB_OUTPUT"
       - name: Cache NER models
-        if: matrix.shard == 1
+        if: env.RUN == 'true' && matrix.shard == 1
         uses: actions/cache@v4
         with:
           path: ~/.cache/dawam-ner
           key: ner-models-v2-en_core_web_sm-3.8.0-camelbert-msa-ner-${{ env.CAMEL_NER_REVISION }}-${{ steps.ner.outputs.versions }}
       - name: Real NER engine tests
-        if: matrix.shard == 1
+        if: env.RUN == 'true' && matrix.shard == 1
         run: |
           models=~/.cache/dawam-ner
           wheel="$models/en_core_web_sm-3.8.0-py3-none-any.whl"
@@ -101,126 +174,171 @@ jobs:
   # Oracle containers are slow and heavy: their tests (marker `oracle`) run here, not above.
   backend-oracle:
     name: Backend Oracle connector tests
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RUN: ${{ needs.changes.outputs.backend }}
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - uses: actions/setup-python@v7
+        if: env.RUN == 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
       - run: pip install -e ".[dev]"
+        if: env.RUN == 'true'
       - name: Tests (pytest -m oracle, Oracle Free via Testcontainers)
+        if: env.RUN == 'true'
         run: pytest -m oracle
 
   boundaries:
     name: Module-boundary check
+    needs: changes
     runs-on: ubuntu-latest
+    env:
+      RUN: ${{ needs.changes.outputs.backend }}
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - uses: actions/setup-python@v7
+        if: env.RUN == 'true'
         with:
           python-version: "3.12"
       - run: python tools/check_boundaries.py src
+        if: env.RUN == 'true'
         working-directory: backend
 
   frontend:
     name: Frontend lint + tests + build
+    needs: changes
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
     env:
       NEXT_TELEMETRY_DISABLED: "1"
+      RUN: ${{ needs.changes.outputs.frontend }}
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - uses: actions/setup-node@v7
+        if: env.RUN == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+        if: env.RUN == 'true'
       - name: Lint (ESLint)
+        if: env.RUN == 'true'
         run: npm run lint
       - name: Component tests (Vitest + Testing Library)
+        if: env.RUN == 'true'
         run: npm test
       - name: Build (next build, also type-checks)
+        if: env.RUN == 'true'
         run: npm run build
 
   edge:
     name: Edge proxy config
+    needs: changes
     runs-on: ubuntu-latest
+    env:
+      RUN: ${{ needs.changes.outputs.edge }}
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - run: docker build -t dawam-edge deploy/nginx
+        if: env.RUN == 'true'
       # `nginx -T` prints every file it loaded: fail unless DAWAM's server is among them.
       - name: Config is valid without a trusted proxy
+        if: env.RUN == 'true'
         run: docker run --rm dawam-edge nginx -T 2>&1 | tee /dev/stderr | grep -q "location /api/"
       - name: Config is valid with trusted proxies
+        if: env.RUN == 'true'
         run: |
           docker run --rm -e DAWAM_TRUSTED_PROXY_CIDRS="10.0.0.0/8, 192.0.2.7" dawam-edge nginx -T 2>&1 \
             | tee /dev/stderr | grep -q "set_real_ip_from 192.0.2.7;"
 
   api-client:
     name: API client is up to date
+    needs: changes
     runs-on: ubuntu-latest
+    env:
+      RUN: ${{ needs.changes.outputs.api-client }}
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - uses: actions/setup-python@v7
+        if: env.RUN == 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
       - uses: actions/setup-node@v7
+        if: env.RUN == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: pip install -e backend
+        if: env.RUN == 'true'
       - run: npm ci
+        if: env.RUN == 'true'
         working-directory: frontend
       - run: scripts/check-api-client.sh
+        if: env.RUN == 'true'
 
   # The main path in a real browser against the whole Compose stack, with the fake LLM
   # provider and a seeded PostgreSQL source (compose.e2e.yaml, e2e/README.md).
   e2e:
     name: End-to-end smoke test (Playwright)
     runs-on: ubuntu-latest
+    needs: changes
     timeout-minutes: 30
     env:
       COMPOSE_FILE: compose.yaml:compose.e2e.yaml
+      RUN: ${{ needs.changes.outputs.e2e }}
     steps:
       - uses: actions/checkout@v7
+        if: env.RUN == 'true'
       - uses: actions/setup-node@v7
+        if: env.RUN == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: e2e/package-lock.json
       - name: Start the stack
+        if: env.RUN == 'true'
         run: |
           key="$(openssl rand -base64 32 | tr '+/' '-_')"
           echo "DAWAM_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
           DAWAM_ENCRYPTION_KEY="$key" docker compose up --build --wait --wait-timeout 600
       - run: npm ci
+        if: env.RUN == 'true'
         working-directory: e2e
       - run: npx playwright install --with-deps chromium
+        if: env.RUN == 'true'
         working-directory: e2e
       - name: Playwright
+        if: env.RUN == 'true'
         run: npx playwright test
         working-directory: e2e
       - name: Stack logs
-        if: failure()
+        if: failure() && env.RUN == 'true'
         run: docker compose logs --no-color --tail 300
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && env.RUN == 'true'
         with:
           name: playwright-report
           path: |
             e2e/playwright-report
             e2e/test-results
-      - if: always()
+      - if: always() && env.RUN == 'true'
         run: docker compose down --volumes
