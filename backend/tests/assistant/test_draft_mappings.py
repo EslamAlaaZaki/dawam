@@ -295,6 +295,25 @@ def test_problems_are_reported_to_the_model_and_fixed(staged, model, fake_llm):
     assert [r["kind"] for r in suggested(staged)] == ["branch"]
 
 
+def test_a_branch_filter_reading_an_unqualified_column_goes_back_to_the_model(
+    staged, model, fake_llm
+):
+    generate_first(staged, fake_llm)
+    # A subquery's columns name no table: accepting the branch would refuse it.
+    bad = customer_draft(
+        filters=f"{CUSTOMERS}.customer_no IN (SELECT customer_no FROM {CUSTOMERS})"
+    )
+
+    job = run(staged, fake_llm, [bad], [customer_draft()])
+
+    assert job["status"] == "succeeded", job["error"]
+    answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
+    assert "not_collected" in answers[0] and "as table.column" in answers[0]
+    [row] = suggested(staged)
+    assert row["kind"] == "branch"
+    assert row["branch"]["filters"] == ""
+
+
 # -- what a rerun suggests -----------------------------------------------------------------
 
 

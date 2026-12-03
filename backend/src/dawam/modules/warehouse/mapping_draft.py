@@ -25,6 +25,7 @@ from dawam.modules.auth import User
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 
+from .lineage_sql import ParsedExpression
 from .mapping_service import SOURCE_LAYER, MappingService, is_system_column
 from .model_service import MODEL_LAYERS
 from .tables import (
@@ -433,7 +434,7 @@ class MappingDraftService:
             if existing is not None:
                 values = {f: getattr(existing, f) for f in _BRANCH_KEYS}
             else:
-                values, _ = self._helpers._branch_values(
+                values, parts = self._helpers._branch_values(
                     db,
                     warehouse,
                     table,
@@ -445,6 +446,15 @@ class MappingDraftService:
                         "group_by": branch.group_by,
                         "having": branch.having,
                     },
+                )
+                # Every column the joins, filters, GROUP BY and HAVING read must resolve in the
+                # Layer below, as accepting the branch checks: an unqualified column (one in a
+                # subquery, say) goes back to the model now, not to the member at accept.
+                self._helpers._resolve(
+                    db,
+                    warehouse,
+                    table,
+                    ParsedExpression(value=(), uses=parts.refs, is_column=False),
                 )
         except ApiError as exc:
             problems.append(f"{where}: {exc.message}")
