@@ -80,6 +80,7 @@ import {
   type MappingSuggestedFilter,
 } from "./MappingSuggestedTab";
 import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
+import { BranchesTip, FromTip, KeysTip, MappingTip, RuleTip } from "./mappingTips";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 
 type Layer = "core" | "mart";
@@ -978,13 +979,19 @@ function MappedTable({
               setOpenKey(null);
             }}
           >
-            <TabsList aria-label="Branches" className="flex-wrap gap-5 px-5">
-              {m.branches.map((b) => (
-                <TabsTrigger key={b.id} value={b.id} className="text-sm">
-                  {b.name}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+            <div className="flex flex-wrap items-center gap-3 border-b border-border px-5">
+              <span className="inline-flex items-center text-xs font-medium text-subtle-foreground">
+                Branches
+                <BranchesTip />
+              </span>
+              <TabsList aria-label="Branches" className="flex-wrap gap-5 border-b-0 px-0">
+                {m.branches.map((b) => (
+                  <TabsTrigger key={b.id} value={b.id} className="text-sm">
+                    {b.name}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
           </Tabs>
           <BranchSql branch={branch} />
         </>
@@ -992,15 +999,20 @@ function MappedTable({
       <div className="overflow-x-auto">
         <div className="min-w-160">
           <div
-            aria-hidden
             className={cn(
               rowGrid,
               "border-b border-border px-5 py-2.5 text-xs font-medium text-muted-foreground",
             )}
           >
             <span>Column</span>
-            <span>Mapping</span>
-            <span>From</span>
+            <span className="inline-flex items-center">
+              Mapping
+              <MappingTip />
+            </span>
+            <span className="inline-flex items-center">
+              From
+              <FromTip />
+            </span>
             <span />
           </div>
           <ul aria-label="Column mappings">
@@ -1060,8 +1072,9 @@ function Integration({ mapping }: { mapping: TableMapping }) {
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
       <p className="flex min-w-0 flex-1 basis-80 gap-6">
-        <span className="shrink-0 text-subtle-foreground">
+        <span className="inline-flex shrink-0 items-center self-start text-subtle-foreground">
           Integration rule
+          <RuleTip />
         </span>
         {mapping.integration_rule ? (
           <span>{mapping.integration_rule}</span>
@@ -1070,8 +1083,9 @@ function Integration({ mapping }: { mapping: TableMapping }) {
         )}
       </p>
       <p className="flex flex-wrap items-center gap-1.5">
-        <span className="text-subtle-foreground">
+        <span className="inline-flex items-center text-subtle-foreground">
           {mapping.match_keys.length === 1 ? "Match key" : "Match keys"}
+          <KeysTip />
         </span>
         {mapping.match_keys.length === 0 ? (
           <span className="text-subtle-foreground">None</span>

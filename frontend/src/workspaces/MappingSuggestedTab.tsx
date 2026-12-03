@@ -19,7 +19,6 @@ import {
   type SuggestedMapping,
   type SuggestedRule,
 } from "../api/mappingDrafts";
-import { MAPPING_TYPE_LABELS, type MappingType } from "../api/mappings";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -40,6 +39,13 @@ import {
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import {
+  ChangeKindsTip,
+  FromTip,
+  MappingTip,
+  MappingTypeBadge,
+  NeedsTip,
+} from "./mappingTips";
 import { EmptyState, monoClasses } from "./parts";
 
 type Kind = MappingSuggestion["kind"];
@@ -76,29 +82,6 @@ const KINDS: Record<string, string> = {
   bridge: "Bridge",
   generated: "Generated",
 };
-
-/** The mapping type pill's wording and tint, as on the Mappings tab. */
-const TYPE_LABELS: Record<string, string> = {
-  ...MAPPING_TYPE_LABELS,
-  lookup: "Lookup",
-  system: "System",
-  not_in_branch: "Not in branch",
-};
-const TYPE_TINTS: Partial<Record<string, string>> = {
-  derived: "bg-primary-subtle text-primary",
-  lookup: "bg-info-subtle text-info-strong",
-  unmapped: "bg-warning-subtle text-warning-strong",
-  system:
-    "bg-transparent text-muted-foreground ring-1 ring-border-strong ring-inset",
-  not_in_branch:
-    "bg-transparent text-muted-foreground ring-1 ring-border ring-inset",
-};
-
-export function MappingTypeBadge({ type }: { type: MappingType | string }) {
-  return (
-    <Badge className={TYPE_TINTS[type]}>{TYPE_LABELS[type] ?? type}</Badge>
-  );
-}
 
 /** The Change | Object | What changes | Needs | Decision grid. */
 const gridCols =
@@ -316,10 +299,16 @@ export function MappingSuggestedTab({
               "border-b border-border bg-surface px-5 py-2.5 text-xs font-medium text-muted-foreground",
             )}
           >
-            <span role="columnheader">Change</span>
+            <span role="columnheader" className="inline-flex items-center">
+              Change
+              <ChangeKindsTip />
+            </span>
             <span role="columnheader">Object</span>
             <span role="columnheader">What changes</span>
-            <span role="columnheader">Needs</span>
+            <span role="columnheader" className="inline-flex items-center">
+              Needs
+              <NeedsTip />
+            </span>
             <span role="columnheader" className="text-end">
               Decision
             </span>
@@ -775,8 +764,14 @@ function Detail({ s }: { s: MappingSuggestion }) {
             )}
           >
             <span>Column</span>
-            <span>Type</span>
-            <span>From</span>
+            <span className="inline-flex items-center">
+              Mapping
+              <MappingTip />
+            </span>
+            <span className="inline-flex items-center">
+              From
+              <FromTip />
+            </span>
           </div>
           {b.columns.map((c) => (
             <div
