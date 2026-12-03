@@ -231,16 +231,21 @@ def test_the_session_row_holds_its_absolute_expiry(
     assert expires_at == clock() + timedelta(days=14)
 
 
-def test_passwords_are_stored_as_argon2id_hashes(app: FastAPI, create_user):
-    """A deliberate storage-property check: it reads the auth tables directly."""
+def test_passwords_are_stored_as_argon2id_hashes(
+    app: FastAPI, real_password_hashing, create_user, anonymous_client
+):
+    """A deliberate storage-property check: it reads the auth tables directly. It hashes
+    with the production parameters, which the other tests swap for cheap ones."""
     grace = create_user(password="correct horse battery")
 
     with app.state.engine.connect() as conn:
         stored = conn.scalar(
             sa.text("SELECT password_hash FROM users WHERE id = :id"), {"id": grace.id}
         )
-    assert stored.startswith("$argon2id$")
+    assert stored.startswith("$argon2id$v=19$m=65536,t=3,p=4$")
     assert "correct horse battery" not in stored
+    assert sign_in(anonymous_client, grace.email, "correct horse battery").status_code == 200
+    assert sign_in(anonymous_client, grace.email, "wrong horse battery").status_code == 401
 
 
 def test_sign_out_deletes_the_session_and_the_old_cookie_is_401(

@@ -16,10 +16,14 @@ with Testcontainers (once per test session). Fixtures:
 - ``jobs``: the job runner; in tests background work always runs inline.
 - ``fake_llm``: the scripted fake LLM provider behind every registered provider.
 - ``fresh_database_url``: an empty, unmigrated database for tests that need one.
+- ``real_password_hashing``: argon2 at the production parameters; every other test
+  hashes passwords with cheap parameters (the same argon2id format, just faster).
 - ``roles``: a client per permission-matrix role (anonymous, non-member user,
   viewer, editor, owner, non-member admin) on one Workspace; see ``tests/roles.py``.
 
-The container starts lazily, so tests that need no database don't pay for it.
+The container starts lazily, so tests that need no database don't pay for it. The test
+database is migrated once per session; test apps skip migrating on startup (tests of
+migrations or startup use ``fresh_database_url`` and turn it back on).
 """
 
 from __future__ import annotations
@@ -34,12 +38,14 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from argon2 import PasswordHasher
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from testcontainers.community.postgres import PostgresContainer
 
 from dawam.app import Services, create_app
 from dawam.modules.auth import AuthService, SystemRole
+from dawam.modules.auth import service as auth_service_module
 from dawam.modules.jobs import InlineJobRunner
 from dawam.modules.llm import FakeAdapter, role_service
 from dawam.modules.workspaces import WorkspaceService
@@ -48,6 +54,7 @@ from dawam.platform.config import Settings
 from dawam.platform.csrf import CSRF_HEADER
 from dawam.platform.db import Base
 from dawam.platform.email import InMemoryOutbox
+from dawam.platform.migrations import upgrade_to_head
 from tests.docker_pulls import retry_image_pulls
 from tests.helpers import csrf_token, sign_in
 from tests.no_real_model import _no_real_model_calls  # noqa: F401  (autouse guard)
@@ -65,6 +72,10 @@ POSTGRES_COMMAND = "postgres -c fsync=off -c synchronous_commit=off -c full_page
 slow (Docker Desktop), the TRUNCATE after every test is then about 15x faster."""
 TEST_ENCRYPTION_KEY = secrets.token_bytes(32)
 """A fresh encryption key per test run; tests never need a real one."""
+CHEAP_PASSWORD_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+"""argon2id with the smallest parameters: a hash and a check take microseconds instead of
+the ~50 ms (64 MiB) of the production defaults, which every user created and every
+sign-in pays. The hash format and verification stay real."""
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -108,6 +119,36 @@ def database_url(postgres: PostgresContainer) -> str:
     return postgres.get_connection_url()
 
 
+@pytest.fixture(scope="session")
+def migrated_database_url(database_url: str) -> str:
+    """The test database, migrated to head once for the whole session."""
+    engine = sa.create_engine(database_url)
+    try:
+        upgrade_to_head(engine)
+    finally:
+        engine.dispose()
+    return database_url
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _cheap_password_hashing() -> Iterator[None]:
+    """Hash passwords with ``CHEAP_PASSWORD_HASHER`` in every test (see
+    ``real_password_hashing`` for the production parameters)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(auth_service_module, "_hasher", CHEAP_PASSWORD_HASHER)
+        patch.setattr(auth_service_module, "_DUMMY_HASH", CHEAP_PASSWORD_HASHER.hash("dummy"))
+        yield
+
+
+@pytest.fixture
+def real_password_hashing(monkeypatch: pytest.MonkeyPatch) -> PasswordHasher:
+    """The auth module's production password hasher, for this test only."""
+    hasher = PasswordHasher()
+    monkeypatch.setattr(auth_service_module, "_hasher", hasher)
+    monkeypatch.setattr(auth_service_module, "_DUMMY_HASH", hasher.hash("dummy"))
+    return hasher
+
+
 @pytest.fixture
 def fresh_database_url(database_url: str) -> Iterator[str]:
     """An empty database in the test PostgreSQL server, dropped afterwards."""
@@ -124,9 +165,10 @@ def fresh_database_url(database_url: str) -> Iterator[str]:
 
 
 @pytest.fixture
-def settings(database_url: str, tmp_path: Path) -> Settings:
+def settings(migrated_database_url: str, tmp_path: Path) -> Settings:
     return Settings(
-        database_url=database_url,
+        database_url=migrated_database_url,
+        run_migrations_on_startup=False,  # migrated once per session (migrated_database_url)
         storage_path=str(tmp_path / "files"),
         encryption_key=TEST_ENCRYPTION_KEY,  # type: ignore[arg-type]
         document_parser="basic",  # the Docling engine is never loaded in the default run
@@ -180,7 +222,8 @@ def app(settings: Settings, services: Services) -> Iterator[FastAPI]:
 
 @pytest.fixture
 def anonymous_client(app: FastAPI) -> Iterator[TestClient]:
-    """A client with no session. Entering it runs startup (incl. migrations)."""
+    """A client with no session. Entering it runs startup (the database is already
+    migrated, so startup skips migrating)."""
     with TestClient(app) as client:
         yield client
 
@@ -273,9 +316,40 @@ def admin_client(app: FastAPI, admin_user: CreatedUser) -> Iterator[TestClient]:
 
 
 def _reset_database(engine: sa.Engine) -> None:
-    """Empty every application table between tests; the schema itself is kept."""
+    """Empty every application table and restart every sequence between tests; the
+    schema itself is kept.
+
+    A test fills only a few of the ~90 tables, and TRUNCATE has a fixed cost per call
+    (new files for each table it cascades to), so this asks which tables have rows and
+    DELETEs only those, with foreign-key checks off for the transaction (every filled
+    table is emptied, so none is left dangling), then restarts the sequences used.
+    """
     tables = [table.name for table in Base.metadata.sorted_tables]
-    if tables:
-        with engine.begin() as conn:
-            conn.execute(sa.text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+    with engine.begin() as conn:
+        filled = conn.scalars(
+            sa.text(
+                " UNION ALL ".join(
+                    f"SELECT '{name}' WHERE EXISTS (SELECT FROM {name})" for name in tables
+                )
+            )
+        ).all()
+        used_sequences = conn.scalars(
+            sa.text(
+                "SELECT s.oid::regclass::text FROM pg_class s"
+                " JOIN pg_depend d ON d.objid = s.oid AND d.refclassid = 'pg_class'::regclass"
+                " JOIN pg_class t ON t.oid = d.refobjid"
+                " WHERE s.relkind = 'S' AND t.relname = ANY(:tables)"
+                " AND t.relnamespace = current_schema()::regnamespace"
+                # CASE, so the planner never asks a non-sequence for its last value
+                " AND CASE WHEN s.relkind = 'S'"
+                " THEN pg_sequence_last_value(s.oid) IS NOT NULL END"
+            ),
+            {"tables": tables},
+        ).all()
+        if filled:
+            conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+            for name in filled:
+                conn.execute(sa.text(f"DELETE FROM {name}"))
+        for sequence in used_sequences:
+            conn.execute(sa.text(f"ALTER SEQUENCE {sequence} RESTART"))
     engine.dispose()

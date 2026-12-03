@@ -40,7 +40,10 @@ def test_there_is_exactly_one_migration_head():
 def test_startup_migrates_an_empty_database_to_head(fresh_database_url, settings, services):
     assert applied_revisions(fresh_database_url) == set()
 
-    with client_for(settings.model_copy(update={"database_url": fresh_database_url}), services):
+    settings = settings.model_copy(
+        update={"database_url": fresh_database_url, "run_migrations_on_startup": True}
+    )
+    with client_for(settings, services):
         pass
 
     assert applied_revisions(fresh_database_url) == head_revisions()
