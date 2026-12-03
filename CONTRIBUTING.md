@@ -240,18 +240,6 @@ pytest -m ner                  # the real NER engines (needs the `ner` extra and
 pytest -m real_model           # DW generation evaluation against a real model (before a release)
 ```
 
-CI splits the suite into 4 shards balanced by test duration (pytest-split, `--splits 4 --group K`),
-using the committed `backend/.test_durations`. A test missing from the file gets the average, so a
-stale file only costs balance. Each shard uploads its own durations as the `test-durations-K` artifact;
-to refresh the file, take the run id of a green CI run and:
-
-```sh
-cd backend
-python tools/update_test_durations.py <run-id>   # needs the gh CLI; rewrites .test_durations
-```
-
-Locally, `pytest --splits 4 --group 1` runs one shard.
-
 The SQL Server connector tests also start a SQL Server 2022 container
 (`mcr.microsoft.com/mssql/server`, about 1.5 GB to pull, x86-64 only) on first use, and
 the MySQL/MariaDB connector tests start MySQL 8.4 and MariaDB 11.4 containers.
@@ -306,7 +294,7 @@ pushes to `main` and `feature/**`. All of them must pass before a merge.
 
 | Job | What it checks |
 |-----|----------------|
-| Backend lint + tests | Ruff, no provider API key in any workflow (`tools/check_workflow_keys.py`), then pytest in 4 duration-balanced shards (PostgreSQL and SQL Server via Testcontainers); shard 1 also runs the real Docling and NER engine tests |
+| Backend lint + tests | Ruff, no provider API key in any workflow (`tools/check_workflow_keys.py`), then pytest in 4 shards (PostgreSQL and SQL Server via Testcontainers); shard 1 also runs the real Docling and NER engine tests |
 | Backend Oracle connector tests | `pytest -m oracle` |
 | Module-boundary check | `tools/check_boundaries.py` |
 | Frontend lint + tests + build | ESLint, Vitest, `next build` |

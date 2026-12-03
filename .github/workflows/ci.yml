@@ -71,10 +71,8 @@ jobs:
               - 'deploy/nginx/**'
               - '.github/workflows/ci.yml'
 
-  # The suite is split over 4 runners by recorded duration (pytest-split, the committed
-  # backend/.test_durations); each starts its own containers. Each shard uploads its own
-  # durations as `test-durations-K`; refresh the file from a green run with
-  # `python tools/update_test_durations.py <run-id>` (see CONTRIBUTING.md).
+  # The suite is split round-robin over 4 runners (`--shard`, tests/conftest.py); each
+  # starts its own containers.
   backend:
     name: Backend lint + tests (${{ matrix.shard }}/4)
     needs: changes
@@ -117,17 +115,7 @@ jobs:
         run: python tools/check_workflow_keys.py ../.github/workflows
       - name: Tests (pytest, PostgreSQL 16 and SQL Server 2022 via Testcontainers)
         if: env.RUN == 'true'
-        # --clean-durations: the file written (and uploaded) holds only this shard's tests.
-        run: >
-          pytest --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration
-          --store-durations --clean-durations
-      - uses: actions/upload-artifact@v7
-        if: always() && env.RUN == 'true'
-        with:
-          name: test-durations-${{ matrix.shard }}
-          path: backend/.test_durations
-          include-hidden-files: true
-          if-no-files-found: ignore
+        run: pytest --shard ${{ matrix.shard }}/4
       # The real Docling engine (layout parsing, OCR with RapidOCR) on tiny fixtures, once
       # (shard 1). Model files are cached, keyed on the Docling version, so they are not
       # downloaded on every run.

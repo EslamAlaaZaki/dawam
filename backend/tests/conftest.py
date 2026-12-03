@@ -71,6 +71,30 @@ def pytest_configure(config: pytest.Config) -> None:
     retry_image_pulls()
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--shard",
+        default=None,
+        metavar="K/N",
+        help="run only shard K of N (1-based): every Nth test, so CI can split the suite",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    shard = config.getoption("--shard")
+    if shard is None:
+        return
+    k, n = (int(part) for part in shard.split("/"))
+    if not 1 <= k <= n:
+        raise pytest.UsageError(f"--shard {shard}: K must be between 1 and N")
+    # Round-robin, not contiguous blocks: a slow file (the permission matrix) is spread
+    # over every shard instead of landing on one.
+    selected = items[k - 1 :: n]
+    kept = set(selected)
+    config.hook.pytest_deselected(items=[item for item in items if item not in kept])
+    items[:] = selected
+
+
 @pytest.fixture(scope="session")
 def postgres() -> Iterator[PostgresContainer]:
     with PostgresContainer(POSTGRES_IMAGE, driver="psycopg").with_command(

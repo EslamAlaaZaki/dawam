@@ -62,5 +62,5 @@ When interviewing the maintainer, don't ask new questions while earlier ones are
 ## CI notes
 
 - A backend job that fails with Docker Hub `toomanyrequests` hit the image pull rate limit; it isn't a code failure. Re-run the job.
-- The full backend suite (Testcontainers for PostgreSQL and SQL Server) takes close to an hour on one runner; CI splits it into 4 shards balanced by `backend/.test_durations` (refresh: `backend/tools/update_test_durations.py <run-id>`, see CONTRIBUTING.md).
+- The full backend suite (Testcontainers for PostgreSQL and SQL Server) can take close to an hour on CI.
 - On a `pull_request`, a job whose area didn't change still runs and reports its required name, but its steps are skipped (the `changes` job's path filters in `ci.yml`). Push and manual runs run everything.
