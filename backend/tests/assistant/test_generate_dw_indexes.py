@@ -175,7 +175,7 @@ def test_an_index_the_user_reordered_is_not_suggested_again(staged, model, fake_
     assert suggested(staged) == []
 
 
-def test_a_generated_index_a_user_deleted_is_never_suggested_again(staged, model, fake_llm):
+def test_a_generated_index_a_user_deleted_may_be_suggested_again(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     run(staged, fake_llm, [again(staged, indexes=[ix("city")])])
     accept_all(staged)
@@ -187,7 +187,11 @@ def test_a_generated_index_a_user_deleted_is_never_suggested_again(staged, model
 
     run(staged, fake_llm, [again(staged, indexes=[ix("city"), ix("name")])])
 
-    assert [r["index"]["name"] for r in suggested(staged)] == ["ix_dim_customer_name"]
+    # No tombstones: the deleted index comes back with the new one.
+    assert sorted(r["index"]["name"] for r in suggested(staged)) == [
+        "ix_dim_customer_city",
+        "ix_dim_customer_name",
+    ]
 
 
 def test_an_index_on_no_column_is_a_problem(staged):

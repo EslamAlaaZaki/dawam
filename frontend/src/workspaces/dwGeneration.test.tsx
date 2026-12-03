@@ -396,6 +396,9 @@ describe("where a notification leads", () => {
     expect(notificationHref(note("dw_mart_suggestions"), "w")).toBe(
       "/workspaces/w?folder=dw/mart/model&tab=suggested",
     );
+    expect(notificationHref(note("mapping_mart_suggestions"), "w")).toBe(
+      "/workspaces/w?folder=dw/mart/mappings&tab=suggested",
+    );
     expect(notificationHref(note("core_table", "t1"), "w")).toBe(
       "/workspaces/w?folder=dw/core/model&table=t1",
     );

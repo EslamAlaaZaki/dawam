@@ -39,6 +39,7 @@ from dawam.modules.warehouse import (
     MappingDraftService,
     MappingExportService,
     MappingService,
+    MappingSuggestionService,
     ModelService,
     ScoreService,
     StagingMappingsService,
@@ -52,6 +53,7 @@ from dawam.platform.storage import FileStorage
 
 from .dw_generation import DwGenerationJobs
 from .internal.tools import ToolRegistry, ToolServices
+from .mapping_drafts import MappingDraftJobs
 from .service import AssistantService, readable_conversations
 
 
@@ -207,6 +209,16 @@ def build_assistant_service(
                 generation=generation,
                 suggestions=DwSuggestionService(engine, workspaces=workspaces, clock=clock),
                 kpis=kpis,
+                users=users,
+            ),
+            mapping_draft_jobs=MappingDraftJobs(
+                engine,
+                workspaces=workspaces,
+                roles=roles,
+                ai=ai,
+                jobs=jobs_service,
+                drafts=MappingDraftService(engine, workspaces=workspaces),
+                suggestions=MappingSuggestionService(engine, workspaces=workspaces, clock=clock),
                 users=users,
             ),
         ),

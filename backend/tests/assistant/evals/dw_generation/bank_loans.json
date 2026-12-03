@@ -29,7 +29,6 @@
     ],
     "existing": [],
     "date_dimension": {"handle": "date", "name": "dim_date", "exists": false},
-    "deleted_by_users": [],
     "kpis": [
       {"name": "Outstanding Balance", "definition": "Total outstanding at month end", "formula_text": "sum(outstanding) at period end", "unit": "SAR", "aggregation": "sum"},
       {"name": "NPL Ratio", "definition": "Share of balance over 90 days past due", "formula_text": "sum(outstanding where dpd > 90) / sum(outstanding)", "unit": "%", "aggregation": "ratio"}

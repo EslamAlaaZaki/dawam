@@ -101,6 +101,11 @@ class ColumnMapping(BaseModel):
         None, description="A `lookup` mapping's spec; its `sql_expression` is then derived."
     )
     version: int = Field(description="0 until first saved.")
+    edited: bool = Field(
+        False,
+        description="A member changed it by hand since the AI wrote it: a later mapping draft "
+        "suggests a change to it only as a conflict.",
+    )
 
 
 class BranchError(BaseModel):

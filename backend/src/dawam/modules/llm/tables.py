@@ -218,8 +218,9 @@ class UsageRecord(Base):
     """Part of ``completion_tokens`` spent on reasoning (not additional to it)."""
     feature: Mapped[str] = mapped_column(sa.String(32), server_default="unknown")
     """What the call was made for: ``assistant``, ``catalog_suggestions``, ``pii_scan``,
-    ``relationships``, ``kpi_suggestions``, ``dw_generation``, ``file_indexing``, ``search``,
-    or ``unknown`` (made outside any of them, or recorded before features were)."""
+    ``relationships``, ``kpi_suggestions``, ``dw_generation``, ``mapping_drafts``,
+    ``file_indexing``, ``search``, or ``unknown`` (made outside any of them, or recorded before
+    features were)."""
     job_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("jobs.id", ondelete="SET NULL"))
     """The background job the call was made for; null outside a job."""
     duration_ms: Mapped[int | None]

@@ -35,8 +35,8 @@ Public interface. Other modules import only what is re-exported here:
   mappings and lineage; ``StagingResult`` lists what was flagged for review.
   ``POST .../data-warehouse/staging/generate``. ``sync`` proposes what a new Snapshot changes
   as a ``sync`` Change Set (staging only: new tables and columns created, changed columns
-  updated, dropped ones kept and flagged ``source_removed``; a deleted Staging Table keeps a
-  Tombstone and is never re-proposed; an overridden field is a conflict item) and alerts the
+  updated, dropped ones kept and flagged ``source_removed``; a Staging Table deleted for good
+  is proposed again; an overridden field is a conflict item) and alerts the
   owners and editors; ``drop_removed`` proposes owner-only deletes of ``source_removed``
   staging objects nothing reads. ``POST .../data-warehouse/staging/sync`` and
   ``.../staging/drop-removed``.
@@ -89,8 +89,9 @@ Public interface. Other modules import only what is re-exported here:
   (``table``). The model names existing objects by short opaque handles; DAWAM issues a
   ``generation_key`` to every table and column it creates, keeps the last generated values
   (``generated``) and the user's overrides (``edited_fields``, suggested only as conflicts),
-  flags creates with an unknown or missing handle as possible duplicates, never re-proposes
-  what a user deleted (Tombstones) and adds the built-in date dimension when there is none.
+  flags creates with an unknown or missing handle as possible duplicates (nothing remembers
+  what a user deleted: a later run may propose it again) and adds the built-in date dimension
+  when there is none.
   ``GenerationPlan`` holds the planned items; ``GeneratedTable`` / ``GeneratedColumn`` /
   ``GeneratedIndex`` are the model's answer. ``has_indexes`` says whether the platform has
   indexes.
@@ -99,11 +100,15 @@ Public interface. Other modules import only what is re-exported here:
   .../data-warehouse/suggestions`` and ``POST .../suggestions/{id}/accept|reject``. Only an
   accepted suggestion takes the generator's value; any other accepted change to a generated
   object is a user edit. No Change Set is made.
-- ``MappingDraftService`` (``resolve``, ``inputs``, ``plan``): the AI mapping drafts behind the
-  assistant's ``draft_mappings`` tool (spec §6.9, story 101). ``plan`` checks the model's
-  branches, column mappings and lookups as a save would and returns a ``MappingDraftPlan``: one
-  ``mapping_draft`` Change Set item per branch (scope ``MAPPING_DRAFT_SCOPE_KIND`` with the
-  table ids); ``MappingDraftHandler`` applies one, never overwriting a mapped column.
+- ``MappingDraftService`` (``resolve``, ``inputs``, ``plan``): what a mapping draft job reads
+  and how the model's answer is checked (spec §6.9, story 101): branches, column mappings,
+  lookups and the table rule, as a save would check them, into a ``MappingDraftPlan``.
+- ``MappingSuggestionService`` (``replace``, ``list``, ``accept``, ``reject``, ``readiness``):
+  a plan stored as suggestions, one row per change (new branch, new mapping, table rule,
+  change, conflict), reviewed in Mappings > Suggested; ``GET
+  .../data-warehouse/mapping-suggestions`` and ``POST .../mapping-suggestions/{id}/accept|
+  reject``. An accepted one applies as the AI's (``generated``); a hand save marks its fields
+  edited. No Change Set is made.
 - ``DwTableHandler`` / ``DwColumnHandler``: the handlers of Core and Mart ``dw_table`` and
   ``dw_column`` changes (creates and updates): an accepted suggestion applies through them, and
   the composition root registers them with the ``changesets`` engine for other Change Sets
@@ -157,9 +162,9 @@ Public interface. Other modules import only what is re-exported here:
   ``/workspaces/{workspace_id}/data-warehouse/lineage``.
 
 Owns the ``data_warehouses``, ``dw_tables``, ``dw_columns``, ``table_mappings``,
-``column_mappings``, ``lineage_edges``, ``tombstones``, ``score_runs``,
-``score_check_results``, ``ai_evaluations``, ``layer_approvals``, ``disabled_checks``,
-``score_gates`` and ``dw_suggestions`` tables.
+``column_mappings``, ``lineage_edges``, ``score_runs``, ``score_check_results``,
+``ai_evaluations``, ``layer_approvals``, ``disabled_checks``, ``score_gates``,
+``dw_suggestions`` and ``mapping_suggestions`` tables.
 """
 
 from .api import router
@@ -207,20 +212,27 @@ from .generation import (
 from .lineage_graph import LineageEdge, LineageNode, lineage_edges, lineage_nodes
 from .lineage_sql import DIALECTS as SQL_DIALECTS
 from .lineage_sql import Renames, rename_in_sql, sql_reads
-from .mapping_draft import SCOPE_KIND as MAPPING_DRAFT_SCOPE_KIND
+from .mapping_draft import (
+    MAX_INPUT_TABLES as MAX_MAPPING_DRAFT_INPUT_TABLES,
+)
 from .mapping_draft import (
     DraftBranch,
     DraftColumn,
     DraftNote,
     DraftTable,
-    MappingDraftHandler,
     MappingDraftPlan,
     MappingDraftService,
+    PlannedTable,
 )
 from .mapping_export import MappingExportService, MappingSheet
 from .mapping_export_api import MappingExportServiceDep, SheetFormat, SheetLayer
 from .mapping_import import MappingImportReport, MappingImportResult, MappingImportService
 from .mapping_service import MappingService
+from .mapping_suggestions import (
+    MappingDraftReadiness,
+    MappingSuggestion,
+    MappingSuggestionService,
+)
 from .model_service import ModelService
 from .pii_hashing import PiiHashingService, hashed_staging_mappings
 from .pii_propagation import (
@@ -281,7 +293,7 @@ from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
-    "MAPPING_DRAFT_SCOPE_KIND",
+    "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_KEY",
     "PLATFORM_PROFILES",
     "RENAMED_ENTITY_TYPES",
@@ -335,8 +347,8 @@ __all__ = [
     "ManualNote",
     "ManualReviewHandler",
     "MappingBranchHandler",
-    "MappingDraftHandler",
     "MappingDraftPlan",
+    "MappingDraftReadiness",
     "MappingDraftService",
     "MappingExportService",
     "MappingExportServiceDep",
@@ -346,10 +358,13 @@ __all__ = [
     "MappingService",
     "MappingSheet",
     "MappingState",
+    "MappingSuggestion",
+    "MappingSuggestionService",
     "ModelService",
     "NamingRules",
     "PiiHashingService",
     "PiiPropagation",
+    "PlannedTable",
     "PlatformPlan",
     "PlatformProfile",
     "Propagation",

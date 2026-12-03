@@ -1143,7 +1143,7 @@ function EditColumnForm({
   );
 }
 
-/** Delete a table (owners only, as today): a generated table is never suggested again. */
+/** Delete a table (owners only, as today): a later run may suggest it again once it is purged. */
 export function DeleteTableDialog({
   workspaceId,
   table,
@@ -1176,7 +1176,7 @@ export function DeleteTableDialog({
             ?
           </DialogTitle>
           <DialogDescription>
-            A generated table you delete is never suggested again by a later run.
+            It goes to Deleted items. Once it is deleted permanently, a later run may suggest it again.
           </DialogDescription>
         </DialogHeader>
         {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
@@ -1207,7 +1207,7 @@ export function DeleteTableDialog({
 
 /**
  * Add an index (`index` null) or edit one: the table's columns in order, named by DAWAM. A
- * change is the member's edit; a deleted generated index is never suggested again.
+ * change is the member's edit; a later run may suggest a deleted index again.
  */
 export function IndexDialog({
   workspaceId,
@@ -1438,7 +1438,7 @@ function IndexForm({
         >
           <p className="m-0 text-xs">
             What you change here is marked as your edit. A later run never changes or removes an
-            index, and one you delete is never suggested again.
+            index, but it may suggest one you delete again.
           </p>
         </Callout>
       )}

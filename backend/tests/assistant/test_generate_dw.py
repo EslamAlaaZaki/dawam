@@ -2,8 +2,8 @@
 layer, Generate Mart layer and Regenerate this table start a ``dw_generate`` job, which the
 Assistant's ``generate_dw_schema`` starts too; its design lands as suggestions in Model >
 Suggested, one row per change, which the member accepts or rejects. No Change Set is made. The
-model is the scripted fake provider, so handles, possible duplicates, user overrides,
-tombstones and abort paths are deterministic. Jobs run inline in tests: the fake model is asked
+model is the scripted fake provider, so handles, possible duplicates, user overrides and abort
+paths are deterministic. Jobs run inline in tests: the fake model is asked
 for the job's turns in order."""
 
 from __future__ import annotations
@@ -666,17 +666,22 @@ def test_a_new_column_of_an_existing_table_is_one_suggestion(staged, model, fake
     assert "segment" in {c["name"] for c in tables(staged)["core.dim_customer"]["columns"]}
 
 
-def test_a_generated_table_a_user_deleted_is_never_suggested_again(staged, model, fake_llm):
+def test_a_generated_table_a_user_deleted_may_be_suggested_again(staged, model, fake_llm):
     model_tables = generate_first(staged, fake_llm)
     for name in ("core.fact_sales", "core.dim_customer"):
         response = staged.client("owner").delete(f"{dw(staged)}/tables/{model_tables[name]['id']}")
         assert response.status_code == 204, response.text
+        # A deleted table holds its name until it is purged.
+        purged = staged.client("owner").delete(
+            f"/api/v1/workspaces/{staged.workspace_id}/deleted/tables/{model_tables[name]['id']}"
+        )
+        assert purged.status_code == 204, purged.text
 
     run(staged, fake_llm, [customer()])
 
-    assert suggested(staged) == []
-    assert "deleted_by_user" in results(fake_llm)[1]
-    assert "core.dim_customer" in inputs(staged)["deleted_by_users"]
+    # Nothing remembers the delete: the member rejects the suggestion if it is still unwanted.
+    assert [(r["kind"], r["table_name"]) for r in suggested(staged)] == [("table", "dim_customer")]
+    assert "deleted_by_users" not in inputs(staged)
 
 
 # -- the Mart Layer --------------------------------------------------------------------------
@@ -1485,24 +1490,6 @@ def problems_of(roles: RoleClients, model_tables: list[dict[str, Any]], **kwargs
         plan(roles, model_tables, **kwargs)
     assert caught.value.code == "invalid_generation"
     return caught.value.details["problems"]
-
-
-def test_a_foreign_key_a_user_deleted_does_not_count_as_a_reference(staged):
-    apply_plan(staged, plan(staged, [customer(), sales()]))
-    fact_table = tables(staged)["core.fact_sales"]
-    fk = next(c for c in fact_table["columns"] if c["name"] == "dim_customer_key")
-    response = staged.client("editor").delete(
-        f"{dw(staged)}/tables/{fact_table['id']}/columns/{fk['id']}"
-    )
-    assert response.status_code == 204, response.text
-    again_sales = with_columns(
-        as_is(staged, "fact_sales"),
-        numeric("dim_customer_key", "fk", references="dim_customer"),  # tombstoned
-    )
-
-    planned = plan(staged, [as_is(staged, "dim_customer"), again_sales, sales(name="fact_returns")])
-
-    assert not any(i.payload.get("is_conformed") for i in planned.items)
 
 
 def test_a_one_table_regeneration_changes_only_that_table(staged):

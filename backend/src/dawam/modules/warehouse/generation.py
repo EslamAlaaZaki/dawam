@@ -12,8 +12,8 @@ or missing handle becomes a create, flagged "possible duplicate of X" when an ex
 has its name or nearly its columns (or, for a column, its table already has one of that
 name). DAWAM issues a ``generation_key`` to every table and column the generator creates and
 stores the last generated value of each field (``generated``); a field the user overrode
-(``edited_fields``) is changed only by a conflict item the user accepts. A generated object
-a user deleted has a Tombstone and is never proposed again. Every fact can rely on a date
+(``edited_fields``) is changed only by a conflict item the user accepts. Nothing remembers a
+generated object a user deleted: a later run may propose it again. Every fact can rely on a date
 dimension: when there is none, the plan creates the built-in one. A regeneration may be
 limited to one existing table (``table``, story 98a): the model then reads what that table's
 mapping reads and describes only that table. A Layer run (``layer``) describes and changes
@@ -60,7 +60,7 @@ from dawam.platform.errors import ApiError
 
 from .calendar import DATE_KEY, DATE_KEY_TYPE
 from .ddl import has_indexes, index_name
-from .indexes import INDEX, add_index, check_columns, table_indexes, tombstone_name
+from .indexes import INDEX, add_index, check_columns, table_indexes
 from .mapping_service import MappingService
 from .model_service import (
     GENERATED_COLUMN_FIELDS,
@@ -95,7 +95,6 @@ from .tables import (
     DwColumnRecord,
     DwIndexRecord,
     DwTableRecord,
-    TombstoneRecord,
 )
 
 TABLE = "dw_table"
@@ -236,15 +235,12 @@ class _Model:
     tables: list[DwTableRecord]
     columns: dict[uuid.UUID, list[DwColumnRecord]]
     handle_of: dict[uuid.UUID, str]
-    tombstoned: set[str]
     staging: dict[str, set[str]]
     """Staging table name -> its column names (lower case)."""
     indexes: dict[uuid.UUID, list[tuple[DwIndexRecord, list[uuid.UUID]]]] = field(
         default_factory=dict
     )
     """Each table's indexes, with their column ids in order."""
-    index_tombstones: set[str] = field(default_factory=set)
-    """The generated indexes users deleted, as ``tombstone_name`` gives them."""
 
     @property
     def by_handle(self) -> dict[str, DwTableRecord | DwColumnRecord]:
@@ -292,17 +288,6 @@ def _load(db: Session, warehouse: DataWarehouseRecord) -> _Model:
     handle_of.update(
         _handles("c", [c.id for cs in columns.values() for c in cs if not c.is_system])
     )
-    tombstoned = {
-        name.lower()
-        for name in db.scalars(
-            sa.select(TombstoneRecord.name).where(
-                TombstoneRecord.data_warehouse_id == warehouse.id,
-                TombstoneRecord.object_type.in_((TABLE, COLUMN)),
-                TombstoneRecord.name.is_not(None),
-            )
-        )
-        if name
-    }
     staging: dict[str, set[str]] = {}
     for table_name, column_name in db.execute(
         sa.select(DwTableRecord.name, DwColumnRecord.name)
@@ -314,26 +299,13 @@ def _load(db: Session, warehouse: DataWarehouseRecord) -> _Model:
         )
     ):
         staging.setdefault(table_name.lower(), set()).add(column_name.lower())
-    index_tombstones = {
-        name.lower()
-        for name in db.scalars(
-            sa.select(TombstoneRecord.name).where(
-                TombstoneRecord.data_warehouse_id == warehouse.id,
-                TombstoneRecord.object_type == INDEX,
-                TombstoneRecord.name.is_not(None),
-            )
-        )
-        if name
-    }
     return _Model(
         warehouse,
         tables,
         columns,
         handle_of,
-        tombstoned,
         staging,
         table_indexes(db, [t.id for t in tables]),
-        index_tombstones,
     )
 
 
@@ -522,7 +494,6 @@ class GenerationService:
                     "name": date.name if date else generated_table_name(rules, "date"),
                     "exists": date is not None,
                 },
-                "deleted_by_users": sorted(model.tombstoned),
                 **(
                     {
                         "regenerate_only": {
@@ -796,20 +767,9 @@ class _Planner:
             else:
                 continue
             in_plan.add(own)
-            handles = (
-                {model.handle_of[c.id] for c in model.columns[record.id] if not c.is_system}
-                if record is not None
-                else set()
-            )
             for column in spec.columns:
                 if column.role != "fk" or not column.references:
                     continue
-                if (
-                    record is not None
-                    and column.handle not in handles
-                    and f"{record.layer}.{record.name}.{column.name}".lower() in model.tombstoned
-                ):
-                    continue  # a user deleted it: the plan does not add it again
                 target = targets.get(column.references.lower())
                 add(target.id if target else None, own)
             if record is not None:
@@ -1048,13 +1008,6 @@ class _Planner:
                 name = _identifier(self._platform, spec.name, "name", "table name")
             except ApiError as exc:
                 self._problem(where, exc.message)
-                continue
-            if where.lower() in model.tombstoned:
-                self._note(
-                    "deleted_by_user",
-                    where,
-                    "A user deleted this generated table, so it is not proposed again.",
-                )
                 continue
             if where.lower() in asked:
                 self._problem(where, "Two new tables have this name.")
@@ -1637,13 +1590,6 @@ class _Planner:
             seen.add(key)
             if not depends and tuple(uuid.UUID(r["id"]) for r in refs) in have:
                 continue
-            if tombstone_name(record.layer, record.name, names) in self._model.index_tombstones:
-                self._note(
-                    "deleted_by_user",
-                    f"{where} index ({', '.join(names)})",
-                    "A user deleted this generated index, so it is not proposed again.",
-                )
-                continue
             name = index_name(self._platform, record.name, names)  # type: ignore[arg-type]
             items.append(
                 ProposedItem(
@@ -1782,13 +1728,6 @@ class _Planner:
                     "proposed as new.",
                 )
             if column.role == "sk" and record.kind in ("dimension", "bridge"):
-                continue
-            if f"{record.layer}.{record.name}.{column.name}".lower() in self._model.tombstoned:
-                self._note(
-                    "deleted_by_user",
-                    col_where,
-                    "A user deleted this generated column, so it is not proposed again.",
-                )
                 continue
             if column.name.lower() in reserved:
                 self._problem(col_where, _reserved_message(column.name))
@@ -1994,6 +1933,9 @@ def _apply_lookup(
         updated_by=None,
         updated_at=at,
         version=1,
+        edited_fields=[],
+        # The AI wrote it, so a mapping draft may suggest a change to it.
+        generated={"mapping_type": "lookup", "rule_text": "", "sql_expression": "", "lookup": spec},
     )
     db.add(record)
     db.flush()

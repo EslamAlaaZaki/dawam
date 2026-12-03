@@ -13,9 +13,10 @@
   "group": "paraphrase",
   "query": "map source columns to the warehouse",
   "expected": [
-   "draft_mappings"
+   "draft_core_mappings",
+   "draft_mart_mappings"
   ],
-  "top1": "draft_mappings"
+  "top1": "draft_core_mappings"
  },
  {
   "id": "paraphrase-03",
@@ -209,11 +210,11 @@
  {
   "id": "exact_name-24",
   "group": "exact_name",
-  "query": "draft_mappings",
+  "query": "draft_core_mappings",
   "expected": [
-   "draft_mappings"
+   "draft_core_mappings"
   ],
-  "top1": "draft_mappings"
+  "top1": "draft_core_mappings"
  },
  {
   "id": "exact_name-25",

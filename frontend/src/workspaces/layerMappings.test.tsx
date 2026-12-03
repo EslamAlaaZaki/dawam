@@ -223,7 +223,94 @@ interface Options {
   saveBranch?: (r: ApiRequest) => Response;
   saveTable?: (r: ApiRequest) => Response;
   tableMapping?: () => Response;
+  suggestions?: unknown[];
+  draftJob?: unknown;
+  startDraft?: (r: ApiRequest) => Response;
+  accept?: (r: ApiRequest) => Response;
 }
+
+const RUN = "d0000000-0000-4000-8000-000000000001";
+
+function draftJob(extra = {}) {
+  return {
+    job_id: RUN,
+    title: "Draft the Core mappings",
+    status: "succeeded",
+    error: null,
+    suggestions: 2,
+    tables: null,
+    done: 3,
+    total: 3,
+    created_by: ADA.id,
+    created_at: "2026-01-05T09:00:00Z",
+    finished_at: "2026-01-05T09:02:00Z",
+    ...extra,
+  };
+}
+
+const NEW_BRANCH = "e0000000-0000-4000-8000-000000000001";
+const NEW_RULE = "e0000000-0000-4000-8000-000000000002";
+
+function suggestion(id: string, kind: string, extra = {}) {
+  return {
+    id,
+    layer: "core",
+    kind,
+    position: 0,
+    table_id: CUSTOMER,
+    table_name: "dim_customer",
+    table_kind: "dimension",
+    branch_count: 0,
+    branch_name: null,
+    column_name: null,
+    depends_on: [],
+    branch: null,
+    mapping: null,
+    current: null,
+    rule: null,
+    job_id: RUN,
+    created_at: "2026-01-05T09:02:00Z",
+    ...extra,
+  };
+}
+
+// A new branch of dim_customer, and its table rule, which needs the branch.
+const SUGGESTIONS = [
+  suggestion(NEW_BRANCH, "branch", {
+    branch_name: "cbs_customers",
+    branch: {
+      name: "cbs_customers",
+      driving_input: "stg_cbs_customers c",
+      joins: "",
+      filters: "",
+      group_by: null,
+      having: null,
+      columns: [
+        {
+          column_name: "full_name",
+          data_type: { type: "string", length: 80 },
+          mapping_type: "derived",
+          sql_expression: "TRIM(c.name)",
+          rule_text: "",
+          lookup: null,
+        },
+        {
+          column_name: "email",
+          data_type: { type: "string", length: 200 },
+          mapping_type: "unmapped",
+          sql_expression: "",
+          rule_text: "",
+          lookup: null,
+        },
+      ],
+    },
+  }),
+  suggestion(NEW_RULE, "rule", {
+    position: 1,
+    depends_on: [NEW_BRANCH],
+    rule: { integration_rule: "Core Banking wins.", match_keys: ["customer_no"] },
+  }),
+];
 
 function backend(options: Options = {}) {
   return (r: ApiRequest) => {
@@ -265,6 +352,15 @@ function backend(options: Options = {}) {
         return options.saveTable?.(r);
       case `PUT ${DW}/tables/${SALES}/mapping/branches/${BRANCH_B}/columns/${COL_NAME}`:
         return options.saveBranch?.(r);
+      case `GET ${DW}/mapping-drafts/core`:
+        return json({ job: options.draftJob ?? null, blocked: null });
+      case `POST ${DW}/mapping-drafts/core`:
+        return options.startDraft?.(r);
+      case `GET ${DW}/mapping-suggestions`:
+        return json({ items: options.suggestions ?? [] });
+      case `POST ${DW}/mapping-suggestions/${NEW_BRANCH}/accept`:
+      case `POST ${DW}/mapping-suggestions/${NEW_RULE}/accept`:
+        return options.accept?.(r);
     }
     return undefined;
   };
@@ -562,5 +658,171 @@ describe("the Core and Mart Mappings page", () => {
     expect(
       await screen.findByRole("region", { name: "Mappings of fact_sales" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("mapping drafts on the Mappings page", () => {
+  it("counts the waiting suggestions and marks their tables", async () => {
+    renderApp(
+      backend({ role: "editor", suggestions: SUGGESTIONS, draftJob: draftJob() }),
+      core(),
+    );
+
+    const waiting = await screen.findByRole("group", { name: "Waiting in Suggested" });
+    await waitFor(() => expect(waiting).toHaveTextContent("2"));
+    expect(screen.getByRole("tab", { name: /Suggested/ })).toHaveTextContent("2");
+    const tree = screen.getByRole("list", { name: "Core tables" });
+    const row = within(tree).getByRole("button", { name: "dim_customer" }).closest("li")!;
+    expect(within(row).getByRole("img", { name: "Suggestions waiting" })).toBeInTheDocument();
+    const region = await screen.findByRole("region", { name: "Mappings of dim_customer" });
+    expect(within(region).getByRole("button", { name: /2 suggested/ })).toBeInTheDocument();
+    expect(within(region).getByText(/No branch yet/)).toBeInTheDocument();
+  });
+
+  it("lists the suggestions; a table rule waits for its branch, which is accepted", async () => {
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        suggestions: SUGGESTIONS,
+        draftJob: draftJob(),
+        accept: () => new Response(null, { status: 204 }),
+      }),
+      core("&tab=suggested"),
+    );
+
+    const table = await screen.findByRole("table", { name: "Suggested mappings" });
+    const rows = within(table).getAllByRole("row");
+    const branch = rows.find((r) => r.textContent?.includes("New branch"))!;
+    const rule = rows.find((r) => r.textContent?.includes("Table rule"))!;
+    expect(branch).toHaveTextContent("cbs_customers");
+    expect(branch).toHaveTextContent("1 column");
+    expect(rule).toHaveTextContent("customer_no");
+    expect(within(rule).getByRole("button", { name: "Accept" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+
+    fireEvent.click(within(branch).getByRole("button", { name: "Accept" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.path.endsWith(`/${NEW_BRANCH}/accept`))).toBe(true),
+    );
+  });
+
+  it("shows why an accept was refused", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        suggestions: SUGGESTIONS,
+        accept: () =>
+          apiError(
+            409,
+            "suggestion_stale",
+            "The mappings changed since this was suggested: reject it, or redraft dim_customer.",
+          ),
+      }),
+      core("&tab=suggested"),
+    );
+    const table = await screen.findByRole("table", { name: "Suggested mappings" });
+    const branch = within(table)
+      .getAllByRole("row")
+      .find((r) => r.textContent?.includes("New branch"))!;
+
+    fireEvent.click(within(branch).getByRole("button", { name: "Accept" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("redraft dim_customer");
+  });
+
+  it("drafts the Layer, after a confirmation while suggestions wait", async () => {
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        suggestions: SUGGESTIONS,
+        startDraft: () => json(draftJob({ status: "queued", finished_at: null }), 202),
+      }),
+      core(),
+    );
+    await screen.findByRole("group", { name: "Waiting in Suggested" });
+    await screen.findByRole("tab", { name: /Suggested.*2/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "Draft Core mappings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Draft the Core mappings again?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Draft" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "POST" && r.path.endsWith("/mapping-drafts/core"))).toBe(
+        true,
+      ),
+    );
+    expect(requests.find((r) => r.path.endsWith("/mapping-drafts/core") && r.method === "POST")?.body).toEqual({});
+  });
+
+  it("redrafts one table from its menu", async () => {
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        startDraft: () => json(draftJob({ status: "queued", tables: ["core.fact_sales"] }), 202),
+      }),
+      core(`&table=${SALES}`),
+    );
+    const region = await screen.findByRole("region", { name: "Mappings of fact_sales" });
+
+    openMenu(within(region).getByRole("button", { name: "Table actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Redraft mappings" }));
+
+    await waitFor(() =>
+      expect(requests.find((r) => r.method === "POST")?.body).toEqual({ tables: [SALES] }),
+    );
+  });
+
+  it("marks a mapping a member edited by hand", async () => {
+    const edited = mapping(CUSTOMER, "dim_customer", {
+      columns: [col(COL_EMAIL, "email", "direct", 2, "c.email", { edited: true })],
+    });
+    renderApp(backend({ role: "editor", tableMapping: () => json(edited) }), core());
+
+    const region = await screen.findByRole("region", { name: "Mappings of dim_customer" });
+    expect(await within(region).findByTitle("Edited by hand")).toHaveTextContent("edited");
+  });
+
+  it("shows a running draft with its progress and start time", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        draftJob: draftJob({ status: "running", done: 1, finished_at: null }),
+      }),
+      core(),
+    );
+
+    const strip = await screen.findByRole("status");
+    expect(strip).toHaveTextContent(/Drafting the Core mappings… 1 of 3 tables · started \d/);
+    expect(strip).toHaveTextContent("Nothing changes until you accept a suggestion.");
+    expect(strip).not.toHaveTextContent("started by");
+  });
+
+  it("shows a table fed by two branches without a rule as having none yet", async () => {
+    const twoBranches = mapping(CUSTOMER, "dim_customer", {
+      integration_rule: null,
+      match_keys: [],
+      branches: SALES_MAPPING.branches,
+    });
+    renderApp(backend({ tableMapping: () => json(twoBranches) }), core());
+
+    const region = await screen.findByRole("region", { name: "Mappings of dim_customer" });
+    expect(await within(region).findByText("None yet")).toBeInTheDocument();
+    expect(within(region).getByText("Match keys").nextElementSibling).toHaveTextContent("None");
+  });
+
+  it("sets off the clause keywords of a suggested branch's SQL", async () => {
+    renderApp(backend({ role: "editor", suggestions: SUGGESTIONS }), core("&tab=suggested"));
+    const table = await screen.findByRole("table", { name: "Suggested mappings" });
+    const branch = within(table)
+      .getAllByRole("row")
+      .find((r) => r.textContent?.includes("New branch"))!;
+
+    fireEvent.click(branch);
+
+    const from = await screen.findByText("FROM", { selector: "strong" });
+    expect(from).toHaveClass("text-primary");
   });
 });

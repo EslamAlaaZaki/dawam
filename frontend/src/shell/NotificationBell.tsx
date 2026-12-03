@@ -31,7 +31,8 @@ import { isToday, relativeTime } from "../lib/relativeTime";
 
 /** Where a notification opens: the Workspace home; for a finished catalog job (it points at
  * its Source System) that system's Source schema on the Data catalog tab; for a finished DW
- * generation run its Layer's Model > Suggested; for a regeneration offer the Model page with
+ * generation run its Layer's Model > Suggested, for a mapping draft its Mappings > Suggested;
+ * for a regeneration offer the Model page with
  * its Generate button (Core), or the table to regenerate. */
 export function notificationHref(notification: Notification, workspaceId: string): string {
   const home = `/workspaces/${workspaceId}`;
@@ -42,6 +43,10 @@ export function notificationHref(notification: Notification, workspaceId: string
   if (type === "dw_core_suggestions" || type === "dw_mart_suggestions") {
     const layer = type === "dw_core_suggestions" ? "core" : "mart";
     return `${home}?folder=dw/${layer}/model&tab=suggested`;
+  }
+  if (type === "mapping_core_suggestions" || type === "mapping_mart_suggestions") {
+    const layer = type === "mapping_core_suggestions" ? "core" : "mart";
+    return `${home}?folder=dw/${layer}/mappings&tab=suggested`;
   }
   if ((type === "core_table" || type === "mart_table") && id) {
     return `${home}?folder=dw/${type.split("_")[0]}/model&table=${id}`;

@@ -45,7 +45,6 @@ from .indexes import (
     index_views,
     set_columns,
     table_indexes,
-    tombstone_name,
 )
 from .mapping_service import purge_edges_reading, purge_edges_touching
 from .naming import NamingViolation, check_column_name, check_table_name
@@ -71,7 +70,6 @@ from .tables import (
     DwIndexRecord,
     DwTableRecord,
     TableMappingRecord,
-    TombstoneRecord,
 )
 
 MODEL_LAYERS = ("core", "mart")
@@ -818,7 +816,8 @@ class ModelService:
         """Soft-delete a table (owners only; spec §7 "Soft deletes"): only the table is
         marked ``deleted``, hidden from the model and the score, and listed as deleted until
         an owner confirms the permanent delete. Its columns stay with it; what read it shows
-        validation errors. A deleted Staging Table or generated table keeps a Tombstone.
+        validation errors. Nothing remembers it: once it is gone, sync, generation and the
+        AI's runs may bring it back.
         409 ``table_referenced`` while another table's foreign key points at it."""
         self._workspaces.authorize(user, Action.DELETE_OBJECTS, workspace_id)
         with Session(self._engine) as db, db.begin():
@@ -859,29 +858,6 @@ class ModelService:
                 at=now,
             )
             self._activity(db, user, workspace_id, "dw_table.deleted", table)
-            if table.layer == "staging" and table.source_table_id is not None:
-                # Sync and generation never bring a deleted Staging Table back.
-                db.add(
-                    TombstoneRecord(
-                        data_warehouse_id=warehouse.id,
-                        object_type="staging_table",
-                        src_object_id=table.source_table_id,
-                        deleted_by=user.id,
-                        deleted_at=now,
-                    )
-                )
-            if table.generation_key is not None:
-                # Nor does regeneration bring back a generated one.
-                db.add(
-                    TombstoneRecord(
-                        data_warehouse_id=warehouse.id,
-                        object_type="dw_table",
-                        generation_key=table.generation_key,
-                        name=f"{table.layer}.{table.name}",
-                        deleted_by=user.id,
-                        deleted_at=now,
-                    )
-                )
             table.status = DELETED
             table.version += 1
             table.updated_at = now
@@ -1042,17 +1018,6 @@ class ModelService:
             )
             self._activity(db, user, workspace_id, "dw_column.deleted", column, table=table)
             name = column.name
-            if column.generation_key is not None:
-                db.add(
-                    TombstoneRecord(
-                        data_warehouse_id=warehouse.id,
-                        object_type="dw_column",
-                        generation_key=column.generation_key,
-                        name=f"{table.layer}.{table.name}.{column.name}",
-                        deleted_by=user.id,
-                        deleted_at=now,
-                    )
-                )
             removed = StructuralChange(
                 "dw_column",
                 column.id,
@@ -1145,8 +1110,8 @@ class ModelService:
     def delete_index(
         self, user: User, workspace_id: uuid.UUID, table_id: uuid.UUID, index_id: uuid.UUID
     ) -> None:
-        """Delete an index (editors and owners). A generated one keeps a Tombstone: a later
-        run never suggests it again. 404 ``not_found``."""
+        """Delete an index (editors and owners). Nothing remembers it: a later run may
+        suggest it again. 404 ``not_found``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db, db.begin():
             warehouse, table, own = self._index_table(db, workspace_id, table_id)
@@ -1159,19 +1124,6 @@ class ModelService:
                 raise _not_found("Index")
             now = self._clock()
             view = self._index_view(db, warehouse, table, own, index.id)
-            if index.generation_key is not None:
-                db.add(
-                    TombstoneRecord(
-                        data_warehouse_id=warehouse.id,
-                        object_type=INDEX,
-                        generation_key=index.generation_key,
-                        name=tombstone_name(
-                            table.layer, table.name, [c.name for c in view.columns]
-                        ),
-                        deleted_by=user.id,
-                        deleted_at=now,
-                    )
-                )
             db.delete(index)
             db.flush()
             self._audit_index(db, user, workspace_id, index_id, view, None, now)

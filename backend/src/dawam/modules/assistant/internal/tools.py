@@ -57,10 +57,6 @@ from dawam.modules.sources import (
 )
 from dawam.modules.warehouse import (
     DdlService,
-    DraftBranch,
-    DraftColumn,
-    DraftNote,
-    DraftTable,
     EvaluationService,
     Finding,
     FindingItem,
@@ -68,7 +64,6 @@ from dawam.modules.warehouse import (
     GeneratedIndex,
     GeneratedTable,
     GenerationService,
-    MappingDraftPlan,
     MappingDraftService,
     MappingExportService,
     MappingService,
@@ -88,6 +83,7 @@ from .agent import ToolOutcome
 
 if TYPE_CHECKING:
     from ..dw_generation import DwGenerationJobs
+    from ..mapping_drafts import MappingDraftJobs
 from .file_query import run_file_query
 
 logger = logging.getLogger(__name__)
@@ -95,8 +91,6 @@ logger = logging.getLogger(__name__)
 MAX_RESULT_CHARS = 20_000
 MAX_FILE_TEXT_CHARS = 15_000
 MAX_PROPOSED_ITEMS = 200
-MAX_JOB_ITEMS = 1000
-MAX_DRAFT_INPUTS = 10
 ASSISTANT_JOB = "assistant_task"
 """The background job type that runs a long assistant task."""
 
@@ -136,6 +130,9 @@ class ToolServices:
     """Workspace memory (ADR 0010); ``None``: ``remember`` and ``recall`` are never offered."""
     dw_generation: DwGenerationJobs | None = None
     """Starts the DW generation jobs (``generate_dw_schema``); ``None``: refused."""
+    mapping_draft_jobs: MappingDraftJobs | None = None
+    """Starts the mapping draft jobs (``draft_core_mappings``, ``draft_mart_mappings``);
+    ``None``: refused."""
 
 
 @dataclass(frozen=True)
@@ -151,8 +148,8 @@ class ToolContext:
     """The conversation's reasoning effort; a job started from it keeps it."""
     budget: QueryBudget = field(default_factory=QueryBudget)
     """The source-query seconds this run has left (one budget per run)."""
-    proposals: Proposals | None = None
-    """Set for a job: a mapping draft collects here instead of proposing at once."""
+    in_job: bool = False
+    """Set for a job's run."""
     web_urls: set[str] = field(default_factory=set)
     """What ``web_fetch`` may read: URLs the member wrote and the run's web search results,
     never one the model made up (it could carry data out in its path or query)."""
@@ -1084,69 +1081,7 @@ def _update_plan(ctx: ToolContext, args: _UpdatePlan) -> Any:
 
 
 def _in_job(ctx: ToolContext) -> bool:
-    return ctx.proposals is not None
-
-
-class Proposals:
-    """The changes a job proposes: held until the job succeeds, then made one Change Set.
-    A job that aborts discards them, so it leaves no Change Set behind."""
-
-    def __init__(self) -> None:
-        self.mapping_items: list[ProposedItem] = []
-        self.mapping_tables: set[uuid.UUID] = set()
-        self.mapping_notes: list[DraftNote] = []
-        """The mapping drafts' items; a later draft of a table replaces an earlier one."""
-
-    def add_mapping_draft(self, plan: MappingDraftPlan) -> int:
-        """Collect a mapping draft; the items of a table drafted before are replaced.
-        Returns the items so far."""
-        tables = {str(i) for i in plan.table_ids}
-        kept = [i for i in self.mapping_items if i.payload["table_id"] not in tables]
-        if len(kept) + len(plan.items) > MAX_JOB_ITEMS:
-            raise ApiError(422, "too_many_items", "This job has proposed too many changes.")
-        self.mapping_items = [*kept, *plan.items]
-        self.mapping_tables |= set(plan.table_ids)
-        self.mapping_notes.extend(plan.notes)
-        return len(self.mapping_items)
-
-    def mapping_draft(self) -> MappingDraftPlan:
-        items = [
-            dataclasses.replace(item, key=f"map{n}") for n, item in enumerate(self.mapping_items)
-        ]
-        return MappingDraftPlan(items, sorted(self.mapping_tables), self.mapping_notes)
-
-    def to_json(self) -> dict[str, Any]:
-        """What a job's checkpoint keeps of the proposals, so a resumed job still makes
-        one Change Set of everything it proposed."""
-        return _json_safe(
-            {
-                "mapping_items": [dataclasses.asdict(i) for i in self.mapping_items],
-                "mapping_tables": sorted(str(t) for t in self.mapping_tables),
-                "mapping_notes": [dataclasses.asdict(n) for n in self.mapping_notes],
-            }
-        )
-
-    def restore(self, data: dict[str, Any]) -> None:
-        """Take back what ``to_json`` kept (an older checkpoint's relationship decisions,
-        #676, and DW generation, #678, are dropped)."""
-        self.mapping_items = [_proposed_item(i) for i in data["mapping_items"]]
-        self.mapping_tables = {uuid.UUID(t) for t in data["mapping_tables"]}
-        self.mapping_notes = [DraftNote(**n) for n in data["mapping_notes"]]
-
-
-def _json_safe(value: Any) -> Any:
-    return json.loads(json.dumps(value, default=str))
-
-
-def _proposed_item(data: dict[str, Any]) -> ProposedItem:
-    object_id = data["object_id"]
-    return ProposedItem(
-        **{
-            **data,
-            "object_id": uuid.UUID(object_id) if object_id else None,
-            "depends_on": tuple(data["depends_on"]),
-        }
-    )
+    return ctx.in_job
 
 
 def _redacted(value: Any, *, entities: bool = True) -> Any:
@@ -3533,8 +3468,8 @@ GENERATION_NOTE = (
     "does not hold (a Mart run reads Core as it is and cannot change it). Design only the "
     "Layer in `layer`. "
     "Keep every existing table or column you still want by giving its "
-    "`handle` (a new name is a rename); leave the handle out only for something new. Never "
-    "propose anything in `deleted_by_users`. Follow the naming rules (`naming_rules`: each "
+    "`handle` (a new name is a rename); leave the handle out only for something new. "
+    "Follow the naming rules (`naming_rules`: each "
     "kind's prefix and the case style); a name that breaks them is refused. Give every table and "
     "every column you send a short business `description`: what it holds, in the business's "
     "words, with units or codes where they matter (Always SAR; active, dormant, closed). Keep "
@@ -3710,165 +3645,59 @@ def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
     )
 
 
-MAPPING_DRAFT_TITLE = "Draft mappings"
-MAPPING_DRAFT_NOTE = (
-    "Draft each target table as one or more branches (a table fed by several staging tables or "
-    "systems has one branch for each; branches are combined with UNION ALL). A branch names "
-    "its `driving_input` (a table of the Layer below: staging for Core, Core for Mart), its "
-    "`joins` and `filters` (SQL parts in the target platform's dialect) and, for an aggregate "
-    "table, `group_by`. Map each column in `columns` with a plain-language `rule_text` and, for "
-    "direct, derived or constant, a `sql_expression` in the dialect, writing every input as "
-    "table.column of the Layer below. `direct` is one column; `constant` reads none. A Core "
-    "fact's foreign key (role fk) is a `lookup` with the staging natural-key columns of its "
-    "dimension (and the as-of date for an SCD2 one) as `staging_table.column`; give no SQL. "
-    "Use `not_in_branch` for a column a branch cannot supply (it becomes NULL). Skip surrogate "
-    "keys and SCD or audit columns: DAWAM maps them. Reuse the name of an existing branch to "
-    "fill its unmapped columns; mapped columns are never overwritten."
+DRAFT_DESCRIPTION = (
+    "Start the background job that drafts the {layer} mappings (the {button} button): "
+    "branches, column mappings, lookups and, for a table fed by several systems, its "
+    "integration rule and match keys. Leave out `tables` for every {layer} table, or name "
+    "some tables for one job over those only. The member accepts or rejects each suggestion "
+    "in {layer} > Mappings > Suggested; you never do, and no Change Set is made. It returns "
+    "at once: answer then, without waiting for the job. If a run is already going it says so."
 )
 
 
-class _DraftLookup(BaseModel):
-    nk_inputs: list[str] = Field(
-        min_length=1,
-        max_length=10,
-        description="The dimension's natural-key staging columns, as `staging_table.column`.",
-    )
-    as_of_input: str | None = Field(
-        default=None,
-        max_length=300,
-        description="SCD2: the date column, as `staging_table.column`.",
-    )
-
-
-class _DraftColumn(BaseModel):
-    column: str = Field(min_length=1, max_length=128, description="The target column's name.")
-    mapping_type: Literal["direct", "derived", "constant", "lookup", "not_in_branch"]
-    sql_expression: str = Field(default="", max_length=20000)
-    rule_text: str = Field(default="", max_length=4000)
-    lookup: _DraftLookup | None = None
-
-
-class _DraftBranch(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    driving_input: str = Field(min_length=1, max_length=500)
-    joins: str = Field(default="", max_length=20000)
-    filters: str = Field(default="", max_length=20000)
-    group_by: str | None = Field(default=None, max_length=20000)
-    having: str | None = Field(default=None, max_length=20000)
-    columns: list[_DraftColumn] = Field(default_factory=list, max_length=300)
-
-
-class _DraftTableMappings(BaseModel):
-    table: str = Field(min_length=1, max_length=300, description="`name` or `layer.name`.")
-    branches: list[_DraftBranch] = Field(min_length=1, max_length=20)
-
-
-class _DraftMappings(BaseModel):
+class _DraftLayerMappings(BaseModel):
     tables: list[str] | None = Field(
-        default=None, max_length=100, description="The target tables (`name` or `layer.name`)."
-    )
-    layer: Literal["core", "mart"] | None = Field(
-        default=None, description="Instead of `tables`: all tables of this Layer."
-    )
-    drafts: list[_DraftTableMappings] | None = Field(
         default=None,
-        max_length=10,
-        description="Leave out to read the inputs. Then the tables' mappings.",
+        max_length=100,
+        description="Only these tables of the Layer (`name` or `layer.name`); leave out for "
+        "every table of the Layer.",
     )
 
 
-def _draft_table(table: _DraftTableMappings) -> DraftTable:
-    return DraftTable(
-        table.table,
-        [
-            DraftBranch(
-                **branch.model_dump(exclude={"columns"}),
-                columns=[
-                    DraftColumn(
-                        **column.model_dump(exclude={"lookup"}),
-                        lookup=column.lookup.model_dump() if column.lookup else None,
-                    )
-                    for column in branch.columns
-                ],
-            )
-            for branch in table.branches
-        ],
-    )
-
-
-def _draft_mappings(ctx: ToolContext, args: _DraftMappings) -> Any:
-    """Several tables are a long task: from a chat they start a job that reads the inputs a
-    few tables at a time and ends in one Change Set. One table is drafted in the chat."""
-    drafts = ctx.services.mapping_drafts
-    if args.drafts is None:
-        if not args.tables and args.layer is None:
-            raise ApiError(422, "invalid_mapping_draft", "Name the tables, or a layer.")
-        names = drafts.resolve(ctx.user, ctx.workspace_id, args.tables or (), args.layer)
-        if ctx.proposals is None and len(names) > 1:
-            reported = _submit_job(
-                ctx,
-                MAPPING_DRAFT_TITLE,
-                "Draft the mappings of these Core and Mart tables: "
-                + ", ".join(names)
-                + ". Call draft_mappings with `tables` (at most 10 at a time) to read the "
-                "inputs, look up source tables, KPIs or documents with your other tools where "
-                "that helps, then call draft_mappings with `drafts` for the tables you read. "
-                "If it lists problems, fix them and call it again. Repeat until every table "
-                "is drafted.",
-            )
-            reported.content["note"] = (
-                "Mapping drafts run as a background job and end in one Change Set for the "
-                "member to review. Tell them it started; do not wait for its result."
-            )
-            return reported
-        if len(names) > MAX_DRAFT_INPUTS:
-            return {
-                "tables": names,
-                "note": f"Call again with `tables` set to at most {MAX_DRAFT_INPUTS} of these "
-                "to read their inputs.",
-            }
-        inputs = drafts.inputs(ctx.user, ctx.workspace_id, names)
-        inputs["note"] = MAPPING_DRAFT_NOTE
-        return inputs
+def _draft_layer_mappings(ctx: ToolContext, args: _DraftLayerMappings, layer: str) -> Any:
+    """Starts a mapping draft job, the same start as the Draft Core mappings and Draft Mart
+    mappings buttons (or Redraft mappings of a table); the member accepts or rejects each
+    suggestion in that Layer's Mappings > Suggested, so no Change Set. A run already going is
+    reported, not raised."""
+    jobs = ctx.services.mapping_draft_jobs
+    if jobs is None:
+        raise ApiError(409, "mapping_draft_unavailable", "Mapping drafts are not available here.")
+    label = layer.title()
+    link = f"?folder=dw/{layer}/mappings&tab=suggested"
     try:
-        plan = drafts.plan(ctx.user, ctx.workspace_id, [_draft_table(t) for t in args.drafts])
+        job = jobs.start(ctx.user, ctx.workspace_id, layer, args.tables or None)
     except ApiError as exc:
-        if exc.code != "invalid_mapping_draft":
+        if exc.code != "mapping_draft_running":
             raise
         return {
-            "status": "not_collected",
-            "problems": (exc.details or {}).get("problems", []),
-            "note": f"{exc.message} Call again with the whole draft of these tables.",
+            "status": "already_running",
+            "job_id": exc.details.get("job_id"),
+            "link": link,
+            "note": f"{exc.message} Nothing has changed yet: when it ends the member reviews "
+            f"each suggestion in {label} > Mappings > Suggested.",
         }
-    notes = [dataclasses.asdict(n) for n in plan.notes]
-    if ctx.proposals is not None:
-        total = ctx.proposals.add_mapping_draft(plan)
-        return {
-            "status": "collected",
-            "items_so_far": total,
-            "notes": notes,
-            "note": "These changes join the job's Change Set, which the member reviews when "
-            "the job finishes; nothing has been changed yet. Drafting a table again "
-            "replaces its earlier draft.",
-        }
-    if not plan.items:
-        return {"status": "nothing_to_draft", "notes": notes}
-    detail = ctx.services.change_sets.propose(
-        ctx.user,
-        ctx.workspace_id,
-        origin=plan.origin,
-        scope=plan.scope,
-        title=MAPPING_DRAFT_TITLE,
-        conversation_id=ctx.conversation_id,
-        items=plan.items,
+    return Reported(
+        {
+            "status": "started",
+            "job_id": str(job.id),
+            "link": link,
+            "note": f"A background job is drafting {job.title.removeprefix('Draft ')}. Nothing "
+            f"has changed yet: the member accepts or rejects each suggestion in {label} > "
+            "Mappings > Suggested. Tell them it started and where to review; do not wait for "
+            "it, poll get_jobs or read its results.",
+        },
+        {"job_id": str(job.id), "title": job.title, "layer": layer},
     )
-    return {
-        "change_set_id": detail.change_set.id,
-        "status": "proposed",
-        "items": len(detail.items),
-        "notes": notes,
-        "note": "The member reviews these changes; nothing has been changed yet.",
-    }
 
 
 MAX_WEB_SEARCHES = 5
@@ -4431,14 +4260,21 @@ TOOLS: tuple[Tool, ...] = (
         compact=True,
     ),
     Tool(
-        "draft_mappings",
-        "Draft the mappings (branches, column mappings, lookups) of Core or Mart tables as one "
-        "Change Set the member reviews. Several tables run as a background job. Call it with "
-        "`tables` or `layer` to read the inputs, then with `drafts`.",
-        _DraftMappings,
+        "draft_core_mappings",
+        DRAFT_DESCRIPTION.format(layer="Core", button="Draft Core mappings"),
+        _DraftLayerMappings,
         "write",
         Action.EDIT_DW_SCHEMA,
-        _draft_mappings,
+        lambda ctx, args: _draft_layer_mappings(ctx, args, "core"),
+        compact=True,
+    ),
+    Tool(
+        "draft_mart_mappings",
+        DRAFT_DESCRIPTION.format(layer="Mart", button="Draft Mart mappings"),
+        _DraftLayerMappings,
+        "write",
+        Action.EDIT_DW_SCHEMA,
+        lambda ctx, args: _draft_layer_mappings(ctx, args, "mart"),
         compact=True,
     ),
     Tool(
@@ -4700,8 +4536,8 @@ class ToolRegistry:
         job: bool = False,
         effort: str | None = None,
     ) -> BoundTools:
-        """The tools of one run. ``job``: a background job's tools (no ``start_job``; its
-        proposed changes are held for one Change Set, see ``BoundTools.submit_proposals``)."""
+        """The tools of one run. ``job``: a background job's tools (no ``start_job``; the
+        job-only tools such as ``ask_member``)."""
         ctx = ToolContext(
             user,
             workspace_id,
@@ -4710,7 +4546,7 @@ class ToolRegistry:
             conversation_id,
             effort,
             QueryBudget(self._source_query_seconds),
-            Proposals() if job else None,
+            job,
         )
         return BoundTools(self, ctx, policy)
 
@@ -4771,30 +4607,8 @@ class BoundTools:
             t.name for t in self._registry.all() if t.kind == "write" and self._offered(t)
         )
 
-    def check_proposals(self) -> list[str] | None:
-        """Validate a job's proposals so far as the whole they will be: the error messages
-        (none: they all validate), or ``None`` outside a job or before any proposal."""
-        proposals = self._ctx.proposals
-        if proposals is None:
-            return None
-        groups: list[tuple[dict[str, Any], Sequence[ProposedItem]]] = []
-        if proposals.mapping_tables:
-            draft = proposals.mapping_draft()
-            groups.append((draft.scope, draft.items))
-        if not groups:
-            return None
-        errors: list[str] = []
-        for scope, items in groups:
-            try:
-                self._ctx.services.change_sets.validate(
-                    self._ctx.user, self._ctx.workspace_id, scope=scope, items=items
-                )
-            except ApiError as exc:
-                errors.append(exc.message)
-        return errors
-
     def _offered(self, tool: Tool) -> bool:
-        in_job = self._ctx.proposals is not None
+        in_job = self._ctx.in_job
         if (tool.chat_only and in_job) or (tool.job_only and not in_job):
             return False
         return tool.offered is None or tool.offered(self._ctx)
@@ -4804,11 +4618,6 @@ class BoundTools:
         for text in texts:
             self._ctx.web_urls.update(urls_in(text))
 
-    def saved_proposals(self) -> dict[str, Any] | None:
-        """A job's proposals so far, for its checkpoint; ``None`` outside a job."""
-        proposals = self._ctx.proposals
-        return proposals.to_json() if proposals is not None else None
-
     def saved_plan(self) -> list[dict[str, Any]]:
         """The job's plan so far, for its checkpoint and the job's UI."""
         return [dict(step) for step in self._ctx.plan]
@@ -4816,33 +4625,6 @@ class BoundTools:
     def restore_plan(self, plan: Sequence[dict[str, Any]]) -> None:
         """Take back the plan a resumed job had written."""
         self._ctx.plan[:] = [dict(step) for step in plan]
-
-    def restore_proposals(self, data: dict[str, Any]) -> None:
-        """Take back the proposals a resumed job had collected before its worker died."""
-        if self._ctx.proposals is not None:
-            self._ctx.proposals.restore(data)
-
-    def submit_proposals(self, title: str) -> int:
-        """Make the changes a job collected into one Change Set; how many items it has (0:
-        none were proposed, so there is no Change Set)."""
-        proposals = self._ctx.proposals
-        if proposals is None:
-            return 0
-        if not proposals.mapping_tables:
-            return 0
-        plan = proposals.mapping_draft()
-        if not plan.items:
-            return 0
-        detail = self._ctx.services.change_sets.propose(
-            self._ctx.user,
-            self._ctx.workspace_id,
-            origin=plan.origin,
-            scope=plan.scope,
-            title=title,
-            conversation_id=self._ctx.conversation_id,
-            items=plan.items,
-        )
-        return len(detail.items)
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
         """Whether this call saves nothing, so it may run beside other reads of its turn. By
@@ -4866,7 +4648,7 @@ class BoundTools:
         code, in a job only: a chat run is not gated (it cannot wait; the jobs it starts are). A
         source query without a ``LIMIT``/``TOP``/``FETCH`` of at most the row cap (or one that
         does not parse), re-indexing a whole Workspace."""
-        if self._ctx.proposals is None:
+        if not self._ctx.in_job:
             return None
         if name == "run_source_query":
             sql = arguments.get("sql")

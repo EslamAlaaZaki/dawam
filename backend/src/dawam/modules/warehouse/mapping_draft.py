@@ -1,16 +1,14 @@
-"""AI mapping drafts (spec §6.9 "AI generation", story 101): the assistant's
-``draft_mappings`` tool drafts the mappings of Core and Mart tables as a Change Set.
+"""AI mapping drafts (spec §6.9 "AI generation", story 101): what a Draft Core mappings or
+Draft Mart mappings run (or Redraft mappings of a table) reads, and how its answer is checked.
 
 ``MappingDraftService.inputs`` reads what the drafter needs for the target tables (their
-columns and what is mapped already, the existing branches, and the columns of the Layer
-below) and ``plan`` turns the model's answer into Change Set items: one ``mapping_draft``
-item per branch, nesting that branch's column mappings (and lookups). The model names tables
-and columns; DAWAM maps them back to ids. Every branch and mapping is checked exactly as a
-save checks it (the SQL parses, every input is a column of the Layer below, a lookup names
-the dimension's natural-key inputs), and nothing is stored until the member accepts the item.
-A column that is mapped already is never overwritten: the draft skips it and says so.
-
-``MappingDraftHandler`` is the ``changesets`` engine's handler for ``mapping_draft`` items.
+columns and what is mapped already, the existing branches and the table rule, and the columns
+of the Layer below) and ``plan`` checks the model's answer: per table its branches, their
+column mappings (and lookups) and, for a table fed by two or more branches, the integration
+rule and match keys. The model names tables and columns; DAWAM maps them back to ids. Every
+branch, mapping and match key is checked exactly as a save checks it (the SQL parses, every
+input is a column of the Layer below, a lookup names the dimension's natural-key inputs).
+Nothing is stored here: ``MappingSuggestionService.replace`` turns the plan into suggestions.
 """
 
 from __future__ import annotations
@@ -18,21 +16,20 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
-from dawam.modules.changesets import AppliedChange, ProposedItem
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 
+from .lineage_sql import ParsedExpression
 from .mapping_service import SOURCE_LAYER, MappingService, is_system_column
 from .model_service import MODEL_LAYERS
 from .tables import (
-    ColumnMappingRecord,
+    MAPPING_TEXT_MAX_LENGTH,
     DataWarehouseRecord,
     DwColumnRecord,
     DwTableRecord,
@@ -40,8 +37,6 @@ from .tables import (
     TableMappingRecord,
 )
 
-OBJECT_TYPE = "mapping_draft"
-SCOPE_KIND = "mapping_draft"
 MAX_INPUT_TABLES = 10
 """Target tables whose inputs are read at once; a bigger request is read in turns."""
 MAX_REQUEST_TABLES = 100
@@ -49,7 +44,6 @@ MAX_REQUEST_TABLES = 100
 MAX_SOURCE_TABLES = 300
 MAX_SOURCE_COLUMNS = 120
 _BRANCH_KEYS = ("name", "driving_input", "joins", "filters", "group_by", "having")
-_COLUMN_KEYS = {"column_id", "column_name", "mapping_type", "rule_text", "sql_expression", "lookup"}
 
 
 @dataclass(frozen=True)
@@ -80,6 +74,10 @@ class DraftTable:
     table: str
     """The target table's name, optionally ``layer.name``."""
     branches: Sequence[DraftBranch] = ()
+    integration_rule: str | None = None
+    """How the table's branches combine, in plain language (two or more branches only)."""
+    match_keys: Sequence[str] = ()
+    """The columns that identify one row across the branches."""
 
 
 @dataclass(frozen=True)
@@ -90,15 +88,30 @@ class DraftNote:
 
 
 @dataclass(frozen=True)
-class MappingDraftPlan:
-    items: list[ProposedItem]
-    table_ids: list[uuid.UUID]
-    notes: list[DraftNote] = field(default_factory=list)
-    origin: str = "ai"
+class PlannedBranch:
+    """A drafted branch: its checked fields and column mappings (``column_id``,
+    ``column_name``, ``mapping_type``, ``rule_text``, ``sql_expression``, ``lookup``)."""
 
-    @property
-    def scope(self) -> dict[str, Any]:
-        return {"kind": SCOPE_KIND, "table_ids": sorted(str(i) for i in self.table_ids)}
+    values: dict[str, Any]
+    columns: list[dict[str, Any]]
+    exists: bool
+    """A branch of that name exists: only its column mappings are compared."""
+
+
+@dataclass(frozen=True)
+class PlannedTable:
+    table_id: uuid.UUID
+    layer: str
+    name: str
+    branches: list[PlannedBranch]
+    rule: dict[str, Any] | None = None
+    """``{integration_rule, match_keys}`` for a table fed by two or more branches."""
+
+
+@dataclass(frozen=True)
+class MappingDraftPlan:
+    tables: list[PlannedTable]
+    notes: list[DraftNote] = field(default_factory=list)
 
 
 def _invalid(message: str, problems: Sequence[str] = ()) -> ApiError:
@@ -107,42 +120,6 @@ def _invalid(message: str, problems: Sequence[str] = ()) -> ApiError:
 
 def _type(data_type: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data_type.items() if v is not None}
-
-
-@dataclass
-class _Derived:
-    mapping_type: str
-    rule_text: str
-    sql: str
-    lookup: dict[str, Any] | None
-    validation: dict[str, Any]
-    parsed: Any
-    inputs: dict[Any, Any]
-    dimension: DwTableRecord | None
-
-
-def _derive(
-    helpers: MappingService,
-    db: Session,
-    warehouse: DataWarehouseRecord,
-    table: DwTableRecord,
-    column: DwColumnRecord,
-    raw: Mapping[str, Any],
-) -> _Derived:
-    """What a save of this mapping in a branch derives: checked fields, validation, the
-    parsed SQL and the inputs it reads (``ApiError`` 422 for what a save refuses)."""
-    mapping_type, rule_text, sql = helpers._fields(raw, in_branch=True, column=column)
-    lookup: dict[str, Any] | None = None
-    dimension: DwTableRecord | None = None
-    if mapping_type == "lookup":
-        lookup, parsed, dimension = helpers._lookup(db, warehouse, table, column, raw.get("lookup"))
-        validation: dict[str, Any] = {"unparsed": False, "errors": []}
-    else:
-        if raw.get("lookup") is not None:
-            raise ApiError(422, "invalid_mapping", "Only a lookup mapping has a lookup.")
-        parsed, validation = helpers._parse(warehouse, mapping_type, sql)
-    inputs = helpers._resolve(db, warehouse, table, parsed) if parsed else {}
-    return _Derived(mapping_type, rule_text, sql, lookup, validation, parsed, inputs, dimension)
 
 
 class MappingDraftService:
@@ -161,10 +138,11 @@ class MappingDraftService:
         workspace_id: uuid.UUID,
         tables: Sequence[str] = (),
         layer: str | None = None,
-    ) -> list[str]:
-        """``layer.name`` of the target tables a request names: ``tables`` (a name or
-        ``layer.name``), or every table of ``layer``. Owners and editors. 404 ``not_set_up``;
-        422 ``invalid_mapping_draft`` for a name that is no Core or Mart table."""
+    ) -> list[tuple[uuid.UUID, str]]:
+        """The id and ``layer.name`` of the target tables a request names: ``tables`` (an
+        id, a name or ``layer.name``), or every table of ``layer``. Owners and editors. 404
+        ``not_set_up``; 422 ``invalid_mapping_draft`` for a name that is no Core or Mart
+        table."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db:
             warehouse = self._helpers._warehouse(db, workspace_id)
@@ -176,7 +154,7 @@ class MappingDraftService:
                 raise _invalid("There is no table to draft mappings for.")
             if len(found) > MAX_REQUEST_TABLES:
                 raise _invalid(f"Draft at most {MAX_REQUEST_TABLES} tables in one request.")
-            return [f"{t.layer}.{t.name}" for t in found]
+            return [(t.id, f"{t.layer}.{t.name}") for t in found]
 
     def inputs(
         self, user: User, workspace_id: uuid.UUID, tables: Sequence[str] = ()
@@ -233,9 +211,26 @@ class MappingDraftService:
                 "filters": b.filters,
                 "group_by": b.group_by,
                 "having": b.having,
+                "mapped": [
+                    {
+                        "column": c.column_name,
+                        "mapping_type": c.mapping_type,
+                        "sql_expression": c.sql_expression,
+                        **(
+                            {"lookup": {k: c.lookup.get(k) for k in ("nk_inputs", "as_of_input")}}
+                            if c.lookup
+                            else {}
+                        ),
+                    }
+                    for c in b.columns
+                    if c.mapping_type not in ("unmapped", "system")
+                ],
             }
             for b in view.branches
         ]
+        if view.integration_rule or view.match_keys:
+            out["integration_rule"] = view.integration_rule
+            out["match_keys"] = view.match_keys
         columns = []
         for column in self._helpers._columns(db, table.id):
             if is_system_column(column):
@@ -314,8 +309,13 @@ class MappingDraftService:
         query = sa.select(DwTableRecord).where(
             DwTableRecord.data_warehouse_id == warehouse.id,
             DwTableRecord.layer.in_(MODEL_LAYERS),
-            sa.func.lower(DwTableRecord.name) == bare.lower(),
+            DwTableRecord.status == "present",
         )
+        try:
+            query = query.where(DwTableRecord.id == uuid.UUID(name.strip()))
+            layer = ""
+        except ValueError:
+            query = query.where(sa.func.lower(DwTableRecord.name) == bare.lower())
         if layer:
             query = query.where(DwTableRecord.layer == layer.lower())
         found = list(db.scalars(query))
@@ -332,13 +332,12 @@ class MappingDraftService:
     def plan(
         self, user: User, workspace_id: uuid.UUID, drafts: Sequence[DraftTable]
     ) -> MappingDraftPlan:
-        """The Change Set items for the model's ``drafts`` (owners and editors). Nothing is
-        changed. 422 ``invalid_mapping_draft`` lists every problem found."""
+        """Check the model's ``drafts`` (owners and editors). Nothing is changed. 422
+        ``invalid_mapping_draft`` lists every problem found."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         problems: list[str] = []
         notes: list[DraftNote] = []
-        items: list[ProposedItem] = []
-        table_ids: list[uuid.UUID] = []
+        planned: list[PlannedTable] = []
         with Session(self._engine) as db:
             warehouse = self._helpers._warehouse(db, workspace_id)
             for draft in drafts:
@@ -347,66 +346,95 @@ class MappingDraftService:
                 except ApiError as exc:
                     problems.append(exc.message)
                     continue
-                if table.id in table_ids:
+                if any(p.table_id == table.id for p in planned):
                     problems.append(f"{draft.table!r} is drafted twice.")
                     continue
-                table_ids.append(table.id)
+                existing = {
+                    b.name.lower(): b
+                    for b in db.scalars(
+                        sa.select(MappingBranchRecord)
+                        .join(
+                            TableMappingRecord,
+                            TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
+                        )
+                        .where(TableMappingRecord.dw_table_id == table.id)
+                    )
+                }
                 names: set[str] = set()
+                branches: list[PlannedBranch] = []
                 for branch in draft.branches:
-                    if branch.name.strip().lower() in names:
+                    key = branch.name.strip().lower()
+                    if key in names:
                         problems.append(f"{table.name}: two branches are called {branch.name!r}.")
                         continue
-                    names.add(branch.name.strip().lower())
-                    item = self._branch_item(
-                        db, warehouse, table, branch, len(items), problems, notes
+                    names.add(key)
+                    found = self._branch(
+                        db, warehouse, table, branch, existing.get(key), problems, notes
                     )
-                    if item is not None:
-                        items.append(item)
+                    if found is not None:
+                        branches.append(found)
+                rule = self._rule(db, table, draft, existing, branches, problems, notes)
+                planned.append(PlannedTable(table.id, table.layer, table.name, branches, rule))
         if problems:
             raise _invalid(
                 f"{len(problems)} problem(s) in the draft; nothing was collected.", problems
             )
-        return MappingDraftPlan(items, table_ids, notes)
+        return MappingDraftPlan(planned, notes)
 
-    def _branch_item(
+    def _rule(
+        self,
+        db: Session,
+        table: DwTableRecord,
+        draft: DraftTable,
+        existing: Mapping[str, MappingBranchRecord],
+        branches: Sequence[PlannedBranch],
+        problems: list[str],
+        notes: list[DraftNote],
+    ) -> dict[str, Any] | None:
+        """The table rule, checked as a save checks it; only for two or more branches."""
+        rule = (draft.integration_rule or "").strip()
+        if not rule and not draft.match_keys:
+            return None
+        where = f"{table.layer}.{table.name}"
+        if len(existing) + sum(1 for b in branches if not b.exists) < 2:
+            notes.append(
+                DraftNote(
+                    "rule_needs_branches",
+                    where,
+                    "A table rule combines two or more branches; this table has one, so the "
+                    "rule was left out.",
+                )
+            )
+            return None
+        if len(rule) > MAPPING_TEXT_MAX_LENGTH:
+            problems.append(
+                f"{where}: the integration rule is longer than {MAPPING_TEXT_MAX_LENGTH} "
+                "characters."
+            )
+            return None
+        try:
+            keys = self._helpers._match_keys(db, table, list(draft.match_keys))
+        except ApiError as exc:
+            problems.append(f"{where}: {exc.message}")
+            return None
+        return {"integration_rule": rule or None, "match_keys": keys}
+
+    def _branch(
         self,
         db: Session,
         warehouse: DataWarehouseRecord,
         table: DwTableRecord,
         branch: DraftBranch,
-        n: int,
+        existing: MappingBranchRecord | None,
         problems: list[str],
         notes: list[DraftNote],
-    ) -> ProposedItem | None:
+    ) -> PlannedBranch | None:
         where = f"{table.layer}.{table.name}: {branch.name}"
-        existing = (
-            db.execute(
-                sa.select(MappingBranchRecord)
-                .join(
-                    TableMappingRecord,
-                    TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
-                )
-                .where(
-                    TableMappingRecord.dw_table_id == table.id,
-                    sa.func.lower(MappingBranchRecord.name) == branch.name.strip().lower(),
-                )
-            )
-            .scalars()
-            .first()
-        )
         try:
             if existing is not None:
-                notes.append(
-                    DraftNote(
-                        "branch_exists",
-                        where,
-                        "The branch exists; its definition is kept and only unmapped columns "
-                        "are drafted.",
-                    )
-                )
                 values = {f: getattr(existing, f) for f in _BRANCH_KEYS}
             else:
-                values, _ = self._helpers._branch_values(
+                values, parts = self._helpers._branch_values(
                     db,
                     warehouse,
                     table,
@@ -419,22 +447,21 @@ class MappingDraftService:
                         "having": branch.having,
                     },
                 )
+                # Every column the joins, filters, GROUP BY and HAVING read must resolve in the
+                # Layer below, as accepting the branch checks: an unqualified column (one in a
+                # subquery, say) goes back to the model now, not to the member at accept.
+                self._helpers._resolve(
+                    db,
+                    warehouse,
+                    table,
+                    ParsedExpression(value=(), uses=parts.refs, is_column=False),
+                )
         except ApiError as exc:
             problems.append(f"{where}: {exc.message}")
             return None
         columns = {c.name.lower(): c for c in self._helpers._columns(db, table.id)}
         done: set[uuid.UUID] = set()
-        mapped_already: set[uuid.UUID] = set()
-        if existing is not None:
-            mapped_already = set(
-                db.scalars(
-                    sa.select(ColumnMappingRecord.dw_column_id).where(
-                        ColumnMappingRecord.branch_id == existing.id,
-                        ColumnMappingRecord.mapping_type != "unmapped",
-                    )
-                )
-            )
-        payload_columns: list[dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for draft in branch.columns:
             at = f"{where}.{draft.column}"
             column = columns.get(draft.column.strip().lower())
@@ -450,11 +477,6 @@ class MappingDraftService:
                 problems.append(f"{at}: mapped twice in the branch.")
                 continue
             done.add(column.id)
-            if column.id in mapped_already:
-                notes.append(
-                    DraftNote("already_mapped", at, "Already mapped in this branch; kept as is.")
-                )
-                continue
             entry = {
                 "mapping_type": draft.mapping_type,
                 "rule_text": draft.rule_text,
@@ -462,11 +484,11 @@ class MappingDraftService:
                 "lookup": dict(draft.lookup) if draft.lookup else None,
             }
             try:
-                derived = _derive(self._helpers, db, warehouse, table, column, entry)
+                derived = self._helpers.derive_mapping(db, warehouse, table, column, entry)
             except ApiError as exc:
                 problems.append(f"{at}: {exc.message}")
                 continue
-            payload_columns.append(
+            out.append(
                 {
                     "column_id": str(column.id),
                     "column_name": column.name,
@@ -476,12 +498,8 @@ class MappingDraftService:
                     "lookup": derived.lookup,
                 }
             )
-        left = [
-            c.name
-            for c in columns.values()
-            if not is_system_column(c) and c.id not in done and c.id not in mapped_already
-        ]
-        if left:
+        left = [c.name for c in columns.values() if not is_system_column(c) and c.id not in done]
+        if left and existing is None:
             notes.append(
                 DraftNote(
                     "unmapped_columns",
@@ -489,205 +507,4 @@ class MappingDraftService:
                     "The draft leaves these columns unmapped: " + ", ".join(sorted(left)),
                 )
             )
-        if not payload_columns and existing is not None:
-            return None
-        return ProposedItem(
-            key=f"map{n}",
-            object_type=OBJECT_TYPE,
-            operation="create",
-            label=f"{table.layer}.{table.name}: {values['name']}",
-            payload={
-                "table_id": str(table.id),
-                "branch": {**values, "id": str(existing.id) if existing is not None else None},
-                "columns": payload_columns,
-            },
-        )
-
-
-def _invalid_item(message: str) -> ApiError:
-    return ApiError(422, "invalid_change_set", message)
-
-
-def _uuid(value: Any) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(str(value))
-    except ValueError:
-        return None
-
-
-class MappingDraftHandler:
-    """Creates a branch (or fills an existing one) with the column mappings the draft
-    proposes, deriving the lineage exactly as a save does."""
-
-    object_type = OBJECT_TYPE
-    wants_actor = True
-
-    def required_action(self, operation: str) -> Action:
-        if operation != "create":
-            raise ValueError("A mapping draft is only created.")
-        return Action.EDIT_DW_SCHEMA
-
-    def validate(
-        self,
-        db: Session,
-        workspace_id: uuid.UUID,
-        operation: str,
-        object_id: uuid.UUID | None,
-        payload: Mapping[str, Any],
-    ) -> None:
-        branch = payload.get("branch")
-        columns = payload.get("columns")
-        if (
-            _uuid(payload.get("table_id")) is None
-            or not isinstance(branch, Mapping)
-            or not all(isinstance(branch.get(k), str) for k in ("name", "driving_input"))
-            or not isinstance(columns, list)
-            or not all(
-                isinstance(c, Mapping)
-                and _uuid(c.get("column_id")) is not None
-                and set(c) <= _COLUMN_KEYS
-                for c in columns
-            )
-        ):
-            raise _invalid_item("A mapping draft carries its table, branch and column mappings.")
-        if self._table(db, workspace_id, _uuid(payload["table_id"])) is None:
-            raise _invalid_item("The table of the mapping draft does not exist.")
-
-    def current_values(
-        self, db: Session, workspace_id: uuid.UUID, object_id: uuid.UUID, fields: Sequence[str]
-    ) -> dict[str, Any] | None:  # pragma: no cover - creates have no base values
-        return None
-
-    def apply(
-        self,
-        db: Session,
-        workspace_id: uuid.UUID,
-        operation: str,
-        object_id: uuid.UUID | None,
-        payload: Mapping[str, Any],
-        *,
-        at: datetime,
-        actor_id: uuid.UUID | None = None,
-    ) -> AppliedChange:
-        table = self._table(db, workspace_id, _uuid(payload["table_id"]), lock=True)
-        warehouse = db.scalars(
-            sa.select(DataWarehouseRecord).where(DataWarehouseRecord.workspace_id == workspace_id)
-        ).first()
-        if table is None or warehouse is None:
-            raise ApiError(409, "version_conflict", "The table no longer exists.")
-        helpers = MappingService(db.get_bind(), workspaces=None, clock=None)  # type: ignore[arg-type]
-        mapping = helpers._table_mapping(db, table, at)
-        spec = payload["branch"]
-        branch_id = _uuid(spec.get("id"))
-        created = branch_id is None
-        if created:
-            values, parts = helpers._branch_values(db, warehouse, table, spec)
-            last = db.scalar(
-                sa.select(sa.func.max(MappingBranchRecord.ordinal)).where(
-                    MappingBranchRecord.table_mapping_id == mapping.id
-                )
-            )
-            branch = MappingBranchRecord(
-                id=uuid.uuid4(),
-                table_mapping_id=mapping.id,
-                ordinal=(last or 0) + 1,
-                created_at=at,
-                updated_at=at,
-                version=1,
-                **values,
-            )
-            db.add(branch)
-            db.flush()
-            helpers._replace_branch_edges(db, warehouse, table, branch, parts)
-        else:
-            branch = db.scalars(
-                sa.select(MappingBranchRecord)
-                .where(
-                    MappingBranchRecord.id == branch_id,
-                    MappingBranchRecord.table_mapping_id == mapping.id,
-                )
-                .with_for_update()
-            ).first()
-            if branch is None:
-                raise ApiError(409, "version_conflict", "The mapping branch no longer exists.")
-        mapped: list[str] = []
-        mapped_ids: list[str] = []
-        skipped: list[str] = []
-        for entry in payload["columns"]:
-            column = db.scalars(
-                sa.select(DwColumnRecord)
-                .where(
-                    DwColumnRecord.id == _uuid(entry["column_id"]),
-                    DwColumnRecord.table_id == table.id,
-                )
-                .with_for_update()
-            ).first()
-            if column is None or is_system_column(column):
-                skipped.append(str(entry.get("column_name")))
-                continue
-            record = db.scalars(
-                sa.select(ColumnMappingRecord).where(
-                    ColumnMappingRecord.dw_column_id == column.id,
-                    ColumnMappingRecord.branch_id == branch.id,
-                )
-            ).first()
-            if record is not None and record.mapping_type != "unmapped":
-                skipped.append(column.name)  # mapped since the draft: never overwritten
-                continue
-            derived = _derive(helpers, db, warehouse, table, column, entry)
-            if record is None:
-                record = ColumnMappingRecord(
-                    id=uuid.uuid4(),
-                    table_mapping_id=mapping.id,
-                    branch_id=branch.id,
-                    dw_column_id=column.id,
-                    version=1,
-                )
-                db.add(record)
-            else:
-                record.version += 1
-            record.mapping_type = derived.mapping_type
-            record.rule_text = derived.rule_text
-            record.sql_expression = derived.sql
-            record.lookup = derived.lookup
-            record.validation = derived.validation
-            record.updated_by = actor_id
-            record.updated_at = at
-            db.flush()
-            helpers._replace_edges(
-                db, record, table, derived.parsed, derived.inputs, derived.dimension
-            )
-            mapped.append(column.name)
-            mapped_ids.append(str(column.id))
-        # ``mapped_column_ids`` lets propagation follow newly mapped columns after the commit.
-        new: dict[str, Any] = {"mapped_columns": mapped, "mapped_column_ids": mapped_ids}
-        if created:
-            new |= {f: getattr(branch, f) for f in _BRANCH_KEYS}
-        if skipped:
-            new["skipped_columns"] = skipped
-        return AppliedChange(
-            "mapping_branch",
-            branch.id,
-            None if created else {},
-            new,
-            f"{table.name}: {branch.name}",
-        )
-
-    @staticmethod
-    def _table(
-        db: Session, workspace_id: uuid.UUID, table_id: uuid.UUID | None, *, lock: bool = False
-    ) -> DwTableRecord | None:
-        if table_id is None:
-            return None
-        query = (
-            sa.select(DwTableRecord)
-            .join(DataWarehouseRecord, DataWarehouseRecord.id == DwTableRecord.data_warehouse_id)
-            .where(
-                DataWarehouseRecord.workspace_id == workspace_id,
-                DwTableRecord.layer.in_(MODEL_LAYERS),
-                DwTableRecord.id == table_id,
-            )
-        )
-        if lock:
-            query = query.with_for_update(of=DwTableRecord)
-        return db.scalars(query).first()
+        return PlannedBranch(values, out, existing is not None)

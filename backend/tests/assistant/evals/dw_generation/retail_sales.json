@@ -31,7 +31,6 @@
     ],
     "existing": [],
     "date_dimension": {"handle": "date", "name": "dim_date", "exists": false},
-    "deleted_by_users": [],
     "kpis": [
       {"name": "Net Sales", "definition": "Sales after discounts", "formula_text": "sum(quantity * unit_price - discount)", "unit": "SAR", "aggregation": "sum"},
       {"name": "Orders per Customer", "definition": "Average orders per customer", "formula_text": "count(distinct order) / count(distinct customer)", "unit": "", "aggregation": "ratio"}

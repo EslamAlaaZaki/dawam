@@ -223,7 +223,7 @@ flowchart TD
     SUP --> P["Plan (todo list) shown to the member"]
     P --> SA["Source analyst<br/>catalog, profiles, PII, guarded SQL, docs"]
     P --> DM["DW modeler<br/>generate_dw_schema, score"]
-    P --> MP["Mapper<br/>draft_mappings, validation"]
+    P --> MP["Mapper<br/>draft_core_mappings, draft_mart_mappings, validation"]
     P --> KP["KPI analyst<br/>suggest_kpis, kpi links"]
     SA & DM & MP & KP --> VER{"Verify:<br/>validation + score OK?"}
     VER -->|no, retries left| SUP

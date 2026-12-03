@@ -25,6 +25,7 @@ from .mapping_api import lineage_router
 from .mapping_api import router as mapping_router
 from .mapping_export_api import router as mapping_export_router
 from .mapping_import_api import router as mapping_import_router
+from .mapping_suggestion_api import router as mapping_suggestion_router
 from .model_api import router as model_router
 from .platforms import PLATFORM_PROFILES, TARGET_PLATFORMS, TargetPlatform
 from .score_api import router as score_router
@@ -50,6 +51,7 @@ router.include_router(validation_router)
 router.include_router(staging_router)
 router.include_router(approval_router)
 router.include_router(suggestion_router)
+router.include_router(mapping_suggestion_router)
 
 
 def data_warehouse_service(request: Request) -> DataWarehouseService:

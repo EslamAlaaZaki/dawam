@@ -21,6 +21,7 @@ FEATURES = (
     "relationships",
     "kpi_suggestions",
     "dw_generation",
+    "mapping_drafts",
     "file_indexing",
     "search",
 )

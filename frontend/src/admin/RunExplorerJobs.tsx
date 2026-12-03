@@ -45,6 +45,7 @@ const FEATURES: [string, string][] = [
   ["relationships", "Relationships"],
   ["kpi_suggestions", "KPI suggestions"],
   ["dw_generation", "DW generation"],
+  ["mapping_drafts", "Mapping drafts"],
   ["file_indexing", "File indexing"],
   ["search", "Document search"],
   ["unknown", "Unknown"],

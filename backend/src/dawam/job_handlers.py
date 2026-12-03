@@ -20,7 +20,9 @@ from dawam.modules.assistant import (
     ASSISTANT_JOB,
     DW_GENERATE_JOB,
     KPI_SUGGEST_JOB,
+    MAPPING_DRAFT_JOB,
     DwGenerationJobs,
+    MappingDraftJobs,
     build_assistant_service,
 )
 from dawam.modules.auth import AuthService
@@ -74,6 +76,7 @@ AI_FEATURES: Mapping[str, str] = {
     ASSISTANT_JOB: "assistant",
     KPI_SUGGEST_JOB: "kpi_suggestions",
     DW_GENERATE_JOB: "dw_generation",
+    MAPPING_DRAFT_JOB: "mapping_drafts",
     CATALOG_SUGGEST_JOB: "catalog_suggestions",
     PII_SCAN_JOB: "pii_scan",
     PII_AI_JOB: "pii_scan",
@@ -242,6 +245,7 @@ def _service_handlers(
     runner.on_abandoned(REINDEX_JOB, documents.abandon_reindex)
     runner.on_finished(CATALOG_SUGGEST_JOB, catalog.finished_notice)
     runner.on_finished(DW_GENERATE_JOB, DwGenerationJobs.finished_notice)
+    runner.on_finished(MAPPING_DRAFT_JOB, MappingDraftJobs.finished_notice)
     assistant = build_assistant_service(
         engine,
         settings,
@@ -256,6 +260,7 @@ def _service_handlers(
         ASSISTANT_JOB: assistant.run_job,
         KPI_SUGGEST_JOB: assistant.kpi_suggestions().run,
         DW_GENERATE_JOB: assistant.dw_generation().run,
+        MAPPING_DRAFT_JOB: assistant.mapping_drafts().run,
         EXTRACT_JOB: snapshots.run_extraction,
         PROFILE_JOB: profiling.run_profiling,
         PII_SCAN_JOB: pii_scans.run_scan,

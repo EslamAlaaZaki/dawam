@@ -44,8 +44,6 @@ TABLE_NAME_UNIQUE = "uq_dw_tables_layer_name"
 """Violated by a table name (any case) another table of the same Layer already has."""
 STAGING_SOURCE_UNIQUE = "uq_dw_tables_staging_source_table"
 """Violated by a second Staging Table for one Source Table."""
-TOMBSTONE_SOURCE_UNIQUE = "uq_tombstones_staging_source"
-"""Violated by a second Tombstone for one Source Table."""
 COLUMN_NAME_UNIQUE = "uq_dw_columns_table_name"
 """Violated by a column name (any case) another column of the same table already has."""
 
@@ -75,7 +73,6 @@ PII_NOTE_MAX_LENGTH = 1000
 GRAIN_MAX_LENGTH = 1000
 NAME_MAX_LENGTH = 128
 GENERATION_KEY_MAX_LENGTH = 64
-TOMBSTONE_NAME_MAX_LENGTH = 300
 
 
 def _in(values: tuple[str, ...]) -> str:
@@ -282,6 +279,15 @@ class TableMappingRecord(Base):
     integration_rule: Mapped[str | None] = mapped_column(sa.String(MAPPING_TEXT_MAX_LENGTH))
     match_keys: Mapped[list[str]] = mapped_column(sa.JSON)
     notes: Mapped[str] = mapped_column(sa.String(MAPPING_TEXT_MAX_LENGTH), default="")
+    edited_fields: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """The fields of the table rule a member changed by hand since the AI last wrote it, of
+    ``integration_rule``, ``match_keys``:
+    a later mapping draft suggests a change to one only as a conflict."""
+    generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What an accepted mapping suggestion last wrote to the table rule; ``None``: a member made
+    it."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     version: Mapped[int] = mapped_column()
@@ -304,6 +310,15 @@ class MappingBranchRecord(Base):
     filters: Mapped[str] = mapped_column(sa.Text, default="")
     group_by: Mapped[str | None] = mapped_column(sa.Text)
     having: Mapped[str | None] = mapped_column(sa.Text)
+    edited_fields: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """The fields of the branch a member changed by hand since the AI last wrote it, of
+    ``driving_input``, ``joins``, ``filters``, ``group_by``, ``having``:
+    a later mapping draft suggests a change to one only as a conflict."""
+    generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What an accepted mapping suggestion last wrote to the branch; ``None``: a member made
+    it."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     version: Mapped[int] = mapped_column()
@@ -348,6 +363,15 @@ class ColumnMappingRecord(Base):
     the dimension is the column's ``references_table_id``, not stored twice."""
     validation: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
     """``{"unparsed": bool, "errors": [{"code", "message"}]}``."""
+    edited_fields: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """The fields of the mapping a member changed by hand since the AI last wrote it, of
+    ``mapping_type``, ``sql_expression``, ``lookup``, ``rule_text``:
+    a later mapping draft suggests a change to one only as a conflict."""
+    generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What an accepted mapping suggestion last wrote to the mapping; ``None``: a member made
+    it."""
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -378,41 +402,6 @@ class LineageEdgeRecord(Base):
         sa.ForeignKey("mapping_branches.id", ondelete="CASCADE"), index=True
     )
     """Set on the ``uses`` edges of a branch's own joins, filters, GROUP BY and HAVING."""
-
-
-class TombstoneRecord(Base):
-    """A deleted Staging Table (or generated object) that sync and regeneration never
-    propose again (spec §6.9 ``Tombstone``)."""
-
-    __tablename__ = "tombstones"
-    __table_args__ = (
-        sa.Index(
-            TOMBSTONE_SOURCE_UNIQUE,
-            "data_warehouse_id",
-            "src_object_id",
-            unique=True,
-            postgresql_where=sa.text("object_type = 'staging_table'"),
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
-        sa.ForeignKey("data_warehouses.id", ondelete="CASCADE"), index=True
-    )
-    object_type: Mapped[str] = mapped_column(sa.String(16))
-    """``staging_table``, or ``dw_table`` / ``dw_column`` / ``dw_index`` for a generated
-    object."""
-    generation_key: Mapped[str | None] = mapped_column(sa.String(128))
-    src_object_id: Mapped[uuid.UUID | None] = mapped_column()
-    """The Staging Table's Source Table (``src_tables.id``)."""
-    name: Mapped[str | None] = mapped_column(sa.String(TOMBSTONE_NAME_MAX_LENGTH))
-    """A generated object's qualified name when deleted (``core.dim_x``, ``core.dim_x.col``,
-    an index as ``core.fact_x(col_a,col_b)``), so regeneration can tell the model's new
-    create is the object a user deleted."""
-    deleted_by: Mapped[uuid.UUID | None] = mapped_column(
-        sa.ForeignKey("users.id", ondelete="SET NULL")
-    )
-    deleted_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 
 class ScoreRunRecord(Base):
@@ -598,6 +587,57 @@ class DwSuggestionRecord(Base):
     )
     """The ids of the pending suggestions it needs accepted first (a dimension its foreign
     key points to)."""
+    job_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The run that suggested it."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+MAPPING_SUGGESTION_KINDS = ("branch", "mapping", "rule", "change", "conflict")
+
+
+class MappingSuggestionRecord(Base):
+    """One change an AI mapping draft suggests for a Core or Mart table (spec §6.9 "AI
+    generation", story 101): a new branch with its column mappings (``branch``), a mapping
+    of a column that is unmapped in an existing branch (``mapping``), the table's integration
+    rule and match keys (``rule``), or a different value for a mapping or table rule
+    (``change``; ``conflict`` when a member edited it by hand). Waiting until an owner or
+    editor accepts it (applied as the AI's) or rejects it (the row is deleted, nothing is
+    remembered). A new run of the Layer, or of some tables, replaces their waiting rows."""
+
+    __tablename__ = "mapping_suggestions"
+    __table_args__ = (
+        sa.CheckConstraint(f"layer IN ({_in(SUGGESTION_LAYERS)})", name="layer"),
+        sa.CheckConstraint(f"kind IN ({_in(MAPPING_SUGGESTION_KINDS)})", name="kind"),
+        sa.Index("ix_mapping_suggestions_layer", "data_warehouse_id", "layer"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("data_warehouses.id", ondelete="CASCADE")
+    )
+    layer: Mapped[str] = mapped_column(sa.String(16))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    """``branch``, ``mapping``, ``rule``, ``change`` or ``conflict``."""
+    position: Mapped[int] = mapped_column()
+    """The order the run suggested it in."""
+    table_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    """The Core or Mart table it is about (a plain id: rows outlive nothing they point at,
+    the stale check on accept sees a table that is gone)."""
+    table_name: Mapped[str] = mapped_column(sa.String(NAME_MAX_LENGTH))
+    branch_name: Mapped[str | None] = mapped_column(sa.String(BRANCH_NAME_MAX_LENGTH))
+    """The branch it creates or changes a mapping of; none for a table rule."""
+    column_name: Mapped[str | None] = mapped_column(sa.String(NAME_MAX_LENGTH))
+    """The column whose mapping it adds or changes."""
+    payload: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
+    """What accepting applies: the branch and its mappings, a column's mapping, or the
+    integration rule and match keys."""
+    base_values: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What it changes as it was when suggested; it is stale once that changed."""
+    depends_on: Mapped[list[str]] = mapped_column(
+        sa.JSON, default=list, server_default=sa.text("'[]'")
+    )
+    """The ids of the waiting suggestions it needs accepted first (a table rule needs the new
+    branches it combines)."""
     job_id: Mapped[uuid.UUID | None] = mapped_column()
     """The run that suggested it."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

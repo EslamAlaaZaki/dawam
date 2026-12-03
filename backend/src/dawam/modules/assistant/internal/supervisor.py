@@ -11,8 +11,8 @@ What the loop gives a job holds across both levels: every call still runs as the
 through ``BoundTools.execute``; the specialists' calls count against the job's one cap
 (``spent``); and the specialist in progress is checkpointed with the supervisor, so a job
 whose worker died resumes inside it. Self-verification runs on the supervisor's run, which
-checks the job's proposals as a whole. A specialist does not ask the member: it says what it
-needs in its report and the supervisor asks.
+checks the warehouse once the specialists are done. A specialist does not ask the member: it
+says what it needs in its report and the supervisor asks.
 """
 
 from __future__ import annotations
@@ -97,14 +97,15 @@ SPECIALISTS: Mapping[str, Specialist] = {
         ),
         Specialist(
             "mapper",
-            "the mapper: drafts the source-to-DW mappings of DW tables",
+            "the mapper: starts the Core and Mart mapping drafts and reviews mappings",
             _LOOKUP
             | {
                 "get_profile",
                 "get_relationships",
                 "explore_graph",
                 "run_validation",
-                "draft_mappings",
+                "draft_core_mappings",
+                "draft_mart_mappings",
             },
         ),
         Specialist(

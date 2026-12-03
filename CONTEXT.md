@@ -135,7 +135,7 @@ Anything in a Workspace that a user or the AI can edit: the Source Schema's enha
 _Avoid_: Object, artifact, item
 
 **Change Set**:
-A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant (mappings, fixes), by Snapshot sync, by mapping import and by propagating a change to impacted Assets. DW generation is not a Change Set: it ends in DW suggestions.
+A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant (fixes, file updates, KPI links), by Snapshot sync, by mapping import and by propagating a change to impacted Assets. DW generation and mapping drafts are not Change Sets: they end in DW suggestions and mapping suggestions.
 _Avoid_: Patch, proposal, suggestion
 
 **DW index**:
@@ -146,6 +146,10 @@ _Avoid_: Index name chosen by the user or the AI
 One change a DW generation run proposes for the Core or Mart Layer (a table to create, the date dimension, a column or an index to add, a field to change, or a conflict with a field the user edited), waiting in that Layer's Model > Suggested until an owner or editor accepts it (applied as the generator's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the pending ones.
 _Avoid_: Generation Change Set, generation item
 
+**Mapping suggestion**:
+One change a mapping draft run proposes for a Core or Mart table (a new branch with its column mappings, a mapping for an unmapped column, a table rule of integration rule and match keys, a change to a mapping the AI wrote, or a conflict with one a member wrote or edited), waiting in that Layer's Mappings > Suggested until an owner or editor accepts it (applied as the AI's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the waiting ones; a run of some tables replaces only theirs.
+_Avoid_: Mapping draft Change Set, draft item
+
 **Protected Column**:
 A source column flagged sensitive, or with a suggested or accepted PII finding. Its values never reach the AI or DAWAM's storage.
 _Avoid_: PII column (narrower), sensitive column (narrower)
@@ -153,10 +157,6 @@ _Avoid_: PII column (narrower), sensitive column (narrower)
 **Layer Approval**:
 The sign-off state (`draft`, `in_review`, `approved`) of the Core or Mart Layer as a whole; mappings have no approval of their own.
 _Avoid_: Mapping status, design approval
-
-**Tombstone**:
-The record DAWAM keeps of a deleted generated object or Staging Table, so regeneration and sync never propose it again.
-_Avoid_: Deleted flag, blacklist
 
 **Propagation**:
 Carrying a structural change (rename, type change, delete…) through lineage to every impacted Asset in one Change Set.

@@ -1,8 +1,9 @@
 """Long assistant tasks as background jobs (spec §6.16, story 153).
 
 The chat hands a request to a job (``start_job``); the job runs the same agent loop as the
-member with a higher tool-call cap, reports progress and ends in at most one Change Set.
-Budget exhaustion, a provider failure or cancellation abort it: no Change Set, log kept.
+member with a higher tool-call cap and reports progress; what it proposes is a Change Set of
+its own, as in the chat. Budget exhaustion, a provider failure or cancellation abort it, log
+kept.
 Jobs run inline in tests, so the fake model is asked for the chat's turn, then the job's,
 then the chat's answer.
 """
@@ -85,57 +86,26 @@ def submit(
     )
 
 
-CUSTOMERS = "stg_shop_sales_customers"
+def propose(key: str, file_id: str, *, valid: bool = True):
+    """An ``update_file`` call that proposes a new text for the file (``key`` is its call id);
+    an invalid one leaves out the text, so its arguments are refused."""
+    if not valid:
+        return tool("update_file", key, file_id=file_id)
+    return tool("update_file", key, file_id=file_id, content="# Notes\n\nnew\n")
 
 
-def propose(key: str, *, valid: bool = True):
-    """A ``draft_mappings`` call that collects the customer dimension's mapping for the job's
-    Change Set (``key`` is its call id); an invalid one names a mapping type that does not
-    exist, so its arguments are refused."""
-    kind = "direct" if valid else "guessed"
-    draft = {
-        "table": "dim_customer",
-        "branches": [
-            {
-                "name": "Shop",
-                "driving_input": CUSTOMERS,
-                "columns": [
-                    {
-                        "column": "customer_no",
-                        "mapping_type": kind,
-                        "sql_expression": f"{CUSTOMERS}.customer_no",
-                    }
-                ],
-            }
-        ],
-    }
-    return tool("draft_mappings", key, drafts=[draft])
-
-
-def staged(roles: RoleClients) -> None:
-    """A Data Warehouse with a customers Staging Table and a Core customer dimension made by
-    hand, so a job can draft its mapping."""
-    from tests.warehouse.test_staging_generation import add_system, seed
-
-    editor = roles.client("editor")
+def staged(roles: RoleClients) -> str:
+    """A Data Warehouse with a text file in its file area, so a job can propose a new text
+    for it: the file's id."""
+    owner = roles.client("owner")
     dw = f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse"
-    created = editor.post(dw, json={"target_platform": "postgresql"})
+    created = owner.post(dw, json={"target_platform": "postgresql"})
     assert created.status_code == 201, created.text
-    system = add_system(roles, "shop")
-    columns = [("customer_no", "varchar"), ("name", "varchar"), ("city", "varchar")]
-    seed(roles, system, "sales", {"customers": columns})
-    response = editor.post(f"{dw}/staging/generate")
+    response = owner.post(
+        f"{dw}/files", files={"file": ("notes.md", b"# Notes\n\nold\n", "text/markdown")}
+    )
     assert response.status_code in (200, 201), response.text
-    table = editor.post(
-        f"{dw}/tables",
-        json={"layer": "core", "name": "dim_customer", "kind": "dimension", "scd_type": 1},
-    )
-    assert table.status_code == 201, table.text
-    column = editor.post(
-        f"{dw}/tables/{table.json()['id']}/columns",
-        json={"name": "customer_no", "data_type": {"type": "string", "length": 20}, "role": "nk"},
-    )
-    assert column.status_code == 201, column.text
+    return response.json()["id"]
 
 
 def pending(change_set: dict[str, Any]) -> bool:
@@ -203,28 +173,7 @@ def test_a_job_has_a_higher_tool_call_cap_than_the_chat(app, services, roles, mo
     assert job.log.count("get_object skipped") == 1
 
 
-# -- one Change Set ------------------------------------------------------------------------
-
-
-def test_a_job_ends_in_one_change_set_however_many_proposals_it_made(roles, model, fake_llm):
-    staged(roles)
-    fake_llm.script(
-        Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose("a"),)),
-        Reply(tool_calls=(propose("b"),)),  # a later draft replaces the earlier one
-        Reply(text="Proposed."),
-        Reply(text="Started."),
-    )
-    owner = roles.client("owner")
-
-    events = ask(owner, roles, conversation(owner, roles), "Describe")
-
-    assert [d["status"] for n, d in events if n == "tool"] == ["ok"]
-    [created] = change_sets(roles)
-    assert created["status"] == "pending" and created["origin"] == "ai"
-    assert pending(created)
-    assert created["title"] == "Describe"
-    assert jobs_of(roles)[0]["status"] == "succeeded"
+# -- Change Sets ------------------------------------------------------------------------
 
 
 def test_a_job_without_proposals_creates_no_change_set(roles, model, fake_llm):
@@ -247,10 +196,10 @@ def test_a_job_without_proposals_creates_no_change_set(roles, model, fake_llm):
 def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
     roles, model, fake_llm
 ):
-    staged(roles)
+    kpi = add_kpi(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose("a"),)),
+        Reply(tool_calls=(tool("get_object", "a", kind="kpi", id=kpi),)),
         LlmError("auth", "The provider refused the API key."),
         Reply(text="The job failed."),
     )
@@ -262,7 +211,7 @@ def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
     [job] = jobs_of(roles)
     assert job["status"] == "failed"
     assert job["error"] == "The provider refused the API key."
-    assert "draft_mappings ok" in job["log"]  # the log is kept
+    assert "get_object ok" in job["log"]  # the log is kept
     assert change_sets(roles) == []
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job failed")]
@@ -302,7 +251,7 @@ class _CancellingAdapter(FakeAdapter):
 
 
 def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, model):
-    staged(roles)
+    kpi = add_kpi(roles)
     owner = roles.user("owner")
     service = job_service(app, services)
 
@@ -311,7 +260,7 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
         service.cancel(owner, running.id)
 
     adapter = _CancellingAdapter(press, at=2).script(
-        Reply(tool_calls=(propose("a"),)),
+        Reply(tool_calls=(tool("get_object", "a", kind="kpi", id=kpi),)),
         Reply(text="this answer is never used"),
     )
     services.llm_adapters = lambda kind, config: adapter
@@ -320,15 +269,15 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
 
     [job] = jobs_of(roles)
     assert job["status"] == "cancelled"
-    assert "draft_mappings ok" in job["log"]
+    assert "get_object ok" in job["log"]
     assert change_sets(roles) == []
 
 
 def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
-    staged(roles)
+    file = staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose("a"),)),
+        Reply(tool_calls=(propose("a", file),)),
         Reply(text="Refused."),
         Reply(text="Started."),
     )
@@ -337,17 +286,17 @@ def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
     assert change_sets(roles) == []
-    assert "draft_mappings refused" in jobs_of(roles, "viewer")[0]["log"]
+    assert "update_file refused" in jobs_of(roles, "viewer")[0]["log"]
 
 
-def test_a_bad_proposal_is_reported_to_the_model_and_the_rest_still_make_the_change_set(
+def test_a_bad_proposal_is_reported_to_the_model_and_the_good_one_still_makes_a_change_set(
     roles, model, fake_llm
 ):
-    staged(roles)
+    file = staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose("bad", valid=False),)),
-        Reply(tool_calls=(propose("good"),)),
+        Reply(tool_calls=(propose("bad", file, valid=False),)),
+        Reply(tool_calls=(propose("good", file),)),
         Reply(text="Proposed."),
         Reply(text="Started."),
     )
@@ -358,7 +307,7 @@ def test_a_bad_proposal_is_reported_to_the_model_and_the_rest_still_make_the_cha
     [created] = change_sets(roles)
     assert pending(created)
     assert jobs_of(roles)[0]["status"] == "succeeded"
-    assert "draft_mappings error" in jobs_of(roles)[0]["log"]
+    assert "update_file error" in jobs_of(roles)[0]["log"]
 
 
 def test_a_job_aborts_when_its_requester_is_no_longer_a_member(
@@ -415,10 +364,10 @@ class _DyingAdapter(FakeAdapter):
 def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
     app, services, roles, model
 ):
-    staged(roles)
+    file = staged(roles)
     kpi = add_kpi(roles)
     adapter = _DyingAdapter(at=3).script(
-        Reply(tool_calls=(propose("a"),)),
+        Reply(tool_calls=(propose("a", file),)),
         Reply(tool_calls=(tool("get_object", "c2", kind="kpi", id=kpi),)),
         Reply(tool_calls=(tool("get_object", "c3", kind="kpi", id=kpi),)),  # after the restart
         Reply(text="Described both."),
@@ -437,7 +386,7 @@ def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
 
     [resumed] = jobs_of(roles)
     assert resumed["id"] == str(job.id) and resumed["status"] == "succeeded"
-    assert resumed["log"].count("draft_mappings ok") == 1  # not run again
+    assert resumed["log"].count("update_file ok") == 1  # not run again
     assert resumed["log"].count("get_object ok") == 2
     sent = adapter.calls[-2].messages  # the first model call after the restart
     assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
@@ -717,9 +666,9 @@ def test_a_resumed_job_keeps_the_plan_it_wrote(app, services, roles, model):
 def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
     app, services, roles, model, fake_llm
 ):
-    staged(roles)
+    file = staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(propose("a"),)),
+        Reply(tool_calls=(propose("a", file),)),
         Reply(text="Described the table."),
     )
 
@@ -729,10 +678,10 @@ def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
 
     assert job.status == "succeeded"
     assert job.log.count("run_validation") == 1 and job.log.count("get_score") == 1
-    assert job.log.index("draft_mappings") < job.log.index("validate_proposals")
+    assert job.log.index("update_file") < job.log.index("run_validation")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
-    assert "Verification: Proposed changes: 0 errors. Current warehouse: validation" in report
+    assert "Verification: Current warehouse: validation" in report
 
 
 def test_a_job_that_wrote_nothing_runs_no_checks(app, services, roles, model, fake_llm):
@@ -741,28 +690,6 @@ def test_a_job_that_wrote_nothing_runs_no_checks(app, services, roles, model, fa
     job = submit(app, services, roles)
 
     assert "run_validation" not in job.log and "get_score" not in job.log
-
-
-def test_a_proposal_the_real_validator_rejects_is_corrected_and_the_summary_reports_zero_errors(
-    app, services, roles, model, fake_llm
-):
-    staged(roles)
-    fake_llm.script(
-        Reply(tool_calls=(propose("a", valid=False),)),
-        Reply(tool_calls=(propose("a"),)),
-        Reply(text="Described the table."),
-    )
-    owner = roles.client("owner")
-    cid = conversation(owner, roles)
-
-    job = submit(app, services, roles, cid=cid)
-
-    assert job.status == "succeeded"
-    assert job.log.index("draft_mappings error") < job.log.index("draft_mappings ok")
-    messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
-    [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
-    assert "Proposed changes: 0 errors." in report
-    assert pending(change_sets(roles)[0])
 
 
 def test_a_blank_plan_step_is_refused(roles, model, fake_llm):

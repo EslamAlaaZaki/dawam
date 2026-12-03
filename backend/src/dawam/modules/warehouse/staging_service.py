@@ -6,9 +6,10 @@ it in), named ``stg_<system code>_<database schema>_<table>``, with the source's
 the target platform's types plus the audit columns, and a ``direct`` mapping (and lineage
 edge) from every source column to its staging column.
 
-Generation only adds: a Source Table that already has a Staging Table, or whose Staging Table
-a user deleted (a Tombstone), is left alone (syncing changes of a later Snapshot is a Change
-Set, see ``staging_sync``). Every method authorizes through the workspaces policy first. The
+Generation only adds: a Source Table that already has a Staging Table is left alone
+(syncing changes of a later Snapshot is a Change Set, see ``staging_sync``). Nothing
+remembers a deleted Staging Table: once it is gone for good, generation stages its Source
+Table again. Every method authorizes through the workspaces policy first. The
 batch is audited and recorded in the activity feed once.
 """
 
@@ -41,7 +42,6 @@ from .tables import (
     DataWarehouseRecord,
     DwColumnRecord,
     DwTableRecord,
-    TombstoneRecord,
 )
 
 
@@ -94,15 +94,6 @@ class StagingService:
                     )
                 )
             }
-            tombstoned = set(
-                db.scalars(
-                    sa.select(TombstoneRecord.src_object_id).where(
-                        TombstoneRecord.data_warehouse_id == warehouse.id,
-                        TombstoneRecord.object_type == "staging_table",
-                        TombstoneRecord.src_object_id.is_not(None),
-                    )
-                )
-            )
             taken = set(
                 db.scalars(
                     sa.select(sa.func.lower(DwTableRecord.name)).where(
@@ -114,7 +105,7 @@ class StagingService:
             platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
             rules = NamingRules(**warehouse.naming_rules)
             warehouse_id = warehouse.id
-        systems, existing = self._read(workspace_id, staged, tombstoned)
+        systems, existing = self._read(workspace_id, staged)
         try:
             with Session(self._engine) as db, db.begin():
                 result = self._insert(
@@ -278,15 +269,13 @@ class StagingService:
         return self._sources.read(workspace_id, system_id=system_id, include_removed=True)[0]
 
     def _read(
-        self, workspace_id: uuid.UUID, staged: set[uuid.UUID], tombstoned: set[uuid.UUID]
+        self, workspace_id: uuid.UUID, staged: set[uuid.UUID]
     ) -> tuple[list[StagingSystem], int]:
         """The tables still to stage (with placeholder numbers given to their non-Latin
-        names; never one a user deleted: its Tombstone stays) and how many source tables
-        already had a Staging Table."""
+        names) and how many source tables already had a Staging Table."""
         found = self._sources.read(workspace_id)
         existing = sum(1 for s in found for t in s.tables if t.id in staged)
-        skip = staged | tombstoned
-        systems = self._pending(found, skip)
+        systems = self._pending(found, staged)
         tables = [
             t.id
             for s in systems
@@ -302,7 +291,7 @@ class StagingService:
         ]
         if tables or columns:
             self._sources.assign_placeholders(workspace_id, tables=tables, columns=columns)
-            systems = self._pending(self._sources.read(workspace_id), skip)
+            systems = self._pending(self._sources.read(workspace_id), staged)
         return systems, existing
 
     @staticmethod

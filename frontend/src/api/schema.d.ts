@@ -1478,8 +1478,7 @@ export interface paths {
          * Drop Removed Staging
          * @description Propose a **drop removed** Change Set (owners and editors may ask; only an owner can
          *     accept its items): delete the `source_removed` staging tables and columns that no mapping
-         *     reads. A Staging Table deleted this way keeps a Tombstone. 404 `not_set_up` before the Data
-         *     Warehouse is set up.
+         *     reads. 404 `not_set_up` before the Data Warehouse is set up.
          */
         post: operations["dropRemovedStaging"];
         delete?: never;
@@ -1645,6 +1644,69 @@ export interface paths {
          *     Nothing is remembered: a later run may suggest it again.
          */
         post: operations["rejectDwSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mapping Suggestions
+         * @description The Layer's waiting mapping suggestions, in order (owners and editors).
+         */
+        get: operations["listMappingSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions/{suggestion_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Mapping Suggestion
+         * @description Apply one suggestion as the AI's and remove it (owners and editors). 409
+         *     `suggestion_blocked` while a branch it needs waits ("Accept branch x first."); 409
+         *     `suggestion_stale` when what it changes changed since; 422 when a save would refuse it.
+         */
+        post: operations["acceptMappingSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions/{suggestion_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Mapping Suggestion
+         * @description Remove one suggestion and every waiting one that needs it (owners and editors).
+         *     Nothing is remembered: a later run may suggest it again.
+         */
+        post: operations["rejectMappingSuggestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5233,6 +5295,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mapping Draft
+         * @description The Layer's newest mapping draft run and whether one may start (owners and editors).
+         */
+        get: operations["getMappingDraft"];
+        put?: never;
+        /**
+         * Start Mapping Draft
+         * @description Draft the Layer's mappings with the AI (or only `tables`), as a background job (owners
+         *     and editors): its suggestions replace the Layer's waiting ones (a table run: only those
+         *     tables') in Mappings > Suggested; nothing changes. 409 `mapping_draft_unavailable` (not
+         *     set up, no agent model, or no table in the Layer); 409 `mapping_draft_running` while the
+         *     Layer runs already.
+         */
+        post: operations["startMappingDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
         parameters: {
             query?: never;
@@ -5673,7 +5763,7 @@ export interface components {
             key: string;
             /**
              * Feature
-             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`.
+             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`.
              */
             feature: string;
             /**
@@ -6317,6 +6407,12 @@ export interface components {
              * @description 0 until first saved.
              */
             version: number;
+            /**
+             * Edited
+             * @description A member changed it by hand since the AI wrote it: a later mapping draft suggests a change to it only as a conflict.
+             * @default false
+             */
+            edited: boolean;
         };
         /** ColumnProfile */
         ColumnProfile: {
@@ -9777,6 +9873,68 @@ export interface components {
              */
             errors: components["schemas"]["BranchError"][];
         };
+        /** MappingDraftJob */
+        MappingDraftJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Title
+             * @description E.g. "Draft the Core mappings" or "Draft the mappings of core.dim_x".
+             */
+            title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Error
+             * @description Why the job failed; null otherwise.
+             */
+            error: string | null;
+            /**
+             * Suggestions
+             * @description Suggestions the run left in Mappings > Suggested; null until it succeeded.
+             */
+            suggestions: number | null;
+            /**
+             * Tables
+             * @description A table run's tables, as `layer.name`; null for the whole Layer.
+             */
+            tables: string[] | null;
+            /**
+             * Done
+             * @description Tables drafted so far.
+             */
+            done: number | null;
+            /**
+             * Total
+             * @description Tables the run drafts.
+             */
+            total: number | null;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /** MappingDraftState */
+        MappingDraftState: {
+            /** @description The Layer's newest run; null if none ran. */
+            job: components["schemas"]["MappingDraftJob"] | null;
+            /**
+             * Blocked
+             * @description Why a run may not start now: the Data Warehouse is not set up, the Workspace has no agent model, or the Layer has no table yet. Null: it may.
+             */
+            blocked: ("not_set_up" | "no_model" | "no_tables") | null;
+        };
         /** MappingImportIssue */
         MappingImportIssue: {
             /**
@@ -9847,6 +10005,74 @@ export interface components {
             column_id: string;
             /** Column Name */
             column_name: string;
+        };
+        /** MappingSuggestionList */
+        MappingSuggestionList: {
+            /** Items */
+            items: components["schemas"]["MappingSuggestionOut"][];
+        };
+        /** MappingSuggestionOut */
+        MappingSuggestionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Layer
+             * @enum {string}
+             */
+            layer: "core" | "mart";
+            /**
+             * Kind
+             * @description `branch`: a new branch with its mappings; `mapping`: an unmapped column of an existing branch; `rule`: the integration rule and match keys; `change` / `conflict`: a different value for a mapping or table rule (`conflict`: a member edited it).
+             * @enum {string}
+             */
+            kind: "branch" | "mapping" | "rule" | "change" | "conflict";
+            /** Position */
+            position: number;
+            /**
+             * Table Id
+             * Format: uuid
+             */
+            table_id: string;
+            /** Table Name */
+            table_name: string;
+            /** Table Kind */
+            table_kind: string;
+            /**
+             * Branch Count
+             * @description The table's branches today.
+             */
+            branch_count: number;
+            /** Branch Name */
+            branch_name: string | null;
+            /**
+             * Column Name
+             * @description Null for a branch or a table rule.
+             */
+            column_name: string | null;
+            /**
+             * Depends On
+             * @description Waiting suggestions to accept first; rejecting one rejects this too.
+             */
+            depends_on: string[];
+            branch: components["schemas"]["SuggestedBranch"] | null;
+            /** @description The AI's mapping of the column. */
+            mapping: components["schemas"]["SuggestedMapping"] | null;
+            /**
+             * Current
+             * @description A change or conflict: the mapping or table rule as it is now.
+             */
+            current: {
+                [key: string]: unknown;
+            } | null;
+            /** @description The AI's table rule. */
+            rule: components["schemas"]["SuggestedRule"] | null;
+            /** Job Id */
+            job_id: string | null;
+            /** Created At */
+            created_at: string | null;
         };
         /** MappingValidation */
         MappingValidation: {
@@ -11047,6 +11273,14 @@ export interface components {
              * Format: date-time
              */
             decided_at: string;
+        };
+        /** RejectedMappingSuggestions */
+        RejectedMappingSuggestions: {
+            /**
+             * Removed
+             * @description The suggestion and every one that needed it.
+             */
+            removed: string[];
         };
         /** Relationship */
         Relationship: {
@@ -12867,6 +13101,14 @@ export interface components {
             /** Link */
             link: string;
         };
+        /** StartMappingDraft */
+        StartMappingDraft: {
+            /**
+             * Tables
+             * @description Only these tables of the Layer (ids or names); leave out for all of it.
+             */
+            tables?: string[] | null;
+        };
         /** StartProfilingRequest */
         StartProfilingRequest: {
             /**
@@ -12935,6 +13177,54 @@ export interface components {
              * @description `full` (sent again with follow-ups) or `digest_over_cap` (digest only).
              */
             sent_mode: string | null;
+        };
+        /** SuggestedBranch */
+        SuggestedBranch: {
+            /** Name */
+            name: string;
+            /** Driving Input */
+            driving_input: string;
+            /** Joins */
+            joins: string;
+            /** Filters */
+            filters: string;
+            /** Group By */
+            group_by: string | null;
+            /** Having */
+            having: string | null;
+            /**
+             * Columns
+             * @description Every mappable column of the table; `unmapped` where the branch has none.
+             */
+            columns: components["schemas"]["SuggestedBranchColumn"][];
+        };
+        /** SuggestedBranchColumn */
+        SuggestedBranchColumn: {
+            /** Mapping Type */
+            mapping_type: string;
+            /** Rule Text */
+            rule_text: string;
+            /**
+             * Sql Expression
+             * @description In the target dialect; empty for a lookup.
+             */
+            sql_expression: string;
+            /**
+             * Lookup
+             * @description A lookup's `{nk_inputs, as_of_input?, unknown_key}`.
+             */
+            lookup: {
+                [key: string]: unknown;
+            } | null;
+            /** Column Name */
+            column_name: string;
+            /**
+             * Data Type
+             * @description `{type, length?, precision?, scale?}`.
+             */
+            data_type: {
+                [key: string]: unknown;
+            };
         };
         /** SuggestedChange */
         SuggestedChange: {
@@ -13006,6 +13296,32 @@ export interface components {
              * @description Why the AI suggests it; not stored on the index.
              */
             why: string;
+        };
+        /** SuggestedMapping */
+        SuggestedMapping: {
+            /** Mapping Type */
+            mapping_type: string;
+            /** Rule Text */
+            rule_text: string;
+            /**
+             * Sql Expression
+             * @description In the target dialect; empty for a lookup.
+             */
+            sql_expression: string;
+            /**
+             * Lookup
+             * @description A lookup's `{nk_inputs, as_of_input?, unknown_key}`.
+             */
+            lookup: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** SuggestedRule */
+        SuggestedRule: {
+            /** Integration Rule */
+            integration_rule: string | null;
+            /** Match Keys */
+            match_keys: string[];
         };
         /** SuggestedTable */
         SuggestedTable: {
@@ -17896,6 +18212,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RejectedDwSuggestions"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listMappingSuggestions: {
+        parameters: {
+            query: {
+                layer: "core" | "mart";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MappingSuggestionList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptMappingSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rejectMappingSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectedMappingSuggestions"];
                 };
             };
             /** @description Validation error */
@@ -25319,7 +25757,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace_id?: string | null;
-                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `file_indexing`, `search` or `unknown`. */
+                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`. */
                 feature?: string | null;
                 /** @description `running`, `completed`, `partial` or `failed`. */
                 status?: string | null;
@@ -26462,6 +26900,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DwGenerationJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getMappingDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                layer: "core" | "mart";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MappingDraftState"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startMappingDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                layer: "core" | "mart";
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartMappingDraft"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MappingDraftJob"];
                 };
             };
             /** @description Validation error */

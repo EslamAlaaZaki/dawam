@@ -3,8 +3,9 @@
 ``plan_sync`` compares one Source System's latest Source Schema with its Staging Tables and
 proposes, for staging only: new Staging Tables (a create with its columns nested), new
 columns of existing ones, changed column types and nullability, and ``source_removed``
-flags for what the source dropped (kept, never deleted). A Source Table whose Staging Table a
-user deleted has a Tombstone and is never proposed again; a field the user overrode
+flags for what the source dropped (kept, never deleted). Nothing remembers a deleted Staging
+Table: once it is deleted for good, the next sync proposes it again (a soft-deleted one waits
+in the deleted list, where it can be restored); a field the user overrode
 (``edited_fields``) is proposed as a conflict, not overwritten. A rename keeps the Source
 Object's identity, so it shows up as neither a create nor a removal.
 
@@ -46,7 +47,6 @@ from .tables import (
     DwTableRecord,
     LineageEdgeRecord,
     TableMappingRecord,
-    TombstoneRecord,
 )
 
 TABLE = "staging_table"
@@ -123,12 +123,14 @@ def plan_sync(
             )
         )
     }
-    tombstoned = set(
+    # A soft-deleted Staging Table still holds its Source Table's place until it is purged.
+    soft_deleted = set(
         db.scalars(
-            sa.select(TombstoneRecord.src_object_id).where(
-                TombstoneRecord.data_warehouse_id == warehouse.id,
-                TombstoneRecord.object_type == "staging_table",
-                TombstoneRecord.src_object_id.in_(source_ids),
+            sa.select(DwTableRecord.source_table_id).where(
+                DwTableRecord.data_warehouse_id == warehouse.id,
+                DwTableRecord.layer == "staging",
+                DwTableRecord.status == DELETED,
+                DwTableRecord.source_table_id.in_(source_ids),
             )
         )
     )
@@ -157,7 +159,7 @@ def plan_sync(
     for table in system.tables:
         dw = staged.get(table.id)
         if dw is None:
-            if table.status == "present" and table.id not in tombstoned:
+            if table.status == "present" and table.id not in soft_deleted:
                 new_tables.append(table)
             continue
         by_source = {c.source_column_id: c for c in columns_of.get(dw.id, []) if c.source_column_id}
@@ -483,16 +485,6 @@ class StagingTableHandler(_Handler):
             return AppliedChange(
                 TABLE, table.id, old, {f: getattr(table, f) for f in payload}, table.name
             )
-        warehouse_id = table.data_warehouse_id
-        if table.source_table_id is not None:
-            db.add(
-                TombstoneRecord(
-                    data_warehouse_id=warehouse_id,
-                    object_type="staging_table",
-                    src_object_id=table.source_table_id,
-                    deleted_at=at,
-                )
-            )
         name, old_values = table.name, {"name": table.name, "status": table.status}
         db.delete(table)
         db.flush()
@@ -513,13 +505,6 @@ class StagingTableHandler(_Handler):
             )
         ):
             raise ApiError(409, "already_staged", f"{payload['name']} was staged in the meantime.")
-        if db.scalar(
-            sa.select(TombstoneRecord.id).where(
-                TombstoneRecord.data_warehouse_id == warehouse.id,
-                TombstoneRecord.src_object_id == source_id,
-            )
-        ):
-            raise ApiError(409, "tombstoned", f"{payload['name']} was deleted in the meantime.")
         name = _free_table_name(db, warehouse.id, payload["name"], source_id)
         rows = _Rows()
         table_id = uuid.uuid4()

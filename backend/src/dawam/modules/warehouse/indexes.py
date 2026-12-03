@@ -7,13 +7,12 @@ and creates none. DAWAM names every index (``ix_<table>_<col>...``, ``ddl.index_
 the name is derived, never stored, and follows a rename. Columns are referenced by id;
 deleting a column deletes every index that uses it. A table never has two indexes on the
 same columns in the same order. A user's create or change marks the index edited
-(``edited_fields``); a later run never changes or removes an index, and a generated one a
-user deleted (a Tombstone, by its qualified name) is never suggested again.
+(``edited_fields``); a later run never changes or removes an index. Nothing remembers a
+deleted index: a later run may suggest it again.
 """
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -29,7 +28,7 @@ from .platforms import platform_profile
 from .tables import DwColumnRecord, DwIndexColumnRecord, DwIndexRecord, DwTableRecord
 
 INDEX = "dw_index"
-"""The object type of an index: a Tombstone's, an audit entry's and a suggestion's."""
+"""The object type of an index: an audit entry's and a suggestion's."""
 MAX_INDEX_COLUMNS = 16
 DUPLICATE_MESSAGE = "This table already has an index on these columns, in this order."
 
@@ -63,20 +62,6 @@ def unsupported(platform: str) -> ApiError:
 
 def duplicate() -> ApiError:
     return ApiError(409, "index_exists", DUPLICATE_MESSAGE, {"field": "columns"})
-
-
-TOMBSTONE_NAME_LENGTH = 300
-"""``TombstoneRecord.name``'s length."""
-
-
-def tombstone_name(layer: str, table: str, columns: Sequence[str]) -> str:
-    """How a deleted generated index is remembered: ``core.fact_x(col_a,col_b)``; a name
-    past the Tombstone's length ends in a stable hash of the whole."""
-    name = f"{layer}.{table}({','.join(columns)})".lower()
-    if len(name) <= TOMBSTONE_NAME_LENGTH:
-        return name
-    digest = hashlib.sha1(name.encode()).hexdigest()[:16]
-    return f"{name[: TOMBSTONE_NAME_LENGTH - 18]}#{digest}"
 
 
 def table_indexes(
