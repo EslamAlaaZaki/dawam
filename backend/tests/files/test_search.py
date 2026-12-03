@@ -236,9 +236,18 @@ def test_the_first_use_of_an_embedding_model_creates_its_hnsw_index_and_queries_
         )
         assert len(indexes) == 1 and "USING hnsw" in indexes[0]
         indexed = conn.execute(sa.text(sql), binds).scalars().all()
-        conn.execute(sa.text("SET enable_seqscan = off"))
+        # Two chunks make every plan cost a few units, so which plan wins depends on whether
+        # autovacuum has analyzed the tables yet. Analyze them here, and for the EXPLAIN only
+        # (SET LOCAL, ended by the rollback) rule out the plan seen to win otherwise: a Sort on
+        # the distance over a plain scan, which no index can serve.
+        conn.commit()
+        conn.execute(sa.text("ANALYZE document_chunks"))
+        conn.execute(sa.text("ANALYZE workspace_files"))
+        conn.commit()
+        conn.execute(sa.text("SET LOCAL enable_seqscan = off"))
+        conn.execute(sa.text("SET LOCAL enable_sort = off"))
         plan = "\n".join(conn.execute(sa.text("EXPLAIN " + sql), binds).scalars())
-        conn.execute(sa.text("RESET enable_seqscan"))
+        conn.rollback()
         # The exact scan: the same ranking without the cast, so the index cannot serve it.
         scanned = (
             conn.execute(
