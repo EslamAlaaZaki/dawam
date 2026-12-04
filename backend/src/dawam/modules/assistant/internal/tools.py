@@ -3981,7 +3981,7 @@ TOOLS: tuple[Tool, ...] = (
         "evaluate_dw",
         "Advisory evaluation of a Data Warehouse Layer. Call with only `layer` to read it "
         "(tables, grain, SCD types, columns, KPIs), then again with your `findings` to "
-        "store them. Findings never change the score or the gate.",
+        "store them. Findings never change the score.",
         _EvaluateDw,
         "read",
         Action.ASK_ASSISTANT,

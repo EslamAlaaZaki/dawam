@@ -20374,7 +20374,7 @@
             },
             "type": "array",
             "title": "Findings",
-            "description": "Advisory: they never change the score or the gate."
+            "description": "Advisory: they never change the score."
           },
           "created_by": {
             "anyOf": [

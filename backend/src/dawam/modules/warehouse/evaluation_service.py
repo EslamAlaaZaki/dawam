@@ -4,7 +4,7 @@ The assistant's ``evaluate_dw`` tool reads a Layer's design with ``review`` and 
 found with ``store``: findings about things the rules cannot judge (an ambiguous grain, a
 dimension that looks like it needs SCD2, a missing conformed dimension, a KPI the model cannot
 compute). Any member may run and read one; a finding that names concrete changes becomes a
-Change Set through ``propose_change_set`` (editors). Findings never feed the score or the gate.
+Change Set through ``propose_change_set`` (editors). Findings never feed the score.
 """
 
 from __future__ import annotations

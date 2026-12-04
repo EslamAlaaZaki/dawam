@@ -1,4 +1,4 @@
-"""KPIs module: the KPI catalog (spec §6.13, stories 73, 74, 80).
+"""KPIs module: the KPI catalog (spec §6.13, stories 73, 74).
 
 Public interface. Other modules import only what is re-exported here:
 

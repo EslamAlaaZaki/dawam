@@ -1030,7 +1030,7 @@ class KpiService:
 
     def accept(self, user: User, workspace_id: uuid.UUID, kpi_id: uuid.UUID) -> Kpi:
         """Accept an AI-suggested KPI, or a rejected one after all (owners and editors): it
-        joins the KPIs tab as ``accepted``, its status unchanged. Audited. 409
+        joins the KPIs tab as ``accepted``. Audited. 409
         ``invalid_review_state`` for a KPI that is not suggested or rejected."""
         return self._review(user, workspace_id, kpi_id, "accepted", ("suggested", "rejected"))
 

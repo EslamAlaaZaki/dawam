@@ -1328,7 +1328,7 @@ ROWS: list[Row] = [
     Row(
         "PATCH",
         "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}",
-        "Edit KPIs (edit one, move it between statuses)",
+        "Edit KPIs (edit one)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         json=lambda roles: {"version": 1, "unit": "customers"},
     ),

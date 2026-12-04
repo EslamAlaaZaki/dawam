@@ -5604,7 +5604,7 @@ export interface components {
             layer: "staging" | "core" | "mart";
             /**
              * Findings
-             * @description Advisory: they never change the score or the gate.
+             * @description Advisory: they never change the score.
              */
             findings: components["schemas"]["Finding"][];
             /** Created By */

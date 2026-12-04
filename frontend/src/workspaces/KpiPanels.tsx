@@ -83,7 +83,7 @@ const CONFLICT_MESSAGE =
   "Someone else changed this KPI since you opened it. The latest version is loaded: check your edits, then save again.";
 
 // ---------------------------------------------------------------------------------------
-// The review: tabs, origin, status, formula and feasibility badges, and their ⓘ tooltips.
+// The review: tabs, origin, formula and feasibility badges, and their ⓘ tooltips.
 
 type KpiTab = "kpis" | "suggested" | "accepted" | "rejected";
 
