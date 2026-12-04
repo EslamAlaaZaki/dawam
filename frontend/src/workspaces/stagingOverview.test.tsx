@@ -263,6 +263,35 @@ describe("the Staging overview", () => {
     expect(cells(/Other/)).toEqual(["Other", "-", "1", "4", "0"]);
   });
 
+  it("lists the top failed checks below By Source System, with a link to Checks", async () => {
+    const failures = Array.from({ length: 6 }, () => check("warning", "staging"));
+    renderApp(
+      backend(TABLES, { ...SCORE, failed_checks: [...failures, check("error", "core")] }),
+      PATH,
+    );
+
+    const checks = await screen.findByRole("heading", {
+      name: "Top failed checks",
+    });
+    const systems = screen.getByRole("heading", { name: "By Source System" });
+    expect(
+      systems.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const section = checks.closest("section") as HTMLElement;
+    expect(within(section).getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(within(section).getByRole("link", { name: "All in Checks" }));
+    expect(await screen.findByText("Staging checks")).toBeInTheDocument();
+  });
+
+  it("hides the top failed checks when nothing fails", async () => {
+    renderApp(backend(TABLES, { ...SCORE, failed_checks: [] }), PATH);
+
+    await screen.findByRole("heading", { name: "By Source System" });
+    expect(
+      screen.queryByRole("heading", { name: "Top failed checks" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("opens a sub-folder from its card", async () => {
     renderApp(backend(TABLES), PATH);
 

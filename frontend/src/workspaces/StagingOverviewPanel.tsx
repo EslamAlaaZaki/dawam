@@ -24,6 +24,7 @@ import {
 } from "../components/ui/table";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import { TopFailedChecks } from "./checksParts";
 import { Big, Card } from "./overviewParts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { groupTables } from "./stagingParts";
@@ -322,6 +323,13 @@ export function StagingOverviewPanel({
           </Table>
         </div>
       </section>
+      {failed.length > 0 && (
+        <TopFailedChecks
+          layer="staging"
+          failed={failed}
+          onOpen={() => onOpen("checks")}
+        />
+      )}
     </section>
   );
 }

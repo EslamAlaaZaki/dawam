@@ -1,10 +1,14 @@
 "use client";
 
 import { RefreshCw, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+
+import type { FailedCheck } from "../api/score";
+import { Badge } from "../components/ui/badge";
 
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
-import { ErrorText } from "./parts";
+import { ErrorText, linkClasses, monoClasses } from "./parts";
 
 /** The parts the three Checks pages (Staging, Core, Mart) share, so they read as one family. */
 
@@ -210,5 +214,98 @@ export function Trend({
         <span>Latest run</span>
       </div>
     </div>
+  );
+}
+
+/** How many failed checks an overview page lists before "All in Checks". */
+export const TOP_CHECKS = 4;
+
+const SEVERITY_LABELS = {
+  error: "Error",
+  warning: "Warning",
+  info: "Info",
+} as const;
+
+/** A titled section of an overview page: a small uppercase label, an optional action on the right. */
+export function Section({
+  id,
+  title,
+  action,
+  className,
+  children,
+}: {
+  id: string;
+  title: string;
+  action?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-labelledby={id}
+      className={cn("flex min-w-0 flex-col gap-3", className)}
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <h4
+          id={id}
+          className="text-xs font-medium tracking-wide text-subtle-foreground uppercase"
+        >
+          {title}
+        </h4>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function FailedCheckItem({ check }: { check: FailedCheck }) {
+  return (
+    <li className="flex items-start gap-3 border-b border-border py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+      <Badge variant={SEVERITY_VARIANTS[check.severity]} dot>
+        {SEVERITY_LABELS[check.severity]}
+      </Badge>
+      <span className="flex min-w-0 flex-col gap-0.5 text-sm">
+        <span className={monoClasses}>{check.object_name}</span>
+        <span className="text-muted-foreground">{check.message}</span>
+      </span>
+    </li>
+  );
+}
+
+/** A Layer overview's "Top failed checks": the first few, with a link to the Checks page. */
+export function TopFailedChecks({
+  layer,
+  failed,
+  onOpen,
+}: {
+  layer: "staging" | "core" | "mart";
+  failed: FailedCheck[];
+  /** Opens the Layer's Checks page. */
+  onOpen: () => void;
+}) {
+  return (
+    <Section
+      id="checks-title"
+      title="Top failed checks"
+      action={
+        <a
+          href={`?${new URLSearchParams({ folder: `dw/${layer}/checks` })}`}
+          onClick={(event) => {
+            event.preventDefault();
+            onOpen();
+          }}
+          className={cn(linkClasses, "text-xs no-underline")}
+        >
+          All in Checks
+        </a>
+      }
+    >
+      <ul className="m-0 flex list-none flex-col rounded-pill border border-border bg-surface-raised p-4">
+        {failed.slice(0, TOP_CHECKS).map((c) => (
+          <FailedCheckItem key={`${c.check_code}-${c.object_id}`} check={c} />
+        ))}
+      </ul>
+    </Section>
   );
 }

@@ -371,6 +371,18 @@ describe("the Core overview", () => {
     ).toHaveAttribute("href", "?folder=dw%2Fcore%2Fchecks");
   });
 
+  it("puts the top failed checks below the facts, full width", async () => {
+    renderApp(backend(all), CORE);
+
+    const checks = await screen.findByRole("heading", {
+      name: "Top failed checks",
+    });
+    const facts = screen.getByRole("heading", { name: "Facts and bridges" });
+    expect(
+      facts.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("opens a sub-folder from its card", async () => {
     renderApp(backend(all), CORE);
 
