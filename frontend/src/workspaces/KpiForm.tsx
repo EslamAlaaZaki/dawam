@@ -246,9 +246,12 @@ function TargetRows({ initial }: { initial: readonly KpiTarget[] }) {
 export function KpiFields({
   initial,
   owners,
+  afterFormulaSql,
 }: {
   initial?: Kpi;
   owners: readonly string[];
+  /** A row shown right after the Formula SQL field (the Edit form's Linked columns). */
+  afterFormulaSql?: ReactNode;
 }) {
   const ownerId = useId();
   const ownersId = useId();
@@ -346,6 +349,7 @@ export function KpiFields({
               Written against the DW Schema, so it can wait until the Data Warehouse exists.
             </span>
           </div>
+          {afterFormulaSql}
         </div>
       </section>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal, Plus, X } from "lucide-react";
+import { Link2, MoreHorizontal, Plus, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
@@ -64,7 +64,7 @@ import {
 } from "./KpiDwParts";
 import type { AssistantRequest } from "./assistantRequests";
 import { KpiChecksCallout } from "./KpiChecksCallout";
-import { EditLinks, LinkedColumns } from "./KpiLinksPanel";
+import { EditLinks, LinkedColumns, LinksRow } from "./KpiLinksPanel";
 import { KpiSuggestJob } from "./KpiSuggestJob";
 import { DecidedBy } from "./PiiPanel";
 import {
@@ -432,6 +432,8 @@ export function KpiCatalog({
   // A failed KPI check links here with `kpi`: that KPI opens.
   const [openId, setOpenId] = useState<string | null>(searchParams.get("kpi"));
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The KPI whose side panel opens straight in Edit links mode (from the Edit KPI form).
+  const [linksForId, setLinksForId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // A rule suggestion is not a stored KPI: it is a row of Suggested (open) or Rejected.
@@ -731,7 +733,12 @@ export function KpiCatalog({
         canEditLinks={
           canEdit && opened != null && inTab(opened, "kpis") && !isRuleSuggestion(opened)
         }
-        onClose={() => setOpenId(null)}
+        editingLinks={opened != null && opened.id === linksForId}
+        onEditingLinks={(on) => setLinksForId(on && opened ? opened.id : null)}
+        onClose={() => {
+          setOpenId(null);
+          setLinksForId(null);
+        }}
       />
       {canEdit && (
         <AddKpiDialog
@@ -751,6 +758,12 @@ export function KpiCatalog({
           documentedUnder={documentedUnderOf(editing, systems)}
           owners={owners}
           reload={() => void kpis.refetch()}
+          canEditLinks={inTab(editing, "kpis")}
+          onEditLinks={() => {
+            setEditingId(null);
+            setOpenId(editing.id);
+            setLinksForId(editing.id);
+          }}
           open
           onOpenChange={(open) => !open && setEditingId(null)}
         />
@@ -784,6 +797,8 @@ function KpiDetails({
   systems,
   actions,
   canEditLinks,
+  editingLinks,
+  onEditingLinks,
   onClose,
 }: {
   workspaceId: string;
@@ -793,9 +808,12 @@ function KpiDetails({
   actions: ReactNode;
   /** Owners and editors, on a KPI of the KPIs tab (live or accepted), in an active Workspace. */
   canEditLinks: boolean;
+  /** The panel is in Edit links mode (it can start there, from the Edit KPI form). */
+  editingLinks: boolean;
+  onEditingLinks: (editing: boolean) => void;
   onClose: () => void;
 }) {
-  const [editingLinks, setEditingLinks] = useState(false);
+
   // A KPI of the KPIs tab shows the "Linked columns" section; others keep their plain list.
   const inCatalog = kpi != null && inTab(kpi, "kpis") && !isRuleSuggestion(kpi);
   // A rule suggestion is not stored yet: it brings its columns with it.
@@ -812,7 +830,7 @@ function KpiDetails({
       open={kpi != null}
       onOpenChange={(open) => {
         if (!open) {
-          setEditingLinks(false);
+          onEditingLinks(false);
           onClose();
         }
       }}
@@ -840,12 +858,14 @@ function KpiDetails({
               </Button>
             </SheetClose>
           </header>
-          {editingLinks ? (
+          {editingLinks && kpi.link_count > 0 && links.isLoading ? (
+            <p className="m-0 px-5 py-4 text-sm text-muted-foreground">Loading…</p>
+          ) : editingLinks ? (
             <EditLinks
               workspaceId={workspaceId}
               kpi={kpi}
               links={linked}
-              onDone={() => setEditingLinks(false)}
+              onDone={() => onEditingLinks(false)}
             />
           ) : (
             <>
@@ -973,8 +993,9 @@ function KpiDetails({
                     <Button
                       type="button"
                       disabled={links.isLoading || links.isError}
-                      onClick={() => setEditingLinks(true)}
+                      onClick={() => onEditingLinks(true)}
                     >
+                      <Link2 aria-hidden />
                       Edit links
                     </Button>
                   )}
@@ -1106,6 +1127,8 @@ function EditKpiDialog({
   documentedUnder,
   owners,
   reload,
+  canEditLinks,
+  onEditLinks,
   open,
   onOpenChange,
 }: {
@@ -1114,11 +1137,16 @@ function EditKpiDialog({
   documentedUnder: string;
   owners: readonly string[];
   reload: () => void;
+  /** The KPI is in the KPIs tab (live or accepted): its links can be edited. */
+  canEditLinks: boolean;
+  /** Closes this form and opens the KPI's side panel in Edit links mode. */
+  onEditLinks: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const update = useUpdateKpi(workspaceId, kpi.id);
   const [problem, setProblem] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   const conflict =
     update.error instanceof ApiError && update.error.code === "version_conflict";
 
@@ -1171,7 +1199,18 @@ function EditKpiDialog({
             : update.error
       }
     >
-      <KpiFields initial={kpi} owners={owners} />
+      {/* Any edit bubbles up here, so the Edit links button knows there is something to lose. */}
+      <div className="contents" onInput={() => setChanged(true)} onChange={() => setChanged(true)}>
+        <KpiFields
+          initial={kpi}
+          owners={owners}
+          afterFormulaSql={
+            canEditLinks && (
+              <LinksRow kpi={kpi} disabled={changed} onEdit={onEditLinks} />
+            )
+          }
+        />
+      </div>
     </EntityFormDialog>
   );
 }

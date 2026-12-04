@@ -1,5 +1,6 @@
 "use client";
 
+import { Link2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -10,6 +11,7 @@ import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { toast } from "../components/ui/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { ErrorText, monoClasses } from "./parts";
 
@@ -262,5 +264,47 @@ export function EditLinks({
         </Button>
       </footer>
     </>
+  );
+}
+
+/** The Edit KPI form's "Linked columns" row: a short summary and the Edit links button. */
+export function LinksRow({
+  kpi,
+  disabled,
+  onEdit,
+}: {
+  kpi: Pick<Kpi, "link_count" | "not_computable">;
+  /** The form has unsaved changes: opening the panel would lose them. */
+  disabled: boolean;
+  onEdit: () => void;
+}) {
+  const summary = kpi.not_computable
+    ? "Marked: the model can't compute this yet"
+    : kpi.link_count > 0
+      ? `${kpi.link_count} linked ${kpi.link_count === 1 ? "column" : "columns"}`
+      : "Not linked";
+  const button = (
+    <Button type="button" disabled={disabled} onClick={onEdit}>
+      <Link2 aria-hidden />
+      Edit links
+    </Button>
+  );
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-sm font-medium">Linked columns</span>
+      <div className="flex items-center gap-3">
+        <span className="text-sm text-muted-foreground">{summary}</span>
+        {disabled ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={0}>{button}</span>
+            </TooltipTrigger>
+            <TooltipContent>Save or cancel your changes first</TooltipContent>
+          </Tooltip>
+        ) : (
+          button
+        )}
+      </div>
+    </div>
   );
 }

@@ -1252,6 +1252,39 @@ describe("linking a KPI from its side panel", () => {
     });
   });
 
+  it("opens Edit links from the Edit KPI form, straight in Edit links mode", async () => {
+    linking("editor", { ...NIM, link_count: 2 }, [AMOUNT, BRANCH]);
+
+    const form = await openEditKpi();
+    expect(within(form).getByText("2 linked columns")).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: "Edit links" }));
+
+    const panel = await screen.findByRole("dialog", { name: NIM.name });
+    expect(await within(panel).findByText("Core Banking · Edit links")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit KPI" })).not.toBeInTheDocument();
+    expect(
+      await within(panel).findByRole("checkbox", { name: "core.fact_loan.amount" }),
+    ).toBeChecked();
+  });
+
+  it("disables Edit links in the form once a field changes", async () => {
+    linking("editor", NIM);
+
+    const form = await openEditKpi();
+    expect(within(form).getByText("Not linked")).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText(/^Name/), { target: { value: "NIM" } });
+
+    expect(within(form).getByRole("button", { name: "Edit links" })).toBeDisabled();
+  });
+
+  it("has no Edit links in the form of a Suggested KPI", async () => {
+    renderApp(backend("editor", { system: [SUGGESTED], dw: [] }), `${SYSTEM_FOLDER}&tab=suggested`);
+
+    fireEvent.click(await screen.findByText(SUGGESTED.name));
+    expect(screen.queryByRole("button", { name: "Edit links" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
+
   it("tells the editor to reload after a version conflict", async () => {
     linking("editor", NIM, [], () => apiError(409, "version_conflict", "Stale."));
     const panel = await openPanel(NIM.name);
