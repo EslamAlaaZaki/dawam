@@ -776,6 +776,65 @@ describe("Run checks", () => {
   });
 });
 
+describe("edge cases", () => {
+  it("gives a check the page does not know only Explain", async () => {
+    const failed = [
+      failure("brand_new_check", "warning", "core.dim_x", "Odd."),
+    ];
+    renderApp(
+      backend(score(CORE_SCORED, failed), { permissions: EDITOR }),
+      core,
+    );
+
+    const row = await screen.findByRole("group", { name: "brand_new_check" });
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Explain"]);
+  });
+
+  it("lists an object that fails the same check twice", async () => {
+    const twice = [FAILURES[2]!, { ...FAILURES[2]!, message: "Again." }];
+    renderApp(backend(score(CORE_SCORED, twice)), core);
+
+    const row = await screen.findByRole("group", {
+      name: "Every fact has a grain statement",
+    });
+    expect(within(row).getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("keeps Run checks in the header when the score fails to load", async () => {
+    const fake = backend(score(CORE_SCORED), { permissions: EDITOR });
+    renderApp((r) => {
+      if (r.method === "GET" && r.path === `${API}/data-warehouse/score`) {
+        return json({ error: { code: "boom", message: "Down." } }, 500);
+      }
+      return fake(r);
+    }, core);
+
+    expect(
+      await screen.findByText(/Could not load the score/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Run checks" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the page without the columns count when the tables fail to load", async () => {
+    const fake = backend(score(CORE_SCORED));
+    renderApp((r) => {
+      if (r.path === `${API}/data-warehouse/tables`) {
+        return json({ error: { code: "boom", message: "Down." } }, 500);
+      }
+      return fake(r);
+    }, core);
+
+    const facts = await screen.findByText(/10 tables/);
+    expect(facts).not.toHaveTextContent("columns");
+  });
+});
+
 describe("a Layer with no tables", () => {
   it("is Not scored for Core, with Open Model and no Run checks", async () => {
     renderApp(

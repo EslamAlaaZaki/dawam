@@ -57,7 +57,9 @@ type Fix =
   | { kind: "model"; label: string }
   | { kind: "mappings"; label: string }
   | { kind: "impacts" }
-  | { kind: "propose" };
+  | { kind: "propose" }
+  /** No action but Explain: a check this page has no entry for. */
+  | { kind: "none" };
 
 const EDIT_MODEL: Fix = { kind: "model", label: "Edit in Model" };
 const RENAME_MODEL: Fix = { kind: "model", label: "Rename in Model" };
@@ -65,6 +67,7 @@ const EDIT_MAPPINGS: Fix = { kind: "mappings", label: "Edit in Mappings" };
 const REVIEW_MAPPINGS: Fix = { kind: "mappings", label: "Review in Mappings" };
 const IMPACTS: Fix = { kind: "impacts" };
 const PROPOSE: Fix = { kind: "propose" };
+const NONE: Fix = { kind: "none" };
 
 interface Check {
   code: string;
@@ -284,7 +287,7 @@ function unknownCheck(item: FailedCheck): Check {
     category: item.category,
     title: item.title,
     hint: item.fix_hint,
-    fix: PROPOSE,
+    fix: NONE,
   };
 }
 
@@ -338,6 +341,7 @@ export function LayerChecksPanel({
     grade?: keyof typeof GRADE_VARIANTS | null,
     facts?: ReactNode,
     description?: string,
+    showRun = Boolean(facts),
   ) => (
     <header className="flex flex-col gap-2 border-b border-border pb-5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -353,7 +357,7 @@ export function LayerChecksPanel({
             <Badge variant={GRADE_VARIANTS[grade]}>Grade {grade}</Badge>
           )}
         </h3>
-        {facts && canRun && <RunChecksButton run={run} layerName={name} />}
+        {showRun && canRun && <RunChecksButton run={run} layerName={name} />}
       </div>
       {description && (
         <p className="max-w-prose text-sm text-muted-foreground">
@@ -369,10 +373,8 @@ export function LayerChecksPanel({
 
   if (
     score.isPending ||
-    history.isPending ||
-    gates.isPending ||
-    approvals.isPending ||
-    tables.isPending
+    (!score.isError &&
+      (history.isPending || gates.isPending || approvals.isPending))
   ) {
     return <Loading />;
   }
@@ -386,7 +388,7 @@ export function LayerChecksPanel({
   if (score.isError) {
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-        {header(null, null, description)}
+        {header(null, null, description, true)}
         <ErrorText>Could not load the score: {score.error.message}</ErrorText>
       </section>
     );
@@ -749,11 +751,11 @@ function FailingRow({
             " This needs a design change: Propose fix asks the Assistant to draft it."}
         </p>
         <ul>
-          {items.map((item) => {
+          {items.map((item, index) => {
             const tableId = linkedTable(item);
             return (
               <li
-                key={`${item.object_id}`}
+                key={`${item.object_id}:${index}`}
                 className="grid grid-cols-1 items-start gap-x-4 gap-y-1 border-t border-border bg-surface-raised py-2.5 ps-4 pe-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:ps-12"
               >
                 <a
