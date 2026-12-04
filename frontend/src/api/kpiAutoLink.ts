@@ -137,15 +137,20 @@ export function useAcceptLinkSuggestion(workspaceId: string) {
   });
 }
 
-/** Accept every suggestion that can be; stale ones stay. */
+/** Accept every suggestion that can be, or only one Source System's; stale ones stay. */
 export function useAcceptAllLinkSuggestions(workspaceId: string) {
   const client = useApiClient();
   const settled = useAfterDecision(workspaceId);
   return useMutation({
-    mutationFn: async () => {
+    mutationFn: async (systemId: string | null) => {
       const { data, error, response } = await client.POST(
         "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/accept-all",
-        { params: { path: { workspace_id: workspaceId } } },
+        {
+          params: {
+            path: { workspace_id: workspaceId },
+            query: systemId ? { source_system_id: systemId } : {},
+          },
+        },
       );
       if (error) {
         throw new ApiError(response.status, error.error);

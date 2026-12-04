@@ -1,7 +1,7 @@
 // Auto-link (spec §6.13): the button that starts the AI job for every KPI without links or for
 // one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
 // or reject. Nothing changes until a suggestion is accepted.
-import { Loader2, Wand, X } from "lucide-react";
+import { Loader2, Trash2, Wand, X } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -302,15 +302,20 @@ export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
   );
 }
 
-/** Accept, Edit and Reject for one suggestion (a stale one can only be rejected). */
+/**
+ * Accept, Edit and Reject for one suggestion (a stale one can only be rejected). Given
+ * `onDelete`, a KPI the model can't compute also offers to delete it.
+ */
 export function SuggestionActions({
   workspaceId,
   suggestion,
   onEdit,
+  onDelete,
 }: {
   workspaceId: string;
   suggestion: LinkSuggestion;
   onEdit: () => void;
+  onDelete?: () => void;
 }) {
   const accept = useAcceptLinkSuggestion(workspaceId);
   const reject = useRejectLinkSuggestion(workspaceId);
@@ -361,6 +366,20 @@ export function SuggestionActions({
       >
         Reject
       </Button>
+      {onDelete && suggestion.columns.length === 0 && (
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label={`Delete ${suggestion.kpi_name}`}
+          title="Delete KPI"
+          disabled={busy}
+          className="hover:text-danger-strong"
+          onClick={onDelete}
+        >
+          <Trash2 aria-hidden />
+        </Button>
+      )}
     </span>
   );
 }
@@ -399,14 +418,20 @@ export function SuggestionBlock({
 /** The Link suggestions tab: the waiting suggestions, with Accept all. */
 export function LinkSuggestionsTab({
   workspaceId,
+  systemId = null,
   suggestions,
   systems,
   onEdit,
+  onDelete,
 }: {
   workspaceId: string;
+  /** On a Source System's KPIs page: Accept all accepts only that system's suggestions. */
+  systemId?: string | null;
   suggestions: readonly LinkSuggestion[];
   systems: readonly SourceSystem[];
   onEdit: (kpiId: string) => void;
+  /** Delete a KPI the model can't compute (opens the delete confirmation). */
+  onDelete?: (kpiId: string) => void;
 }) {
   const acceptAll = useAcceptAllLinkSuggestions(workspaceId);
   if (suggestions.length === 0) {
@@ -429,7 +454,7 @@ export function LinkSuggestionsTab({
           type="button"
           disabled={acceptAll.isPending}
           onClick={() =>
-            acceptAll.mutate(undefined, {
+            acceptAll.mutate(systemId, {
               onSuccess: (done) =>
                 toast.success(
                   `${plural(done.accepted, "suggestion", "suggestions")} accepted.` +
@@ -479,6 +504,7 @@ export function LinkSuggestionsTab({
                       workspaceId={workspaceId}
                       suggestion={s}
                       onEdit={() => onEdit(s.kpi_id)}
+                      onDelete={onDelete ? () => onDelete(s.kpi_id) : undefined}
                     />
                   </div>
                 </TableCell>

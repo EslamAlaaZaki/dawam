@@ -489,6 +489,10 @@ export function KpiCatalog({
   // Auto-link: owners and editors, in an active Workspace.
   const autoLinkOn = canEdit && canSee;
   const auto = useAutoLink(workspace.id, autoLinkOn, noModel);
+  // A Source System's page shows only its KPIs' suggestions; the Data Warehouse page all.
+  const linkSuggestions = workspaceWide
+    ? auto.suggestions
+    : auto.suggestions.filter((s) => s.source_system_id === scope.systemId);
   // The KPI whose side panel's Edit links starts from Auto-link's suggestion.
   const [prefillId, setPrefillId] = useState<string | null>(null);
   const [origin, setOrigin] = useState<OriginFilter>("all");
@@ -522,7 +526,7 @@ export function KpiCatalog({
     [all],
   );
   const count = (t: KpiTab) =>
-    t === "link-suggestions" ? auto.suggestions.length : all.filter((k) => inTab(k, t)).length;
+    t === "link-suggestions" ? linkSuggestions.length : all.filter((k) => inTab(k, t)).length;
   const catalog = all.filter((k) => inTab(k, "kpis"));
   const inShownTab = all.filter((k) => inTab(k, shownTab));
   const rows = inShownTab.filter(
@@ -727,7 +731,9 @@ export function KpiCatalog({
       {autoLinkOn && shownTab === "link-suggestions" && (
         <LinkSuggestionsTab
           workspaceId={workspace.id}
-          suggestions={auto.suggestions}
+          systemId={workspaceWide ? null : (scope.systemId ?? null)}
+          suggestions={linkSuggestions}
+          onDelete={setDeletingId}
           systems={systems}
           onEdit={editSuggestion}
         />

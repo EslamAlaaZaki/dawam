@@ -22568,7 +22568,10 @@ export interface operations {
     };
     acceptAllKpiLinkSuggestions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the suggestions for this Source System's KPIs. */
+                source_system_id?: string | null;
+            };
             header?: never;
             path: {
                 workspace_id: string;

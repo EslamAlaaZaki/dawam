@@ -260,11 +260,19 @@ class KpiLinkSuggestionService:
             decision="accepted",
         )
 
-    def accept_all(self, user: User, workspace_id: uuid.UUID) -> AcceptedAll:
-        """Accept every waiting suggestion that can be: stale ones and ones that no longer
-        save are skipped (and stay)."""
+    def accept_all(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        *,
+        source_system_id: uuid.UUID | None = None,
+    ) -> AcceptedAll:
+        """Accept every waiting suggestion that can be, or only those for one Source System's
+        KPIs: stale ones and ones that no longer save are skipped (and stay)."""
         accepted = skipped = 0
         for suggestion in self.waiting(user, workspace_id):
+            if source_system_id is not None and suggestion.source_system_id != source_system_id:
+                continue
             try:
                 self.accept(user, workspace_id, suggestion.kpi_id, version=suggestion.version)
                 accepted += 1

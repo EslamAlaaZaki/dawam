@@ -14,7 +14,7 @@ from dawam.modules.llm import FakeAdapter, Reply
 from tests.assistant import test_chat
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.kpis import test_kpi_links
-from tests.kpis.test_kpis import created, kpis_path
+from tests.kpis.test_kpis import a_system, created, kpis_path
 from tests.roles import RoleClients
 
 model = test_chat.model  # the assistant's model (a fixture)
@@ -171,6 +171,26 @@ def test_accept_all_and_the_mark(roles, model, warehouse, fake_llm: FakeAdapter)
     assert marked["not_computable"] is True
     assert marked["not_computable_note"] == "Needs the write-off amount"
     assert waiting(roles) == {}
+
+
+def test_accept_all_for_one_source_system(roles, model, warehouse, fake_llm: FakeAdapter):
+    cbs = a_system(roles)
+    mine = created(roles, name="Total loans", source_system_id=cbs)
+    other = created(roles, name="Loan mix")
+    amount = warehouse["amount"]["id"]
+    answer(
+        fake_llm,
+        {"kpi_id": mine["id"], "columns": [amount]},
+        {"kpi_id": other["id"], "columns": [amount]},
+    )
+    start(roles)
+
+    done = roles.client("editor").post(
+        f"{base(roles)}/kpi-link-suggestions/accept-all", params={"source_system_id": cbs}
+    )
+
+    assert done.json() == {"accepted": 1, "skipped": 0}
+    assert list(waiting(roles)) == ["Loan mix"]
 
 
 def test_saving_links_by_hand_deletes_the_waiting_suggestion(

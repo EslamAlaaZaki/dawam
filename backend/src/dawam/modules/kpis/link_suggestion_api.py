@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from dawam.modules.auth import CurrentUser
@@ -91,11 +91,16 @@ def list_link_suggestions(
 
 @router.post("/accept-all", operation_id="acceptAllKpiLinkSuggestions")
 def accept_all_link_suggestions(
-    workspace_id: uuid.UUID, user: CurrentUser, suggestions: SuggestionsDep
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    suggestions: SuggestionsDep,
+    source_system_id: Annotated[
+        uuid.UUID | None, Query(description="Only the suggestions for this Source System's KPIs.")
+    ] = None,
 ) -> AcceptedAllLinkSuggestions:
     """Accept every waiting suggestion that can be (owners and editors): each saves like
     `PUT .../links`. Stale ones and ones that no longer save are skipped and stay."""
-    done = suggestions.accept_all(user, workspace_id)
+    done = suggestions.accept_all(user, workspace_id, source_system_id=source_system_id)
     return AcceptedAllLinkSuggestions(accepted=done.accepted, skipped=done.skipped)
 
 

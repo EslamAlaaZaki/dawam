@@ -93,7 +93,13 @@ const JOB = (extra: object = {}) => ({
   ...extra,
 });
 
-type State = { job: object | null; suggestions: object[]; empty?: boolean };
+type State = {
+  job: object | null;
+  suggestions: object[];
+  empty?: boolean;
+  systems?: object[];
+  kpis?: object[];
+};
 
 function backend(state: State, requests: ApiRequest[] = []) {
   return (r: ApiRequest) => {
@@ -130,12 +136,12 @@ function backend(state: State, requests: ApiRequest[] = []) {
           version: 1,
         });
       case `GET ${API}/systems`:
-        return json({ items: [], next_cursor: null });
+        return json({ items: state.systems ?? [], next_cursor: null });
       case `GET ${API}/data-warehouse/score`:
         return json({ message: "none" }, 404);
       case `GET ${API}/kpis`:
         return json({
-          items: [TOTAL, MIX],
+          items: state.kpis ?? [TOTAL, MIX],
           next_cursor: null,
           rule_suggestions: [],
           rejected_rule_suggestions: [],
@@ -318,6 +324,47 @@ describe("Auto-link on the KPIs page", () => {
         1,
       ),
     );
+  });
+
+  it("shows a Source System only its KPIs' suggestions, and accepts only those", async () => {
+    const SYS = "33333333-3333-4333-8333-333333333333";
+    const mine = KPI(TOTAL.id, TOTAL.name, { source_system_id: SYS });
+    const requests: ApiRequest[] = [];
+    renderApp(
+      backend(
+        {
+          job: null,
+          systems: [{ id: SYS, workspace_id: WORKSPACE_ID, name: "Core Banking", code: "cbs" }],
+          kpis: [mine],
+          suggestions: [SUGGESTION(mine, { source_system_id: SYS }), SUGGESTION(MIX)],
+        },
+        requests,
+      ),
+      `/workspaces/${WORKSPACE_ID}?folder=systems/${SYS}/kpis&tab=link-suggestions`,
+    );
+
+    const list = await screen.findByRole("table", { name: "Link suggestions list" });
+    expect(within(list).getByText("Total deposits")).toBeInTheDocument();
+    expect(within(list).queryByText("Loan mix")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
+    await waitFor(() =>
+      expect(posts(requests, "kpi-link-suggestions/accept-all")[0]?.query).toEqual({
+        source_system_id: SYS,
+      }),
+    );
+  });
+
+  it("offers to delete a KPI the model can't compute", async () => {
+    renderApp(
+      backend({
+        job: null,
+        suggestions: [SUGGESTION(MIX, { columns: [], cannot_compute_note: "write-offs" })],
+      }),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Loan mix" }));
+    expect(await screen.findByText("Delete Loan mix?")).toBeInTheDocument();
   });
 
   it("shows a stale suggestion with Accept disabled", async () => {

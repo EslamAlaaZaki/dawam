@@ -12578,6 +12578,25 @@
               "format": "uuid",
               "title": "Workspace Id"
             }
+          },
+          {
+            "name": "source_system_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the suggestions for this Source System's KPIs.",
+              "title": "Source System Id"
+            },
+            "description": "Only the suggestions for this Source System's KPIs."
           }
         ],
         "responses": {
