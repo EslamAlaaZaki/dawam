@@ -529,15 +529,35 @@ def test_an_ai_rename_through_its_handle_stays_a_rename(staged, model, fake_llm)
     assert provenance(staged, after["id"])["generation_key"] == key
 
 
-def test_a_new_table_never_takes_the_name_a_rename_gives(staged, model, fake_llm):
+def test_a_new_table_named_like_a_rename_target_is_a_problem(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
-    run(staged, fake_llm, [again(staged, name="dim_client"), customer(name="dim_client")])
+    found = problems(staged, [again(staged, name="dim_client"), customer(name="dim_client")])
 
-    [create] = [r for r in suggested(staged) if r["kind"] == "table"]
-    assert create["table_name"] == "dim_client_2"
-    accept_all(staged)
-    assert {"core.dim_client", "core.dim_client_2"} <= set(tables(staged))
+    assert has_problem(found, "core.dim_client", "name of another table in this plan")
+
+
+def test_a_new_table_may_take_the_name_a_rename_frees(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    old = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    renamed = {**sales(), "name": "fact_orders", "handle": old["handle"]}
+    renamed["columns"] = []  # its columns stay as they are
+
+    planned = plan(staged, [again(staged), renamed, sales()])
+
+    assert any(i.payload.get("name") == "fact_sales" for i in planned.items)
+    assert not any(str(i.payload.get("name", "")).endswith("_2") for i in planned.items)
+
+
+def test_two_new_columns_with_one_name_are_a_problem(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    twin = {"name": "region", "data_type": {"type": "string", "length": 50}, "role": "attribute"}
+    table = again(staged)
+    table["columns"] = [*table["columns"], twin, twin]
+
+    found = problems(staged, [table])
+
+    assert has_problem(found, "core.dim_customer.region", "Two new columns are named region")
 
 
 def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
@@ -1300,6 +1320,30 @@ def test_a_core_dimension_only_a_mart_table_references_is_allowed(staged):
     planned = plan(staged, [customer(), mart_sales()])
 
     assert any(i.payload.get("name") == "fact_daily_sales" for i in planned.items)
+
+
+def test_a_new_foreign_key_to_a_dimension_the_table_already_references_is_a_problem(
+    staged, model, fake_llm
+):
+    generate_first(staged, fake_llm)
+    fact = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    home = {**sales()["columns"][0], "name": "home_customer_key", "role_name": "home"}
+
+    found = problems(staged, [{**sales(), "handle": fact["handle"], "columns": [home]}])
+
+    assert has_problem(
+        found, "core.fact_sales.home_customer_key", "already references dim_customer"
+    )
+
+
+def test_role_playing_foreign_keys_with_two_roles_are_allowed(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fact = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    ship = {**sales()["columns"][1], "name": "ship_date_key", "role_name": "ship_date"}
+
+    planned = plan(staged, [{**sales(), "handle": fact["handle"], "columns": [ship]}])
+
+    assert any(i.payload.get("role_name") == "ship_date" for i in planned.items)
 
 
 def test_a_hand_edited_is_conformed_is_kept(app, services, staged, model, fake_llm):

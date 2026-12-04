@@ -772,6 +772,20 @@ class _Planner:
         # created, or made conformed, before it.
         planned = {r.id for _, r in matched if r is not None}
         for layer in MODEL_LAYERS:
+            # A rename that frees a name a new table takes goes first.
+            reused = {
+                creates[i][1].lower()
+                for i, (s, r) in enumerate(matched)
+                if r is None and i in creates and s.layer == layer
+            }
+            freeing = {
+                r.id
+                for s, r in matched
+                if r is not None and r.layer == layer and r.name.lower() in reused
+            }
+            for spec, record in matched:
+                if record is not None and record.id in freeing:
+                    items += self._update_table(spec, record, targets)
             new_items: list[tuple[str, int, ProposedItem]] = []
             for index, (spec, record) in enumerate(matched):
                 if record is None and index in creates and spec.layer == layer:
@@ -781,7 +795,7 @@ class _Planner:
             new_items.sort(key=lambda t: (_KIND_ORDER[t[0]], t[1]))
             items += [i for *_, i in new_items]
             for spec, record in matched:
-                if record is not None and record.layer == layer:
+                if record is not None and record.layer == layer and record.id not in freeing:
                     items += self._update_table(spec, record, targets)
             if not self._scoped:
                 for table in model.tables:
@@ -1082,11 +1096,16 @@ class _Planner:
     ) -> dict[int, tuple[uuid.UUID, str, list[dict[str, str]]]]:
         """For each table to create: its id, its (free) name and its review flags."""
         model = self._model
+        # The names the layers hold once the plan is applied: a rename frees its old name
+        # and takes its new one.
         taken = {
             layer: {t.name.lower() for t in model.tables if t.layer == layer}
             for layer in MODEL_LAYERS
         }
-        for spec, record in matched:  # a new table never takes the name a rename gives
+        for spec, record in matched:
+            if record is not None and spec.name.lower() != record.name.lower():
+                taken[record.layer].discard(record.name.lower())
+        for spec, record in matched:
             if record is not None and spec.name.lower() != record.name.lower():
                 taken[spec.layer].add(spec.name.lower())
         unclaimed = [t for t in model.tables if t.id not in {r.id for _, r in matched if r}]
@@ -1133,7 +1152,12 @@ class _Planner:
                     f"Proposed as new and flagged as a possible duplicate of {label} (give "
                     "its handle to change that table instead).",
                 )
-            name = _free_name(name, taken[spec.layer], self._limit)
+            if name.lower() in taken[spec.layer]:
+                self._problem(
+                    where,
+                    f"{where} is the name of another table in this plan; choose another name.",
+                )
+                continue
             taken[spec.layer].add(name.lower())
             out[index] = (uuid.uuid4(), name, flags)
         return out
@@ -1810,6 +1834,7 @@ class _Planner:
         existing_columns = self._model.columns[record.id]
         own = {self._model.handle_of[c.id]: c for c in existing_columns if not c.is_system}
         names = {c.name.lower() for c in existing_columns}
+        proposed: set[str] = set()  # names of the new columns of this proposal
         history = (
             wanted.get("scd_type") == 2
             or any(c.scd_type_override == 2 for c in spec.columns)
@@ -1861,6 +1886,35 @@ class _Planner:
                     + "; send it with that handle to change it, or choose another name.",
                 )
                 continue
+            dimension = fields.get("references_table_id")
+            role = (fields.get("role_name") or "").lower()
+            twin = next(
+                (
+                    c
+                    for c in existing_columns
+                    if dimension
+                    and str(c.references_table_id) == str(dimension)
+                    and (c.role_name or "").lower() in ("", role)
+                ),
+                None,
+            )
+            if twin is not None:
+                dim_name = next(
+                    (t.name for t in self._model.tables if t.id == twin.references_table_id), "it"
+                )
+                self._problem(
+                    col_where,
+                    f"{record.name} already references {dim_name} through {twin.name} "
+                    f"(handle {self._model.handle_of.get(twin.id)}); send that column with its "
+                    "handle, or give each its own role.",
+                )
+                continue
+            if fields["name"].lower() in proposed:
+                self._problem(
+                    col_where,
+                    f"Two new columns are named {fields['name']}; give each its own name.",
+                )
+                continue
             if fields["name"].lower() in names:
                 flags.append(
                     {
@@ -1877,6 +1931,7 @@ class _Planner:
                 fields["name"] = _free_name(fields["name"], names, self._limit)
             names_taken = any(f["code"] == "possible_duplicate" for f in flags)
             names.add(fields["name"].lower())
+            proposed.add(fields["name"].lower())
             new_key = f"c:{record.id}:{fields['name'].lower()}"
             added.setdefault(column.name.lower(), (fields["name"], new_key))
             added.setdefault(fields["name"].lower(), (fields["name"], new_key))

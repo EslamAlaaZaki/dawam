@@ -81,9 +81,10 @@ MAPPING_DRAFT_NOTE = (
     "keys and SCD or audit columns: DAWAM maps them. A table fed by two or more branches also "
     "gets its `integration_rule` (how the branches combine, in plain words) and `match_keys` "
     "(its columns that identify one row across them). Reuse an existing branch's name to fill "
-    "its unmapped columns; keep a mapping that is right as it is (`mapped` shows it): a "
-    "different value is suggested as a change, and a member's edit is never overwritten "
-    "unless they accept."
+    "its unmapped columns (a branch's `unmapped` lists columns it doesn't map yet: send that "
+    "branch again with them, or `not_in_branch`); keep a mapping that is right as it is "
+    "(`mapped` shows it): a different value is suggested as a change, and a member's edit is "
+    "never overwritten unless they accept. A branch that leaves a column unmapped is refused."
 )
 
 JOB_PROMPT = """\
@@ -95,6 +96,7 @@ Background job, mapping drafts:
 source tables, relationships or documents with your other tools where that helps.
 - Then call draft_mappings with `drafts` for the tables you read. If it lists problems, fix \
 them and call it again for those tables. Repeat until every table is drafted.
+- A branch that leaves a column unmapped is a problem: map it, or use not_in_branch.
 - Your drafts are not applied: the member accepts or rejects each change they make.
 - Finish with one short sentence.\
 """
@@ -540,6 +542,9 @@ class MappingDraftJobs:
         if not tools.planned:
             raise RuntimeError("The AI ended without a draft that DAWAM could check.")
         plan = MappingDraftPlan(list(tools.planned.values()), tools.notes)
+        unsent = sorted(set(names) - {p.name for p in tools.planned.values()})
+        if unsent:  # their columns stay unmapped
+            ctx.log(f"Not drafted, columns still unmapped: {', '.join(unsent)[:200]}.")
         ids = self._suggestions.replace(
             workspace_id,
             plan,

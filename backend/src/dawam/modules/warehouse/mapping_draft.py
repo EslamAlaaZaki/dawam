@@ -30,6 +30,7 @@ from .mapping_service import SOURCE_LAYER, MappingService, is_system_column
 from .model_service import MODEL_LAYERS
 from .tables import (
     MAPPING_TEXT_MAX_LENGTH,
+    ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
     DwTableRecord,
@@ -184,6 +185,7 @@ class MappingDraftService:
             for c in branch.columns:
                 if c.mapping_type != "unmapped":
                     mapped.setdefault(c.column_id, set()).add(branch.name)
+        own = {c.id for c in self._helpers._columns(db, table.id) if not is_system_column(c)}
         names = {
             t.id: t.name
             for t in db.scalars(
@@ -225,6 +227,11 @@ class MappingDraftService:
                     for c in b.columns
                     if c.mapping_type not in ("unmapped", "system")
                 ],
+                "unmapped": sorted(
+                    c.column_name
+                    for c in b.columns
+                    if c.mapping_type == "unmapped" and c.column_id in own
+                ),
             }
             for b in view.branches
         ]
@@ -498,8 +505,24 @@ class MappingDraftService:
                     "lookup": derived.lookup,
                 }
             )
-        left = [c.name for c in columns.values() if not is_system_column(c) and c.id not in done]
-        if left and existing is None:
+        mapped = set(done)
+        if existing is not None:  # what the branch already maps counts as mapped
+            mapped |= set(
+                db.scalars(
+                    sa.select(ColumnMappingRecord.dw_column_id).where(
+                        ColumnMappingRecord.branch_id == existing.id,
+                        ColumnMappingRecord.mapping_type != "unmapped",
+                    )
+                )
+            )
+        left = [c.name for c in columns.values() if not is_system_column(c) and c.id not in mapped]
+        if left and existing is not None:  # the model must finish a branch it started
+            problems.append(
+                f"{where}: leaves {', '.join(sorted(left))} unmapped; map them, or use "
+                "not_in_branch if the branch can't supply them."
+            )
+            return None
+        if left:  # a new branch may be completed later: a note, never a problem
             notes.append(
                 DraftNote(
                     "unmapped_columns",
