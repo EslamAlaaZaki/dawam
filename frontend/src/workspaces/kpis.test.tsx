@@ -320,6 +320,7 @@ describe("the KPIs folders", () => {
     expect(screen.getByRole("tab", { name: /^Rejected/ })).toHaveTextContent("1");
     expect(screen.getByText("To review")).toBeInTheDocument();
     expect(screen.getByText("1 added by hand")).toBeInTheDocument();
+    expect(screen.getByText("Linked").parentElement).toHaveTextContent("0");
     expect(screen.queryByRole("columnheader", { name: /^Decision/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("row", { name: /Dormant account rate/ })).not.toBeInTheDocument();
     fireEvent.mouseDown(screen.getByRole("tab", { name: /^Accepted/ }));

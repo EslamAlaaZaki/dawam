@@ -12,7 +12,6 @@ import {
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
 const checks = `/workspaces/${WORKSPACE_ID}?folder=dw/kpis/checks`;
-const kpisPage = `/workspaces/${WORKSPACE_ID}?folder=dw/kpis`;
 
 const ADA = {
   id: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -254,27 +253,5 @@ describe("the KPI Checks page", () => {
     renderApp(backend([]), checks);
 
     expect(await screen.findByText("All 3 checks pass.")).toBeInTheDocument();
-  });
-});
-
-describe("the KPIs page's callout", () => {
-  it("is one line with the non-zero parts and a link to the Checks page", async () => {
-    renderApp(backend(FAILED, EDITOR), kpisPage);
-
-    const callout = await screen.findByRole("region", { name: "KPI checks" });
-    expect(callout).toHaveTextContent(
-      "3 KPIs fail a check: 1 not linked, 1 can't be computed yet, 1 need mapping. Open KPI Checks",
-    );
-    fireEvent.click(
-      within(callout).getByRole("link", { name: "Open KPI Checks" }),
-    );
-    expect(params().get("folder")).toBe("dw/kpis/checks");
-  });
-
-  it("shows nothing when every KPI is supported", async () => {
-    renderApp(backend([]), kpisPage);
-
-    await screen.findByRole("heading", { name: "Data Warehouse KPIs" });
-    expect(screen.queryByRole("region", { name: "KPI checks" })).toBeNull();
   });
 });

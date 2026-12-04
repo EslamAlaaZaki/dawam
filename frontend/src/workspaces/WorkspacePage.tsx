@@ -404,11 +404,6 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               }
               hideTitle={kpiSystem != null}
               systemName={kpiSystem?.name}
-              onOpenChecks={
-                warehouse.data?.set_up
-                  ? () => select("dw/kpis/checks")
-                  : undefined
-              }
             />
           ) : folder.id === "dw/kpis/checks" ? (
             <KpiChecksPanel

@@ -64,7 +64,6 @@ import {
   type KpiRow,
   type SystemFilter,
 } from "./KpiDwParts";
-import { KpiChecksCallout } from "./KpiChecksCallout";
 import {
   EditLinks,
   EditLinksButton,
@@ -451,7 +450,6 @@ export function KpiCatalog({
   description,
   hideTitle = false,
   systemName = "Data Warehouse",
-  onOpenChecks,
 }: {
   workspace: Workspace;
   scope: KpiScope;
@@ -462,8 +460,6 @@ export function KpiCatalog({
   hideTitle?: boolean;
   /** The Source System the KPIs are documented under; "Data Warehouse" when omitted. */
   systemName?: string;
-  /** Given, the Data Warehouse's KPI check failures show above the list, with this link. */
-  onOpenChecks?: () => void;
 }) {
   const canEdit = allows(workspace, "kpi.edit");
   // Owners and editors see every tab, archived too; they change KPIs only while active.
@@ -633,15 +629,19 @@ export function KpiCatalog({
           <AutoLinkStatusBar auto={auto} kpis={catalog} onOpenSuggestions={openSuggestions} />
         )}
       </div>
-      {workspaceWide && onOpenChecks && shownTab === "kpis" && (
-        <KpiChecksCallout workspace={workspace} onOpenChecks={onOpenChecks} />
-      )}
       {kpis.isSuccess && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div
+          className={cn("grid grid-cols-2 gap-3", canSee ? "lg:grid-cols-5" : "lg:grid-cols-3")}
+        >
           <StatCard
             label="KPIs"
             value={catalog.length}
             sub={`${catalog.filter((k) => k.origin === "user").length} added by hand`}
+          />
+          <StatCard
+            label="Linked"
+            value={catalog.filter((k) => k.link_count > 0).length}
+            sub={`of ${catalog.length} KPIs`}
           />
           <StatCard
             label="With formula SQL"
