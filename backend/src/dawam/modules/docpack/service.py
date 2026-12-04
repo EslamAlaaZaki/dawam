@@ -321,7 +321,6 @@ class DocumentationPackService:
                         k.unit,
                         k.aggregation,
                         k.owner,
-                        k.status,
                         ", ".join(
                             f"{link.layer}.{link.table_name}.{link.column_name}" for link in links
                         ),
@@ -337,7 +336,6 @@ class DocumentationPackService:
                         "Unit",
                         "Aggregation",
                         "Owner",
-                        "Status",
                         "DW columns",
                     ],
                     rows,

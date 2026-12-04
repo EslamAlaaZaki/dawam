@@ -101,7 +101,7 @@ def import_mapping_sheet(
     may only be repeated as it is. With `dry_run=false`, everything that differs from the Data
     Warehouse becomes one pending Change Set (origin `import`) for review: mappings are
     created or their type, rule and SQL changed, and branch join paths, filters, group-by and
-    having changed. Approval states are never changed by the import. An unreadable file is 422
+    having changed. An unreadable file is 422
     `invalid_sheet`; 404 before the Data Warehouse is set up."""
     data = file.file.read(MAX_BYTES + 1)
     result = imports.import_sheet(

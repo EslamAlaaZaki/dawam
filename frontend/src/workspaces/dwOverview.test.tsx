@@ -161,7 +161,6 @@ function kpi(n: number, review_state: string) {
     id: `b0000000-0000-4000-8000-00000000000${n}`,
     name: `KPI ${n}`,
     review_state,
-    status: "approved",
     origin: "user",
   };
 }
