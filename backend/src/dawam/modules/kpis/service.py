@@ -21,6 +21,7 @@ from dawam.modules.sources import (
 from dawam.modules.warehouse import (
     DwSchema,
     SchemaColumn,
+    mart_columns_reading,
     read_mapping_state,
     read_schema,
 )
@@ -133,6 +134,10 @@ class Kpi:
     """``computable``, ``needs_mapping`` or ``needs_data``; ``None`` without links."""
     based_on: list[str] = field(default_factory=list)
     """The source tables (``schema.table``) an AI suggestion is based on."""
+    not_computable: bool = False
+    """Someone marked the KPI as one the model can't compute yet."""
+    not_computable_note: str | None = None
+    """What is missing, when marked; ``None`` without a note."""
 
 
 @dataclass(frozen=True)
@@ -170,6 +175,8 @@ class KpiLinks:
 
     version: int
     items: list[KpiLink]
+    not_computable: bool = False
+    not_computable_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -322,6 +329,8 @@ def _view(record: KpiRecord, *, link_count: int = 0, feasibility: str | None = N
         link_count=link_count,
         feasibility=feasibility,
         based_on=list(record.based_on or []),
+        not_computable=record.not_computable_at is not None,
+        not_computable_note=record.not_computable_note,
         id=record.id,
         workspace_id=record.workspace_id,
         source_system_id=record.source_system_id,
@@ -1100,7 +1109,10 @@ class KpiService:
         with Session(self._engine) as db:
             record = self._load_visible(db, user, workspace_id, kpi_id)
             return KpiLinks(
-                record.version, [_link_view(c) for c in described(db, workspace_id, kpi_id)]
+                record.version,
+                [_link_view(c) for c in described(db, workspace_id, kpi_id)],
+                record.not_computable_at is not None,
+                record.not_computable_note,
             )
 
     def links_of(
@@ -1136,12 +1148,23 @@ class KpiService:
         *,
         version: int,
         dw_column_ids: Sequence[uuid.UUID],
+        not_computable: bool = False,
+        not_computable_note: str | None = None,
     ) -> KpiLinks:
         """Replace the DW columns a KPI uses (owners and editors); each is a Core or Mart
         column, at the highest Layer that holds the measure, and becomes a ``kpi`` lineage
-        edge. A stale ``version`` is 409 ``version_conflict``; 404 ``not_set_up`` without a
-        Data Warehouse; 422 ``invalid_kpi_link``."""
+        edge. With ``not_computable`` it marks the KPI as one the model can't compute yet
+        (with a note of what is missing) and clears its links; saving links clears the mark,
+        and a mark with columns is 422 ``invalid_kpi_link``. A stale ``version`` is 409
+        ``version_conflict``; 404 ``not_set_up`` without a Data Warehouse; 422
+        ``invalid_kpi_link``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
+        if not_computable and dw_column_ids:
+            raise ApiError(
+                422,
+                "invalid_kpi_link",
+                "A KPI is either marked as not computable or linked to columns, not both.",
+            )
         with Session(self._engine) as db, db.begin():
             record = self._load(db, workspace_id, kpi_id, lock=True)
             if record.version != version:
@@ -1154,11 +1177,33 @@ class KpiService:
             if record.review_state not in CATALOG_STATES:
                 raise _not_in_catalog(record, "Accept this KPI before linking it to DW columns.")
             columns = check_links(db, workspace_id, dw_column_ids)
-            change = self._apply_links(db, user, record, columns)
+            note = (not_computable_note or "").strip() or None if not_computable else None
+            change = self._apply_links(db, user, record, columns, not_computable, note)
             return KpiLinks(
                 record.version if change else version,
                 [_link_view(c) for c in columns],
+                record.not_computable_at is not None,
+                record.not_computable_note,
             )
+
+    def linkable_columns(self, user: User, workspace_id: uuid.UUID) -> list[KpiLink]:
+        """The Core and Mart columns a KPI can link to (any member): within each table
+        measures first, tables by Layer and name. A Core column a Mart column is mapped from
+        is left out (a KPI links to the highest Layer that holds it); none before the Data
+        Warehouse exists. System columns (load timestamps and the like) are left out."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            schema = read_schema(db, workspace_id)
+            if schema is None:
+                return []
+            columns = [c for t in schema.tables for c in t.columns]
+            higher = mart_columns_reading(db, [c.id for c in columns if c.layer == "core"])
+            return [
+                _link_view(c)
+                for t in schema.tables
+                for c in sorted(t.columns, key=lambda c: c.role != "measure")
+                if c.id not in higher and not c.is_system
+            ]
 
     def link_candidates(self, user: User, workspace_id: uuid.UUID) -> LinkCandidates:
         """The KPIs of the KPIs tab (live and accepted) that have no links or no formula SQL,
@@ -1268,19 +1313,38 @@ class KpiService:
         ], schema
 
     def _apply_links(
-        self, db: Session, user: User, record: KpiRecord, columns: Sequence[SchemaColumn]
+        self,
+        db: Session,
+        user: User,
+        record: KpiRecord,
+        columns: Sequence[SchemaColumn],
+        not_computable: bool = False,
+        note: str | None = None,
     ) -> bool:
-        """Store the links on the locked ``record`` and audit the change; ``False`` if there
-        was none."""
+        """Store the links, or the mark that replaces them, on the locked ``record`` and
+        audit the change; ``False`` if there was none."""
         old = sorted(str(i) for i in link_ids(db, record.id))
         new = sorted(str(c.id) for c in columns)
-        if old == new:
-            return False
-        write_links(db, record.id, [c.id for c in columns])
+        was_marked = record.not_computable_at is not None
         old_fields: dict[str, Any] = {"links": old}
         new_fields: dict[str, Any] = {"links": new}
-        record.version += 1
+        if was_marked or not_computable:
+            old_fields |= {
+                "not_computable": was_marked,
+                "not_computable_note": record.not_computable_note,
+            }
+            new_fields |= {"not_computable": not_computable, "not_computable_note": note}
+        if old_fields == new_fields:
+            return False
+        if old != new:
+            write_links(db, record.id, [c.id for c in columns])
         now = self._clock()
+        if not_computable and not was_marked:
+            record.not_computable_at = now
+        elif not not_computable:
+            record.not_computable_at = None
+        record.not_computable_note = note
+        record.version += 1
         record.updated_at = now
         db.flush()
         record_audit(

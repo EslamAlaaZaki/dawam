@@ -11704,6 +11704,60 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns": {
+      "get": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "List Linkable Columns",
+        "description": "The Core and Mart columns a KPI can link to (any member): measures first, then the\nothers, by Layer and table. A Core column a Mart column is mapped from is left out (a\nKPI links to the highest Layer that holds it). Empty before the Data Warehouse exists.",
+        "operationId": "listLinkableColumns",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkableColumns"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/kpis/suggestions": {
       "get": {
         "tags": [
@@ -12266,7 +12320,7 @@
           "kpis"
         ],
         "summary": "Set Links",
-        "description": "Replace the DW columns a KPI uses (owners and editors); each becomes a `kpi` lineage\nedge. 404 `not_set_up`\nwithout a Data Warehouse; 409 `version_conflict` if `version` is stale, 409\n`invalid_review_state` for a suggested or rejected KPI; 422\n`invalid_kpi_link`.",
+        "description": "Replace the DW columns a KPI uses (owners and editors); each becomes a `kpi` lineage\nedge. 404 `not_set_up`\nwithout a Data Warehouse; 409 `version_conflict` if `version` is stale, 409\n`invalid_review_state` for a suggested or rejected KPI; 422\n`invalid_kpi_link` (also a mark together with columns).",
         "operationId": "setKpiLinks",
         "parameters": [
           {
@@ -20775,7 +20829,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The mapping sheet (.xlsx)."
@@ -20791,7 +20844,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The new content, of the same type."
@@ -20807,7 +20859,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The file to upload."
@@ -20824,7 +20875,6 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -20860,7 +20910,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The document to upload."
@@ -20877,7 +20926,6 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -27154,6 +27202,23 @@
             ],
             "title": "Decided At"
           },
+          "not_computable": {
+            "type": "boolean",
+            "title": "Not Computable",
+            "description": "Someone marked the KPI as one the model can't compute yet (it then has no links)."
+          },
+          "not_computable_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Computable Note",
+            "description": "What is missing, when marked; null without a note."
+          },
           "link_count": {
             "type": "integer",
             "title": "Link Count",
@@ -27213,6 +27278,8 @@
           "decision",
           "decided_by",
           "decided_at",
+          "not_computable",
+          "not_computable_note",
           "link_count",
           "feasibility",
           "version",
@@ -27306,12 +27373,31 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "not_computable": {
+            "type": "boolean",
+            "title": "Not Computable",
+            "description": "The KPI is marked as one the model can't compute yet; it then has no links."
+          },
+          "not_computable_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Computable Note",
+            "description": "What is missing, when marked; null without a note."
           }
         },
         "type": "object",
         "required": [
           "version",
-          "items"
+          "items",
+          "not_computable",
+          "not_computable_note"
         ],
         "title": "KpiLinks"
       },
@@ -28066,6 +28152,22 @@
           "object_id"
         ],
         "title": "LinkDocumentRequest"
+      },
+      "LinkableColumns": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KpiLink"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "LinkableColumns"
       },
       "LlmBudgetRequest": {
         "properties": {
@@ -34362,7 +34464,26 @@
             "type": "array",
             "maxItems": 200,
             "title": "Dw Column Ids",
-            "description": "Every DW column the KPI uses (replaces the current links): Core or Mart columns, at the highest Layer that holds the measure."
+            "description": "Every DW column the KPI uses (replaces the current links): Core or Mart columns, at the highest Layer that holds the measure. Empty with `not_computable`."
+          },
+          "not_computable": {
+            "type": "boolean",
+            "title": "Not Computable",
+            "description": "Mark the KPI as one the model can't compute yet; this clears its links, and saving links clears the mark. Not with `dw_column_ids` (422).",
+            "default": false
+          },
+          "not_computable_note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Computable Note",
+            "description": "What is missing for the model to compute the KPI; may be empty."
           }
         },
         "type": "object",

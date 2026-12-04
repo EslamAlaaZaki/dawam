@@ -44,6 +44,8 @@ export function ruleSuggestionRow(
     // The rule that produced it, for the "Why suggested" column.
     rationale: s.formula_text,
     based_on: [],
+    not_computable: false,
+    not_computable_note: null,
     review_state: decided ? "rejected" : "suggested",
     decision: decided ? "rejected" : null,
     decided_by: decided?.decided_by ?? null,

@@ -145,6 +145,8 @@ class DesignKpi:
     """The business definition."""
     linked_column_ids: tuple[uuid.UUID, ...] = ()
     """The DW columns it uses (its links)."""
+    not_computable: bool = False
+    """Someone marked it as one the model can't compute yet (it then has no links)."""
 
 
 @dataclass(frozen=True)

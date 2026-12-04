@@ -21,6 +21,7 @@ OWNER_MAX_LENGTH = 200
 REFRESH_MAX_LENGTH = 100
 TARGET_TEXT_MAX_LENGTH = 100
 MAX_TARGETS = 20
+NOT_COMPUTABLE_NOTE_MAX_LENGTH = 1000
 
 ORIGINS = ("user", "ai", "rule")
 REVIEW_STATES = ("live", "suggested", "accepted", "rejected")
@@ -91,6 +92,14 @@ class KpiRecord(Base):
     )
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    not_computable_note: Mapped[str | None] = mapped_column(
+        sa.String(NOT_COMPUTABLE_NOTE_MAX_LENGTH)
+    )
+    """What is missing for the model to compute the KPI, when it is marked; ``None`` without a
+    note. Only meaningful while ``not_computable_at`` is set."""
+    not_computable_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    """When someone marked the KPI as one the model can't compute yet; ``None``: not marked.
+    A marked KPI has no links, and saving links clears the mark."""
     version: Mapped[int] = mapped_column()
     """Starts at 1 and goes up by one on every edit (optimistic concurrency, spec §8.3)."""
 

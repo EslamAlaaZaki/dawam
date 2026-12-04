@@ -24,7 +24,12 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
     links to."""
     kpis = list(
         db.execute(
-            sa.select(KpiRecord.id, KpiRecord.name, KpiRecord.definition)
+            sa.select(
+                KpiRecord.id,
+                KpiRecord.name,
+                KpiRecord.definition,
+                KpiRecord.not_computable_at.is_not(None),
+            )
             .where(
                 KpiRecord.workspace_id == workspace_id,
                 KpiRecord.review_state.in_(CATALOG_STATES),
@@ -39,7 +44,10 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
         .where(KpiRecord.workspace_id == workspace_id, KpiRecord.review_state.in_(CATALOG_STATES))
     ):
         links[kpi_id].append(column_id)
-    return [DesignKpi(i, name, definition, tuple(links.get(i, ()))) for i, name, definition in kpis]
+    return [
+        DesignKpi(i, name, definition, tuple(links.get(i, ())), marked)
+        for i, name, definition, marked in kpis
+    ]
 
 
 def touch_kpi_links(db: Session, kpi_id: uuid.UUID) -> None:

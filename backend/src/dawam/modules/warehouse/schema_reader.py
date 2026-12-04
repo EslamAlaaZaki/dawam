@@ -40,6 +40,8 @@ class SchemaColumn:
     additivity: str | None
     references_table_id: uuid.UUID | None = None
     """A foreign key's dimension (a table of the same Layer)."""
+    is_system: bool = False
+    """DAWAM added it (a surrogate key or load timestamp), not the model's author."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,7 @@ def _column(row: tuple[DwColumnRecord, DwTableRecord]) -> SchemaColumn:
         role=column.role,
         additivity=column.additivity,
         references_table_id=column.references_table_id,
+        is_system=column.is_system,
     )
 
 

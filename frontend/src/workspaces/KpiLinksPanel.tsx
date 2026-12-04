@@ -1,0 +1,279 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { ApiError } from "../api/client";
+import {
+  useLinkableColumns,
+  useSetKpiLinks,
+  type Kpi,
+  type KpiLink,
+} from "../api/kpis";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { toast } from "../components/ui/sonner";
+import { cn } from "../lib/utils";
+import { ErrorText, monoClasses } from "./parts";
+
+const RELOAD_MESSAGE =
+  "This KPI changed since you opened it. Reload and try again.";
+
+/** `measure` or `dimension`: every column that is not a measure reads as a dimension column. */
+export function RoleBadge({ role }: { role: string }) {
+  return role === "measure" ? (
+    <Badge variant="accent">measure</Badge>
+  ) : (
+    <Badge>dimension</Badge>
+  );
+}
+
+const columnLabel = (
+  link: Pick<KpiLink, "layer" | "table_name" | "column_name">,
+) => `${link.layer}.${link.table_name}.${link.column_name}`;
+
+/** How a KPI stands with the model: it links a measure, is marked, or is not linked. */
+export function LinkStatusBadge({
+  kpi,
+  links,
+}: {
+  kpi: Pick<Kpi, "not_computable">;
+  links: readonly KpiLink[];
+}) {
+  if (kpi.not_computable) {
+    return <Badge variant="danger">Needs data</Badge>;
+  }
+  if (links.some((link) => link.role === "measure")) {
+    return <Badge variant="success">Supported</Badge>;
+  }
+  return <Badge variant="warning">Not linked</Badge>;
+}
+
+/** The "Linked columns" section of a KPI's side panel: its columns, its mark, or neither. */
+export function LinkedColumns({
+  kpi,
+  links,
+  loading,
+  error,
+}: {
+  kpi: Kpi;
+  links: readonly KpiLink[];
+  loading: boolean;
+  error: Error | null;
+}) {
+  return (
+    <section aria-label="Linked columns" className="flex flex-col gap-2">
+      <h3 className="m-0 text-xs font-medium text-subtle-foreground">
+        Linked columns
+      </h3>
+      {error ? (
+        <ErrorText>Could not load the links: {error.message}</ErrorText>
+      ) : loading ? (
+        <span className="text-sm text-muted-foreground">Loading…</span>
+      ) : links.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          {links.map((link) => (
+            <li key={link.dw_column_id} className="flex items-center gap-2">
+              <span className={cn(monoClasses, "text-xs")}>
+                {columnLabel(link)}
+              </span>
+              <RoleBadge role={link.role} />
+            </li>
+          ))}
+        </ul>
+      ) : kpi.not_computable ? (
+        <p className="m-0 text-sm text-muted-foreground">
+          <b className="font-medium text-foreground">Marked:</b> the model
+          can&apos;t compute this yet.
+          {kpi.not_computable_note ? ` Needs ${kpi.not_computable_note}.` : ""}
+        </p>
+      ) : (
+        <p className="m-0 text-sm text-muted-foreground">
+          Not linked to the model. Link the columns it&apos;s computed from, so
+          it can be traced and checked.
+        </p>
+      )}
+      {!loading && !error && (
+        <div>
+          <LinkStatusBadge kpi={kpi} links={links} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Edit links mode: the body (tick box and picker) and the footer (count, Cancel, Save). */
+export function EditLinks({
+  workspaceId,
+  kpi,
+  current,
+  onDone,
+}: {
+  workspaceId: string;
+  kpi: Kpi;
+  /** The ids of the columns the KPI links to now. */
+  current: readonly string[];
+  onDone: () => void;
+}) {
+  const columns = useLinkableColumns(workspaceId, true);
+  const save = useSetKpiLinks(workspaceId, kpi.id);
+  const [marked, setMarked] = useState(kpi.not_computable);
+  const [note, setNote] = useState(kpi.not_computable_note ?? "");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(
+    () => new Set(current),
+  );
+  const [query, setQuery] = useState("");
+
+  const groups = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const byTable = new Map<string, KpiLink[]>();
+    for (const column of columns.data ?? []) {
+      if (needle && !columnLabel(column).toLowerCase().includes(needle)) {
+        continue;
+      }
+      const table = `${column.layer}.${column.table_name}`;
+      byTable.set(table, [...(byTable.get(table) ?? []), column]);
+    }
+    return [...byTable];
+  }, [columns.data, query]);
+
+  function toggle(id: string, on: boolean) {
+    const next = new Set(selected);
+    if (on) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+    setSelected(next);
+  }
+
+  function onSave() {
+    save.mutate(
+      {
+        version: kpi.version,
+        dw_column_ids: marked ? [] : [...selected],
+        not_computable: marked,
+        not_computable_note: marked ? note.trim() || null : null,
+      },
+      {
+        onSuccess: () => {
+          toast.success("Links saved.");
+          onDone();
+        },
+      },
+    );
+  }
+
+  const conflict =
+    save.error instanceof ApiError && save.error.code === "version_conflict";
+  const count = marked
+    ? "Marked: can't compute yet"
+    : `${selected.size} ${selected.size === 1 ? "column" : "columns"} selected`;
+
+  return (
+    <>
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="kpi-not-computable"
+            checked={marked}
+            onCheckedChange={(checked) => setMarked(checked === true)}
+          />
+          <Label htmlFor="kpi-not-computable" className="text-sm font-normal">
+            The model can&apos;t compute this KPI yet
+          </Label>
+        </div>
+        {marked && (
+          <Input
+            aria-label="What's missing"
+            placeholder="What's missing, e.g. complaint data from CRM"
+            maxLength={1000}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        )}
+        <fieldset
+          disabled={marked}
+          className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+        >
+          <legend className="mb-2 p-0 text-xs text-subtle-foreground">
+            Measures first, then dimension columns. Only the highest Layer that
+            holds a column is listed.
+          </legend>
+          <Input
+            type="search"
+            aria-label="Search tables and columns"
+            placeholder="Search tables and columns"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {columns.isError ? (
+            <ErrorText>
+              Could not load the columns: {columns.error.message}
+            </ErrorText>
+          ) : columns.isLoading ? (
+            <span className="text-sm text-muted-foreground">Loading…</span>
+          ) : groups.length === 0 ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              No columns to link.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {groups.map(([table, items]) => (
+                <div key={table} className="flex flex-col gap-1">
+                  <h4
+                    className={cn(
+                      monoClasses,
+                      "m-0 text-xs font-medium text-subtle-foreground",
+                    )}
+                  >
+                    {table}
+                  </h4>
+                  {items.map((column) => (
+                    <label
+                      key={column.dw_column_id}
+                      className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-muted"
+                    >
+                      <Checkbox
+                        aria-label={columnLabel(column)}
+                        checked={selected.has(column.dw_column_id)}
+                        onCheckedChange={(checked) =>
+                          toggle(column.dw_column_id, checked === true)
+                        }
+                      />
+                      <span className={cn(monoClasses, "text-xs")}>
+                        {column.column_name}
+                      </span>
+                      <RoleBadge role={column.role} />
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </fieldset>
+        {save.error && (
+          <ErrorText>
+            {conflict ? RELOAD_MESSAGE : save.error.message}
+          </ErrorText>
+        )}
+      </div>
+      <footer className="flex items-center gap-2 border-t border-border px-5 py-3">
+        <span className="mr-auto text-xs text-subtle-foreground">{count}</span>
+        <Button type="button" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="primary"
+          disabled={save.isPending}
+          onClick={onSave}
+        >
+          Save
+        </Button>
+      </footer>
+    </>
+  );
+}

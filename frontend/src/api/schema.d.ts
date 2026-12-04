@@ -3172,6 +3172,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Linkable Columns
+         * @description The Core and Mart columns a KPI can link to (any member): measures first, then the
+         *     others, by Layer and table. A Core column a Mart column is mapped from is left out (a
+         *     KPI links to the highest Layer that holds it). Empty before the Data Warehouse exists.
+         */
+        get: operations["listLinkableColumns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/kpis/suggestions": {
         parameters: {
             query?: never;
@@ -3331,7 +3353,7 @@ export interface paths {
          *     edge. 404 `not_set_up`
          *     without a Data Warehouse; 409 `version_conflict` if `version` is stale, 409
          *     `invalid_review_state` for a suggested or rejected KPI; 422
-         *     `invalid_kpi_link`.
+         *     `invalid_kpi_link` (also a mark together with columns).
          */
         put: operations["setKpiLinks"];
         post?: never;
@@ -5775,7 +5797,6 @@ export interface components {
         Body_importMappingSheet: {
             /**
              * File
-             * Format: binary
              * @description The mapping sheet (.xlsx).
              */
             file: string;
@@ -5784,7 +5805,6 @@ export interface components {
         Body_replaceFile: {
             /**
              * File
-             * Format: binary
              * @description The new content, of the same type.
              */
             file: string;
@@ -5793,7 +5813,6 @@ export interface components {
         Body_uploadDataWarehouseFile: {
             /**
              * File
-             * Format: binary
              * @description The file to upload.
              */
             file: string;
@@ -5821,7 +5840,6 @@ export interface components {
         Body_uploadSourceSystemFile: {
             /**
              * File
-             * Format: binary
              * @description The document to upload.
              */
             file: string;
@@ -8660,6 +8678,16 @@ export interface components {
             /** Decided At */
             decided_at: string | null;
             /**
+             * Not Computable
+             * @description Someone marked the KPI as one the model can't compute yet (it then has no links).
+             */
+            not_computable: boolean;
+            /**
+             * Not Computable Note
+             * @description What is missing, when marked; null without a note.
+             */
+            not_computable_note: string | null;
+            /**
              * Link Count
              * @description How many DW columns the KPI links to.
              */
@@ -8732,6 +8760,16 @@ export interface components {
             version: number;
             /** Items */
             items: components["schemas"]["KpiLink"][];
+            /**
+             * Not Computable
+             * @description The KPI is marked as one the model can't compute yet; it then has no links.
+             */
+            not_computable: boolean;
+            /**
+             * Not Computable Note
+             * @description What is missing, when marked; null without a note.
+             */
+            not_computable_note: string | null;
         };
         /** KpiPage */
         KpiPage: {
@@ -9079,6 +9117,11 @@ export interface components {
              * @description The Source Table or Column to link to.
              */
             object_id: string;
+        };
+        /** LinkableColumns */
+        LinkableColumns: {
+            /** Items */
+            items: components["schemas"]["KpiLink"][];
         };
         /** LlmBudgetRequest */
         LlmBudgetRequest: {
@@ -11824,9 +11867,20 @@ export interface components {
             version: number;
             /**
              * Dw Column Ids
-             * @description Every DW column the KPI uses (replaces the current links): Core or Mart columns, at the highest Layer that holds the measure.
+             * @description Every DW column the KPI uses (replaces the current links): Core or Mart columns, at the highest Layer that holds the measure. Empty with `not_computable`.
              */
             dw_column_ids: string[];
+            /**
+             * Not Computable
+             * @description Mark the KPI as one the model can't compute yet; this clears its links, and saving links clears the mark. Not with `dw_column_ids` (422).
+             * @default false
+             */
+            not_computable: boolean;
+            /**
+             * Not Computable Note
+             * @description What is missing for the model to compute the KPI; may be empty.
+             */
+            not_computable_note?: string | null;
         };
         /** SetUpRequest */
         SetUpRequest: {
@@ -21610,6 +21664,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Kpi"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listLinkableColumns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkableColumns"];
                 };
             };
             /** @description Validation error */

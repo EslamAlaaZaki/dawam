@@ -26,6 +26,7 @@ from .tables import (
     MAX_LINKS,
     MAX_TARGETS,
     NAME_MAX_LENGTH,
+    NOT_COMPUTABLE_NOTE_MAX_LENGTH,
     OWNER_MAX_LENGTH,
     REFRESH_MAX_LENGTH,
     SQL_MAX_LENGTH,
@@ -127,6 +128,13 @@ class Kpi(BaseModel):
         description="Who added the KPI or decided on the suggestion; null if unknown."
     )
     decided_at: datetime | None
+    not_computable: bool = Field(
+        description="Someone marked the KPI as one the model can't compute yet (it then has "
+        "no links)."
+    )
+    not_computable_note: str | None = Field(
+        description="What is missing, when marked; null without a note."
+    )
     link_count: int = Field(description="How many DW columns the KPI links to.")
     feasibility: Feasibility | None = Field(
         description="Whether it can be computed from the Data Warehouse now; null when the "
@@ -313,6 +321,46 @@ def _suggestion(suggestion: RuleSuggestion) -> KpiSuggestion:
     return KpiSuggestion.model_validate(suggestion)
 
 
+class KpiLink(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dw_column_id: uuid.UUID
+    table_id: uuid.UUID
+    layer: Literal["core", "mart"]
+    table_name: str
+    column_name: str
+    role: str
+
+
+class KpiLinks(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    version: int = Field(description="The KPI's version; send it back with the next edit.")
+    items: list[KpiLink]
+    not_computable: bool = Field(
+        description="The KPI is marked as one the model can't compute yet; it then has no links."
+    )
+    not_computable_note: str | None = Field(
+        description="What is missing, when marked; null without a note."
+    )
+
+
+class LinkableColumns(BaseModel):
+    items: list[KpiLink]
+
+
+@router.get("/linkable-columns", operation_id="listLinkableColumns")
+def list_linkable_columns(
+    workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep
+) -> LinkableColumns:
+    """The Core and Mart columns a KPI can link to (any member): measures first, then the
+    others, by Layer and table. A Core column a Mart column is mapped from is left out (a
+    KPI links to the highest Layer that holds it). Empty before the Data Warehouse exists."""
+    return LinkableColumns(
+        items=[KpiLink.model_validate(c) for c in kpis.linkable_columns(user, workspace_id)]
+    )
+
+
 @router.get("/suggestions", operation_id="listKpiSuggestions")
 def list_suggestions(
     workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep
@@ -406,30 +454,22 @@ def update_kpi(
     return _out(kpis.update(user, workspace_id, kpi_id, version=body.version, changes=changes))
 
 
-class KpiLink(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    dw_column_id: uuid.UUID
-    table_id: uuid.UUID
-    layer: Literal["core", "mart"]
-    table_name: str
-    column_name: str
-    role: str
-
-
-class KpiLinks(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    version: int = Field(description="The KPI's version; send it back with the next edit.")
-    items: list[KpiLink]
-
-
 class SetKpiLinksRequest(BaseModel):
     version: int = Field(description="The KPI's `version` you last saw.")
     dw_column_ids: list[uuid.UUID] = Field(
         max_length=MAX_LINKS * 2,
         description="Every DW column the KPI uses (replaces the current links): Core or Mart "
-        "columns, at the highest Layer that holds the measure.",
+        "columns, at the highest Layer that holds the measure. Empty with `not_computable`.",
+    )
+    not_computable: bool = Field(
+        default=False,
+        description="Mark the KPI as one the model can't compute yet; this clears its links, "
+        "and saving links clears the mark. Not with `dw_column_ids` (422).",
+    )
+    not_computable_note: str | None = Field(
+        default=None,
+        max_length=NOT_COMPUTABLE_NOTE_MAX_LENGTH,
+        description="What is missing for the model to compute the KPI; may be empty.",
     )
 
 
@@ -453,10 +493,16 @@ def set_links(
     edge. 404 `not_set_up`
     without a Data Warehouse; 409 `version_conflict` if `version` is stale, 409
     `invalid_review_state` for a suggested or rejected KPI; 422
-    `invalid_kpi_link`."""
+    `invalid_kpi_link` (also a mark together with columns)."""
     return KpiLinks.model_validate(
         kpis.set_links(
-            user, workspace_id, kpi_id, version=body.version, dw_column_ids=body.dw_column_ids
+            user,
+            workspace_id,
+            kpi_id,
+            version=body.version,
+            dw_column_ids=body.dw_column_ids,
+            not_computable=body.not_computable,
+            not_computable_note=body.not_computable_note,
         )
     )
 

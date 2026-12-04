@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "d5a9c3e7b182"
+  "e6b1d4f8a203"
  ],
  "modules": [
   {
@@ -9627,6 +9627,36 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "based_on",
      "app_default": "list()",
      "description": "The tables an AI suggestion is based on (checked when it is suggested): under a Source\nSystem its tables (``schema.table``); under the Data Warehouse tables of two or more\nSource Systems (``SYSTEM.schema.table``) or of the DW model (``core.table``); empty for\nany other KPI.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "not_computable_note",
+     "type": "character varying(1000)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "not_computable_note",
+     "app_default": null,
+     "description": "What is missing for the model to compute the KPI, when it is marked; ``None`` without a\nnote. Only meaningful while ``not_computable_at`` is set.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "not_computable_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "not_computable_at",
+     "app_default": null,
+     "description": "When someone marked the KPI as one the model can't compute yet; ``None``: not marked.\nA marked KPI has no links, and saving links clears the mark.",
      "pk": false,
      "fk": []
     }

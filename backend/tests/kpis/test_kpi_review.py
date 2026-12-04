@@ -313,3 +313,20 @@ def test_a_suggested_or_rejected_kpi_cannot_be_edited_until_accepted(roles, app)
         f"{kpis_path(roles)}/{waiting['id']}", json={"version": accepted["version"], "unit": "%"}
     )
     assert edited.status_code == 200, edited.text
+
+
+def test_a_suggested_or_rejected_kpi_cannot_be_marked_not_computable(roles, app):
+    waiting, rejected = suggested(roles, app, "Waiting", "Rejected")
+    rejected = decide(roles, rejected, "reject").json()
+
+    for kpi in (waiting, rejected):
+        response = roles.client("editor").put(
+            f"{kpis_path(roles)}/{kpi['id']}/links",
+            json={
+                "version": kpi["version"],
+                "dw_column_ids": [],
+                "not_computable": True,
+                "not_computable_note": "No data",
+            },
+        )
+        assert response.status_code == 409 and error_code(response) == "invalid_review_state"

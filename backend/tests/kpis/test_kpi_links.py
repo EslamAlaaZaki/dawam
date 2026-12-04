@@ -7,10 +7,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy.orm import Session
 
 from dawam.modules.audit import AuditService
 from dawam.modules.changesets import ChangeSetService, ProposedItem
-from dawam.modules.kpis import KpiService
+from dawam.modules.kpis import KpiService, kpis_for_score
 from dawam.modules.kpis.api import kpi_service as build
 from dawam.modules.notifications import NotificationService
 from dawam.modules.workspaces import WorkspaceService
@@ -70,6 +71,20 @@ def put_links(
     )
 
 
+def put_mark(
+    roles: RoleClients, kpi: dict, note: str | None = None, *, version=None, as_role="editor"
+):
+    return roles.client(as_role).put(
+        links_path(roles, kpi),
+        json={
+            "version": version or kpi["version"],
+            "dw_column_ids": [],
+            "not_computable": True,
+            "not_computable_note": note,
+        },
+    )
+
+
 def test_an_editor_links_a_kpi_to_dw_columns(roles: RoleClients, model):
     kpi = created(roles)
 
@@ -98,7 +113,12 @@ def test_links_are_replaced_and_can_be_cleared(roles: RoleClients, model):
 
     assert [i["column_name"] for i in replaced.json()["items"]] == ["rate"]
     assert unchanged.json()["version"] == 3  # nothing changed: no new version
-    assert cleared.json() == {"version": 4, "items": []}
+    assert cleared.json() == {
+        "version": 4,
+        "items": [],
+        "not_computable": False,
+        "not_computable_note": None,
+    }
 
 
 def test_a_stale_version_is_a_conflict(roles: RoleClients, model):
@@ -193,6 +213,104 @@ def test_a_kpi_links_to_the_highest_layer_holding_the_measure(roles: RoleClients
     assert error_code(core) == "invalid_kpi_link"
     assert "mart_loan.amount_m" in core.json()["error"]["message"]
     assert mart.status_code == 200, mart.text
+
+
+def read_kpi(roles: RoleClients, kpi: dict) -> dict:
+    return roles.client("viewer").get(f"{kpis_path(roles)}/{kpi['id']}").json()
+
+
+def test_marking_a_kpi_clears_its_links_and_saving_links_clears_the_mark(roles: RoleClients, model):
+    kpi = created(roles)
+    put_links(roles, kpi, [model["amount"]["id"]])
+
+    marked = put_mark(roles, kpi, "  complaint data from CRM ", version=2)
+
+    assert marked.status_code == 200, marked.text
+    assert marked.json() == {
+        "version": 3,
+        "items": [],
+        "not_computable": True,
+        "not_computable_note": "complaint data from CRM",
+    }
+    read = read_kpi(roles, kpi)
+    assert (read["not_computable"], read["not_computable_note"], read["link_count"]) == (
+        True,
+        "complaint data from CRM",
+        0,
+    )
+    listed = roles.client("viewer").get(links_path(roles, kpi)).json()
+    assert listed == marked.json()
+    edges = roles.client("viewer").get(
+        f"{dw(roles)}/lineage/columns/{model['amount']['id']}", params={"direction": "downstream"}
+    )
+    assert edges.json()["edges"] == []
+
+    relinked = put_links(roles, kpi, [model["rate"]["id"]], version=3)
+
+    assert relinked.json()["not_computable"] is False
+    assert relinked.json()["not_computable_note"] is None
+    assert read_kpi(roles, kpi)["not_computable"] is False
+    assert [i["column_name"] for i in relinked.json()["items"]] == ["rate"]
+
+
+def test_a_mark_may_have_no_note_and_marking_again_changes_nothing(roles: RoleClients, model):
+    kpi = created(roles)
+
+    first = put_mark(roles, kpi, "")
+    again = put_mark(roles, kpi, "", version=2)
+
+    assert first.json()["not_computable"] is True
+    assert first.json()["not_computable_note"] is None
+    assert again.json()["version"] == 2
+
+
+def test_a_mark_and_columns_together_are_refused(roles: RoleClients, model):
+    kpi = created(roles)
+
+    response = roles.client("editor").put(
+        links_path(roles, kpi),
+        json={
+            "version": kpi["version"],
+            "dw_column_ids": [model["amount"]["id"]],
+            "not_computable": True,
+        },
+    )
+
+    assert response.status_code == 422
+    assert error_code(response) == "invalid_kpi_link"
+
+
+def test_the_note_is_at_most_1000_characters(roles: RoleClients, model):
+    kpi = created(roles)
+
+    assert put_mark(roles, kpi, "x" * 1001).status_code == 422
+    assert put_mark(roles, kpi, "x" * 1000).status_code == 200
+
+
+def test_a_mark_is_audited_and_a_viewer_cannot_mark(roles: RoleClients, model, app, clock):
+    kpi = created(roles)
+    clock.advance(timedelta(minutes=1))
+
+    assert put_mark(roles, kpi, "No CRM data", as_role="viewer").status_code == 403
+    put_mark(roles, kpi, "No CRM data")
+
+    *_, entry = AuditService(app.state.engine).list(
+        roles.workspace_id, entity_type="kpi", entity_id=kpi["id"]
+    )
+    assert entry.old == {"links": [], "not_computable": False, "not_computable_note": None}
+    assert entry.new == {"links": [], "not_computable": True, "not_computable_note": "No CRM data"}
+
+
+def test_the_score_feed_carries_the_mark(roles: RoleClients, model, app):
+    kpi = created(roles)
+    other = created(roles, name="Other")
+    put_mark(roles, kpi, "No CRM data")
+
+    with Session(app.state.engine) as db:
+        feed = {k.name: k for k in kpis_for_score(db, roles.workspace_id)}
+
+    assert feed[kpi["name"]].not_computable is True
+    assert feed[other["name"]].not_computable is False
 
 
 def test_only_editors_link(roles: RoleClients, model):
@@ -441,3 +559,25 @@ def test_a_kpi_changed_since_the_proposal_makes_the_item_stale(roles: RoleClient
     assert [s["reason"] for s in result["skipped"]] == ["stale"]
     unchanged = roles.client("viewer").get(f"{kpis_path(roles)}/{kpi['id']}").json()
     assert unchanged["formula_sql"] == "SELECT SUM(rate) FROM fact_loan"
+
+
+def test_linkable_columns_skip_core_columns_a_mart_column_reads(roles: RoleClients, model):
+    mapped = roles.client("editor").put(
+        f"{dw(roles)}/tables/{model['mart']['id']}/mapping/columns/{model['amount_m']['id']}",
+        json={"mapping_type": "direct", "rule_text": "As is", "sql_expression": "fact_loan.amount"},
+    )
+    assert mapped.status_code == 200, mapped.text
+
+    response = roles.client("viewer").get(f"{kpis_path(roles)}/linkable-columns")
+
+    assert response.status_code == 200, response.text
+    assert [(i["layer"], i["table_name"], i["column_name"]) for i in response.json()["items"]] == [
+        ("core", "fact_loan", "rate"),
+        ("mart", "mart_loan", "amount_m"),
+    ]
+
+
+def test_linkable_columns_are_empty_without_a_data_warehouse(roles: RoleClients):
+    response = roles.client("viewer").get(f"{kpis_path(roles)}/linkable-columns")
+
+    assert response.json() == {"items": []}
