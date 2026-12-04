@@ -652,9 +652,8 @@ def no_duplicate_direct_inputs(table: DesignTable, design: Design) -> Outcome | 
             if isinstance(parsed, str) or len(parsed.value) != 1:
                 continue
             ref = parsed.value[0]
-            by_input.setdefault((m.branch_id, f"{ref.table}.{ref.column}".lower()), []).append(
-                column.name
-            )
+            source = f"{ref.table}.{ref.column}" if ref.table else ref.column
+            by_input.setdefault((m.branch_id, source.lower()), []).append(column.name)
     copies = [
         f"{names[0]} and {names[1]} both copy {source}"
         for (_, source), names in by_input.items()

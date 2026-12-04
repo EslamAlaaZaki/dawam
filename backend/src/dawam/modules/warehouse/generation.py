@@ -783,9 +783,16 @@ class _Planner:
                 for s, r in matched
                 if r is not None and r.layer == layer and r.name.lower() in reused
             }
+            # Only the table's own update (the rename) goes first: its columns may reference a
+            # table created below, so they follow the creates.
+            freed_rest: list[ProposedItem] = []
             for spec, record in matched:
                 if record is not None and record.id in freeing:
-                    items += self._update_table(spec, record, targets)
+                    for item in self._update_table(spec, record, targets):
+                        if item.object_type == TABLE and item.object_id == record.id:
+                            items.append(item)
+                        else:
+                            freed_rest.append(item)
             new_items: list[tuple[str, int, ProposedItem]] = []
             for index, (spec, record) in enumerate(matched):
                 if record is None and index in creates and spec.layer == layer:
@@ -794,6 +801,7 @@ class _Planner:
                         new_items.append((spec.kind, index, item))
             new_items.sort(key=lambda t: (_KIND_ORDER[t[0]], t[1]))
             items += [i for *_, i in new_items]
+            items += freed_rest
             for spec, record in matched:
                 if record is not None and record.layer == layer and record.id not in freeing:
                     items += self._update_table(spec, record, targets)

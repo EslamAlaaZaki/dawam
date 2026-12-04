@@ -549,6 +549,17 @@ def test_a_new_table_may_take_the_name_a_rename_frees(staged, model, fake_llm):
     assert not any(str(i.payload.get("name", "")).endswith("_2") for i in planned.items)
 
 
+def test_a_renamed_table_may_reference_a_table_created_in_the_same_plan(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    old = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    shop = {**sales()["columns"][0], "name": "shopper_key", "references": "dim_shopper"}
+    renamed = {**sales(), "name": "fact_orders", "handle": old["handle"], "columns": [shop]}
+
+    planned = plan(staged, [again(staged), customer(name="dim_shopper"), renamed, sales()])
+
+    assert any(i.payload.get("name") == "dim_shopper" for i in planned.items)
+
+
 def test_two_new_columns_with_one_name_are_a_problem(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     twin = {"name": "region", "data_type": {"type": "string", "length": 50}, "role": "attribute"}

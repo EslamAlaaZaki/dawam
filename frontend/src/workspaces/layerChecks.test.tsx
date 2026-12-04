@@ -297,10 +297,10 @@ describe("the Core Checks page: header and score", () => {
 
     const heading = await screen.findByRole("heading", { name: /Core checks/ });
     expect(heading).toHaveTextContent("Grade C");
-    // 24 checks apply to Core (pii_in_mart is Mart only).
+    // 25 checks apply to Core (pii_in_mart is Mart only).
     expect(
       screen.getByText(
-        "Core is scored by 24 fixed rules, not by AI. The score counts toward the Data Warehouse score.",
+        "Core is scored by 25 fixed rules, not by AI. The score counts toward the Data Warehouse score.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/10 tables · 112 columns/)).toHaveTextContent(
@@ -366,7 +366,7 @@ describe("the results", () => {
 
     expect(
       await screen.findByText(
-        "6 of 24 checks fail. Fix errors first: they hold the grade at C.",
+        "6 of 25 checks fail. Fix errors first: they hold the grade at C.",
       ),
     ).toBeInTheDocument();
     const list = screen.getByRole("region", { name: "Results" });
@@ -386,7 +386,7 @@ describe("the results", () => {
   it("says all checks pass when none fails", async () => {
     renderApp(backend(score(CORE_SCORED, [])), core);
 
-    expect(await screen.findByText("All 24 checks pass.")).toBeInTheDocument();
+    expect(await screen.findByText("All 25 checks pass.")).toBeInTheDocument();
   });
 
   it("shows the category, the severity count and the fix hint of a failing check", async () => {
@@ -410,7 +410,7 @@ describe("the results", () => {
   it("offers Explain on every failure, with the check as context for the Assistant", async () => {
     renderApp(backend(score(CORE_SCORED), { permissions: EDITOR }), core);
 
-    await screen.findByText(/6 of 24 checks fail/);
+    await screen.findByText(/6 of 25 checks fail/);
     expect(screen.getAllByRole("button", { name: "Explain" })).toHaveLength(6);
   });
 
@@ -540,13 +540,13 @@ describe("the results", () => {
       core,
     );
 
-    // 24 checks, one disabled: 23 apply; 6 fail, so 17 pass.
+    // 25 checks, one disabled: 24 apply; 6 fail, so 18 pass.
     expect(
       await screen.findByText(
-        "6 of 23 checks fail. Fix errors first: they hold the grade at C.",
+        "6 of 24 checks fail. Fix errors first: they hold the grade at C.",
       ),
     ).toBeInTheDocument();
-    const passes = screen.getByRole("group", { name: "17 checks pass" });
+    const passes = screen.getByRole("group", { name: "18 checks pass" });
     expect(passes).not.toHaveAttribute("open");
     expect(passes).toHaveTextContent("1 disabled");
     expect(passes).toHaveTextContent("Every column is covered in every branch");
@@ -554,7 +554,7 @@ describe("the results", () => {
     expect(passes).toHaveTextContent(
       `Kept for the regulator's branch hierarchy. Eslam Zaki, 28 Nov 2026.`,
     );
-    expect(screen.getByText(/is scored by 23 fixed rules/)).toBeInTheDocument();
+    expect(screen.getByText(/is scored by 24 fixed rules/)).toBeInTheDocument();
   });
 });
 
@@ -580,7 +580,7 @@ describe("permissions", () => {
       core,
     );
 
-    await screen.findByText(/6 of 24 checks fail/);
+    await screen.findByText(/6 of 25 checks fail/);
     expect(screen.getAllByRole("button", { name: "Explain" })).toHaveLength(6);
     expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
     expect(screen.queryByRole("button", { name: /in Model/ })).toBeNull();
@@ -594,7 +594,7 @@ describe("permissions", () => {
       core,
     );
 
-    await screen.findByText(/6 of 24 checks fail/);
+    await screen.findByText(/6 of 25 checks fail/);
     expect(
       screen.getAllByRole("button", { name: /in (Model|Mappings)/ }).length,
     ).toBeGreaterThan(0);
@@ -608,7 +608,7 @@ describe("permissions", () => {
       core,
     );
 
-    await screen.findByText(/6 of 24 checks fail/);
+    await screen.findByText(/6 of 25 checks fail/);
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
     expect(screen.queryByRole("button", { name: /in Model/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
@@ -788,7 +788,7 @@ describe("the Mart Checks page", () => {
     // pii_in_mart applies to Mart, fact_fk_is_lookup does not.
     expect(
       screen.getByText(
-        "1 of 24 checks fail. Fix errors first: they hold the grade at C.",
+        "1 of 25 checks fail. Fix errors first: they hold the grade at C.",
       ),
     ).toBeInTheDocument();
     const row = screen.getByRole("group", {
