@@ -439,6 +439,9 @@ class AssistantService:
             ),
             kpis=services.kpis,
             users=self._users,
+            link_suggestions=KpiLinkSuggestionService(
+                self._engine, workspaces=self._workspaces, kpis=services.kpis, clock=self._clock
+            ),
             tools=self._tools,
             timer=self._timer,
         )

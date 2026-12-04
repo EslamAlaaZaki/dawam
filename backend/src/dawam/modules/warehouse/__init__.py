@@ -197,6 +197,7 @@ from .generation import (
     GenerationNote,
     GenerationPlan,
     GenerationService,
+    KpiHint,
 )
 from .lineage_graph import LineageEdge, LineageNode, lineage_edges, lineage_nodes
 from .lineage_sql import DIALECTS as SQL_DIALECTS
@@ -326,6 +327,7 @@ __all__ = [
     "GenerationPlan",
     "GenerationService",
     "Impact",
+    "KpiHint",
     "KpiReader",
     "KpiRemoval",
     "KpiRename",

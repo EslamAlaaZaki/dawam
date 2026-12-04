@@ -20,7 +20,7 @@ from dawam.modules.assistant import DW_GENERATE_JOB
 from dawam.modules.assistant.internal.tools import _generated_table, _GenTable
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import LlmError, Reply
-from dawam.modules.warehouse import GenerationService
+from dawam.modules.warehouse import GenerationService, KpiHint
 from dawam.modules.warehouse.generation import (
     GENERATOR,
     DwColumnHandler,
@@ -629,18 +629,44 @@ def test_a_suggestion_whose_field_changed_since_is_stale(staged, model, fake_llm
 
 
 @pytest.mark.parametrize("handle", [None, "tgarbled"])
-def test_a_missing_or_garbled_handle_becomes_a_flagged_possible_duplicate(
-    staged, model, fake_llm, handle
-):
+def test_a_new_table_named_like_an_existing_one_is_a_problem(staged, model, fake_llm, handle):
     generate_first(staged, fake_llm)
+    existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
 
-    run(staged, fake_llm, [customer(handle=handle)])
+    found = problems(staged, [customer(handle=handle)])
 
-    [row] = suggested(staged)
-    assert row["kind"] == "table" and row["table_name"] == "dim_customer_2"  # the name is taken
-    accept(staged, row["id"])
-    flags = tables(staged)["core.dim_customer_2"]["review_flags"]
-    assert flags[0]["code"] == "possible_duplicate"
+    assert has_problem(found, "core.dim_customer", f"already exists (handle {existing['handle']})")
+
+
+def test_a_new_column_named_like_an_existing_one_is_a_problem(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
+    handles = {c["name"]: c["handle"] for c in existing["columns"]}
+
+    # The table by its handle, its existing columns without theirs.
+    found = problems(staged, [customer(handle=existing["handle"])])
+
+    assert has_problem(
+        found,
+        "core.dim_customer.city",
+        f"Column city exists on dim_customer (handle {handles['city']})",
+    )
+
+
+def test_kpis_no_fact_measures_come_back_as_notes_not_problems(staged, model, fake_llm):
+    kpi = KpiHint("Complaint resolution time", "days to resolve a complaint")
+
+    noted = generation(staged).plan(
+        staged.user("editor"),
+        staged.workspace_id,
+        [_generated_table(_GenTable.model_validate(t)) for t in [customer(), sales()]],
+        layer="core",
+        kpis=[kpi, KpiHint("Order sales", "order sales")],
+    )
+
+    codes = [(n.code, n.object) for n in noted.notes]
+    assert ("kpi_not_covered", "Complaint resolution time") in codes
+    assert ("kpi_not_covered", "Order sales") not in codes
 
 
 def test_a_new_column_of_an_existing_table_is_one_suggestion(staged, model, fake_llm):
@@ -1689,3 +1715,69 @@ def test_a_mart_fact_may_reference_a_core_dimension_that_is_not_conformed_yet(
     assert job["status"] == "succeeded", job["error"]
     accept_all(staged, "mart")
     assert tables(staged)["core.dim_customer"]["is_conformed"] is True
+
+
+def test_kpi_gaps_list_redesign_marks_waiting_suggestions_and_missing_columns():
+    from types import SimpleNamespace as Ns
+
+    from dawam.modules.assistant.dw_generation import ScopedDwTools
+
+    kpis = [
+        Ns(
+            id=1,
+            name="Marked",
+            link_status="needs_redesign",
+            feasibility=None,
+            not_computable_note="n",
+            not_computable_tables=["stg_crm_complaints"],
+        ),
+        Ns(
+            id=2,
+            name="Waiting",
+            link_status="not_linked",
+            feasibility=None,
+            not_computable_note=None,
+            not_computable_tables=[],
+        ),
+        Ns(
+            id=3,
+            name="Failing",
+            link_status="supported",
+            feasibility="needs_data",
+            not_computable_note=None,
+            not_computable_tables=[],
+        ),
+        Ns(
+            id=4,
+            name="Fine",
+            link_status="supported",
+            feasibility="computable",
+            not_computable_note=None,
+            not_computable_tables=[],
+        ),
+    ]
+    waiting = Ns(
+        kpi_id=2,
+        cannot_compute_reason="needs_redesign",
+        cannot_compute_note="m",
+        staging_tables=["stg_crm_campaigns"],
+    )
+    tools = ScopedDwTools(
+        None,
+        generation=None,
+        kpis=None,
+        user=None,
+        workspace_id=None,
+        layer="core",
+        table=None,
+        link_suggestions=Ns(waiting=lambda *_: [waiting]),
+    )
+
+    gaps = tools._gaps(kpis)
+
+    assert [(g["kpi"], g["why"]) for g in gaps] == [
+        ("Marked", "needs_redesign"),
+        ("Waiting", "needs_redesign"),
+        ("Failing", "check_failing_needs_data"),
+    ]
+    assert gaps[1]["staging_tables"] == ["stg_crm_campaigns"]

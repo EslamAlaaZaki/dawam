@@ -211,6 +211,9 @@ def build_assistant_service(
                 suggestions=DwSuggestionService(engine, workspaces=workspaces, clock=clock),
                 kpis=kpis,
                 users=users,
+                link_suggestions=KpiLinkSuggestionService(
+                    engine, workspaces=workspaces, kpis=kpis, clock=clock
+                ),
             ),
             mapping_draft_jobs=MappingDraftJobs(
                 engine,

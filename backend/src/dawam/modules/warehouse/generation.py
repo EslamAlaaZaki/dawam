@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -167,6 +168,15 @@ class GeneratedTable:
     columns: Sequence[GeneratedColumn] = ()
     """``is_conformed`` is not the model's: DAWAM derives it from the references."""
     indexes: Sequence[GeneratedIndex] = ()
+
+
+@dataclass(frozen=True)
+class KpiHint:
+    """A live or accepted KPI the design should be able to compute: its name and the words
+    of its formula text and definition."""
+
+    name: str
+    text: str = ""
 
 
 @dataclass(frozen=True)
@@ -341,6 +351,51 @@ def _mapping_inputs(db: Session, table_id: uuid.UUID) -> list[str]:
 
 def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
+
+
+_STOP_WORDS = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "per",
+        "with",
+        "from",
+        "into",
+        "over",
+        "rate",
+        "ratio",
+        "total",
+        "count",
+        "number",
+        "amount",
+        "average",
+        "avg",
+        "sum",
+        "value",
+        "values",
+        "new",
+        "all",
+        "each",
+        "any",
+        "are",
+        "not",
+        "that",
+        "this",
+        "than",
+    ]
+)
+
+
+def _words(*texts: str) -> set[str]:
+    """The meaningful words of names and sentences, singular and lower case."""
+    found: set[str] = set()
+    for text in texts:
+        for word in re.findall(r"[a-z]{3,}", text.lower()):
+            word = word[:-1] if word.endswith("s") and len(word) > 3 else word
+            if word not in _STOP_WORDS:
+                found.add(word)
+    return found
 
 
 def _free_name(name: str, taken: set[str], limit: int) -> str:
@@ -574,6 +629,7 @@ class GenerationService:
         *,
         table: str | None = None,
         layer: str | None = None,
+        kpis: Sequence[KpiHint] = (),
     ) -> GenerationPlan:
         """The items that bring the DW Schema to the model's ``tables`` (owners
         and editors). Nothing is changed. 422 ``invalid_generation`` lists every problem the
@@ -605,7 +661,10 @@ class GenerationService:
                         [f"{w}: not a {layer} table." for w in wrong],
                     )
             only_id = only.id if only is not None else None
-            plan = _Planner(db, model, scoped=only is not None, layer=layer).plan(tables)
+            planner = _Planner(db, model, scoped=only is not None, layer=layer)
+            plan = planner.plan(tables)
+            if layer is not None and only is None:
+                planner.cover(tables, kpis)  # adds to plan.notes
             plan = replace(plan, layer=only.layer if only is not None else layer)
             return replace(plan, table_id=only_id) if only_id is not None else plan
 
@@ -740,6 +799,39 @@ class _Planner:
             )
         origin = "regeneration" if any(t.generation_key for t in model.tables) else "ai"
         return GenerationPlan(origin, items, self._notes)
+
+    def cover(self, specs: Sequence[GeneratedTable], kpis: Sequence[KpiHint]) -> None:
+        """Note each KPI no fact of the design seems to measure (a word of its name or
+        text in no fact's name or columns), with the Staging tables sharing its words. A
+        Mart run counts the Core facts as they stand. Unused Staging tables are never
+        flagged."""
+        model = self._model
+        facts = [_words(t.name, *(c.name for c in t.columns)) for t in specs if t.kind == "fact"]
+        if self._layer == "mart":
+            facts += [
+                _words(t.name, *(c.name for c in model.columns[t.id]))
+                for t in model.tables
+                if t.layer == "core" and t.kind == "fact"
+            ]
+        for kpi in kpis:
+            wanted = _words(kpi.name, kpi.text)
+            if not wanted or any(wanted & fact for fact in facts):
+                continue
+            staged = sorted(
+                name for name, columns in model.staging.items() if wanted & _words(name, *columns)
+            )
+            hint = (
+                f" Staging has {', '.join(staged[:5])}: add the facts the KPI needs from "
+                "them, or say in one line why the data isn't there."
+                if staged
+                else " No Staging table matches its words: say in one line why the data "
+                "isn't there."
+            )
+            self._note(
+                "kpi_not_covered",
+                kpi.name,
+                f"No fact of this design seems to measure the KPI {kpi.name!r}." + hint,
+            )
 
     # -- what DAWAM derives and adds ------------------------------------------------
 
@@ -1014,6 +1106,21 @@ class _Planner:
                 continue
             asked.add(where.lower())
             flags: list[dict[str, str]] = []
+            clash = next(
+                (
+                    t
+                    for t in model.tables
+                    if t.layer == spec.layer and t.name.lower() == name.lower()
+                ),
+                None,
+            )
+            if clash is not None and clash.id not in {r.id for _, r in matched if r}:
+                self._problem(
+                    where,
+                    f"{where} already exists (handle {model.handle_of[clash.id]}). Send it with "
+                    "that handle to change it, or choose another name.",
+                )
+                continue
             duplicate = self._duplicate_of(spec, name, unclaimed)
             if duplicate is not None:
                 label = f"{duplicate.layer}.{duplicate.name}"
@@ -1741,6 +1848,18 @@ class _Planner:
             flags: list[dict[str, str]] = list(fields.pop("review_flags", []))
             if column.role == "fk" and fields["name"].lower() in names | set(reserved):
                 self._problem(col_where, _fk_collision(fields["name"]))
+                continue
+            clash = next(
+                (c for c in existing_columns if c.name.lower() == fields["name"].lower()), None
+            )
+            if clash is not None:
+                handle = self._model.handle_of.get(clash.id)
+                self._problem(
+                    col_where,
+                    f"Column {fields['name']} exists on {record.name}"
+                    + (f" (handle {handle})" if handle else "")
+                    + "; send it with that handle to change it, or choose another name.",
+                )
                 continue
             if fields["name"].lower() in names:
                 flags.append(

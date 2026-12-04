@@ -40,12 +40,13 @@ from dawam.modules.jobs import (
     JobContext,
     JobService,
 )
-from dawam.modules.kpis import KpiService
+from dawam.modules.kpis import KpiLinkSuggestionService, KpiService
 from dawam.modules.llm import Message, RoleService, ToolSpec, WorkspaceAiService
 from dawam.modules.warehouse import (
     DwSuggestionService,
     GenerationPlan,
     GenerationService,
+    KpiHint,
     has_indexes,
 )
 from dawam.modules.workspaces import Action, WorkspaceService
@@ -82,6 +83,10 @@ Background job, DW generation:
 relationships or documents with your other tools where that helps.
 - Then call generate_dw_schema once with the whole design in `tables`. If it lists problems, \
 fix them and call it again with the whole design.
+- If the result's `notes` list KPIs your design can't compute, add the facts they need from \
+Staging, or say in one line why the data isn't there. Notes do not block: do not loop on them.
+- `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
+checks): cover them.
 - Your design is not applied: the member accepts or rejects each change it makes.
 - Finish with one short sentence.\
 """
@@ -157,8 +162,10 @@ class ScopedDwTools:
         workspace_id: uuid.UUID,
         layer: str,
         table: str | None,
+        link_suggestions: KpiLinkSuggestionService | None = None,
     ) -> None:
         self._tools = tools
+        self._link_suggestions = link_suggestions
         self._generation = generation
         self._kpis = kpis
         self._user = user
@@ -194,6 +201,42 @@ class ScopedDwTools:
             status = "refused" if exc.status_code in (401, 403) else "error"
             return ToolOutcome(f"{exc.code}: {exc.message}", status)
 
+    def _gaps(self, kpis: Sequence[Any]) -> list[dict[str, Any]]:
+        """The KPIs the model can't compute yet: marked Needs redesign or with a waiting
+        suggestion saying so (with their Staging tables), and those whose links name columns
+        the DW Schema lacks (the computable check fails)."""
+        waiting = {}
+        if self._link_suggestions is not None:
+            waiting = {
+                w.kpi_id: w
+                for w in self._link_suggestions.waiting(self._user, self._workspace_id)
+                if w.cannot_compute_reason == "needs_redesign"
+            }
+        gaps: list[dict[str, Any]] = []
+        for k in kpis:
+            suggestion = waiting.get(k.id)
+            if k.link_status == "needs_redesign":
+                gaps.append(
+                    {
+                        "kpi": k.name,
+                        "why": "needs_redesign",
+                        "note": k.not_computable_note,
+                        "staging_tables": k.not_computable_tables,
+                    }
+                )
+            elif suggestion is not None:
+                gaps.append(
+                    {
+                        "kpi": k.name,
+                        "why": "needs_redesign",
+                        "note": suggestion.cannot_compute_note,
+                        "staging_tables": suggestion.staging_tables,
+                    }
+                )
+            elif k.feasibility == "needs_data":
+                gaps.append({"kpi": k.name, "why": "check_failing_needs_data"})
+        return gaps
+
     def _generate(self, args: _JobGenerate) -> dict[str, Any]:
         layer = None if self._table else self._layer
         if args.tables is None:
@@ -211,6 +254,7 @@ class ScopedDwTools:
                 }
                 for k in kpis.items
             ]
+            inputs["kpi_gaps"] = self._gaps(kpis.items)
             inputs["note"] = GENERATION_NOTE + (
                 INDEX_NOTE if has_indexes(str(inputs["platform"])) else ""
             )
@@ -222,6 +266,10 @@ class ScopedDwTools:
                 [_generated_table(t) for t in args.tables],
                 table=self._table,
                 layer=layer,
+                kpis=[
+                    KpiHint(k.name, f"{k.formula_text or ''} {k.definition or ''}")
+                    for k in self._kpis.list(self._user, self._workspace_id, limit=100).items
+                ],
             )
         except ApiError as exc:
             if exc.code != "invalid_generation":
@@ -260,6 +308,7 @@ class DwGenerationJobs:
         suggestions: DwSuggestionService,
         kpis: KpiService,
         users: Callable[[uuid.UUID], User | None],
+        link_suggestions: KpiLinkSuggestionService | None = None,
         tools: ToolRegistry | None = None,
         timer: Callable[[], float] = time.monotonic,
         max_tool_calls: int = MAX_TOOL_CALLS,
@@ -273,6 +322,7 @@ class DwGenerationJobs:
         self._generation = generation
         self._suggestions = suggestions
         self._kpis = kpis
+        self._link_suggestions = link_suggestions
         self._users = users
         self._tools = tools
         self._timer = timer
@@ -417,6 +467,7 @@ class DwGenerationJobs:
             workspace_id=workspace_id,
             layer=layer,
             table=str(table) if table else None,
+            link_suggestions=self._link_suggestions,
         )
         task = (
             TABLE_TASK.format(table=table) if table else CORE_TASK if layer == "core" else MART_TASK
