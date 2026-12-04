@@ -134,15 +134,18 @@ class KpiLinkSuggestionService:
             schema = read_schema(db, workspace_id)
             if kpi_id is None:
                 current = schema_version(schema)
-                query = query.where(
-                    sa.or_(
-                        sa.and_(
-                            KpiRecord.id.not_in(sa.select(KpiLinkRecord.kpi_id)),
-                            KpiRecord.not_computable_at.is_(None),
-                        ),
-                        KpiRecord.checked_fingerprint.is_distinct_from(current),
-                    ),
-                ).limit(MAX_AUTO_LINK_KPIS)
+                unlinked = sa.and_(
+                    KpiRecord.id.not_in(sa.select(KpiLinkRecord.kpi_id)),
+                    KpiRecord.not_computable_at.is_(None),
+                )
+                # KPIs with no links and no mark first, so re-checks never crowd them out.
+                query = (
+                    query.where(
+                        sa.or_(unlinked, KpiRecord.checked_fingerprint.is_distinct_from(current))
+                    )
+                    .order_by(sa.case((unlinked, 0), else_=1))
+                    .limit(MAX_AUTO_LINK_KPIS)
+                )
             records = list(db.scalars(query.order_by(KpiRecord.name, KpiRecord.id)))
             if kpi_id is not None and not records:
                 raise ApiError(404, "not_found", "KPI not found.")
@@ -204,9 +207,10 @@ class KpiLinkSuggestionService:
                         KpiLinkSuggestionRecord.kpi_id == record.id
                     )
                 )
+                # Checked against this schema: not asked again until it changes.
+                record.checked_fingerprint = version
                 if columns and set(columns) == set(link_ids(db, record.id)):
-                    record.checked_fingerprint = version  # checked: the links still fit
-                    unchanged += 1
+                    unchanged += 1  # the links still fit
                     continue
                 db.add(
                     KpiLinkSuggestionRecord(
