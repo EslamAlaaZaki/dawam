@@ -3,7 +3,6 @@
 import {
   ArrowRight,
   ChevronDown,
-  CircleCheck,
   CircleX,
   Gauge,
   MessageCircle,
@@ -30,6 +29,7 @@ import {
 } from "./assistantRequests";
 import {
   GRADE_VARIANTS,
+  PassingChecks,
   RunChecksButton,
   RunError,
   RunFailedStrip,
@@ -274,12 +274,27 @@ export function StagingChecksPanel({
     (mappings.data?.tables ?? []).map((t) => [t.table_id, t]),
   );
 
-  const rows = CHECKS.map((check) => ({
+  // Checks an owner disabled are left out of the score: they are not counted or listed as failing.
+  const disabled = score.data.disabled_checks.filter((d) =>
+    CHECKS.some((c) => c.code === d.check_code),
+  );
+  const disabledCodes = new Set(disabled.map((d) => d.check_code));
+  const applicable = CHECKS.filter((c) => !disabledCodes.has(c.code));
+  const rows = applicable.map((check) => ({
     check,
     items: failed.filter((f) => f.check_code === check.code),
   }));
-  const failing = rows.filter((r) => r.items.length > 0).length;
-  const issueTables = new Set(failed.map((f) => f.table_id)).size;
+  // Failing checks first, errors then warnings; a stable sort keeps the list's order.
+  const failingRows = rows
+    .filter((r) => r.items.length > 0)
+    .sort(
+      (a, b) =>
+        (a.items[0]?.severity === "error" ? 0 : 1) -
+        (b.items[0]?.severity === "error" ? 0 : 1),
+    );
+  const passing = rows
+    .filter((r) => r.items.length === 0)
+    .map((r) => ({ ...r.check, group: r.check.group }));
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
@@ -350,21 +365,21 @@ export function StagingChecksPanel({
       </section>
 
       <section aria-labelledby="checks-title" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-col gap-1">
           <h4
             id="checks-title"
             className="text-xs font-medium tracking-wide text-subtle-foreground uppercase"
           >
             Results
           </h4>
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {failed.length > 0
-              ? `${failing} of 5 failing · ${plural(failed.length, "issue", "issues")} on ${plural(issueTables, "table", "tables")}`
-              : `All 5 pass on all ${tableCount} tables`}
-          </span>
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {failingRows.length > 0
+              ? `${failingRows.length} of ${applicable.length} checks fail. Fix errors first.`
+              : `All ${applicable.length} checks pass.`}
+          </p>
         </div>
         <div className="flex flex-col overflow-hidden rounded-pill border border-border bg-surface-raised">
-          {rows.map(({ check, items }) => (
+          {failingRows.map(({ check, items }) => (
             <CheckRow
               key={check.code}
               check={check}
@@ -378,6 +393,9 @@ export function StagingChecksPanel({
               onAsk={onAsk}
             />
           ))}
+          {passing.length + disabled.length > 0 && (
+            <PassingChecks passing={passing} disabled={disabled} />
+          )}
         </div>
       </section>
     </section>
@@ -420,24 +438,6 @@ function CheckRow({
       <span className="text-xs text-subtle-foreground">{meta(check)}</span>
     </span>
   );
-  if (items.length === 0) {
-    return (
-      <div
-        role="group"
-        aria-label={check.title}
-        className={cn(
-          rowClasses,
-          "grid-cols-[1.25rem_minmax(0,1fr)] border-b border-border last:border-b-0 sm:grid-cols-[1.25rem_minmax(0,1fr)_auto]",
-        )}
-      >
-        <CircleCheck aria-hidden className="size-4 text-success" />
-        {title}
-        <span className="col-start-2 text-sm text-muted-foreground sm:col-start-auto">
-          All {tableCount} tables pass
-        </span>
-      </div>
-    );
-  }
   const severity = items[0]?.severity ?? check.severity;
   const bad = new Set(items.map((f) => f.table_id)).size;
   return (

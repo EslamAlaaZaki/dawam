@@ -375,7 +375,7 @@ describe("the Staging Checks page", () => {
     );
   });
 
-  it("lists the five checks, failing first and errors before warnings", async () => {
+  it("lists the failing checks first, errors before warnings, then one passing row", async () => {
     const failed = [
       ...FAILURES,
       failure(
@@ -390,34 +390,28 @@ describe("the Staging Checks page", () => {
 
     await screen.findByRole("heading", { name: /Staging checks/ });
     expect(
-      screen.getByText("4 of 5 failing · 5 issues on 2 tables"),
+      screen.getByText("4 of 5 checks fail. Fix errors first."),
     ).toBeInTheDocument();
     const titles = within(screen.getByRole("region", { name: "Results" }))
       .getAllByRole("group")
       .map((g) => g.getAttribute("aria-label"));
     expect(titles).toEqual([
+      "Generated SQL is valid",
       "Names follow the Staging rules",
-      "Types can hold the source values",
       "Every column still exists in the source",
       "Generated names and types are reviewed",
-      "Generated SQL is valid",
+      "1 check passes",
     ]);
   });
 
-  it("shows a passing check as one row and a failing one with its objects", async () => {
+  it("shows a failing check open with its objects, and the passing ones collapsed", async () => {
     renderApp(backend(score()), PATH);
 
-    const passing = await screen.findByRole("group", {
-      name: "Generated SQL is valid",
-    });
-    expect(passing).toHaveTextContent("Error");
-    expect(passing).toHaveTextContent("All 2 tables pass");
-
-    const review = screen.getByRole("group", {
+    const review = await screen.findByRole("group", {
       name: "Generated names and types are reviewed",
     });
+    expect(review).toHaveAttribute("open");
     expect(review).toHaveTextContent("2 issues");
-    expect(review).toHaveTextContent("0 of 2 tables pass");
     expect(review).toHaveTextContent(
       "DAWAM had to guess these names or types. Check each on Staging Mappings: set your own, or tick Keep as generated. Either resolves it.",
     );
@@ -429,15 +423,55 @@ describe("the Staging Checks page", () => {
         name: "Every column still exists in the source",
       }),
     ).toHaveTextContent("Warning");
+
+    // Types and SQL pass: one collapsed row, listing them with their group once opened.
+    const passing = screen.getByRole("group", { name: "2 checks pass" });
+    expect(passing).not.toHaveAttribute("open");
+    expect(passing).toHaveTextContent("Generated SQL is validSQL");
+    expect(passing).toHaveTextContent("Types can hold the source valuesTypes");
   });
 
-  it("says all five pass when nothing fails", async () => {
-    renderApp(backend(score({}, [])), PATH);
+  it("lists a disabled check under the passing row", async () => {
+    renderApp(
+      backend(
+        score(
+          {
+            disabled_checks: [
+              {
+                check_code: "types_hold_source",
+                title: "Types can hold the source values",
+                category: "Traceability",
+                severity: "error",
+                reason: "Wide types are fine here.",
+                disabled_by: "Eslam Zaki",
+                disabled_at: "2026-11-28T10:00:00Z",
+              },
+            ],
+          },
+          FAILURES,
+        ),
+      ),
+      PATH,
+    );
 
     expect(
-      await screen.findByText("All 5 pass on all 2 tables"),
+      await screen.findByText("3 of 4 checks fail. Fix errors first."),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("All 2 tables pass")).toHaveLength(5);
+    const passing = screen.getByRole("group", { name: "1 check passes" });
+    expect(passing).toHaveTextContent("1 disabled");
+    expect(passing).toHaveTextContent("Disabled");
+    expect(passing).toHaveTextContent(
+      "Wide types are fine here. Eslam Zaki, 28 Nov 2026.",
+    );
+  });
+
+  it("says all five checks pass when nothing fails", async () => {
+    renderApp(backend(score({}, [])), PATH);
+
+    expect(await screen.findByText("All 5 checks pass.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "5 checks pass" }),
+    ).not.toHaveAttribute("open");
   });
 
   it("opens Mappings with the column, the table's Rename, or just the page", async () => {
@@ -553,10 +587,10 @@ describe("the Staging Checks page", () => {
     const explains = await screen.findAllByRole("button", { name: "Explain" });
     expect(explains).toHaveLength(2);
     // The fix (or "Not fixable here") follows Explain.
-    expect(explains[0]!.nextElementSibling).toHaveTextContent(
+    expect(explains[1]!.nextElementSibling).toHaveTextContent(
       "Rename in Mappings",
     );
-    expect(explains[1]!.nextElementSibling).toHaveTextContent(
+    expect(explains[0]!.nextElementSibling).toHaveTextContent(
       "Not fixable here",
     );
     expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();

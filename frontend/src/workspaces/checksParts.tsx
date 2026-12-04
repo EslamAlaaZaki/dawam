@@ -1,9 +1,15 @@
 "use client";
 
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import {
+  ChevronDown,
+  CircleCheck,
+  CircleMinus,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { FailedCheck } from "../api/score";
+import type { DisabledCheck, FailedCheck } from "../api/score";
 import { Badge } from "../components/ui/badge";
 
 import { Button } from "../components/ui/button";
@@ -290,5 +296,75 @@ export function TopFailedChecks({
         ))}
       </ul>
     </Section>
+  );
+}
+
+/**
+ * The last row of a Checks page's Results: "{n} checks pass", collapsed. Open, it lists each
+ * passing check with its group, then the disabled ones with their reason, who and when.
+ */
+export function PassingChecks({
+  passing,
+  disabled,
+}: {
+  passing: { code: string; title: string; group: string }[];
+  disabled: DisabledCheck[];
+}) {
+  const label = plural(passing.length, "check passes", "checks pass");
+  return (
+    <details
+      aria-label={label}
+      className="group border-b border-border last:border-b-0"
+    >
+      <summary className="grid cursor-pointer list-none grid-cols-[1.25rem_minmax(0,1fr)_1rem] items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-surface sm:grid-cols-[1.25rem_minmax(0,1fr)_auto_1rem] [&::-webkit-details-marker]:hidden">
+        <CircleCheck aria-hidden className="size-4 text-success" />
+        <span className="font-medium">{label}</span>
+        <span className="col-start-2 text-sm text-muted-foreground sm:col-start-auto">
+          {disabled.length > 0 ? `${disabled.length} disabled` : ""}
+        </span>
+        <ChevronDown
+          aria-hidden
+          className="size-4 text-subtle-foreground transition-transform duration-120 group-open:rotate-180"
+        />
+      </summary>
+      <ul className="border-t border-border bg-surface">
+        {passing.map((c) => (
+          <li
+            key={c.code}
+            className="flex items-center gap-3 border-b border-border py-2.5 ps-4 pe-4 text-sm last:border-b-0"
+          >
+            <CircleCheck aria-hidden className="size-4 shrink-0 text-success" />
+            <span className="min-w-0 flex-1">{c.title}</span>
+            <span className="text-xs text-subtle-foreground">{c.group}</span>
+          </li>
+        ))}
+        {disabled.map((d) => (
+          <li
+            key={d.check_code}
+            className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border py-2.5 ps-4 pe-4 text-sm last:border-b-0"
+          >
+            <CircleMinus
+              aria-hidden
+              className="size-4 text-subtle-foreground"
+            />
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              {d.title}
+              <Badge>Disabled</Badge>
+            </span>
+            <span className="text-xs text-subtle-foreground">{d.category}</span>
+            <span className="col-start-2 text-muted-foreground [overflow-wrap:anywhere]">
+              {d.reason}
+              {d.disabled_by ? ` ${d.disabled_by}, ` : " "}
+              {new Date(d.disabled_at).toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })}
+              .
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
