@@ -119,6 +119,7 @@ const SCORE = {
     check("error", "core"),
   ],
   checks_passed: 0,
+  disabled_checks: [],
 };
 
 /** The source a table's mapping names, by table id. */
