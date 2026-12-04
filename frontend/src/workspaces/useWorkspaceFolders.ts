@@ -41,7 +41,7 @@ export function useWorkspaceFolders(
   // A table the folder opens with (the Model page links to a Mappings page with one).
   const table = searchParams.get("table");
   // With a table, a column whose edit dialog opens, or `rename` for the table's own
-  // (the Staging Evaluation page links to Mappings that way).
+  // (the Staging Checks page links to Mappings that way).
   const column = searchParams.get("column");
   const rename = searchParams.get("rename") === "1";
 

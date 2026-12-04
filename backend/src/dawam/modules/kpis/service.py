@@ -61,7 +61,6 @@ from .tables import (
     OWNER_MAX_LENGTH,
     REFRESH_MAX_LENGTH,
     SQL_MAX_LENGTH,
-    STATUSES,
     TARGET_TEXT_MAX_LENGTH,
     TEXT_MAX_LENGTH,
     UNIT_MAX_LENGTH,
@@ -81,7 +80,6 @@ AUDITED_FIELDS = (
     "owner",
     "refresh_frequency",
     "targets",
-    "status",
 )
 """The fields of a KPI the audit trail records (all of them but bookkeeping)."""
 
@@ -119,12 +117,11 @@ class Kpi:
     origin: str
     rationale: str | None
     """Why the AI suggested it (``origin == "ai"``); ``None`` otherwise."""
-    status: str
     version: int
     created_at: datetime
     updated_at: datetime
     review_state: str = "live"
-    """``live``, ``suggested``, ``accepted`` or ``rejected``; apart from ``status``."""
+    """``live``, ``suggested``, ``accepted`` or ``rejected``"""
     decision: str | None = None
     """``added`` (live), ``accepted``, ``rejected`` or ``removed``; ``None`` while suggested."""
     decided_by: uuid.UUID | None = None
@@ -339,7 +336,6 @@ def _view(record: KpiRecord, *, link_count: int = 0, feasibility: str | None = N
         targets=[KpiTarget(label=t["label"], value=t["value"]) for t in record.targets],
         origin=record.origin,
         rationale=record.rationale,
-        status=record.status,
         version=record.version,
         created_at=record.created_at,
         updated_at=record.updated_at,
@@ -389,12 +385,6 @@ def _clean_targets(targets: Sequence[KpiTarget]) -> list[dict[str, str]]:
         }
         for t in targets
     ]
-
-
-def _clean_status(status: str) -> str:
-    if status not in STATUSES:
-        raise _invalid(f"The status must be one of {', '.join(STATUSES)}.", "status")
-    return status
 
 
 class KpiService:
@@ -447,7 +437,6 @@ class KpiService:
             source_system_id=source_system_id,
             name=_clean(name, "name", "name", NAME_MAX_LENGTH, required=True),
             origin="user",
-            status="draft",
             created_by=user.id,
             created_at=now,
             updated_at=now,
@@ -494,7 +483,7 @@ class KpiService:
         source_system_id: uuid.UUID | None = None,
     ) -> SuggestedKpis:
         """Create the AI's suggestions as ``suggested`` KPIs (``origin`` ``ai``, with a
-        rationale, status draft) waiting for an owner or editor to accept or reject them,
+        rationale) waiting for an owner or editor to accept or reject them,
         under a Source System or the Data Warehouse. Under a Source System each suggestion
         must be based on its tables: one based on no table, or on a table (``schema.table``,
         ignoring case) that is not a present table of that system, is dropped. Under the Data
@@ -586,7 +575,6 @@ class KpiService:
                         redact_text(suggestion.rationale), "rationale", "rationale", TEXT_MAX_LENGTH
                     )
                     or None,
-                    status="draft",
                     review_state="suggested",
                     based_on=based_on,
                     created_by=user.id,
@@ -718,7 +706,6 @@ class KpiService:
                 targets=[],
                 origin="rule",
                 rationale=None,
-                status="draft",
                 review_state="accepted",
                 suggestion_key=key,
                 decided_by=user.id,
@@ -842,7 +829,6 @@ class KpiService:
         data_warehouse: bool = False,
         review: str = "catalog",
         rule_suggestions: bool = False,
-        status: str | None = None,
         review_state: str | None = None,
         has_formula_sql: bool | None = None,
         has_links: bool | None = None,
@@ -857,7 +843,7 @@ class KpiService:
         ``rule_suggestions`` (with ``review`` ``all``) adds the open and the dismissed
         rule-based suggestions to the first page, so the Data Warehouse page needs one
         request. 422 ``invalid_filter`` if both scopes are asked for, or the suggestions
-        without ``review`` ``all``. The optional filters (all ANDed): ``status``,
+        without ``review`` ``all``. The optional filters (all ANDed):
         ``review_state`` (``suggested`` and ``rejected`` need ``review`` ``all``),
         ``has_formula_sql``, ``has_links`` and ``name_contains`` (case-insensitive);
         ``count_total`` adds the number of matches to the page."""
@@ -883,8 +869,6 @@ class KpiService:
             base = base.where(KpiRecord.source_system_id == source_system_id)
         elif data_warehouse:
             base = base.where(KpiRecord.source_system_id.is_(None))
-        if status is not None:
-            base = base.where(KpiRecord.status == status)
         if review_state is not None:
             base = base.where(KpiRecord.review_state == review_state)
         if has_formula_sql is not None:
@@ -958,7 +942,7 @@ class KpiService:
         """Edit a KPI. ``changes`` holds only the fields to change (any of ``name``,
         ``definition``, ``formula_text``, ``formula_sql`` (``None`` clears it), ``unit``,
         ``aggregation``, ``owner``, ``refresh_frequency``, ``targets`` (a list of
-        ``KpiTarget``) and ``status``); the others stay. A stale ``version`` is 409
+        ``KpiTarget``)); the others stay. A stale ``version`` is 409
         ``version_conflict``; a suggested or rejected KPI is 409 ``invalid_review_state``
         (accept it first)."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
@@ -986,11 +970,8 @@ class KpiService:
                         validate_formula(read_schema(db, workspace_id), record.formula_sql)
                 elif field == "targets":
                     record.targets = _clean_targets(value)
-                elif field == "status":
-                    record.status = _clean_status(value)
                 else:  # pragma: no cover - a programming error
                     raise ValueError(f"cannot change KPI field {field!r}")
-            _revoke_approval(record, before, changes)
             after = _snapshot(record)
             changed = [f for f in AUDITED_FIELDS if before[f] != after[f]]
             if not changed:
@@ -1012,7 +993,7 @@ class KpiService:
             self._record_activity(
                 db,
                 user,
-                "kpi.status_changed" if changed == ["status"] else "kpi.edited",
+                "kpi.edited",
                 record,
                 details={"fields": changed},
             )
@@ -1049,7 +1030,7 @@ class KpiService:
 
     def accept(self, user: User, workspace_id: uuid.UUID, kpi_id: uuid.UUID) -> Kpi:
         """Accept an AI-suggested KPI, or a rejected one after all (owners and editors): it
-        joins the KPIs tab as ``accepted``, its status unchanged. Audited. 409
+        joins the KPIs tab as ``accepted``. Audited. 409
         ``invalid_review_state`` for a KPI that is not suggested or rejected."""
         return self._review(user, workspace_id, kpi_id, "accepted", ("suggested", "rejected"))
 
@@ -1159,8 +1140,7 @@ class KpiService:
         """Replace the DW columns a KPI uses (owners and editors); each is a Core or Mart
         column, at the highest Layer that holds the measure, and becomes a ``kpi`` lineage
         edge. A stale ``version`` is 409 ``version_conflict``; 404 ``not_set_up`` without a
-        Data Warehouse; 422 ``invalid_kpi_link``. Changing the links of an approved KPI
-        returns it to draft."""
+        Data Warehouse; 422 ``invalid_kpi_link``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         with Session(self._engine) as db, db.begin():
             record = self._load(db, workspace_id, kpi_id, lock=True)
@@ -1299,9 +1279,6 @@ class KpiService:
         write_links(db, record.id, [c.id for c in columns])
         old_fields: dict[str, Any] = {"links": old}
         new_fields: dict[str, Any] = {"links": new}
-        if record.status == "approved":
-            old_fields["status"], new_fields["status"] = "approved", "draft"
-            record.status = "draft"
         record.version += 1
         now = self._clock()
         record.updated_at = now
@@ -1427,19 +1404,6 @@ def _views(db: Session, workspace_id: uuid.UUID, records: Sequence[KpiRecord]) -
         )
         for r in records
     ]
-
-
-def _revoke_approval(
-    record: KpiRecord, before: Mapping[str, Any], changes: Mapping[str, Any]
-) -> None:
-    """A structural edit (formula SQL) of an approved KPI returns it to draft, unless the
-    same edit sets the status (spec story 80)."""
-    if (
-        before["status"] == "approved"
-        and "status" not in changes
-        and record.formula_sql != before["formula_sql"]
-    ):
-        record.status = "draft"
 
 
 def _suggested_formula(

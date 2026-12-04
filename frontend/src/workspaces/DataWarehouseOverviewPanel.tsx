@@ -272,16 +272,16 @@ export function DataWarehouseOverviewPanel({
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5 lg:items-start">
         <div className="flex min-w-0 flex-col lg:col-span-3">
           <Card
-            name="Data Warehouse score"
+            name="Checks score"
             label={
               overall
                 ? `Score ${Math.round(overall.score ?? 0)}${overall.grade ? `, grade ${overall.grade}` : ""}`
                 : "Not scored"
             }
-            folder="dw/score"
+            folder="dw/core/checks"
             icon={Gauge}
-            openLabel="Open Score"
-            onOpen={() => onOpen("score")}
+            openLabel="Open Core Checks"
+            onOpen={() => onOpen("core/checks")}
           >
             {overall ? (
               <span className="flex items-center gap-4">
@@ -414,7 +414,7 @@ export function DataWarehouseOverviewPanel({
                 <TableHead className="text-end">Columns</TableHead>
                 <TableHead className="text-end">Mapped</TableHead>
                 <TableHead className="text-end">Naming issues</TableHead>
-                <TableHead className="text-end">Score</TableHead>
+                <TableHead className="text-end">Checks score</TableHead>
                 <TableHead>
                   <span className="sr-only">Open</span>
                 </TableHead>
@@ -470,18 +470,29 @@ export function DataWarehouseOverviewPanel({
                       {r.issues}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
-                      {s ? (
-                        <>
-                          {Math.round(s.score ?? 0)}{" "}
-                          {s.grade && (
-                            <Badge variant={GRADE_VARIANTS[s.grade]}>
-                              {s.grade}
-                            </Badge>
-                          )}
-                        </>
-                      ) : (
-                        "-"
-                      )}
+                      <a
+                        href={`?${new URLSearchParams({ folder: `dw/${r.layer}/checks` })}`}
+                        aria-label={`Open ${r.name} Checks`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onOpen(`${r.layer}/checks`);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-foreground hover:text-primary hover:underline"
+                      >
+                        {s ? (
+                          <>
+                            {Math.round(s.score ?? 0)}{" "}
+                            {s.grade && (
+                              <Badge variant={GRADE_VARIANTS[s.grade]}>
+                                {s.grade}
+                              </Badge>
+                            )}
+                          </>
+                        ) : (
+                          "-"
+                        )}
+                      </a>
                     </TableCell>
                     <TableCell className="text-end">
                       <a

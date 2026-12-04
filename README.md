@@ -53,7 +53,7 @@ sync, arrives as a reviewable **Change Set**.
 | **Replace mapping spreadsheets** | Maintain validated source-to-target mappings per layer, always linked to real columns. |
 | **Answer "where does this number come from?"** | Trace lineage from any KPI or warehouse column back to its source columns. |
 | **Handle source schema changes safely** | Re-sync a source, see every affected Asset, and apply the propagated changes as a Change Set you accept in full or in part. |
-| **Check design quality** | Get a rule-based score per warehouse, layer and table, with fix hints and an approval gate per layer, plus an advisory AI evaluation. |
+| **Check design quality** | Get a rule-based score per warehouse, layer and table, with fix hints, plus an advisory AI evaluation. |
 | **Hand over to engineering** | Export DDL and design documentation from the finished model. |
 | **Work in a restricted environment** | Run fully air-gapped with self-hosted models (Ollama, vLLM, SGLang); nothing has to leave your network. |
 

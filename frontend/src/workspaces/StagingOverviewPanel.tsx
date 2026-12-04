@@ -24,6 +24,7 @@ import {
 } from "../components/ui/table";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import { TopFailedChecks } from "./checksParts";
 import { Big, Card } from "./overviewParts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { groupTables } from "./stagingParts";
@@ -59,7 +60,7 @@ const plural = (n: number, one: string, many: string) =>
 
 /**
  * The Staging Layer's root page: what the Layer holds, in three cards (Tables and Mappings
- * both open its Mappings folder, the third its Evaluation), and the Staging Tables per
+ * both open its Mappings folder, the third its Checks), and the Staging Tables per
  * Source System. `onOpen` takes the folder's last path segment.
  */
 export function StagingOverviewPanel({
@@ -131,7 +132,7 @@ export function StagingOverviewPanel({
         {header()}
         <EmptyState title="No Staging Tables yet">
           Generate the Staging Layer on the Mappings page. Its tables and
-          evaluation show here once it exists.
+          checks show here once it exists.
           <span className="mt-3 block">
             <Button type="button" onClick={() => onOpen("mappings")}>
               Open Mappings
@@ -157,7 +158,17 @@ export function StagingOverviewPanel({
     );
   }
 
-  const { groups, other } = groupTables(tableData, systems.data);
+  const sources = new Map(
+    (mappings.data?.tables ?? []).map((t) => [
+      t.table_id,
+      {
+        systemId: t.system_id,
+        systemCode: t.system_code,
+        schema: t.source_db_schema,
+      },
+    ]),
+  );
+  const { groups, other } = groupTables(tableData, systems.data, sources);
   const columns = tableData.reduce((sum, t) => sum + t.column_count, 0);
   // The table list does not carry Staging naming issues; the mappings do.
   const misnamed = new Set(
@@ -195,7 +206,10 @@ export function StagingOverviewPanel({
         key: system.code,
         name: system.name,
         code: system.code,
-        schemas: schemas.map((s) => s.name).join(", "),
+        schemas: schemas
+          .map((s) => s.name)
+          .filter(Boolean)
+          .join(", "),
         items,
       };
     }),
@@ -231,14 +245,14 @@ export function StagingOverviewPanel({
           )}
         </Card>
         <Card
-          name="Evaluation"
+          name="Checks"
           label={
             scored
-              ? `Evaluation: score ${Math.round(scored.score ?? 0)}`
-              : "Evaluation: not scored"
+              ? `Checks score ${Math.round(scored.score ?? 0)}`
+              : "Checks: not scored"
           }
-          folder="dw/staging/evaluation"
-          onOpen={() => onOpen("evaluation")}
+          folder="dw/staging/checks"
+          onOpen={() => onOpen("checks")}
         >
           {scored ? (
             <span className="flex items-baseline gap-2">
@@ -322,6 +336,13 @@ export function StagingOverviewPanel({
           </Table>
         </div>
       </section>
+      {failed.length > 0 && (
+        <TopFailedChecks
+          layer="staging"
+          failed={failed}
+          onOpen={() => onOpen("checks")}
+        />
+      )}
     </section>
   );
 }

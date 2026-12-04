@@ -70,9 +70,7 @@ class Finding(BaseModel):
 class AiEvaluation(BaseModel):
     id: uuid.UUID
     layer: Literal["staging", "core", "mart"]
-    findings: list[Finding] = Field(
-        description="Advisory: they never change the score or the gate."
-    )
+    findings: list[Finding] = Field(description="Advisory: they never change the score.")
     created_by: uuid.UUID | None
     created_at: datetime
 

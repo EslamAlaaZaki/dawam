@@ -13,7 +13,6 @@ import {
   FileOutput,
   FileText,
   Folder as FolderIcon,
-  Gauge,
   GitBranch,
   Layers,
   Network,
@@ -48,9 +47,8 @@ const ICONS: Record<string, LucideIcon> = {
   mart: Layers,
   model: Boxes,
   mappings: ArrowRightLeft,
-  evaluation: ClipboardCheck,
+  checks: ClipboardCheck,
   lineage: GitBranch,
-  score: Gauge,
   files: FolderIcon,
   ddl: FileCode,
 };

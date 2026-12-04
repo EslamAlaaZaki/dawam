@@ -70,10 +70,10 @@ const kpisFolder: Folder = {
     "No KPIs yet. Business metrics for the Data Warehouse will be listed here.",
 };
 
-const LAYER_FOLDERS = ["Model", "Mappings", "Evaluation"] as const;
+const LAYER_FOLDERS = ["Model", "Mappings", "Checks"] as const;
 
 /** Staging has no Model folder: its tables are generated and edited on Mappings. */
-const STAGING_FOLDERS = ["Mappings", "Evaluation"] as const;
+const STAGING_FOLDERS = ["Mappings", "Checks"] as const;
 
 function layer(
   id: string,
@@ -83,7 +83,7 @@ function layer(
   return {
     id: `dw/${id}`,
     label,
-    empty: `The ${label} Layer has no model, mappings or evaluation yet.`,
+    empty: `The ${label} Layer has no model, mappings or checks yet.`,
     children: names.map((name) => ({
       id: `dw/${id}/${name.toLowerCase()}`,
       label: name,
@@ -142,12 +142,6 @@ export function workspaceFolders(
                   children: [],
                   empty:
                     "Lineage appears here once there is a DW Schema to trace.",
-                },
-                {
-                  id: "dw/score",
-                  label: "Score",
-                  children: [],
-                  empty: "The Data Warehouse has not been scored yet.",
                 },
                 {
                   id: "dw/files",

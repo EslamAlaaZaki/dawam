@@ -9,6 +9,8 @@ export type FailedCheck = components["schemas"]["FailedCheck"];
 
 export type Score = components["schemas"]["Score"];
 
+export type DisabledCheck = components["schemas"]["DisabledCheck"];
+
 function useScoreQuery<T>(workspaceId: string, select: (score: Score) => T) {
   const client = useApiClient();
   return useQuery({

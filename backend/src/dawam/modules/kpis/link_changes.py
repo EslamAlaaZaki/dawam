@@ -97,17 +97,13 @@ class KpiLinkHandler:
         if record is None:  # pragma: no cover - the engine checked staleness under the lock
             raise ApiError(409, "version_conflict", "The KPI no longer exists.")
         columns = self._check(db, workspace_id, payload)
-        before = self._snapshot(db, record, (*FIELDS, "status"))
+        before = self._snapshot(db, record, FIELDS)
         if "formula_sql" in payload:
             record.formula_sql = _sql(payload["formula_sql"])
         if columns is not None:
             write_links(db, record.id, [c.id for c in columns])
-        if record.status == "approved" and self._snapshot(db, record, FIELDS) != {
-            f: before[f] for f in FIELDS
-        }:
-            record.status = "draft"
-        after = self._snapshot(db, record, (*FIELDS, "status"))
-        changed = [f for f in (*FIELDS, "status") if before[f] != after[f]]
+        after = self._snapshot(db, record, FIELDS)
+        changed = [f for f in FIELDS if before[f] != after[f]]
         if changed:
             record.version += 1
             record.updated_at = at

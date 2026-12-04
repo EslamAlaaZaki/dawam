@@ -10,11 +10,10 @@ everything the change touches together:
   Staging Table follows through the ordinary propagation Change Set that accepting a rename
   triggers (``origin`` ``propagation``), exactly as for any other rename.
 - ``plan_platform_change`` (origin ``platform_change``): the platform itself
-  (``data_warehouse``; it is structural, so accepting it returns an approved Core and Mart to
-  draft), the Staging Table column types translated again for the new platform, and the stored
-  SQL of every Core and Mart mapping and branch transpiled to the new dialect. SQL sqlglot
-  cannot translate stays as it is and gets a ``manual_review`` item that names why. The kpis
-  module adds the KPI formulas the same way.
+  (``data_warehouse``), the Staging Table column types translated again for the new platform,
+  and the stored SQL of every Core and Mart mapping and branch transpiled to the new dialect.
+  SQL sqlglot cannot translate stays as it is and gets a ``manual_review`` item that names
+  why. The kpis module adds the KPI formulas the same way.
 
 ``DataWarehouseHandler``, ``TranspiledMappingHandler`` and ``ManualReviewHandler`` are the
 engine's handlers for the ``data_warehouse``, ``column_mapping_sql`` and ``manual_review``
@@ -440,8 +439,7 @@ def _transpile_branches(
 
 
 class DataWarehouseHandler:
-    """The ``data_warehouse`` item: the target platform. Owner-only. Changing it is structural,
-    so the approvals watcher returns an approved Core and Mart to draft in the same accept."""
+    """The ``data_warehouse`` item: the target platform. Owner-only."""
 
     object_type = DATA_WAREHOUSE
 

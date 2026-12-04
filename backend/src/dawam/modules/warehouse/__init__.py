@@ -20,7 +20,7 @@ Public interface. Other modules import only what is re-exported here:
 - ``MappingImportService``: an Editor imports a filled-in mapping sheet (``POST
   .../mapping-sheet/import``): a validation report first (unknown tables, columns and branches
   fail and create nothing; Staging rows are ignored), then one Change Set of origin ``import``
-  for what differs. It never changes approval states.
+  for what differs.
 - ``ScoreExportService``: any member exports the latest score as a Markdown or XLSX report
   (story 124); ``GET .../data-warehouse/score/report`` downloads it.
 - ``ValidationService``: any member runs ``run_validation`` over every Core and Mart mapping
@@ -126,17 +126,8 @@ Public interface. Other modules import only what is re-exported here:
   change, debounced. ``KpiReader`` (``DesignKpi``) is how the composition root gives it the
   Workspace's KPIs for the DW-wide KPI checks; ``touch_score`` marks a Workspace's KPIs changed.
   ``GET .../data-warehouse/score`` and ``.../score/history``.
-- ``ApprovalService`` (``list``, ``move``): the Layer Approval of Core and Mart (spec §6.10,
-  stories 107, 120): ``draft``, ``in_review``, ``approved``; Mart only while Core is approved,
-  and revoking Core revokes Mart. Any committed change to a revoking field of a Core or Mart
-  object (``REVOKING_FIELDS``), whoever made it, returns the Layer to ``draft``, audited with its
-  cause; text fields never revoke and staging changes revoke nothing. ``install_approval_clock``
-  (the composition root) times those revocations. ``GET .../data-warehouse/approvals`` and
-  ``PUT .../approvals/{layer}``, refused (409 ``score_gate_failed``) while the Layer has errors
-  or scores below the minimum an owner set.
 - ``ScoreGateService``: owners disable score checks with a reason (left out of the score, listed
-  apart) and set a minimum score per Core and Mart Layer (``.../score/disabled-checks``,
-  ``.../score/gates``); ``verify_approval`` is the gate ``ApprovalService`` asks.
+  apart; ``.../score/disabled-checks``).
 - Soft deletes (spec §7): ``ModelService.delete_table`` marks a table ``deleted`` (owners
   only), hidden from the model, mappings, validation and the score. For the ``deletions``
   module (in the caller's session, no permission check): ``deleted_dw_tables``
@@ -163,14 +154,11 @@ Public interface. Other modules import only what is re-exported here:
 
 Owns the ``data_warehouses``, ``dw_tables``, ``dw_columns``, ``table_mappings``,
 ``column_mappings``, ``lineage_edges``, ``score_runs``, ``score_check_results``,
-``ai_evaluations``, ``layer_approvals``, ``disabled_checks``, ``score_gates``,
+``ai_evaluations``, ``disabled_checks``,
 ``dw_suggestions`` and ``mapping_suggestions`` tables.
 """
 
 from .api import router
-from .approvals import REVOKING as REVOKING_FIELDS
-from .approvals import ApprovalService, LayerApproval
-from .approvals import install_clock as install_approval_clock
 from .change_service import DwChangeService, ProposedChange, staged_system_check
 from .ddl import has_indexes, ident
 from .ddl_api import DdlLayer, DdlServiceDep
@@ -263,6 +251,7 @@ from .propagation import (
 )
 from .propagation_handlers import ColumnMappingHandler, MappingBranchHandler
 from .regeneration import RegenerationOffers
+from .regeneration import install_clock as install_regeneration_clock
 from .schema_reader import (
     DwSchema,
     MappingState,
@@ -297,11 +286,9 @@ __all__ = [
     "PLATFORM_KEY",
     "PLATFORM_PROFILES",
     "RENAMED_ENTITY_TYPES",
-    "REVOKING_FIELDS",
     "SQL_DIALECTS",
     "TARGET_PLATFORMS",
     "AiEvaluation",
-    "ApprovalService",
     "BrokenBranch",
     "ColumnMappingHandler",
     "DataWarehouse",
@@ -340,7 +327,6 @@ __all__ = [
     "KpiReader",
     "KpiRemoval",
     "KpiRename",
-    "LayerApproval",
     "LayerSchemas",
     "LineageEdge",
     "LineageNode",
@@ -404,7 +390,7 @@ __all__ = [
     "has_indexes",
     "hashed_staging_mappings",
     "ident",
-    "install_approval_clock",
+    "install_regeneration_clock",
     "install_score_recalculation",
     "is_reserved_word",
     "lineage_edges",

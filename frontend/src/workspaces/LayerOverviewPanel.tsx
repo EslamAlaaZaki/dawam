@@ -10,7 +10,7 @@ import {
   type DwTableSummary,
 } from "../api/dwModel";
 import { useCoverage } from "../api/mappings";
-import { useScore, type FailedCheck } from "../api/score";
+import { useScore } from "../api/score";
 import {
   useStageProgress,
   type StageStatus,
@@ -28,12 +28,12 @@ import {
 } from "../components/ui/table";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import { Section, TopFailedChecks } from "./checksParts";
 import { Big, Card } from "./overviewParts";
 import {
   EmptyState,
   ErrorText,
   h3Classes,
-  linkClasses,
   monoClasses,
 } from "./parts";
 
@@ -72,12 +72,6 @@ const SEVERITIES = [
   { severity: "info", one: "info", many: "info", variant: "neutral" },
 ] as const;
 
-const SEVERITY_LABELS = {
-  error: "Error",
-  warning: "Warning",
-  info: "Info",
-} as const;
-
 const KINDS = [
   { kind: "dimension", one: "dimension", many: "dimensions" },
   { kind: "fact", one: "fact", many: "facts" },
@@ -85,17 +79,12 @@ const KINDS = [
   { kind: "generated", one: "generated", many: "generated" },
 ] as const;
 
-const TOP_CHECKS = 4;
-
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
-const sectionLabelClasses =
-  "text-xs font-medium tracking-wide text-subtle-foreground uppercase";
-
 /**
  * A Core or Mart Layer's root page: what the Layer holds, in three cards that open its Model,
- * Mappings and Evaluation folders, and its tables. `onOpen` takes the folder's last path
+ * Mappings and Checks folders, and its tables. `onOpen` takes the folder's last path
  * segment.
  */
 export function LayerOverviewPanel({
@@ -161,7 +150,7 @@ export function LayerOverviewPanel({
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
         {header()}
         <EmptyState title={`No ${name} tables yet`}>
-          Build the {name} Layer on the Model page. Its mappings and evaluation
+          Build the {name} Layer on the Model page. Its mappings and checks
           show here once it exists.
           <span className="mt-3 block">
             <Button type="button" onClick={() => onOpen("model")}>
@@ -306,15 +295,15 @@ export function LayerOverviewPanel({
           )}
         </Card>
         <Card
-          name="Evaluation"
+          name="Checks"
           label={
             scored
-              ? `Evaluation: score ${Math.round(scored.score ?? 0)}`
-              : "Evaluation: not scored"
+              ? `Checks score ${Math.round(scored.score ?? 0)}`
+              : "Checks: not scored"
           }
-          folder={`dw/${layer}/evaluation`}
+          folder={`dw/${layer}/checks`}
           icon={CircleCheck}
-          onOpen={() => onOpen("evaluation")}
+          onOpen={() => onOpen("checks")}
         >
           {scored ? (
             <span className="flex items-center gap-4">
@@ -353,7 +342,7 @@ export function LayerOverviewPanel({
                 <TableHead className="text-end">Columns</TableHead>
                 <TableHead className="text-end">Mapped</TableHead>
                 <TableHead className="text-end">Naming issues</TableHead>
-                <TableHead className="text-end">Score</TableHead>
+                <TableHead className="text-end">Checks score</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -402,12 +391,10 @@ export function LayerOverviewPanel({
           </TableBox>
         </Section>
       )}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5 lg:items-start">
         {facts.length > 0 && (
         <Section
           id="facts-title"
           title={layer === "core" ? "Facts and bridges" : "Facts"}
-          className={failed.length > 0 ? "lg:col-span-3" : "lg:col-span-5"}
         >
           <TableBox labelledBy="facts-title">
             <TableHeader>
@@ -448,61 +435,13 @@ export function LayerOverviewPanel({
           </TableBox>
         </Section>
         )}
-        {failed.length > 0 && (
-          <Section
-            id="checks-title"
-            title="Top failed checks"
-            className={facts.length > 0 ? "lg:col-span-2" : "lg:col-span-5"}
-            action={
-              <a
-                href={`?${new URLSearchParams({ folder: `dw/${layer}/evaluation` })}`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  onOpen("evaluation");
-                }}
-                className={cn(linkClasses, "text-xs no-underline")}
-              >
-                All in Evaluation
-              </a>
-            }
-          >
-            <ul className="m-0 flex list-none flex-col rounded-pill border border-border bg-surface-raised p-4">
-              {failed.slice(0, TOP_CHECKS).map((c) => (
-                <FailedCheckItem key={`${c.check_code}-${c.object_id}`} check={c} />
-              ))}
-            </ul>
-          </Section>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function Section({
-  id,
-  title,
-  action,
-  className,
-  children,
-}: {
-  id: string;
-  title: string;
-  action?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      aria-labelledby={id}
-      className={cn("flex min-w-0 flex-col gap-3", className)}
-    >
-      <div className="flex items-baseline justify-between gap-2">
-        <h4 id={id} className={sectionLabelClasses}>
-          {title}
-        </h4>
-        {action}
-      </div>
-      {children}
+      {failed.length > 0 && (
+        <TopFailedChecks
+          layer={layer}
+          failed={failed}
+          onOpen={() => onOpen("checks")}
+        />
+      )}
     </section>
   );
 }
@@ -518,22 +457,5 @@ function TableBox({
     <div className="overflow-hidden rounded-pill border border-border">
       <Table aria-labelledby={labelledBy}>{children}</Table>
     </div>
-  );
-}
-
-function FailedCheckItem({ check }: { check: FailedCheck }) {
-  const { variant } = SEVERITIES.find((s) => s.severity === check.severity) ?? {
-    variant: "neutral" as const,
-  };
-  return (
-    <li className="flex items-start gap-3 border-b border-border py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-      <Badge variant={variant} dot>
-        {SEVERITY_LABELS[check.severity]}
-      </Badge>
-      <span className="flex min-w-0 flex-col gap-0.5 text-sm">
-        <span className={monoClasses}>{check.object_name}</span>
-        <span className="text-muted-foreground">{check.message}</span>
-      </span>
-    </li>
   );
 }

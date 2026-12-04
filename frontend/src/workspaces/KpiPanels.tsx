@@ -6,7 +6,6 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 import {
-  KPI_STATUS_LABELS,
   useCreateKpi,
   useDecideKpi,
   useDecideRuleSuggestion,
@@ -17,7 +16,6 @@ import {
   type Kpi,
   type KpiFeasibility,
   type KpiScope,
-  type KpiStatus,
 } from "../api/kpis";
 import { useMembers } from "../api/members";
 import { useSourceSystems, type SourceSystem } from "../api/systems";
@@ -53,7 +51,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
-import { DocumentedUnder, KpiFields, KpiSelect, readKpiFields } from "./KpiForm";
+import { DocumentedUnder, KpiFields, readKpiFields } from "./KpiForm";
 import {
   SystemFilterSelect,
   UnderBadge,
@@ -64,6 +62,8 @@ import {
   type KpiRow,
   type SystemFilter,
 } from "./KpiDwParts";
+import type { AssistantRequest } from "./assistantRequests";
+import { KpiChecksCallout } from "./KpiChecksCallout";
 import { KpiSuggestJob } from "./KpiSuggestJob";
 import { DecidedBy } from "./PiiPanel";
 import {
@@ -73,21 +73,17 @@ import {
   Hint,
   TableCard,
   h3Classes,
-  labelClasses,
   linkButtonClasses,
   monoClasses,
   InfoTip,
   TipItems,
 } from "./parts";
 
-const STATUS_VARIANTS = { draft: "neutral", in_review: "warning", approved: "success" } as const;
-
-const STATUSES = Object.keys(KPI_STATUS_LABELS) as KpiStatus[];
 const CONFLICT_MESSAGE =
   "Someone else changed this KPI since you opened it. The latest version is loaded: check your edits, then save again.";
 
 // ---------------------------------------------------------------------------------------
-// The review: tabs, origin, status, formula and feasibility badges, and their ⓘ tooltips.
+// The review: tabs, origin, formula and feasibility badges, and their ⓘ tooltips.
 
 type KpiTab = "kpis" | "suggested" | "accepted" | "rejected";
 
@@ -153,10 +149,6 @@ function OriginBadge({ origin }: { origin: Kpi["origin"] }) {
   return <Badge>Manual</Badge>;
 }
 
-function StatusBadge({ status }: { status: KpiStatus }) {
-  return <Badge variant={STATUS_VARIANTS[status]}>{KPI_STATUS_LABELS[status]}</Badge>;
-}
-
 function FormulaBadge({ kpi }: { kpi: Kpi }) {
   if (!kpi.formula_sql) return <Badge>Words only</Badge>;
   return (
@@ -214,24 +206,6 @@ const TIPS = {
           ],
         ]}
       />
-    </>
-  ),
-  Status: (
-    <>
-      <p className="m-0">
-        <b>Status</b>: how far the KPI is through sign-off.
-      </p>
-      <TipItems
-        items={[
-          [<StatusBadge key="d" status="draft" />, "Being worked on, not signed off. Every KPI starts here."],
-          [<StatusBadge key="i" status="in_review" />, "Someone asked for a review. It does not lock anything."],
-          [<StatusBadge key="a" status="approved" />, "Signed off: the agreed definition."],
-        ]}
-      />
-      <p className="m-0">
-        An approved KPI goes back to draft when its formula SQL or DW links change. Text edits
-        keep it approved.
-      </p>
     </>
   ),
   Formula: (
@@ -416,6 +390,7 @@ export function KpiCatalog({
   description,
   hideTitle = false,
   systemName = "Data Warehouse",
+  onAsk,
 }: {
   workspace: Workspace;
   scope: KpiScope;
@@ -426,6 +401,8 @@ export function KpiCatalog({
   hideTitle?: boolean;
   /** The Source System the KPIs are documented under; "Data Warehouse" when omitted. */
   systemName?: string;
+  /** Asks the assistant; given, the Data Warehouse's KPI check failures show above the list. */
+  onAsk?: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
   const canEdit = allows(workspace, "kpi.edit");
   // Owners and editors see every tab, archived too; they change KPIs only while active.
@@ -443,14 +420,16 @@ export function KpiCatalog({
     [members.data],
   );
   // A chat's suggested KPIs link here with `tab=suggested`.
-  const linkedTab = useSearchParams().get("tab");
+  const searchParams = useSearchParams();
+  const linkedTab = searchParams.get("tab");
   const [tab, setTab] = useState<KpiTab>(linkedTab === "suggested" ? "suggested" : "kpis");
   const shownTab: KpiTab = canSee ? tab : "kpis";
   const [origin, setOrigin] = useState<OriginFilter>("all");
   const [systemFilter, setSystemFilter] = useState<SystemFilter>("all");
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // A failed KPI check links here with `kpi`: that KPI opens.
+  const [openId, setOpenId] = useState<string | null>(searchParams.get("kpi"));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -506,12 +485,10 @@ export function KpiCatalog({
   };
 
   const suggestedTab = shownTab === "suggested";
-  const showStatus = shownTab === "kpis" || shownTab === "accepted";
   const heads = [
     "Name",
     ...(workspaceWide ? ["Documented under"] : []),
     "Origin",
-    ...(showStatus ? ["Status"] : []),
     suggestedTab ? "Feasibility" : "Formula",
     "Unit",
     "Owner",
@@ -553,6 +530,13 @@ export function KpiCatalog({
           </Button>
         )}
       </div>
+      {workspaceWide && onAsk && (
+        <KpiChecksCallout
+          workspace={workspace}
+          onOpenKpi={setOpenId}
+          onAsk={onAsk}
+        />
+      )}
       {kpis.isSuccess && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard
@@ -701,11 +685,6 @@ export function KpiCatalog({
                   <TableCell className="align-top">
                     <OriginBadge origin={kpi.origin} />
                   </TableCell>
-                  {showStatus && (
-                    <TableCell className="align-top">
-                      <StatusBadge status={kpi.status} />
-                    </TableCell>
-                  )}
                   <TableCell className="align-top">
                     {suggestedTab ? (
                       kpi.feasibility ? (
@@ -815,7 +794,6 @@ function KpiDetails({
     kpi?.id ?? "",
     kpi != null && kpi.link_count > 0 && !isRuleSuggestion(kpi),
   );
-  const inCatalog = kpi != null && (kpi.review_state === "live" || kpi.review_state === "accepted");
 
   return (
     <Sheet open={kpi != null} onOpenChange={(open) => !open && onClose()}>
@@ -914,14 +892,6 @@ function KpiDetails({
               <dd>{kpi.owner || <Dash />}</dd>
               <dt>Refresh</dt>
               <dd>{kpi.refresh_frequency || <Dash />}</dd>
-              {inCatalog && (
-                <>
-                  <dt>Status</dt>
-                  <dd>
-                    <StatusBadge status={kpi.status} />
-                  </dd>
-                </>
-              )}
               <dt>Targets</dt>
               <dd>
                 {kpi.targets.length ? (
@@ -1072,7 +1042,7 @@ function DeleteKpiDialog({
   );
 }
 
-/** One KPI's fields and status, saved against the version that was opened. */
+/** One KPI's fields, saved against the version that was opened. */
 function EditKpiDialog({
   workspaceId,
   kpi,
@@ -1102,9 +1072,8 @@ function EditKpiDialog({
       return;
     }
     setProblem(null);
-    const status = String(form.get("status")) as KpiStatus;
     update.mutate(
-      { version: kpi.version, ...fields, status },
+      { version: kpi.version, ...fields },
       {
         onSuccess: () => {
           toast.success("Saved.");
@@ -1145,18 +1114,7 @@ function EditKpiDialog({
             : update.error
       }
     >
-      <KpiFields initial={kpi} owners={owners}>
-        <label className={labelClasses}>
-          Status
-          <KpiSelect name="status" defaultValue={kpi.status}>
-            {STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {KPI_STATUS_LABELS[status]}
-              </option>
-            ))}
-          </KpiSelect>
-        </label>
-      </KpiFields>
+      <KpiFields initial={kpi} owners={owners} />
     </EntityFormDialog>
   );
 }

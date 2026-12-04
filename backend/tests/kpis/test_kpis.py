@@ -74,7 +74,6 @@ def test_an_editor_documents_a_kpi_under_a_source_system(roles: RoleClients, clo
         "origin": "user",
         "rationale": None,
         "based_on": [],
-        "status": "draft",
         "review_state": "live",
         "decision": "added",
         "decided_by": str(roles.user("editor").id),
@@ -177,19 +176,6 @@ def test_editing_changes_only_the_fields_sent_and_bumps_the_version(roles: RoleC
     assert cleared.json()["definition"] == "New definition"
 
 
-def test_status_moves_between_draft_in_review_and_approved(roles: RoleClients):
-    kpi = created(roles)
-    path = f"{kpis_path(roles)}/{kpi['id']}"
-
-    review = roles.client("editor").patch(path, json={"version": 1, "status": "in_review"})
-    approved = roles.client("owner").patch(path, json={"version": 2, "status": "approved"})
-    bad = roles.client("owner").patch(path, json={"version": 3, "status": "done"})
-
-    assert review.json()["status"] == "in_review"
-    assert approved.json()["status"] == "approved"
-    assert bad.status_code == 422
-
-
 def test_a_stale_version_is_a_conflict(roles: RoleClients):
     kpi = created(roles)
     path = f"{kpis_path(roles)}/{kpi['id']}"
@@ -232,7 +218,7 @@ def test_changes_are_audited_with_old_and_new_values(roles: RoleClients, app: Fa
     kpi = created(roles, unit="%")
     path = f"{kpis_path(roles)}/{kpi['id']}"
     clock.advance(timedelta(minutes=1))
-    roles.client("editor").patch(path, json={"version": 1, "unit": "bps", "status": "in_review"})
+    roles.client("editor").patch(path, json={"version": 1, "unit": "bps"})
     clock.advance(timedelta(minutes=1))
     roles.client("editor").delete(path)
 
@@ -245,8 +231,8 @@ def test_changes_are_audited_with_old_and_new_values(roles: RoleClients, app: Fa
     assert created_entry.new is not None and created_entry.new["unit"] == "%"
     assert created_entry.actor_id == roles.user("editor").id
     assert created_entry.via == "user"
-    assert edited.old == {"unit": "%", "status": "draft"}
-    assert edited.new == {"unit": "bps", "status": "in_review"}
+    assert edited.old == {"unit": "%"}
+    assert edited.new == {"unit": "bps"}
     assert deleted.old is not None and deleted.old["unit"] == "bps"
     assert deleted.new is None
 
@@ -267,13 +253,13 @@ def test_activity_is_recorded(roles: RoleClients, clock):
     clock.advance(timedelta(minutes=1))
     roles.client("editor").patch(path, json={"version": 1, "unit": "%"})
     clock.advance(timedelta(minutes=1))
-    roles.client("owner").patch(path, json={"version": 2, "status": "approved"})
+    roles.client("owner").patch(path, json={"version": 2, "unit": "bps"})
     clock.advance(timedelta(minutes=1))
     roles.client("owner").delete(path)
 
     assert feed(roles) == [
         ("Owner", "kpi.deleted", "Net interest margin"),
-        ("Owner", "kpi.status_changed", "Net interest margin"),
+        ("Owner", "kpi.edited", "Net interest margin"),
         ("Editor", "kpi.edited", "Net interest margin"),
         ("Editor", "kpi.created", "Net interest margin"),
     ]

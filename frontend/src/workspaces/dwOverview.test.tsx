@@ -31,7 +31,6 @@ const WORKSPACE = {
   permissions: ["dw_schema.edit", "workspace.view", "kpi.view_review"],
   status: "active",
   archived_at: null,
-  require_distinct_approver: false,
   version: 1,
   created_at: "2026-01-05T09:00:00Z",
   updated_at: "2026-01-05T09:00:00Z",
@@ -162,7 +161,6 @@ function kpi(n: number, review_state: string) {
     id: `b0000000-0000-4000-8000-00000000000${n}`,
     name: `KPI ${n}`,
     review_state,
-    status: "approved",
     origin: "user",
   };
 }
@@ -259,15 +257,15 @@ describe("the Data Warehouse overview", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the score card and links it to the Score folder", async () => {
+  it("shows the score card and links it to Core Checks", async () => {
     renderApp(backend(), PATH);
 
     const card = await screen.findByRole("link", {
-      name: "Score 84, grade B. Open Score",
+      name: "Score 84, grade B. Open Core Checks",
     });
-    expect(card).toHaveAttribute("href", "?folder=dw%2Fscore");
-    expect(within(card).getByText("Data Warehouse score")).toBeInTheDocument();
-    expect(within(card).getByText("Open Score")).toBeInTheDocument();
+    expect(card).toHaveAttribute("href", "?folder=dw%2Fcore%2Fchecks");
+    expect(within(card).getByText("Checks score")).toBeInTheDocument();
+    expect(within(card).getByText("Open Core Checks")).toBeInTheDocument();
     expect(within(card).getByText("Grade B")).toBeInTheDocument();
     expect(within(card).getByText("81 · B")).toBeInTheDocument();
     expect(within(card).getByText("90 · A")).toBeInTheDocument();
@@ -305,6 +303,21 @@ describe("the Data Warehouse overview", () => {
       ["Core", "core", "In progress", "2", "12", "82%", "2", "81 B", "Open"],
       ["Mart", "mart", "In progress", "1", "3", "95%", "0", "90 A", "Open"],
     ]);
+  });
+
+  it("links each Layer's score to its own Checks page", async () => {
+    renderApp(backend(), PATH);
+
+    const table = await screen.findByRole("table", { name: "Layers" });
+    for (const [name, layer] of [
+      ["Staging", "staging"],
+      ["Core", "core"],
+      ["Mart", "mart"],
+    ]) {
+      expect(
+        within(table).getByRole("link", { name: `Open ${name} Checks` }),
+      ).toHaveAttribute("href", `?folder=dw%2F${layer}%2Fchecks`);
+    }
   });
 
   it("opens a Layer from its row", async () => {

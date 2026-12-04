@@ -42,7 +42,7 @@ _CHANGES = "dawam.audit.changes"
 @dataclass(frozen=True)
 class AuditContext:
     """Who made a transaction's latest audited change, and how: for code that reacts to
-    the change in the same transaction (e.g. revoking a Layer's approval) and records it
+    the change in the same transaction (e.g. a derived record) and records it
     under the same actor and channel."""
 
     actor_id: uuid.UUID | None

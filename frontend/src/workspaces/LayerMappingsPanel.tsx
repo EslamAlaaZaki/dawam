@@ -170,7 +170,13 @@ export function LayerMappingsPanel({
   const suggestions = useMappingSuggestions(workspace.id, layer, editable);
   const start = useStartMappingDraft(workspace.id, layer);
   const [chosen, setChosen] = useState<string | null>(initialTableId ?? null);
+  // A link from the Checks page also opens one column of that table.
+  const linkedColumn =
+    initialTableId && params.get("table") === initialTableId
+      ? params.get("column")
+      : null;
   const [search, setSearch] = useState("");
+  const [leftLink, setLeftLink] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<"mappings" | "suggested">(
     params.get("tab") === "suggested" && editable ? "suggested" : "mappings",
@@ -359,6 +365,10 @@ export function LayerMappingsPanel({
   const shown = list.filter((t) => t.name.toLowerCase().includes(needle));
   // The chosen table, or the first one the search leaves.
   const selected = shown.find((t) => t.id === chosen) ?? shown[0] ?? null;
+  // The Checks link's `column` opens a row once: leaving its table ends it.
+  if (selected && !leftLink && selected.id !== initialTableId) {
+    setLeftLink(true);
+  }
   const groups: [string, DwTableSummary[]][] = [];
   for (const table of shown) {
     const group = groups.find(([kind]) => kind === table.kind);
@@ -580,6 +590,9 @@ export function LayerMappingsPanel({
               table={selected}
               covered={byTable.get(selected.id)}
               layerName={copy.name}
+              initialColumnId={
+                !leftLink && selected.id === initialTableId ? linkedColumn : null
+              }
               waiting={pending.filter((s) => s.table_id === selected.id).length}
               canDraft={editable && why === null}
               onRedraft={() => requestRun(selected.id, selected.name)}
@@ -793,6 +806,7 @@ function TableMappingView({
   table,
   covered,
   layerName,
+  initialColumnId,
   waiting,
   canDraft,
   onRedraft,
@@ -803,6 +817,8 @@ function TableMappingView({
   table: DwTableSummary;
   covered: Counts | undefined;
   layerName: string;
+  /** A column whose row opens with the table. */
+  initialColumnId: string | null;
   /** This table's suggestions waiting in Suggested. */
   waiting: number;
   /** Whether a run may start now (an editor, nothing going). */
@@ -905,6 +921,7 @@ function TableMappingView({
           tableId={table.id}
           tableName={table.name}
           layerName={layerName}
+          initialColumnId={initialColumnId}
           header={header}
         />
       )}
@@ -917,18 +934,20 @@ function MappedTable({
   tableId,
   tableName,
   layerName,
+  initialColumnId,
   header,
 }: {
   workspace: Workspace;
   tableId: string;
   tableName: string;
   layerName: string;
+  initialColumnId: string | null;
   header: (extra?: ReactNode) => ReactNode;
 }) {
   const mapping = useTableMapping(workspace.id, tableId);
   const columns = useDwTable(workspace.id, tableId);
   const editable = allows(workspace, "dw_schema.edit");
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(initialColumnId);
   const [branchId, setBranchId] = useState<string | null>(null);
 
   if (mapping.isPending) {

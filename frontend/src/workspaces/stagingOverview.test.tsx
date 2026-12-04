@@ -32,7 +32,6 @@ const WORKSPACE = {
   permissions: ["dw_schema.edit", "workspace.view"],
   status: "active",
   archived_at: null,
-  require_distinct_approver: false,
   version: 1,
   created_at: "2026-01-05T09:00:00Z",
   updated_at: "2026-01-05T09:00:00Z",
@@ -120,9 +119,17 @@ const SCORE = {
     check("error", "core"),
   ],
   checks_passed: 0,
+  disabled_checks: [],
 };
 
-function backend(tables: DwTableSummary[], score: object | null = SCORE) {
+/** The source a table's mapping names, by table id. */
+type Sources = Record<string, { code: string; schema: string }>;
+
+function backend(
+  tables: DwTableSummary[],
+  score: object | null = SCORE,
+  sources: Sources = {},
+) {
   return (r: ApiRequest) => {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/v1/me":
@@ -154,8 +161,8 @@ function backend(tables: DwTableSummary[], score: object | null = SCORE) {
             review_flags: [],
             system_id: null,
             system_name: null,
-            system_code: null,
-            source_db_schema: null,
+            system_code: sources[t.id]?.code ?? null,
+            source_db_schema: sources[t.id]?.schema ?? null,
             source_table_name: null,
             version: 1,
             edited_fields: [],
@@ -219,15 +226,15 @@ describe("the Staging overview", () => {
       within(mappings).getByText("18 columns, generated 1:1 from the source"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Tables:/ })).toBeNull();
-    const evaluation = await screen.findByRole("link", {
-      name: /^Evaluation: score 72/,
+    const checks = await screen.findByRole("link", {
+      name: /^Checks score 72/,
     });
-    expect(within(evaluation).getByText("Grade C")).toBeInTheDocument();
+    expect(within(checks).getByText("Grade C")).toBeInTheDocument();
     // Only the staging checks count, not the core one.
-    expect(within(evaluation).getByText("2 warnings")).toBeInTheDocument();
-    expect(within(evaluation).queryByText(/error/)).not.toBeInTheDocument();
+    expect(within(checks).getByText("2 warnings")).toBeInTheDocument();
+    expect(within(checks).queryByText(/error/)).not.toBeInTheDocument();
     expect(
-      within(evaluation).getByText("Not part of the DW score"),
+      within(checks).getByText("Not part of the DW score"),
     ).toBeInTheDocument();
   });
 
@@ -237,10 +244,10 @@ describe("the Staging overview", () => {
       PATH,
     );
 
-    const evaluation = await screen.findByRole("link", {
-      name: /^Evaluation: not scored/,
+    const checks = await screen.findByRole("link", {
+      name: /^Checks: not scored/,
     });
-    expect(within(evaluation).getByText("Not scored")).toBeInTheDocument();
+    expect(within(checks).getByText("Not scored")).toBeInTheDocument();
     expect(screen.queryByText(/with naming issues/)).not.toBeInTheDocument();
   });
 
@@ -261,6 +268,54 @@ describe("the Staging overview", () => {
     ]);
     expect(cells(/CRM/)).toEqual(["CRMcrm", "crm", "1", "4", "0"]);
     expect(cells(/Other/)).toEqual(["Other", "-", "1", "4", "0"]);
+  });
+
+  it("lists the top failed checks below By Source System, with a link to Checks", async () => {
+    const failures = Array.from({ length: 6 }, () => check("warning", "staging"));
+    renderApp(
+      backend(TABLES, { ...SCORE, failed_checks: [...failures, check("error", "core")] }),
+      PATH,
+    );
+
+    const checks = await screen.findByRole("heading", {
+      name: "Top failed checks",
+    });
+    const systems = screen.getByRole("heading", { name: "By Source System" });
+    expect(
+      systems.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const section = checks.closest("section") as HTMLElement;
+    expect(within(section).getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(within(section).getByRole("link", { name: "All in Checks" }));
+    expect(await screen.findByText("Staging checks")).toBeInTheDocument();
+  });
+
+  it("hides the top failed checks when nothing fails", async () => {
+    renderApp(backend(TABLES, { ...SCORE, failed_checks: [] }), PATH);
+
+    await screen.findByRole("heading", { name: "By Source System" });
+    expect(
+      screen.queryByRole("heading", { name: "Top failed checks" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("groups a renamed Staging Table by its mapping's source, not Other", async () => {
+    const renamed = stagingTable(5, "cbs_banking_accounts");
+    renderApp(
+      backend([...TABLES.slice(0, 1), renamed], SCORE, {
+        [renamed.id]: { code: "cbs", schema: "banking" },
+      }),
+      PATH,
+    );
+
+    const table = await screen.findByRole("table");
+    const row = within(table).getByRole("row", { name: /Core Banking/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["Core Bankingcbs", "banking", "2", "8", "1"]);
+    expect(within(table).queryByRole("row", { name: /Other/ })).toBeNull();
   });
 
   it("opens a sub-folder from its card", async () => {

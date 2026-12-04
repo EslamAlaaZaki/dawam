@@ -45,7 +45,7 @@ from dawam.modules.warehouse import (
     ScoreService,
     ValidationService,
     hashed_staging_mappings,
-    install_approval_clock,
+    install_regeneration_clock,
     install_score_recalculation,
     staged_system_check,
     uninstall_score_recalculation,
@@ -134,8 +134,8 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
         ocr=lambda: services.ocr_engine or default_ocr(settings),
     )
 
-    # Revocations of a Layer's approval are timed like the change that caused them.
-    install_approval_clock(engine, services.clock)
+    # Regeneration offers are timed like the change that caused them.
+    install_regeneration_clock(engine, services.clock)
     # Every committed design change rescores the Data Warehouse, debounced (warehouse).
     scoring = ScoreService(
         engine,

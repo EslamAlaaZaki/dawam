@@ -3,12 +3,10 @@
 import {
   ArrowRight,
   ChevronDown,
-  CircleCheck,
   CircleX,
   Gauge,
+  MessageCircle,
   Pencil,
-  RefreshCw,
-  TriangleAlert,
 } from "lucide-react";
 import { type ReactNode } from "react";
 
@@ -24,36 +22,28 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import {
+  explainPrompt,
+  failedCheckContext,
+  type AssistantRequest,
+} from "./assistantRequests";
+import {
+  GRADE_VARIANTS,
+  PassingChecks,
+  RunChecksButton,
+  RunError,
+  RunFailedStrip,
+  SEVERITY_VARIANTS,
+  Trend,
+  dateTime,
+  deltaText,
+  gradeOf,
+  plural,
+} from "./checksParts";
 import { FixImpacts } from "./FixImpacts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { openFlags } from "./stagingReview";
 import { misfit } from "./stagingTypeFit";
-
-const GRADE_VARIANTS = {
-  A: "success",
-  B: "success",
-  C: "warning",
-  D: "danger",
-  F: "danger",
-} as const;
-
-/** The grades' floors, as the score applies them (an unresolved error caps at C). */
-const gradeOf = (score: number) =>
-  score >= 90
-    ? "A"
-    : score >= 80
-      ? "B"
-      : score >= 70
-        ? "C"
-        : score >= 60
-          ? "D"
-          : "F";
-
-const SEVERITY_VARIANTS = {
-  error: "danger",
-  warning: "warning",
-  info: "neutral",
-} as const;
 
 type Fix = "rename" | "review" | "drop" | "edit" | null;
 
@@ -116,24 +106,6 @@ const FIX_LABELS: Record<Exclude<Fix, null>, string> = {
   drop: "Drop in Mappings",
   edit: "Edit in Mappings",
 };
-
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
-
-const dateTime = (iso: string) =>
-  new Date(iso).toLocaleString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 
 /** What a fix button opens in Mappings: a column's Edit dialog, or the table's Rename. */
 export type MappingsTarget = { column?: string; rename?: boolean };
@@ -198,46 +170,59 @@ function fixTarget(
 }
 
 /**
- * The Staging Layer's Evaluation page: its score (kept apart from the Data Warehouse score),
+ * The Staging Layer's Checks page: its score (kept apart from the Data Warehouse score),
  * the trend, and the five checks it is scored on, each failing one with the objects at fault
- * and a button that opens Mappings ready to fix it. A scoring run that failed is shown, with
- * a retry for owners and editors.
+ * and Explain and a button that opens Mappings ready to fix it. A scoring run that failed is
+ * shown; Run checks, for owners and editors, scores again.
  */
-export function StagingEvaluationPanel({
+export function StagingChecksPanel({
   workspace,
   onOpenMappings,
+  onAsk,
 }: {
   workspace: Workspace;
   /** Opens Staging Mappings, with a table and a column (or its Rename) ready to fix. */
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
+  /** Asks the assistant about a failed check. */
+  onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
   const score = useScore(workspace.id);
   const history = useScoreHistory(workspace.id);
   const mappings = useStagingMappings(workspace.id);
-  const retry = useRecalculateScore(workspace.id);
-  const canFix = allows(workspace, "dw_schema.edit");
-  const canImpacts =
-    allows(workspace, "change_set.review") && workspace.status !== "archived";
+  const run = useRecalculateScore(workspace.id);
+  const active = workspace.status !== "archived";
+  const canRun = allows(workspace, "dw_schema.edit") && active;
+  const canAsk = allows(workspace, "assistant.ask") && active;
+  const canImpacts = allows(workspace, "change_set.review") && active;
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
     facts?: ReactNode,
   ) => (
     <header className="flex flex-col gap-2 border-b border-border pb-5">
-      <h3
-        id="folder-title"
-        className={cn(h3Classes, "flex flex-wrap items-center gap-x-2 gap-y-1")}
-      >
-        Staging evaluation
-        {grade && <Badge variant={GRADE_VARIANTS[grade]}>Grade {grade}</Badge>}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h3
+          id="folder-title"
+          className={cn(
+            h3Classes,
+            "flex flex-wrap items-center gap-x-2 gap-y-1",
+          )}
+        >
+          Staging checks
+          {grade && (
+            <Badge variant={GRADE_VARIANTS[grade]}>Grade {grade}</Badge>
+          )}
+        </h3>
+        {facts && canRun && <RunChecksButton run={run} layerName="Staging" />}
+      </div>
       <p className="max-w-prose text-sm text-muted-foreground">
         Staging is scored on naming and traceability only. Its score is kept
-        apart from the Data Warehouse score, and the Layer has no approval gate.
+        apart from the Data Warehouse score.
       </p>
       {facts && (
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
       )}
+      <RunError run={run} />
     </header>
   );
 
@@ -289,12 +274,27 @@ export function StagingEvaluationPanel({
     (mappings.data?.tables ?? []).map((t) => [t.table_id, t]),
   );
 
-  const rows = CHECKS.map((check) => ({
+  // Checks an owner disabled are left out of the score: they are not counted or listed as failing.
+  const disabled = score.data.disabled_checks.filter((d) =>
+    CHECKS.some((c) => c.code === d.check_code),
+  );
+  const disabledCodes = new Set(disabled.map((d) => d.check_code));
+  const applicable = CHECKS.filter((c) => !disabledCodes.has(c.code));
+  const rows = applicable.map((check) => ({
     check,
     items: failed.filter((f) => f.check_code === check.code),
   }));
-  const failing = rows.filter((r) => r.items.length > 0).length;
-  const issueTables = new Set(failed.map((f) => f.table_id)).size;
+  // Failing checks first, errors then warnings; a stable sort keeps the list's order.
+  const failingRows = rows
+    .filter((r) => r.items.length > 0)
+    .sort(
+      (a, b) =>
+        (a.items[0]?.severity === "error" ? 0 : 1) -
+        (b.items[0]?.severity === "error" ? 0 : 1),
+    );
+  const passing = rows
+    .filter((r) => r.items.length === 0)
+    .map((r) => ({ ...r.check, group: r.check.group }));
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
@@ -320,34 +320,10 @@ export function StagingEvaluationPanel({
       )}
 
       {failedAt && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-l-2 border-border border-l-danger bg-danger-subtle px-3 py-2.5 text-sm"
-        >
-          <TriangleAlert
-            aria-hidden
-            className="size-4 shrink-0 text-danger-strong"
-          />
-          <span className="min-w-56 flex-1">
-            <b className="font-medium text-danger-strong">
-              The last scoring run failed
-            </b>{" "}
-            at {time(failedAt)}. What you see is the score from{" "}
-            {time(score.data.calculated_at)}.
-            {retry.isError && <ErrorText>{retry.error.message}</ErrorText>}
-          </span>
-          {canFix && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={retry.isPending}
-              onClick={() => retry.mutate()}
-            >
-              <RefreshCw aria-hidden />
-              Retry scoring
-            </Button>
-          )}
-        </div>
+        <RunFailedStrip
+          failedAt={failedAt}
+          scoredAt={score.data.calculated_at}
+        />
       )}
 
       <section
@@ -360,7 +336,7 @@ export function StagingEvaluationPanel({
             className="flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4 [&_svg]:text-subtle-foreground"
           >
             <Gauge aria-hidden />
-            Staging score
+            Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
             {Math.round(value)}
@@ -379,31 +355,31 @@ export function StagingEvaluationPanel({
               <>
                 {delta === null
                   ? ""
-                  : `${delta === 0 ? "No change" : delta > 0 ? `Up ${delta}` : `Down ${-delta}`} since the last run. `}
+                  : `${deltaText(delta)} since the last run. `}
                 Not part of the Data Warehouse score.
               </>
             )}
           </p>
         </div>
-        <Trend runs={runs} />
+        <Trend runs={runs} name="Staging checks score" />
       </section>
 
       <section aria-labelledby="checks-title" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-col gap-1">
           <h4
             id="checks-title"
             className="text-xs font-medium tracking-wide text-subtle-foreground uppercase"
           >
-            Checks
+            Results
           </h4>
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {failed.length > 0
-              ? `${failing} of 5 failing · ${plural(failed.length, "issue", "issues")} on ${plural(issueTables, "table", "tables")}`
-              : `All 5 pass on all ${tableCount} tables`}
-          </span>
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {failingRows.length > 0
+              ? `${failingRows.length} of ${applicable.length} checks fail. Fix errors first.`
+              : `All ${applicable.length} checks pass.`}
+          </p>
         </div>
         <div className="flex flex-col overflow-hidden rounded-pill border border-border bg-surface-raised">
-          {rows.map(({ check, items }) => (
+          {failingRows.map(({ check, items }) => (
             <CheckRow
               key={check.code}
               check={check}
@@ -411,10 +387,15 @@ export function StagingEvaluationPanel({
               tableCount={tableCount}
               tables={tablesById}
               canImpacts={canImpacts}
+              canAsk={canAsk}
               workspace={workspace}
               onOpenMappings={onOpenMappings}
+              onAsk={onAsk}
             />
           ))}
+          {passing.length + disabled.length > 0 && (
+            <PassingChecks passing={passing} disabled={disabled} />
+          )}
         </div>
       </section>
     </section>
@@ -434,16 +415,20 @@ function CheckRow({
   tableCount,
   tables,
   canImpacts,
+  canAsk,
   workspace,
   onOpenMappings,
+  onAsk,
 }: {
   check: (typeof CHECKS)[number];
   items: FailedCheck[];
   tableCount: number;
   tables: Map<string, StagingMappingTable>;
   canImpacts: boolean;
+  canAsk: boolean;
   workspace: Workspace;
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
+  onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
   const rowClasses = "grid items-center gap-x-3 gap-y-1 px-4 py-3";
   const title = (
@@ -453,24 +438,6 @@ function CheckRow({
       <span className="text-xs text-subtle-foreground">{meta(check)}</span>
     </span>
   );
-  if (items.length === 0) {
-    return (
-      <div
-        role="group"
-        aria-label={check.title}
-        className={cn(
-          rowClasses,
-          "grid-cols-[1.25rem_minmax(0,1fr)] border-b border-border last:border-b-0 sm:grid-cols-[1.25rem_minmax(0,1fr)_auto]",
-        )}
-      >
-        <CircleCheck aria-hidden className="size-4 text-success" />
-        {title}
-        <span className="col-start-2 text-sm text-muted-foreground sm:col-start-auto">
-          All {tableCount} tables pass
-        </span>
-      </div>
-    );
-  }
   const severity = items[0]?.severity ?? check.severity;
   const bad = new Set(items.map((f) => f.table_id)).size;
   return (
@@ -528,7 +495,23 @@ function CheckRow({
                   </span>
                   {found?.edited && <Badge>Edited by you</Badge>}
                 </span>
-                <span className="flex flex-wrap gap-1 sm:row-span-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
+                <span className="flex flex-wrap items-center gap-1 sm:row-span-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
+                  {canAsk && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      title="Asks the Assistant why this check failed"
+                      onClick={() =>
+                        onAsk({
+                          prompt: explainPrompt(item),
+                          context: failedCheckContext(item),
+                        })
+                      }
+                    >
+                      <MessageCircle aria-hidden />
+                      Explain
+                    </Button>
+                  )}
                   {check.fix ? (
                     <Button
                       type="button"
@@ -558,72 +541,5 @@ function CheckRow({
         </ul>
       </div>
     </details>
-  );
-}
-
-/** The Staging score of the last runs: dashed guides at 100 and 80, the latest point filled. */
-function Trend({ runs }: { runs: number[] }) {
-  const low = 60;
-  const pad = 6;
-  const x = (i: number) =>
-    runs.length < 2 ? 50 : pad + (i * (100 - 2 * pad)) / (runs.length - 1);
-  const y = (v: number) =>
-    pad + ((100 - Math.max(v, low)) * (100 - 2 * pad)) / (100 - low);
-  const label =
-    runs.length === 0
-      ? "No runs yet"
-      : `Staging score over the last ${plural(runs.length, "run", "runs")}, from ${Math.round(runs[0] ?? 0)} to ${Math.round(runs[runs.length - 1] ?? 0)}`;
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div role="img" aria-label={label} className="relative h-16">
-        <svg
-          aria-hidden
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="absolute inset-0 size-full overflow-visible"
-        >
-          {[100, 80].map((v) => (
-            <line
-              key={v}
-              x1="0"
-              x2="100"
-              y1={y(v)}
-              y2={y(v)}
-              strokeDasharray="2 3"
-              vectorEffect="non-scaling-stroke"
-              className="stroke-border"
-            />
-          ))}
-          {runs.length > 1 && (
-            <polyline
-              points={runs.map((v, i) => `${x(i)},${y(v)}`).join(" ")}
-              fill="none"
-              strokeWidth="2"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              className="stroke-primary"
-            />
-          )}
-        </svg>
-        {runs.map((v, i) => (
-          <i
-            key={i}
-            aria-hidden
-            style={{ left: `${x(i)}%`, top: `${y(v)}%` }}
-            className={cn(
-              "absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary",
-              i === runs.length - 1
-                ? "size-2 bg-primary"
-                : "size-1.5 bg-surface-raised",
-            )}
-          />
-        ))}
-      </div>
-      <div className="flex justify-between text-xs text-subtle-foreground tabular-nums">
-        <span>{runs.length} runs ago</span>
-        <span>Latest run</span>
-      </div>
-    </div>
   );
 }

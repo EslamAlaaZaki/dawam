@@ -221,20 +221,6 @@ def test_a_platform_change_before_setup_is_refused(roles: RoleClients):
     assert response.json()["error"]["code"] == "not_set_up"
 
 
-def test_accepting_a_platform_change_returns_approved_layers_to_draft(warehouse: RoleClients):
-    staged_system(warehouse)
-    approvals = f"{base(warehouse)}/approvals"
-    for layer in ("core", "mart"):
-        moved = warehouse.client("owner").put(f"{approvals}/{layer}", json={"status": "approved"})
-        assert moved.status_code == 200, moved.text
-    proposed = platform_change(warehouse, "sqlserver").json()
-
-    accept(warehouse, proposed["change_set_id"])
-
-    items = warehouse.client("viewer").get(approvals).json()["items"]
-    assert {i["layer"]: i["status"] for i in items} == {"core": "draft", "mart": "draft"}
-
-
 def test_names_the_new_platform_cannot_hold_are_flagged_not_renamed(warehouse: RoleClients):
     system = add_system(warehouse)
     seed(warehouse, system, "public", {"customers": [("id", "integer"), ("top", "integer")]})

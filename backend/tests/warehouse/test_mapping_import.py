@@ -136,7 +136,6 @@ def test_a_changed_mapping_becomes_a_pending_import_change_set_and_nothing_else(
         "sql_expression": "UPPER(crm_customer.full_name)",
         "transformation_rule": "Upper-case the name",
     }
-    approvals = warehouse.client("viewer").get(f"{base(warehouse)}/approvals").json()
     before = get_mapping(warehouse, model["mart"]["id"])
 
     dry = upload(warehouse, sheet_bytes([changed]))
@@ -152,7 +151,6 @@ def test_a_changed_mapping_becomes_a_pending_import_change_set_and_nothing_else(
     assert (item["object_type"], item["operation"]) == ("column_mapping", "update")
     assert item["payload"]["sql_expression"] == "UPPER(crm_customer.full_name)"
     assert get_mapping(warehouse, model["mart"]["id"]) == before
-    assert warehouse.client("viewer").get(f"{base(warehouse)}/approvals").json() == approvals
 
     accepted = warehouse.client("editor").post(
         f"/api/v1/workspaces/{warehouse.workspace_id}/change-sets/{body['change_set_id']}/accept",

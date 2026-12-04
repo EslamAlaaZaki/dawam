@@ -10,7 +10,7 @@ that table. The offer is a ``regeneration`` notification to the owners and edito
 to the Generate Core layer / Generate Mart layer buttons (or Regenerate this table) on the
 Model page, whose job ends in suggestions the member accepts or rejects in Model > Suggested.
 
-Like the score trigger and the Layer Approval, this module does not rely on each writer: it
+Like the score trigger, this module does not rely on each writer: it
 reads what a transaction audited (``audited_changes``) just before it commits and writes the
 offer in that transaction. A change whose origin is regeneration or propagation (its audit
 channel) never offers anything, and the mapping writes of an accepted change never note
@@ -22,6 +22,7 @@ only once the Data Warehouse has been generated (a Core or Mart table carries a
 from __future__ import annotations
 
 import uuid
+import weakref
 from collections.abc import Iterable, Sequence
 
 import sqlalchemy as sa
@@ -30,10 +31,22 @@ from sqlalchemy.orm import Session
 from dawam.modules.audit import AuditedChange, audited_changes
 from dawam.modules.notifications import NotificationService
 from dawam.modules.workspaces import WorkspaceService
-from dawam.platform.clock import Clock
+from dawam.platform.clock import Clock, system_clock
 
-from .approvals import installed_clock
 from .tables import DataWarehouseRecord, DwColumnRecord, DwTableRecord, LineageEdgeRecord
+
+_CLOCKS: weakref.WeakKeyDictionary[sa.Engine, Clock] = weakref.WeakKeyDictionary()
+
+
+def install_clock(engine: sa.Engine, clock: Clock) -> None:
+    """Time the offers made by sessions of ``engine`` with ``clock`` (default: the system's)."""
+    _CLOCKS[engine] = clock
+
+
+def installed_clock(engine: object) -> Clock:
+    """The clock ``install_clock`` gave sessions of ``engine`` (default: the system's)."""
+    return _CLOCKS.get(engine, system_clock) if isinstance(engine, sa.Engine) else system_clock
+
 
 MODEL_LAYERS = ("core", "mart")
 """The Layers the generator writes (``model_service`` imports this module's caller)."""

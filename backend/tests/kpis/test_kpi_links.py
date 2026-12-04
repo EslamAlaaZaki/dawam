@@ -220,26 +220,6 @@ def test_link_changes_are_audited(roles: RoleClients, model, app, clock):
     assert second.new == {"links": [model["rate"]["id"]]}
 
 
-def test_a_structural_edit_returns_an_approved_kpi_to_draft(roles: RoleClients, model):
-    kpi = created(roles)
-    path = f"{kpis_path(roles)}/{kpi['id']}"
-    approve = roles.client("owner").patch(path, json={"version": 1, "status": "approved"})
-    assert approve.json()["status"] == "approved"
-
-    text = roles.client("editor").patch(path, json={"version": 2, "definition": "Reworded"})
-    linked = put_links(roles, kpi, [model["amount"]["id"]], version=3)
-    after_links = roles.client("editor").get(path).json()
-    roles.client("owner").patch(path, json={"version": 4, "status": "approved"})
-    formula = roles.client("editor").patch(
-        path, json={"version": 5, "formula_sql": "SELECT SUM(amount) FROM fact_loan"}
-    )
-
-    assert text.json()["status"] == "approved"
-    assert linked.status_code == 200
-    assert after_links["status"] == "draft"
-    assert formula.json()["status"] == "draft"
-
-
 def patch_formula(roles: RoleClients, kpi: dict, sql: str):
     return roles.client("editor").patch(
         f"{kpis_path(roles)}/{kpi['id']}", json={"version": kpi["version"], "formula_sql": sql}

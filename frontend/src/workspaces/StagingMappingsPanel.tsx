@@ -103,7 +103,7 @@ export function StagingMappingsPanel({
   initialRename = false,
 }: {
   workspace: Workspace;
-  /** A table to open with (the Evaluation page links to one). */
+  /** A table to open with (the Checks page links to one). */
   initialTableId?: string | null;
   /** Opens that column's Edit dialog. */
   initialColumnId?: string | null;

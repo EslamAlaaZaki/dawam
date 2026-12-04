@@ -241,17 +241,14 @@ function TargetRows({ initial }: { initial: readonly KpiTarget[] }) {
 
 /**
  * The Add / Edit KPI fields, in sections ("Documented under" shows in the dialog header,
- * see `DocumentedUnder`). `owners` are the owners already in use, offered as suggestions;
- * `children` is extra content for the Ownership section (the Edit form's Status).
+ * see `DocumentedUnder`). `owners` are the owners already in use, offered as suggestions.
  */
 export function KpiFields({
   initial,
   owners,
-  children,
 }: {
   initial?: Kpi;
   owners: readonly string[];
-  children?: ReactNode;
 }) {
   const ownerId = useId();
   const ownersId = useId();
@@ -356,9 +353,7 @@ export function KpiFields({
         <div>
           <h4 className={sectionHeading}>Ownership</h4>
           <p className={sectionHint}>
-            {children
-              ? "Who answers for the number, how often it refreshes and where it stands."
-              : "Who answers for the number and how often it refreshes."}
+            Who answers for the number and how often it refreshes.
           </p>
         </div>
         <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
@@ -388,7 +383,6 @@ export function KpiFields({
             options={REFRESH_FREQUENCIES}
             value={initial?.refresh_frequency ?? ""}
           />
-          {children}
         </div>
       </section>
 

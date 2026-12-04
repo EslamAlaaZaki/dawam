@@ -229,6 +229,7 @@ export function ModelPanel({
   const [view, setView] = useState<"tables" | "diagram">("tables");
   const [chosen, setChosen] = useState<string | null>(params.get("table"));
   const [search, setSearch] = useState("");
+  const [leftLink, setLeftLink] = useState(false);
   const [suggestedSearch, setSuggestedSearch] = useState("");
   const [filter, setFilter] = useState<SuggestedFilter>("all");
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -543,6 +544,10 @@ export function ModelPanel({
   const needle = search.trim().toLowerCase();
   const visible = list.filter((t) => !needle || t.name.toLowerCase().includes(needle));
   const selected = visible.find((t) => t.id === chosen) ?? visible[0] ?? null;
+  // The Checks link's `column` and `rename` open a dialog once: leaving its table ends them.
+  if (selected && !leftLink && selected.id !== params.get("table")) {
+    setLeftLink(true);
+  }
 
   const explorer = (
     <MappingsExplorer
@@ -620,6 +625,7 @@ export function ModelPanel({
           key={selected.id}
           workspace={workspace}
           tableId={selected.id}
+          linked={!leftLink}
           summary={selected}
           names={names}
           references={references}
@@ -909,6 +915,7 @@ function ResultStrip({
 function TableDetail({
   workspace,
   tableId,
+  linked: linkLive,
   summary,
   names,
   references,
@@ -925,6 +932,8 @@ function TableDetail({
 }: {
   workspace: Workspace;
   tableId: string;
+  /** Whether the page URL's `column` and `rename` are still to be used. */
+  linked: boolean;
   summary: DwTableSummary;
   names: Map<string, string>;
   references: Reference[];
@@ -943,8 +952,16 @@ function TableDetail({
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
-  const [dialog, setDialog] = useState<"edit" | "column" | "delete" | "index" | null>(null);
-  const [editingColumn, setEditingColumn] = useState<string | null>(null);
+  // A link from the Checks page opens the table's Edit dialog (`rename`) or one column's
+  // (`column`) at once.
+  const params = useSearchParams();
+  const linked = linkLive && params.get("table") === tableId;
+  const [dialog, setDialog] = useState<"edit" | "column" | "delete" | "index" | null>(
+    linked && params.get("rename") === "1" ? "edit" : null,
+  );
+  const [editingColumn, setEditingColumn] = useState<string | null>(
+    linked ? params.get("column") : null,
+  );
   const [editingIndex, setEditingIndex] = useState<string | null>(null);
   // A menu item that opens a dialog keeps the menu from taking focus back to its trigger,
   // which would close the dialog it just opened.

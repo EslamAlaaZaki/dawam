@@ -22,7 +22,6 @@ REFRESH_MAX_LENGTH = 100
 TARGET_TEXT_MAX_LENGTH = 100
 MAX_TARGETS = 20
 
-STATUSES = ("draft", "in_review", "approved")
 ORIGINS = ("user", "ai", "rule")
 REVIEW_STATES = ("live", "suggested", "accepted", "rejected")
 CATALOG_STATES = ("live", "accepted")
@@ -31,12 +30,11 @@ score, exports and the assistant read; suggested and rejected KPIs are left out.
 
 
 class KpiRecord(Base):
-    """A documented KPI (spec §6.13). ``status`` is its sign-off; ``review_state`` is apart
-    from it and says whether an AI suggestion was accepted or rejected."""
+    """A documented KPI (spec §6.13). ``review_state`` says whether an AI suggestion was
+    accepted or rejected."""
 
     __tablename__ = "kpis"
     __table_args__ = (
-        sa.CheckConstraint("status IN ('draft', 'in_review', 'approved')", name="status"),
         sa.CheckConstraint("origin IN ('user', 'ai', 'rule')", name="origin"),
         sa.CheckConstraint(
             "review_state IN ('live', 'suggested', 'accepted', 'rejected')", name="review_state"
@@ -73,8 +71,6 @@ class KpiRecord(Base):
     System its tables (``schema.table``); under the Data Warehouse tables of two or more
     Source Systems (``SYSTEM.schema.table``) or of the DW model (``core.table``); empty for
     any other KPI."""
-    status: Mapped[str] = mapped_column(sa.String(16))
-    """The sign-off: ``draft``, ``in_review`` or ``approved``."""
     review_state: Mapped[str] = mapped_column(sa.String(16), default="live", server_default="live")
     """``live``: added by hand or by a rule; ``suggested``: an AI suggestion waiting for a
     decision; ``accepted``: a suggestion someone accepted; ``rejected``: one someone

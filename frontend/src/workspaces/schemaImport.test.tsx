@@ -53,7 +53,6 @@ function workspace(role: WorkspaceRole): Workspace {
     version: 1,
     status: "active",
     archived_at: null,
-    require_distinct_approver: false,
     created_at: "2026-01-05T09:00:00Z",
     updated_at: "2026-01-05T09:00:00Z",
   };
