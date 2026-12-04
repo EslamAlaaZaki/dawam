@@ -319,7 +319,7 @@ describe("the Staging Checks page", () => {
     ).toHaveTextContent("Grade B");
     expect(
       screen.getByText(
-        "Staging is scored on naming and traceability only. Its score is kept apart from the Data Warehouse score, and the Layer has no approval gate.",
+        "Staging is scored on naming and traceability only. Its score is kept apart from the Data Warehouse score.",
       ),
     ).toBeInTheDocument();
     expect(

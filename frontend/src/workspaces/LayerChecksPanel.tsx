@@ -15,10 +15,8 @@ import { type ReactNode } from "react";
 
 import { useDwTables } from "../api/dwModel";
 import {
-  useLayerApprovals,
   useRecalculateScore,
   useScore,
-  useScoreGates,
   useScoreHistory,
   type FailedCheck,
 } from "../api/score";
@@ -277,9 +275,6 @@ const SEVERITY_ICONS: Record<Severity, string> = {
 const countLabel = (n: number, severity: Severity) =>
   severity === "info" ? `${n} info` : plural(n, severity, `${severity}s`);
 
-const capitalise = (text: string) =>
-  text.charAt(0).toUpperCase() + text.slice(1);
-
 /** A check the backend reports that this page has no entry for: its own title and hint. */
 function unknownCheck(item: FailedCheck): Check {
   return {
@@ -302,7 +297,7 @@ function linkedTable(item: FailedCheck): string {
 const rowClasses = "grid items-center gap-x-3 gap-y-1 px-4 py-3";
 
 /**
- * The Core or Mart Layer's Checks page: its rule-based score, the approval line, the trend and
+ * The Core or Mart Layer's Checks page: its rule-based score, the trend and
  * the checks it is scored on. Each failing check lists the objects at fault, with Explain and
  * either the button that opens Model or Mappings ready to fix it or, for a design change,
  * Propose fix. Run checks scores again (owners and editors).
@@ -326,8 +321,6 @@ export function LayerChecksPanel({
   const name = LAYER_NAMES[layer];
   const score = useScore(workspace.id);
   const history = useScoreHistory(workspace.id);
-  const gates = useScoreGates(workspace.id);
-  const approvals = useLayerApprovals(workspace.id);
   const tables = useDwTables(workspace.id, layer);
   const run = useRecalculateScore(workspace.id);
   const active = workspace.status !== "archived";
@@ -371,11 +364,7 @@ export function LayerChecksPanel({
     </header>
   );
 
-  if (
-    score.isPending ||
-    (!score.isError &&
-      (history.isPending || gates.isPending || approvals.isPending))
-  ) {
+  if (score.isPending || (!score.isError && history.isPending)) {
     return <Loading />;
   }
   const checks = CHECKS.filter((c) => !c.only || c.only === layer);
@@ -383,7 +372,7 @@ export function LayerChecksPanel({
     (score.data?.disabled_checks ?? []).map((d) => d.check_code),
   );
   const applicable = checks.filter((c) => !disabledCodes.has(c.code));
-  const description = `${name} is scored by ${applicable.length} fixed rules, not by AI. The score counts toward the Data Warehouse score and decides whether the Layer can be approved.`;
+  const description = `${name} is scored by ${applicable.length} fixed rules, not by AI. The score counts toward the Data Warehouse score.`;
 
   if (score.isError) {
     return (
@@ -428,54 +417,6 @@ export function LayerChecksPanel({
   const delta = previous === undefined ? null : Math.round(value - previous);
   const columnCount = tables.data?.reduce((n, t) => n + t.column_count, 0);
   const failedAt = score.data.last_failure_at;
-
-  // The approval line: why the Layer can't be approved, or that it can (or already is).
-  const gate = gates.data?.find((g) => g.layer === layer);
-  const minimum = gate?.configured ? gate.min_score : undefined;
-  const statusOf = (l: Layer) =>
-    approvals.data?.find((a) => a.layer === l)?.status;
-  const reasons: string[] = [];
-  if (errors > 0) {
-    reasons.push(`${plural(errors, "error", "errors")} to fix`);
-  }
-  if (minimum !== undefined && value < minimum) {
-    reasons.push(`under the minimum of ${minimum}`);
-  }
-  const coreStatus = statusOf("core");
-  if (
-    layer === "mart" &&
-    coreStatus !== undefined &&
-    coreStatus !== "approved"
-  ) {
-    reasons.push("Core isn't approved yet");
-  }
-  const approval =
-    statusOf(layer) === "approved" ? (
-      <>
-        <Badge variant="success" dot>
-          Approved
-        </Badge>
-        <span>This Layer is approved.</span>
-      </>
-    ) : reasons.length > 0 ? (
-      <>
-        <Badge variant="danger" dot>
-          Can&apos;t be approved
-        </Badge>
-        <span>{capitalise(reasons.join(", "))}</span>
-      </>
-    ) : (
-      <>
-        <Badge variant="success" dot>
-          Ready to approve
-        </Badge>
-        <span>
-          {minimum !== undefined
-            ? `No errors, above the minimum of ${minimum}`
-            : "No errors"}
-        </span>
-      </>
-    );
 
   // Failing checks first, errors then warnings then info; a stable sort keeps the list's order.
   const byCode = new Map<string, FailedCheck[]>();
@@ -559,14 +500,8 @@ export function LayerChecksPanel({
               `${deltaText(delta)} since the last run.`
             )}
           </p>
-          <p
-            aria-label="Approval"
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
-          >
-            {approval}
-          </p>
         </div>
-        <Trend runs={runs} name={`${name} checks score`} minimum={minimum} />
+        <Trend runs={runs} name={`${name} checks score`} />
       </section>
 
       <section aria-labelledby="checks-title" className="flex flex-col gap-3">
@@ -579,7 +514,7 @@ export function LayerChecksPanel({
           </h4>
           <p className="text-sm text-muted-foreground tabular-nums">
             {failing.length > 0
-              ? `${failing.length} of ${total} checks fail. Fix errors first: they hold the grade at C and block approval.`
+              ? `${failing.length} of ${total} checks fail. Fix errors first: they hold the grade at C.`
               : `All ${total} checks pass.`}
           </p>
         </div>

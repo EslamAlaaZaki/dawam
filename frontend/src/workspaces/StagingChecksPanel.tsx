@@ -217,7 +217,7 @@ export function StagingChecksPanel({
       </div>
       <p className="max-w-prose text-sm text-muted-foreground">
         Staging is scored on naming and traceability only. Its score is kept
-        apart from the Data Warehouse score, and the Layer has no approval gate.
+        apart from the Data Warehouse score.
       </p>
       {facts && (
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>

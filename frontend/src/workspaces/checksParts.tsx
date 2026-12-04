@@ -125,23 +125,18 @@ export function RunFailedStrip({
 }
 
 /**
- * A Layer's score over the last runs: a dashed guide at 100 and a second one at the minimum
- * (labelled), or at 80 when no minimum is set (unlabelled); the latest point filled.
+ * A Layer's score over the last runs: dashed guides at 100 and 80, the latest point filled.
  */
 export function Trend({
   runs,
   name,
-  minimum,
 }: {
   runs: number[];
   /** What was scored, for the chart's text alternative ("Core checks score"). */
   name: string;
-  /** The Layer's minimum score; omitted, the second guide is at 80 and has no label. */
-  minimum?: number;
 }) {
   const low = 60;
   const pad = 6;
-  const second = minimum ?? 80;
   const x = (i: number) =>
     runs.length < 2 ? 50 : pad + (i * (100 - 2 * pad)) / (runs.length - 1);
   const y = (v: number) =>
@@ -159,20 +154,16 @@ export function Trend({
           preserveAspectRatio="none"
           className="absolute inset-0 size-full overflow-visible"
         >
-          {[100, second].map((v, i) => (
+          {[100, 80].map((v) => (
             <line
-              key={i}
+              key={v}
               x1="0"
               x2="100"
               y1={y(v)}
               y2={y(v)}
-              strokeDasharray={i === 0 ? "2 3" : "4 3"}
+              strokeDasharray="2 3"
               vectorEffect="non-scaling-stroke"
-              className={
-                i === 0 || minimum === undefined
-                  ? "stroke-border"
-                  : "stroke-border-strong"
-              }
+              className="stroke-border"
             />
           ))}
           {runs.length > 1 && (
@@ -187,14 +178,6 @@ export function Trend({
             />
           )}
         </svg>
-        {minimum !== undefined && (
-          <span
-            style={{ top: `${y(minimum)}%` }}
-            className="absolute end-0 -translate-y-full text-xs text-subtle-foreground tabular-nums"
-          >
-            Minimum {minimum}
-          </span>
-        )}
         {runs.map((v, i) => (
           <i
             key={i}

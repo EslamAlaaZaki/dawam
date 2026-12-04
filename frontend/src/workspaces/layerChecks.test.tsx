@@ -218,32 +218,9 @@ const HISTORY = [
   [85.1, 90],
 ].map(([c, m]) => run(c!, m!));
 
-function gate(layer: string, min: number, configured = true) {
-  return {
-    layer,
-    min_score: min,
-    configured,
-    updated_by: null,
-    updated_at: null,
-  };
-}
-
-function approval(layer: string, status: string) {
-  return {
-    layer,
-    status,
-    approved_by: null,
-    approved_at: null,
-    last_editor_id: null,
-    last_edited_at: null,
-  };
-}
-
 interface Options {
   permissions?: string[];
   status?: string;
-  gates?: object[];
-  approvals?: object[];
   tables?: object;
 }
 
@@ -299,17 +276,6 @@ function backend(current: object, options: Options = {}) {
         return json(current);
       case `GET ${API}/data-warehouse/score/history`:
         return json({ items: HISTORY });
-      case `GET ${API}/data-warehouse/score/gates`:
-        return json({
-          items: options.gates ?? [gate("core", 80), gate("mart", 80)],
-        });
-      case `GET ${API}/data-warehouse/approvals`:
-        return json({
-          items: options.approvals ?? [
-            approval("core", "draft"),
-            approval("mart", "draft"),
-          ],
-        });
       case `POST ${API}/data-warehouse/score/recalculate`:
         return json(current);
     }
@@ -335,7 +301,7 @@ describe("the Core Checks page: header and score", () => {
     // 24 checks apply to Core (pii_in_mart is Mart only).
     expect(
       screen.getByText(
-        "Core is scored by 24 fixed rules, not by AI. The score counts toward the Data Warehouse score and decides whether the Layer can be approved.",
+        "Core is scored by 24 fixed rules, not by AI. The score counts toward the Data Warehouse score.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/10 tables · 112 columns/)).toHaveTextContent(
@@ -344,9 +310,11 @@ describe("the Core Checks page: header and score", () => {
     expect(screen.getByText("Checks score")).toBeInTheDocument();
     expect(screen.getByText("85")).toBeInTheDocument();
     expect(
-      screen.getByRole("img", { name: /^Core checks score over the last 3 runs/ }),
+      screen.getByRole("img", {
+        name: /^Core checks score over the last 3 runs/,
+      }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Minimum 80")).toBeInTheDocument();
+    expect(screen.queryByText(/^Minimum/)).toBeNull();
   });
 
   it("says the grade is capped while errors are unresolved", async () => {
@@ -364,21 +332,6 @@ describe("the Core Checks page: header and score", () => {
     expect(
       await screen.findByText("Up 4 since the last run."),
     ).toBeInTheDocument();
-  });
-
-  it("leaves the minimum unlabelled when none is configured", async () => {
-    renderApp(
-      backend(score(CORE_SCORED, []), {
-        gates: [gate("core", 0, false), gate("mart", 0, false)],
-      }),
-      core,
-    );
-
-    await screen.findByText("Checks score");
-    expect(screen.queryByText(/^Minimum/)).toBeNull();
-    expect(screen.getByLabelText("Approval")).toHaveTextContent(
-      "Ready to approveNo errors",
-    );
   });
 
   it("shows a failed run with Run checks in the header and no retry of its own", async () => {
@@ -408,77 +361,13 @@ describe("the Core Checks page: header and score", () => {
   });
 });
 
-describe("the approval line", () => {
-  it("says why the Layer can't be approved", async () => {
-    renderApp(
-      backend(
-        score([...CORE_SCORED.slice(0, 1), layerScore("core", 74.9, 10)]),
-      ),
-      core,
-    );
-
-    const line = await screen.findByLabelText("Approval");
-    expect(line).toHaveTextContent(
-      "Can't be approved3 errors to fix, under the minimum of 80",
-    );
-  });
-
-  it("is ready to approve with no errors above the minimum", async () => {
-    renderApp(backend(score(CORE_SCORED, [])), core);
-
-    expect(await screen.findByLabelText("Approval")).toHaveTextContent(
-      "Ready to approveNo errors, above the minimum of 80",
-    );
-  });
-
-  it("is Approved when the Layer already is", async () => {
-    renderApp(
-      backend(score(CORE_SCORED, []), {
-        approvals: [approval("core", "approved"), approval("mart", "draft")],
-      }),
-      core,
-    );
-
-    expect(await screen.findByLabelText("Approval")).toHaveTextContent(
-      "Approved",
-    );
-    expect(screen.queryByText(/Can't be approved/)).toBeNull();
-  });
-
-  it("names Core when the Mart's Core isn't approved yet", async () => {
-    const failed = [
-      failure("pii_in_mart", "info", "mart.snap.national_id_hash", "PII.", {
-        layer: "mart",
-      }),
-    ];
-    renderApp(backend(score(CORE_SCORED, failed)), mart);
-
-    expect(await screen.findByLabelText("Approval")).toHaveTextContent(
-      "Can't be approvedCore isn't approved yet",
-    );
-  });
-
-  it("lets the Mart be approved once Core is", async () => {
-    renderApp(
-      backend(score(CORE_SCORED, []), {
-        approvals: [approval("core", "approved"), approval("mart", "draft")],
-      }),
-      mart,
-    );
-
-    expect(await screen.findByLabelText("Approval")).toHaveTextContent(
-      "Ready to approve",
-    );
-  });
-});
-
 describe("the results", () => {
   it("counts the failing checks and lists them errors first", async () => {
     renderApp(backend(score(CORE_SCORED)), core);
 
     expect(
       await screen.findByText(
-        "6 of 24 checks fail. Fix errors first: they hold the grade at C and block approval.",
+        "6 of 24 checks fail. Fix errors first: they hold the grade at C.",
       ),
     ).toBeInTheDocument();
     const list = screen.getByRole("region", { name: "Results" });
@@ -655,7 +544,7 @@ describe("the results", () => {
     // 24 checks, one disabled: 23 apply; 6 fail, so 17 pass.
     expect(
       await screen.findByText(
-        "6 of 23 checks fail. Fix errors first: they hold the grade at C and block approval.",
+        "6 of 23 checks fail. Fix errors first: they hold the grade at C.",
       ),
     ).toBeInTheDocument();
     const passes = screen.getByRole("group", { name: "17 checks pass" });
@@ -900,7 +789,7 @@ describe("the Mart Checks page", () => {
     // pii_in_mart applies to Mart, fact_fk_is_lookup does not.
     expect(
       screen.getByText(
-        "1 of 24 checks fail. Fix errors first: they hold the grade at C and block approval.",
+        "1 of 24 checks fail. Fix errors first: they hold the grade at C.",
       ),
     ).toBeInTheDocument();
     const row = screen.getByRole("group", {

@@ -1,4 +1,4 @@
-// The Data Warehouse score's failed checks, gates and Layer approvals (spec §6.11, story 123).
+// The Data Warehouse score's failed checks (spec §6.11, story 123).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
@@ -87,45 +87,5 @@ export function useRecalculateScore(workspaceId: string) {
           queryKey: ["workspace", workspaceId, "score-history"],
         }),
       ]),
-  });
-}
-
-export type ScoreGate = components["schemas"]["ScoreGate"];
-
-/** The approval gate of Core and Mart: the minimum score and whether one is set. */
-export function useScoreGates(workspaceId: string) {
-  const client = useApiClient();
-  return useQuery({
-    queryKey: ["workspace", workspaceId, "score-gates"] as const,
-    queryFn: async () => {
-      const { data, error, response } = await client.GET(
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/score/gates",
-        { params: { path: { workspace_id: workspaceId } } },
-      );
-      if (error) {
-        throw new ApiError(response.status, error.error);
-      }
-      return data.items;
-    },
-  });
-}
-
-export type LayerApproval = components["schemas"]["LayerApproval"];
-
-/** The approval state of Core and Mart (Staging has none). */
-export function useLayerApprovals(workspaceId: string) {
-  const client = useApiClient();
-  return useQuery({
-    queryKey: ["workspace", workspaceId, "layer-approvals"] as const,
-    queryFn: async () => {
-      const { data, error, response } = await client.GET(
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/approvals",
-        { params: { path: { workspace_id: workspaceId } } },
-      );
-      if (error) {
-        throw new ApiError(response.status, error.error);
-      }
-      return data.items;
-    },
   });
 }
