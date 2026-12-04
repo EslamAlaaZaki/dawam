@@ -278,7 +278,7 @@ const TONES = {
 } as const;
 
 /** A full-width row under the page header (`order-last` in its wrapping flex row). */
-function StatusBar({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
+export function StatusBar({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
   return (
     <div
       role="status"
@@ -293,11 +293,11 @@ function StatusBar({ tone, children }: { tone: keyof typeof TONES; children: Rea
   );
 }
 
-function Message({ title, children }: { title: string; children: ReactNode }) {
+export function Message({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="min-w-0">
       <div className="font-medium text-foreground">{title}</div>
-      <div className="text-muted-foreground">{children}</div>
+      {children && <div className="text-muted-foreground">{children}</div>}
     </div>
   );
 }

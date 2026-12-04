@@ -69,6 +69,11 @@ export function useWorkspaceFolders(
     router.push(`${pathname}?${params}`);
   }
 
+  /** The Data Warehouse's KPIs on their Link suggestions tab. */
+  function openLinkSuggestions() {
+    router.push(`${pathname}?${new URLSearchParams({ folder: "dw/kpis", tab: "link-suggestions" })}`);
+  }
+
   return {
     root,
     folder,
@@ -78,6 +83,7 @@ export function useWorkspaceFolders(
     rename,
     select,
     openKpi,
+    openLinkSuggestions,
     warehouse,
     systems,
     systemList,

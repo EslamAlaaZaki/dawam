@@ -18,6 +18,7 @@ import {
   type KpiFeasibility,
   type KpiScope,
 } from "../api/kpis";
+import type { LinkSuggestion } from "../api/kpiAutoLink";
 import { useMembers } from "../api/members";
 import { useSourceSystems, type SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
@@ -72,6 +73,14 @@ import {
   LinksRow,
   NO_MODEL_TIP,
 } from "./KpiLinksPanel";
+import {
+  AutoLinkButton,
+  AutoLinkStatusBar,
+  LinkSuggestionsTab,
+  SuggestionBlock,
+  useAutoLink,
+  type AutoLink,
+} from "./AutoLink";
 import { KpiSuggestJob } from "./KpiSuggestJob";
 import { DecidedBy } from "./PiiPanel";
 import {
@@ -93,7 +102,7 @@ const CONFLICT_MESSAGE =
 // ---------------------------------------------------------------------------------------
 // The review: tabs, origin, formula and feasibility badges, and their ⓘ tooltips.
 
-type KpiTab = "kpis" | "suggested" | "accepted" | "rejected";
+type KpiTab = "kpis" | "suggested" | "link-suggestions" | "accepted" | "rejected";
 
 const TABS: readonly { tab: KpiTab; label: string; empty: [string, string] }[] = [
   { tab: "kpis", label: "KPIs", empty: ["No KPIs yet", "Add one, or accept a suggestion."] },
@@ -101,6 +110,14 @@ const TABS: readonly { tab: KpiTab; label: string; empty: [string, string] }[] =
     tab: "suggested",
     label: "Suggested",
     empty: ["Nothing to review", "New AI suggestions show up here."],
+  },
+  {
+    tab: "link-suggestions",
+    label: "Link suggestions",
+    empty: [
+      "No link suggestions",
+      "Start Auto-link KPIs to have the AI suggest links for the KPIs that have none.",
+    ],
   },
   {
     tab: "accepted",
@@ -307,6 +324,8 @@ interface KpiActionHandlers {
   onDelete: (kpi: Kpi) => void;
   onDecide: (kpi: KpiRow, action: "accept" | "reject") => void;
   pending: boolean;
+  /** Owners and editors: the row's Auto-link button (the KPIs tab only). */
+  autoLink?: { auto: AutoLink; onOpenSuggestions: () => void };
 }
 
 /** What owners and editors can do to one KPI: Reject / Accept a suggestion, Accept a
@@ -357,20 +376,30 @@ function KpiActions({
   }
   if (compact) {
     return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label={`Actions for ${kpi.name}`}>
-            <MoreHorizontal aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => handlers.onEdit(kpi)}>Edit</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="danger" onSelect={() => handlers.onDelete(kpi)}>
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <>
+        {handlers.autoLink && !isRuleSuggestion(kpi) && (
+          <AutoLinkButton
+            auto={handlers.autoLink.auto}
+            kpiId={kpi.id}
+            size="sm"
+            onOpenSuggestions={handlers.autoLink.onOpenSuggestions}
+          />
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label={`Actions for ${kpi.name}`}>
+              <MoreHorizontal aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => handlers.onEdit(kpi)}>Edit</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="danger" onSelect={() => handlers.onDelete(kpi)}>
+              Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>
     );
   }
   return (
@@ -457,8 +486,15 @@ export function KpiCatalog({
   // A chat's suggested KPIs link here with `tab=suggested`.
   const searchParams = useSearchParams();
   const linkedTab = searchParams.get("tab");
-  const [tab, setTab] = useState<KpiTab>(linkedTab === "suggested" ? "suggested" : "kpis");
+  const [tab, setTab] = useState<KpiTab>(
+    linkedTab === "suggested" || linkedTab === "link-suggestions" ? linkedTab : "kpis",
+  );
   const shownTab: KpiTab = canSee ? tab : "kpis";
+  // Auto-link: owners and editors, in an active Workspace.
+  const autoLinkOn = canEdit && canSee;
+  const auto = useAutoLink(workspace.id, autoLinkOn, noModel);
+  // The KPI whose side panel's Edit links starts from Auto-link's suggestion.
+  const [prefillId, setPrefillId] = useState<string | null>(null);
   const [origin, setOrigin] = useState<OriginFilter>("all");
   const [systemFilter, setSystemFilter] = useState<SystemFilter>("all");
   const [query, setQuery] = useState("");
@@ -489,7 +525,8 @@ export function KpiCatalog({
     () => [...new Set(all.map((k) => k.owner.trim()).filter(Boolean))].sort(),
     [all],
   );
-  const count = (t: KpiTab) => all.filter((k) => inTab(k, t)).length;
+  const count = (t: KpiTab) =>
+    t === "link-suggestions" ? auto.suggestions.length : all.filter((k) => inTab(k, t)).length;
   const catalog = all.filter((k) => inTab(k, "kpis"));
   const inShownTab = all.filter((k) => inTab(k, shownTab));
   const rows = inShownTab.filter(
@@ -508,8 +545,20 @@ export function KpiCatalog({
     );
   };
 
+  const openSuggestions = () => {
+    setTab("link-suggestions");
+    setOpenId(null);
+  };
+  const editSuggestion = (kpiId: string) => {
+    setOpenId(kpiId);
+    setLinksForId(kpiId);
+    setPrefillId(kpiId);
+  };
+
   const handlers: KpiActionHandlers = {
     pending: decide.isPending || decideRule.isPending,
+    autoLink:
+      autoLinkOn && shownTab === "kpis" ? { auto, onOpenSuggestions: openSuggestions } : undefined,
     onEdit: (kpi) => {
       setOpenId(null);
       setEditingId(kpi.id);
@@ -554,6 +603,14 @@ export function KpiCatalog({
           </h3>
           {description && <p className="m-0 text-sm text-muted-foreground">{description}</p>}
         </div>
+        {autoLinkOn && (
+          <AutoLinkButton
+            auto={auto}
+            kpiId={null}
+            label="Auto-link KPIs"
+            onOpenSuggestions={openSuggestions}
+          />
+        )}
         {canEdit && canSee && (scope.systemId || workspaceWide) && (
           <KpiSuggestJob
             workspaceId={workspace.id}
@@ -571,6 +628,9 @@ export function KpiCatalog({
             <Plus aria-hidden />
             {workspaceWide ? "Add cross-system KPI" : "Add KPI"}
           </Button>
+        )}
+        {autoLinkOn && (
+          <AutoLinkStatusBar auto={auto} kpis={catalog} onOpenSuggestions={openSuggestions} />
         )}
       </div>
       {workspaceWide && onOpenChecks && shownTab === "kpis" && (
@@ -603,13 +663,15 @@ export function KpiCatalog({
       <div className="flex flex-wrap items-center gap-3 border-b border-border">
         <Tabs value={shownTab} onValueChange={(value) => setTab(value as KpiTab)}>
           <TabsList className="border-b-0 px-0">
-            {TABS.filter((t) => canSee || t.tab === "kpis").map((t) => (
+            {TABS.filter(
+              (t) => (canSee || t.tab === "kpis") && (autoLinkOn || t.tab !== "link-suggestions"),
+            ).map((t) => (
               <TabsTrigger key={t.tab} value={t.tab} className="flex items-center gap-1.5 text-sm">
                 {t.label}
-                {t.tab === "suggested" && count("suggested") > 0 && (
+                {(t.tab === "suggested" ? count("suggested") : t.tab === "link-suggestions" ? count(t.tab) : 0) > 0 && (
                   <span aria-hidden className="size-1.5 rounded-full bg-warning" />
                 )}
-                {kpis.isSuccess && (
+                {(kpis.isSuccess || t.tab === "link-suggestions") && (
                   <span className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums">
                     {count(t.tab)}
                   </span>
@@ -662,7 +724,15 @@ export function KpiCatalog({
       {decideRule.isError && <ErrorText>{decideRule.error.message}</ErrorText>}
       {kpis.isPending && <Loading label="Loading KPIs…" className="p-0" />}
       {kpis.isError && <ErrorText>Could not load the KPIs: {kpis.error.message}</ErrorText>}
-      {kpis.isSuccess && rows.length === 0 && (
+      {autoLinkOn && shownTab === "link-suggestions" && (
+        <LinkSuggestionsTab
+          workspaceId={workspace.id}
+          suggestions={auto.suggestions}
+          systems={systems}
+          onEdit={editSuggestion}
+        />
+      )}
+      {kpis.isSuccess && shownTab !== "link-suggestions" && rows.length === 0 && (
         <EmptyState title={inShownTab.length ? "No matches" : current.empty[0]}>
           {inShownTab.length
             ? "No KPI here matches the search or filter."
@@ -671,7 +741,7 @@ export function KpiCatalog({
               : current.empty[1]}
         </EmptyState>
       )}
-      {kpis.isSuccess && rows.length > 0 && (
+      {kpis.isSuccess && shownTab !== "link-suggestions" && rows.length > 0 && (
         <TableCard>
           <Table aria-label={`${current.label} list`}>
             <TableHeader>
@@ -778,10 +848,18 @@ export function KpiCatalog({
           canEdit && opened != null && inTab(opened, "kpis") && !isRuleSuggestion(opened)
         }
         editingLinks={opened != null && opened.id === linksForId}
-        onEditingLinks={(on) => setLinksForId(on && opened ? opened.id : null)}
+        onEditingLinks={(on) => {
+          setLinksForId(on && opened ? opened.id : null);
+          setPrefillId(null);
+        }}
+        autoLink={autoLinkOn ? { auto, onOpenSuggestions: openSuggestions } : undefined}
+        suggestion={opened ? auto.waiting.get(opened.id) : undefined}
+        prefill={opened != null && opened.id === prefillId}
+        onEditSuggestion={() => opened && editSuggestion(opened.id)}
         onClose={() => {
           setOpenId(null);
           setLinksForId(null);
+          setPrefillId(null);
         }}
       />
       {canEdit && (
@@ -845,6 +923,10 @@ function KpiDetails({
   noModel,
   editingLinks,
   onEditingLinks,
+  autoLink,
+  suggestion,
+  prefill,
+  onEditSuggestion,
   onClose,
 }: {
   workspaceId: string;
@@ -859,6 +941,12 @@ function KpiDetails({
   /** The panel is in Edit links mode (it can start there, from the Edit KPI form). */
   editingLinks: boolean;
   onEditingLinks: (editing: boolean) => void;
+  /** Owners and editors: Auto-link, and the suggestion waiting for this KPI. */
+  autoLink?: { auto: AutoLink; onOpenSuggestions: () => void };
+  suggestion?: LinkSuggestion;
+  /** Edit links starts from the suggestion. */
+  prefill: boolean;
+  onEditSuggestion: () => void;
   onClose: () => void;
 }) {
 
@@ -913,11 +1001,19 @@ function KpiDetails({
               workspaceId={workspaceId}
               kpi={kpi}
               links={linked}
+              suggestion={prefill ? suggestion : undefined}
               onDone={() => onEditingLinks(false)}
             />
           ) : (
             <>
               <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+                {suggestion && inCatalog && (
+                  <SuggestionBlock
+                    workspaceId={workspaceId}
+                    suggestion={suggestion}
+                    onEdit={onEditSuggestion}
+                  />
+                )}
                 {kpi.origin === "ai" && kpi.rationale && (
                   <div
                     aria-label="AI rationale"
@@ -1038,6 +1134,13 @@ function KpiDetails({
               </div>
               {(actions || canEditLinks) && (
                 <footer className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
+                  {canEditLinks && autoLink && !suggestion && (
+                    <AutoLinkButton
+                      auto={autoLink.auto}
+                      kpiId={kpi.id}
+                      onOpenSuggestions={autoLink.onOpenSuggestions}
+                    />
+                  )}
                   {canEditLinks && (
                     <EditLinksButton
                       disabled={links.isLoading || links.isError}

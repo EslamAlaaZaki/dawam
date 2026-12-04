@@ -1,0 +1,492 @@
+// Auto-link (spec §6.13): the button that starts the AI job for every KPI without links or for
+// one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
+// or reject. Nothing changes until a suggestion is accepted.
+import { Loader2, Wand, X } from "lucide-react";
+import { useState } from "react";
+
+import { ApiError } from "../api/client";
+import type { Kpi } from "../api/kpis";
+import {
+  isAutoLinkRunning,
+  useAcceptAllLinkSuggestions,
+  useAcceptLinkSuggestion,
+  useAutoLinkJob,
+  useLinkSuggestions,
+  useRejectLinkSuggestion,
+  useStartAutoLink,
+  type AutoLinkJob,
+  type LinkSuggestion,
+} from "../api/kpiAutoLink";
+import type { SourceSystem } from "../api/systems";
+import { Button } from "../components/ui/button";
+import { toast } from "../components/ui/sonner";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
+import { cn } from "../lib/utils";
+import { NO_MODEL_TIP } from "./KpiLinksPanel";
+import { Message, StatusBar } from "./KpiSuggestJob";
+import { EmptyState, TableCard, linkButtonClasses, monoClasses } from "./parts";
+
+export const AUTO_LINK_TIP =
+  "Starts an AI job that reads the KPI's words and the model, and suggests links. Nothing changes until you accept.";
+export const BUSY_TIP = "Another Auto-link job is running. One runs at a time.";
+export const STALE_MESSAGE =
+  "The model changed since this was suggested. Run Auto-link again.";
+
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+/** What every Auto-link button needs: the running job, the waiting suggestions and the start. */
+export type AutoLink = {
+  job: AutoLinkJob | null;
+  running: boolean;
+  suggestions: readonly LinkSuggestion[];
+  waiting: ReadonlyMap<string, LinkSuggestion>;
+  /** Core and Mart have no tables yet: nothing can be linked. */
+  noModel: boolean;
+  starting: boolean;
+  start: (kpiId: string | null) => void;
+};
+
+/** Owners and editors only (`enabled`): the job, the waiting suggestions and the start. */
+export function useAutoLink(
+  workspaceId: string,
+  enabled: boolean,
+  noModel: boolean,
+): AutoLink {
+  const job = useAutoLinkJob(workspaceId, enabled);
+  const suggestions = useLinkSuggestions(workspaceId, enabled);
+  const start = useStartAutoLink(workspaceId);
+  const list = suggestions.data ?? [];
+  return {
+    job: job.data ?? null,
+    running: isAutoLinkRunning(job.data),
+    suggestions: list,
+    waiting: new Map(list.map((s) => [s.kpi_id, s])),
+    noModel,
+    starting: start.isPending,
+    start: (kpiId) =>
+      start.mutate(kpiId, {
+        onError: (error) =>
+          toast.error(
+            error instanceof ApiError && error.code === "kpi_auto_link_running"
+              ? BUSY_TIP
+              : `Could not start: ${error.message}`,
+          ),
+      }),
+  };
+}
+
+/**
+ * Auto-link on all KPIs (`kpiId` null) or on one. While any job runs every button is disabled;
+ * the one being linked reads "Auto-linking…". A KPI with a suggestion waiting shows
+ * "Suggestion waiting" instead, which opens the Link suggestions tab. Clicks do not reach the
+ * table row around it.
+ */
+export function AutoLinkButton({
+  auto,
+  kpiId,
+  label = "Auto-link",
+  size,
+  onOpenSuggestions,
+}: {
+  auto: AutoLink;
+  kpiId: string | null;
+  label?: string;
+  size?: "sm" | "default";
+  onOpenSuggestions: () => void;
+}) {
+  if (kpiId !== null && auto.waiting.has(kpiId)) {
+    return (
+      <Button
+        type="button"
+        size={size}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenSuggestions();
+        }}
+      >
+        Suggestion waiting
+      </Button>
+    );
+  }
+  const mine =
+    auto.running &&
+    (kpiId === null ? auto.job?.scope === "all" : auto.job?.kpi_id === kpiId);
+  const tip = auto.noModel
+    ? NO_MODEL_TIP
+    : auto.running
+      ? mine
+        ? "Auto-linking now"
+        : BUSY_TIP
+      : AUTO_LINK_TIP;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0}>
+          <Button
+            type="button"
+            size={size}
+            disabled={auto.noModel || auto.running || auto.starting}
+            onClick={(event) => {
+              event.stopPropagation();
+              auto.start(kpiId);
+            }}
+          >
+            <Wand aria-hidden />
+            {mine ? "Auto-linking…" : label}
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+// An ended job's outcome shows until it is dismissed, also on a later visit to the page.
+const seenKey = (jobId: string) => `dawam:kpi-auto-link-seen:${jobId}`;
+
+function wasSeen(jobId: string): boolean {
+  try {
+    return window.localStorage.getItem(seenKey(jobId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function markSeen(jobId: string): void {
+  try {
+    window.localStorage.setItem(seenKey(jobId), "1");
+  } catch {
+    // Without storage the outcome only hides until the page is opened again.
+  }
+}
+
+/**
+ * Under the page header while the job runs and once it ends, until dismissed: how many KPIs
+ * can be linked and how many can't be computed, with a link to the Link suggestions tab.
+ * `kpis` are the KPIs of the KPIs tab (to name the one being linked and count the KPIs a run
+ * reads).
+ */
+export function AutoLinkStatusBar({
+  auto,
+  kpis,
+  onOpenSuggestions,
+}: {
+  auto: AutoLink;
+  kpis: readonly Kpi[];
+  onOpenSuggestions: () => void;
+}) {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const job = auto.job;
+  if (job === null) {
+    return null;
+  }
+  const name = kpis.find((k) => k.id === job.kpi_id)?.name ?? "this KPI";
+  if (auto.running) {
+    const reads = kpis.filter(
+      (k) => k.link_count === 0 && !k.not_computable && !auto.waiting.has(k.id),
+    ).length;
+    return (
+      <StatusBar tone="running">
+        <Loader2
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin"
+        />
+        <Message
+          title={
+            job.scope === "all"
+              ? `Auto-linking ${plural(reads, "KPI", "KPIs")}…`
+              : `Auto-linking ${name}…`
+          }
+        >
+          The AI reads each KPI&apos;s words and the model. You can leave this
+          page.
+        </Message>
+      </StatusBar>
+    );
+  }
+  if (wasSeen(job.job_id) || dismissed === job.job_id) {
+    return null;
+  }
+  const dismiss = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="ml-auto shrink-0"
+      aria-label="Dismiss"
+      onClick={() => {
+        markSeen(job.job_id);
+        setDismissed(job.job_id);
+      }}
+    >
+      <X aria-hidden />
+    </Button>
+  );
+  if (job.status !== "succeeded") {
+    return (
+      <StatusBar tone="failed">
+        <Message title="Auto-link failed">
+          {job.error || "The job ended before it finished."}
+        </Message>
+        {dismiss}
+      </StatusBar>
+    );
+  }
+  const linked = job.linked ?? 0;
+  const cannot = job.cannot_compute ?? 0;
+  const dropped = job.dropped ?? 0;
+  const summary =
+    job.scope === "kpi"
+      ? linked > 0
+        ? `${name}: links suggested`
+        : cannot > 0
+          ? `${name}: can't be computed from the model`
+          : `${name}: no valid links to suggest`
+      : `${plural(linked, "KPI can be linked", "KPIs can be linked")}, ${cannot} can't be computed from the model`;
+  return (
+    <StatusBar tone="done">
+      <Message title={`${summary}. Nothing changes until you accept.`}>
+        {dropped > 0 &&
+          `${plural(dropped, "suggestion was", "suggestions were")} dropped: not valid links.`}
+      </Message>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={cn(linkButtonClasses, "ml-auto self-center")}
+        onClick={onOpenSuggestions}
+      >
+        Open Link suggestions
+      </Button>
+      {dismiss}
+    </StatusBar>
+  );
+}
+
+const columnLabel = (link: LinkSuggestion["columns"][number]) =>
+  `${link.layer}.${link.table_name}.${link.column_name}`;
+
+/** The suggested columns, one per line, or what the model lacks to compute the KPI. */
+export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
+  if (suggestion.columns.length > 0) {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+        {suggestion.columns.map((c) => (
+          <li key={c.dw_column_id} className={cn(monoClasses, "text-xs")}>
+            {columnLabel(c)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <span className="text-sm text-muted-foreground">
+      Can&apos;t be computed from the model
+      {suggestion.cannot_compute_note
+        ? `. Needs ${suggestion.cannot_compute_note}.`
+        : "."}
+    </span>
+  );
+}
+
+/** Accept, Edit and Reject for one suggestion (a stale one can only be rejected). */
+export function SuggestionActions({
+  workspaceId,
+  suggestion,
+  onEdit,
+}: {
+  workspaceId: string;
+  suggestion: LinkSuggestion;
+  onEdit: () => void;
+}) {
+  const accept = useAcceptLinkSuggestion(workspaceId);
+  const reject = useRejectLinkSuggestion(workspaceId);
+  const busy = accept.isPending || reject.isPending;
+  return (
+    <span
+      className="inline-flex gap-1"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <Button
+        type="button"
+        size="sm"
+        variant="primary"
+        disabled={busy || suggestion.stale}
+        onClick={() =>
+          accept.mutate(suggestion, {
+            onSuccess: () =>
+              toast.success(`${suggestion.kpi_name}: suggestion accepted.`),
+            onError: (error) =>
+              toast.error(
+                error instanceof ApiError && error.code === "version_conflict"
+                  ? "This KPI changed since the suggestion was made. Reload and try again."
+                  : error.message,
+              ),
+          })
+        }
+      >
+        Accept
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        disabled={busy || suggestion.stale}
+        onClick={onEdit}
+      >
+        Edit
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        onClick={() =>
+          reject.mutate(suggestion.kpi_id, {
+            onError: (error) => toast.error(error.message),
+          })
+        }
+      >
+        Reject
+      </Button>
+    </span>
+  );
+}
+
+/** At the top of a KPI's side panel while a suggestion waits for it. */
+export function SuggestionBlock({
+  workspaceId,
+  suggestion,
+  onEdit,
+}: {
+  workspaceId: string;
+  suggestion: LinkSuggestion;
+  onEdit: () => void;
+}) {
+  return (
+    <div
+      aria-label="Auto-link suggests"
+      className="flex flex-col gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm"
+    >
+      <span className="text-xs font-medium text-foreground">
+        Auto-link suggests
+      </span>
+      <SuggestionText suggestion={suggestion} />
+      {suggestion.stale && (
+        <span className="text-xs text-warning-strong">{STALE_MESSAGE}</span>
+      )}
+      <SuggestionActions
+        workspaceId={workspaceId}
+        suggestion={suggestion}
+        onEdit={onEdit}
+      />
+    </div>
+  );
+}
+
+/** The Link suggestions tab: the waiting suggestions, with Accept all. */
+export function LinkSuggestionsTab({
+  workspaceId,
+  suggestions,
+  systems,
+  onEdit,
+}: {
+  workspaceId: string;
+  suggestions: readonly LinkSuggestion[];
+  systems: readonly SourceSystem[];
+  onEdit: (kpiId: string) => void;
+}) {
+  const acceptAll = useAcceptAllLinkSuggestions(workspaceId);
+  if (suggestions.length === 0) {
+    return (
+      <EmptyState title="No link suggestions">
+        Start Auto-link KPIs to have the AI suggest links for the KPIs that have
+        none.
+      </EmptyState>
+    );
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="m-0 min-w-0 flex-1 text-sm text-muted-foreground">
+          {plural(suggestions.length, "suggestion", "suggestions")} from
+          Auto-link. Accepting saves the links, or marks the KPI as not
+          computable yet.
+        </p>
+        <Button
+          type="button"
+          disabled={acceptAll.isPending}
+          onClick={() =>
+            acceptAll.mutate(undefined, {
+              onSuccess: (done) =>
+                toast.success(
+                  `${plural(done.accepted, "suggestion", "suggestions")} accepted.` +
+                    (done.skipped > 0
+                      ? ` ${done.skipped} could not be accepted and stay.`
+                      : ""),
+                ),
+              onError: (error) => toast.error(error.message),
+            })
+          }
+        >
+          Accept all
+        </Button>
+      </div>
+      <TableCard>
+        <Table aria-label="Link suggestions list">
+          <TableHeader>
+            <TableRow>
+              <TableHead>KPI</TableHead>
+              <TableHead>Suggestion</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {suggestions.map((s) => (
+              <TableRow key={s.kpi_id}>
+                <TableCell className="align-top whitespace-normal">
+                  <span className="font-medium">{s.kpi_name}</span>
+                  <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                    {systems.find((x) => x.id === s.source_system_id)?.name ??
+                      "Data Warehouse"}
+                  </p>
+                </TableCell>
+                <TableCell className="align-top whitespace-normal">
+                  <SuggestionText suggestion={s} />
+                  {s.stale && (
+                    <p className="m-0 mt-1 text-xs text-warning-strong">
+                      {STALE_MESSAGE}
+                    </p>
+                  )}
+                </TableCell>
+                <TableCell className="align-top">
+                  <div className="flex justify-end">
+                    <SuggestionActions
+                      workspaceId={workspaceId}
+                      suggestion={s}
+                      onEdit={() => onEdit(s.kpi_id)}
+                    />
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableCard>
+    </>
+  );
+}

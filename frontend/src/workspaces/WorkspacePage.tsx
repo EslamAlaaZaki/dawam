@@ -148,7 +148,7 @@ function ChatResizer({
  */
 export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const workspace = useWorkspace(workspaceId);
-  const { folder, wanted, table, column, rename, select, openKpi, warehouse, systems, systemList } =
+  const { folder, wanted, table, column, rename, select, openKpi, openLinkSuggestions, warehouse, systems, systemList } =
     useWorkspaceFolders(workspaceId, workspace.data?.name ?? "");
   const [assistantOpen, setAssistantOpen] = useState(false);
   // The chat's width once the member has dragged it; null keeps the default. Not kept
@@ -414,6 +414,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             <KpiChecksPanel
               workspace={workspace.data}
               onOpenKpi={openKpi}
+              onOpenSuggestions={openLinkSuggestions}
               onOpenMappings={(layer, tableId, open) =>
                 select(`dw/${layer}/mappings`, tableId, open)
               }

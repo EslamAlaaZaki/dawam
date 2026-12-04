@@ -4,6 +4,7 @@ import { Link2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { ApiError } from "../api/client";
+import type { LinkSuggestion } from "../api/kpiAutoLink";
 import { useLinkableColumns, useSetKpiLinks, type Kpi, type KpiLink } from "../api/kpis";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -110,19 +111,27 @@ export function LinkedColumns({
 export function EditLinks({
   workspaceId,
   kpi,
-  links,
+  links: current,
+  suggestion,
   onDone,
 }: {
   workspaceId: string;
   kpi: Kpi;
   /** The columns the KPI links to now. */
   links: readonly KpiLink[];
+  /** Auto-link's suggestion to start from instead; saving settles it. */
+  suggestion?: LinkSuggestion;
   onDone: () => void;
 }) {
   const columns = useLinkableColumns(workspaceId, true);
   const save = useSetKpiLinks(workspaceId, kpi.id);
-  const [marked, setMarked] = useState(kpi.not_computable);
-  const [note, setNote] = useState(kpi.not_computable_note ?? "");
+  const links = suggestion ? suggestion.columns : current;
+  const [marked, setMarked] = useState(
+    suggestion ? suggestion.columns.length === 0 : kpi.not_computable,
+  );
+  const [note, setNote] = useState(
+    (suggestion ? suggestion.cannot_compute_note : kpi.not_computable_note) ?? "",
+  );
   const [selected, setSelected] = useState<ReadonlySet<string>>(
     () => new Set(links.map((link) => link.dw_column_id)),
   );

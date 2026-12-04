@@ -820,7 +820,7 @@ def _start_kpi_auto_link(ctx: ToolContext, args: _StartKpiAutoLink) -> Any:
     jobs = ctx.services.kpi_auto_link_jobs
     if jobs is None:
         raise ApiError(409, "kpi_auto_link_unavailable", "Auto-link is not available here.")
-    link = "?folder=kpis&tab=link-suggestions"
+    link = "?folder=dw/kpis&tab=link-suggestions"
     try:
         job = jobs.start(ctx.user, ctx.workspace_id, args.kpi_id)
     except ApiError as exc:

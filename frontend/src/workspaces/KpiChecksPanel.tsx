@@ -47,6 +47,7 @@ import {
   gradeOf,
   plural,
 } from "./checksParts";
+import { AutoLinkButton, AutoLinkStatusBar, useAutoLink } from "./AutoLink";
 import { ErrorText, h3Classes, linkClasses, monoClasses } from "./parts";
 import type { MappingsTarget } from "./StagingChecksPanel";
 
@@ -65,7 +66,7 @@ const CHECKS: Check[] = [
     code: "kpi_links_measure",
     category: "Completeness",
     title: "Every KPI links to at least one measure",
-    hint: "Link the KPI to the measures it's computed from, by hand with Edit links. A KPI the model can't compute needs Core and Mart regenerated with the missing data.",
+    hint: "Link the KPI to the measures it's computed from, by hand with Edit links or with Auto-link. A KPI the model can't compute needs Core and Mart regenerated with the missing data.",
   },
   {
     code: "kpi_computable",
@@ -119,6 +120,7 @@ export function KpiChecksPanel({
   workspace,
   onOpenKpi,
   onOpenMappings,
+  onOpenSuggestions,
   onAsk,
 }: {
   workspace: Workspace;
@@ -130,6 +132,8 @@ export function KpiChecksPanel({
     tableId?: string,
     open?: MappingsTarget,
   ) => void;
+  /** Opens the KPIs page on its Link suggestions tab. */
+  onOpenSuggestions: () => void;
   onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
   const score = useScore(workspace.id);
@@ -142,6 +146,11 @@ export function KpiChecksPanel({
   const canRun = allows(workspace, "dw_schema.edit") && active;
   const canEdit = allows(workspace, "kpi.edit") && active;
   const canAsk = allows(workspace, "assistant.ask") && active;
+  const auto = useAutoLink(
+    workspace.id,
+    canEdit,
+    linkable.isSuccess && linkable.data.length === 0,
+  );
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
@@ -173,6 +182,13 @@ export function KpiChecksPanel({
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
       )}
       <RunError run={run} />
+      {canEdit && (
+        <AutoLinkStatusBar
+          auto={auto}
+          kpis={kpis.data ?? []}
+          onOpenSuggestions={onOpenSuggestions}
+        />
+      )}
     </header>
   );
 
@@ -470,6 +486,14 @@ export function KpiChecksPanel({
                                 <Pencil aria-hidden />
                                 Edit links
                               </Button>
+                            )}
+                            {check.code === "kpi_links_measure" && canEdit && (
+                              <AutoLinkButton
+                                auto={auto}
+                                kpiId={item.object_id}
+                                size="sm"
+                                onOpenSuggestions={onOpenSuggestions}
+                              />
                             )}
                             {check.code === "kpi_computable" && canEdit && (
                               <Button

@@ -1,0 +1,350 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  json,
+  renderApp,
+  setCsrfCookie,
+  type ApiRequest,
+} from "../test/renderApp";
+
+const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
+const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
+const PAGE = `/workspaces/${WORKSPACE_ID}?folder=dw/kpis`;
+
+const ADA = {
+  id: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
+  email: "ada@example.com",
+  display_name: "Ada Lovelace",
+  system_role: "user",
+  must_change_password: false,
+};
+const EDITOR = [
+  "assistant.ask",
+  "dw_schema.edit",
+  "kpi.edit",
+  "kpi.view_review",
+  "workspace.view",
+];
+
+const KPI = (id: string, name: string, extra: object = {}) => ({
+  id,
+  workspace_id: WORKSPACE_ID,
+  source_system_id: null,
+  name,
+  definition: "",
+  formula_text: "",
+  formula_sql: null,
+  unit: "",
+  aggregation: "",
+  owner: "",
+  refresh_frequency: "",
+  targets: [],
+  origin: "user",
+  rationale: null,
+  based_on: [],
+  not_computable: false,
+  not_computable_note: null,
+  link_status: "not_linked",
+  review_state: "live",
+  decision: "added",
+  decided_by: ADA.id,
+  decided_at: "2026-01-05T09:00:00Z",
+  link_count: 0,
+  feasibility: null,
+  version: 3,
+  created_at: "2026-01-05T09:00:00Z",
+  updated_at: "2026-01-05T09:00:00Z",
+  ...extra,
+});
+const TOTAL = KPI("a0000000-0000-4000-8000-000000000001", "Total deposits");
+const MIX = KPI("a0000000-0000-4000-8000-000000000002", "Loan mix");
+
+const COLUMN = {
+  dw_column_id: "c0000000-0000-4000-8000-000000000001",
+  table_id: "d0000000-0000-4000-8000-000000000001",
+  layer: "mart",
+  table_name: "fact_deposit",
+  column_name: "amount",
+  role: "measure",
+};
+const SUGGESTION = (kpi: typeof TOTAL, extra: object = {}) => ({
+  kpi_id: kpi.id,
+  kpi_name: kpi.name,
+  source_system_id: null,
+  version: kpi.version,
+  columns: [COLUMN],
+  cannot_compute_note: null,
+  stale: false,
+  created_at: "2026-12-04T10:00:00Z",
+  ...extra,
+});
+const JOB = (extra: object = {}) => ({
+  job_id: "b0000000-0000-4000-8000-000000000001",
+  status: "succeeded",
+  error: null,
+  scope: "all",
+  kpi_id: null,
+  linked: 1,
+  cannot_compute: 1,
+  dropped: 0,
+  created_at: "2026-12-04T10:00:00Z",
+  finished_at: "2026-12-04T10:01:00Z",
+  ...extra,
+});
+
+type State = { job: object | null; suggestions: object[]; empty?: boolean };
+
+function backend(state: State, requests: ApiRequest[] = []) {
+  return (r: ApiRequest) => {
+    requests.push(r);
+    switch (`${r.method} ${r.path}`) {
+      case "GET /api/v1/me":
+        return json(ADA);
+      case `GET ${API}`:
+        return json({
+          id: WORKSPACE_ID,
+          name: "Bank",
+          description: "",
+          domain: "",
+          role: "editor",
+          permissions: EDITOR,
+          status: "active",
+          archived_at: null,
+          version: 1,
+          created_at: "2026-01-05T09:00:00Z",
+          updated_at: "2026-01-05T09:00:00Z",
+        });
+      case `GET ${API}/progress`:
+        return json({
+          source_analysis: [],
+          kpis: { status: "not_started" },
+          dw_modeling: [],
+        });
+      case `GET ${API}/members`:
+        return json({ items: [] });
+      case `GET ${API}/data-warehouse`:
+        return json({
+          set_up: true,
+          target_platform: "postgresql",
+          version: 1,
+        });
+      case `GET ${API}/systems`:
+        return json({ items: [], next_cursor: null });
+      case `GET ${API}/data-warehouse/score`:
+        return json({ message: "none" }, 404);
+      case `GET ${API}/kpis`:
+        return json({
+          items: [TOTAL, MIX],
+          next_cursor: null,
+          rule_suggestions: [],
+          rejected_rule_suggestions: [],
+        });
+      case `GET ${API}/kpis/linkable-columns`:
+        return json({ items: state.empty ? [] : [COLUMN] });
+      case `GET ${API}/kpi-auto-link`:
+        return json({ job: state.job });
+      case `GET ${API}/kpi-link-suggestions`:
+        return json({ items: state.suggestions });
+      case `POST ${API}/kpi-auto-link`:
+        state.job = JOB({
+          status: "running",
+          linked: null,
+          cannot_compute: null,
+          dropped: null,
+          ...(r.body && (r.body as { kpi_id?: string }).kpi_id
+            ? { scope: "kpi", kpi_id: (r.body as { kpi_id: string }).kpi_id }
+            : {}),
+        });
+        return json(state.job, 202);
+      case `POST ${API}/kpi-link-suggestions/accept-all`:
+        state.suggestions = [];
+        return json({ accepted: 1, skipped: 0 });
+    }
+    if (r.method === "POST" && r.path.endsWith("/accept")) {
+      state.suggestions = [];
+      return new Response(null, { status: 204 });
+    }
+    if (r.method === "DELETE" && r.path.includes("/kpi-link-suggestions/")) {
+      state.suggestions = [];
+      return new Response(null, { status: 204 });
+    }
+    return undefined;
+  };
+}
+
+let clearCookie: () => void;
+beforeEach(() => {
+  clearCookie = setCsrfCookie();
+});
+afterEach(() => clearCookie());
+
+const posts = (requests: ApiRequest[], path: string) =>
+  requests.filter((r) => r.method === "POST" && r.path === `${API}/${path}`);
+
+describe("Auto-link on the KPIs page", () => {
+  it("starts an all job from the header, and a one-KPI job from a row without opening the panel", async () => {
+    const requests: ApiRequest[] = [];
+    renderApp(backend({ job: null, suggestions: [] }, requests), PAGE);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Auto-link KPIs" }),
+    );
+    await waitFor(() =>
+      expect(posts(requests, "kpi-auto-link")).toHaveLength(1),
+    );
+    expect(posts(requests, "kpi-auto-link")[0]!.body).toEqual({ scope: "all" });
+    expect(await screen.findByText("Auto-linking 2 KPIs…")).toBeInTheDocument();
+  });
+
+  it("starts one KPI from its row and keeps the side panel closed", async () => {
+    const requests: ApiRequest[] = [];
+    renderApp(backend({ job: null, suggestions: [] }, requests), PAGE);
+
+    const row = (await screen.findByText("Loan mix")).closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Auto-link" }));
+
+    await waitFor(() =>
+      expect(posts(requests, "kpi-auto-link")).toHaveLength(1),
+    );
+    expect(posts(requests, "kpi-auto-link")[0]!.body).toEqual({
+      kpi_id: MIX.id,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      await screen.findByText("Auto-linking Loan mix…"),
+    ).toBeInTheDocument();
+  });
+
+  it("disables every Auto-link button while a job runs, and before Core or Mart has tables", async () => {
+    const running = JOB({ status: "running", scope: "kpi", kpi_id: MIX.id });
+    renderApp(backend({ job: running, suggestions: [] }), PAGE);
+
+    const row = (await screen.findByText("Total deposits")).closest("tr")!;
+    await waitFor(() =>
+      expect(
+        within(row).getByRole("button", { name: "Auto-link" }),
+      ).toBeDisabled(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Auto-link KPIs" }),
+    ).toBeDisabled();
+    const mine = (await screen.findByText("Loan mix")).closest("tr")!;
+    expect(
+      within(mine).getByRole("button", { name: "Auto-linking…" }),
+    ).toBeDisabled();
+  });
+
+  it("is disabled until Core or Mart has tables", async () => {
+    renderApp(backend({ job: null, suggestions: [], empty: true }), PAGE);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Auto-link KPIs" }),
+      ).toBeDisabled(),
+    );
+  });
+
+  it("reports an ended job and opens Link suggestions", async () => {
+    renderApp(backend({ job: JOB(), suggestions: [SUGGESTION(TOTAL)] }), PAGE);
+
+    expect(
+      await screen.findByText(
+        "1 KPI can be linked, 1 can't be computed from the model. Nothing changes until you accept.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Link suggestions" }),
+    );
+    expect(
+      await screen.findByText(/1 suggestion from Auto-link/),
+    ).toBeInTheDocument();
+  });
+
+  it("lists suggestions with Accept all, Accept and Reject, and Suggestion waiting opens the tab", async () => {
+    const requests: ApiRequest[] = [];
+    const state: State = {
+      job: null,
+      suggestions: [
+        SUGGESTION(TOTAL),
+        SUGGESTION(MIX, {
+          columns: [],
+          cannot_compute_note: "the write-off amount",
+        }),
+      ],
+    };
+    renderApp(backend(state, requests), PAGE);
+
+    const row = (await screen.findByText("Total deposits")).closest("tr")!;
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Suggestion waiting" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "2 suggestions from Auto-link. Accepting saves the links, or marks the KPI as not computable yet.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("mart.fact_deposit.amount")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Can't be computed from the model. Needs the write-off amount./,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]!);
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (r) => r.path === `${API}/kpi-link-suggestions/${TOTAL.id}/accept`,
+        ),
+      ).toBe(true),
+    );
+    expect(requests.find((r) => r.path.endsWith("/accept"))!.body).toEqual({
+      version: 3,
+    });
+  });
+
+  it("accepts all", async () => {
+    const requests: ApiRequest[] = [];
+    renderApp(
+      backend({ job: null, suggestions: [SUGGESTION(TOTAL)] }, requests),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all" }));
+
+    await waitFor(() =>
+      expect(posts(requests, "kpi-link-suggestions/accept-all")).toHaveLength(
+        1,
+      ),
+    );
+  });
+
+  it("shows a stale suggestion with Accept disabled", async () => {
+    renderApp(
+      backend({ job: null, suggestions: [SUGGESTION(TOTAL, { stale: true })] }),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    expect(
+      await screen.findByText(
+        "The model changed since this was suggested. Run Auto-link again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("has an empty Link suggestions tab", async () => {
+    renderApp(
+      backend({ job: null, suggestions: [] }),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    expect(
+      await screen.findByText(
+        "Start Auto-link KPIs to have the AI suggest links for the KPIs that have none.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
