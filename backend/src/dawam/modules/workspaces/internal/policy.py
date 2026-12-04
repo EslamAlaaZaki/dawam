@@ -137,16 +137,9 @@ class Action(StrEnum):
     VIEW_KPI_REVIEW = "kpi.view_review"
     """Read the KPIs folder's Suggested, Accepted and Rejected tabs (owners and editors,
     archived Workspaces too, where they are read-only; spec §6.13)."""
-    APPROVE_LAYER = "layer.approve"
-    """Move the Core or Mart Layer between ``draft``, ``in_review`` and ``approved`` (owners
-    and editors; spec §4.3 "Move to in review; approve a Layer (core, mart) or KPI", stories
-    107, 120). Reading the approval states needs only ``VIEW_WORKSPACE``."""
     MANAGE_SCORE_SETTINGS = "score.manage_settings"
-    """Disable score checks with a reason and set the minimum score per Layer (owners only;
-    spec §4.3 "Set minimum score gate, disable score checks", stories 119, 120). Reading them
-    needs only ``VIEW_WORKSPACE``."""
-    REQUIRE_DISTINCT_APPROVER = "workspace.require_distinct_approver"
-    """Switch "approver must not be the last editor" on or off (owners only; spec §4.3)."""
+    """Disable score checks with a reason (owners only; spec §4.3 "Disable score checks",
+    story 119). Reading them needs only ``VIEW_WORKSPACE``."""
     COMMENT = "comment.create"
     """Comment on tables, columns, DW objects, KPIs and mappings, @mention members, and
     resolve or reopen threads (owners, editors and viewers; spec §4.3 "Comment", stories
@@ -264,9 +257,7 @@ _RULES: dict[Action, _SystemRule | _WorkspaceRule] = {
     Action.LIST_ALL_WORKSPACES: _SystemRule(admin_only=True),
     Action.EDIT_KPI: _WorkspaceRule(min_role="editor"),
     Action.VIEW_KPI_REVIEW: _WorkspaceRule(min_role="editor", state="any"),
-    Action.APPROVE_LAYER: _WorkspaceRule(min_role="editor"),
     Action.MANAGE_SCORE_SETTINGS: _WorkspaceRule(min_role="owner"),
-    Action.REQUIRE_DISTINCT_APPROVER: _WorkspaceRule(min_role="owner"),
     Action.COMMENT: _WorkspaceRule(min_role="viewer"),
     Action.UPLOAD_FILE: _WorkspaceRule(min_role="editor"),
     Action.VIEW_CONNECTION: _WorkspaceRule(min_role="owner", state="any"),

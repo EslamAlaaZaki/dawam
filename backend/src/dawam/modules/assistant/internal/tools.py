@@ -362,7 +362,6 @@ class _ListKpis(BaseModel):
         default=False,
         description="Only the cross-system KPIs, documented under the Data Warehouse.",
     )
-    status: Literal["draft", "in_review", "approved"] | None = None
     review_state: Literal["live", "accepted", "suggested", "rejected"] | None = Field(
         default=None,
         description="Leave out for the KPIs tab (live and accepted). suggested and rejected "
@@ -2383,7 +2382,6 @@ def _evaluate_dw(ctx: ToolContext, args: _EvaluateDw) -> Any:
                 "name": k.name,
                 "formula_text": k.formula_text,
                 "has_formula_sql": bool(k.formula_sql),
-                "status": k.status,
             }
             for k in kpis.items
         ]
@@ -2589,7 +2587,6 @@ def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
         source_system_id=args.system_id,
         data_warehouse=args.cross_system,
         review="all" if needs_review else "catalog",
-        status=args.status,
         review_state=args.review_state,
         has_formula_sql=args.has_formula_sql,
         has_links=args.has_links,
@@ -2620,7 +2617,6 @@ def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
                 "aggregation": k.aggregation,
                 "owner": k.owner,
                 "refresh_frequency": k.refresh_frequency,
-                "status": k.status,
                 "review_state": k.review_state,
                 "linked_columns": [
                     {"id": c.dw_column_id, "column": f"{c.table_name}.{c.column_name}"}
@@ -3264,7 +3260,6 @@ def _suggest_kpis(ctx: ToolContext, args: _SuggestKpis) -> Any:
             {
                 "id": kpi.id,
                 "name": kpi.name,
-                "status": kpi.status,
                 "origin": kpi.origin,
                 "link": f"?folder={folder}/kpis&tab=suggested",
             }

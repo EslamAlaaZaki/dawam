@@ -6,9 +6,8 @@ The import only proposes. It never creates a table, column or branch: a row nami
 does not exist fails validation. Staging rows are ignored, as are the columns that are not
 mappings (``target_type``, the ``input_*`` columns, ``notes``) and the integration rule and
 match keys. A mapping is created or its type, rule and SQL changed; a ``lookup``, ``system``
-or ``hashed`` mapping may appear only as it is. Approvals are not in the sheet and not touched
-(accepting a change to a revoking field returns an approved Layer to draft, as any edit does).
-Exporting and importing the same state therefore proposes nothing.
+or ``hashed`` mapping may appear only as it is. Exporting and importing the same state therefore
+proposes nothing.
 """
 
 from __future__ import annotations

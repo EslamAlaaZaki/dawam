@@ -1234,48 +1234,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/gates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Score Gates
-         * @description The approval gate of the Core and Mart Layers (any member).
-         */
-        get: operations["listScoreGates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/gates/{layer}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Score Gate
-         * @description Set the minimum score of the Core or Mart Layer and whether errors block approval
-         *     (owners only). Approving the Layer then fails with 409 `score_gate_failed` while it has
-         *     errors or scores below the minimum. Staging has no gate.
-         */
-        put: operations["setScoreGate"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations": {
         parameters: {
             query?: never;
@@ -1533,52 +1491,6 @@ export interface paths {
          */
         get: operations["listStagingMappings"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Layer Approvals
-         * @description The approval state of the Core and Mart Layers (any member). Staging has none.
-         *     404 `not_set_up` before the Data Warehouse is set up.
-         */
-        get: operations["listLayerApprovals"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/approvals/{layer}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Move Layer Approval
-         * @description Move the Core or Mart Layer to `draft`, `in_review` or `approved` (owners and
-         *     editors). 409 `core_not_approved` when approving Mart while Core is not approved;
-         *     409 `approver_is_last_editor` when the Workspace requires another approver than the
-         *     Layer's last editor; 409 `score_gate_failed` when the Layer has errors or scores below
-         *     the minimum an owner set. Moving Core away from `approved` returns an
-         *     approved Mart to `draft`. Every move is in the audit trail.
-         */
-        put: operations["moveLayerApproval"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3027,28 +2939,6 @@ export interface paths {
         patch: operations["updateWorkspace"];
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/approval-settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Approval Settings
-         * @description Switch "approver must not be the last editor" on or off (owners only). 422
-         *     `single_editor` when switching it on in a Workspace with a single editor (owners
-         *     count).
-         */
-        put: operations["setApprovalSettings"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/archive": {
         parameters: {
             query?: never;
@@ -3374,10 +3264,9 @@ export interface paths {
         head?: never;
         /**
          * Update Kpi
-         * @description Edit a KPI or move it between `draft`, `in_review` and `approved` (owners and
-         *     editors); fields left out stay as they are. 409 `version_conflict` if `version` is
-         *     stale, 409 `invalid_review_state` for a suggested or rejected KPI (accept it first); 422
-         *     `invalid_kpi`.
+         * @description Edit a KPI (owners and editors); fields left out stay as they are. 409 `version_conflict`
+         *     if `version` is stale, 409 `invalid_review_state` for a suggested or rejected KPI (accept it
+         *     first); 422 `invalid_kpi`.
          */
         patch: operations["updateKpi"];
         trace?: never;
@@ -3439,7 +3328,7 @@ export interface paths {
         /**
          * Set Links
          * @description Replace the DW columns a KPI uses (owners and editors); each becomes a `kpi` lineage
-         *     edge. Changing the links of an approved KPI returns it to draft. 404 `not_set_up`
+         *     edge. 404 `not_set_up`
          *     without a Data Warehouse; 409 `version_conflict` if `version` is stale, 409
          *     `invalid_review_state` for a suggested or rejected KPI; 422
          *     `invalid_kpi_link`.
@@ -3538,8 +3427,7 @@ export interface paths {
          *     editors). One `platform_change` Change Set carries the platform, the Staging column types
          *     translated again for it and every stored SQL text (Core and Mart mappings and branches, KPI
          *     formulas) transpiled to its dialect; text sqlglot cannot translate stays as it is and is
-         *     flagged "manual" (`manual`, and a `manual_review` item). Accepting the platform is
-         *     structural: it returns an approved Core and Mart to draft. 404 `not_set_up`; 409
+         *     flagged "manual" (`manual`, and a `manual_review` item). 404 `not_set_up`; 409
          *     `platform_unchanged`.
          */
         post: operations["proposePlatformChange"];
@@ -5477,7 +5365,7 @@ export interface components {
          * @description What a user wants to do: one row of the spec's permission matrix (§4.3).
          * @enum {string}
          */
-        Action: "workspace.create" | "workspace.view" | "workspace.edit" | "workspace.manage_members" | "workspace.transfer_ownership" | "workspace.archive" | "workspace.unarchive" | "workspace.delete" | "workspace.reassign_ownership" | "workspace.leave" | "data_warehouse.set_up" | "workspace.ai_settings" | "assistant.ask" | "assistant.view_feedback" | "data_warehouse.change_platform" | "dw_schema.edit" | "dw_schema.retire_staging" | "objects.delete" | "source_system.create" | "source_system.edit" | "source_system.change_code" | "source_system.extract" | "source_schema.enhance" | "source_system.profile" | "source_system.query" | "source_table.top_n" | "pii.review" | "pii.view_review" | "pii.manage_rules" | "change_set.review" | "job.cancel_own" | "job.cancel_any" | "installation.list_workspaces" | "kpi.edit" | "kpi.view_review" | "layer.approve" | "score.manage_settings" | "workspace.require_distinct_approver" | "comment.create" | "file.upload" | "connection.view" | "connection.manage" | "installation.manage_settings" | "installation.manage_users" | "installation.view_security_events" | "installation.view_assistant_runs" | "installation.manage_email";
+        Action: "workspace.create" | "workspace.view" | "workspace.edit" | "workspace.manage_members" | "workspace.transfer_ownership" | "workspace.archive" | "workspace.unarchive" | "workspace.delete" | "workspace.reassign_ownership" | "workspace.leave" | "data_warehouse.set_up" | "workspace.ai_settings" | "assistant.ask" | "assistant.view_feedback" | "data_warehouse.change_platform" | "dw_schema.edit" | "dw_schema.retire_staging" | "objects.delete" | "source_system.create" | "source_system.edit" | "source_system.change_code" | "source_system.extract" | "source_schema.enhance" | "source_system.profile" | "source_system.query" | "source_table.top_n" | "pii.review" | "pii.view_review" | "pii.manage_rules" | "change_set.review" | "job.cancel_own" | "job.cancel_any" | "installation.list_workspaces" | "kpi.edit" | "kpi.view_review" | "score.manage_settings" | "comment.create" | "file.upload" | "connection.view" | "connection.manage" | "installation.manage_settings" | "installation.manage_users" | "installation.view_security_events" | "installation.view_assistant_runs" | "installation.manage_email";
         /** ActivityActor */
         ActivityActor: {
             /**
@@ -5827,14 +5715,6 @@ export interface components {
              * @description Items an owner still has to accept (owner-only ones and what depends on them).
              */
             needs_owner: string[];
-        };
-        /** ApprovalSettingsRequest */
-        ApprovalSettingsRequest: {
-            /**
-             * Require Distinct Approver
-             * @description Whoever approves a Layer must not be its last editor.
-             */
-            require_distinct_approver: boolean;
         };
         /** AuditEntry */
         AuditEntry: {
@@ -8762,12 +8642,6 @@ export interface components {
              */
             based_on: string[];
             /**
-             * Status
-             * @description The sign-off, apart from the review state.
-             * @enum {string}
-             */
-            status: "draft" | "in_review" | "approved";
-            /**
              * Review State
              * @description `live`: added by hand or by a rule; `suggested`: an AI suggestion waiting for a decision; `accepted`: a suggestion someone accepted; `rejected`: one someone rejected or, accepted, later deleted. Only `live` and `accepted` KPIs (the KPIs tab) count elsewhere.
              * @enum {string}
@@ -9022,39 +8896,6 @@ export interface components {
         LatestKpiSuggestionJob: {
             /** @description The newest job; null if none ran yet. */
             job: components["schemas"]["KpiSuggestionJob"] | null;
-        };
-        /** LayerApproval */
-        LayerApproval: {
-            /**
-             * Layer
-             * @enum {string}
-             */
-            layer: "core" | "mart";
-            /**
-             * Status
-             * @description `in_review` only asks for a review; a structural change to the Layer returns `approved` to `draft`.
-             * @enum {string}
-             */
-            status: "draft" | "in_review" | "approved";
-            /** Approved By */
-            approved_by: string | null;
-            /** Approved At */
-            approved_at: string | null;
-            /**
-             * Last Editor Id
-             * @description Who last changed anything in the Layer.
-             */
-            last_editor_id: string | null;
-            /** Last Edited At */
-            last_edited_at: string | null;
-        };
-        /** LayerApprovalList */
-        LayerApprovalList: {
-            /**
-             * Items
-             * @description Core, then Mart.
-             */
-            items: components["schemas"]["LayerApproval"][];
         };
         /** LayerCoverageOut */
         LayerCoverageOut: {
@@ -10337,14 +10178,6 @@ export interface components {
             vision: components["schemas"]["ModelChoice"][];
             /** Rerank */
             rerank: components["schemas"]["ModelChoice"][];
-        };
-        /** MoveLayerRequest */
-        MoveLayerRequest: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "draft" | "in_review" | "approved";
         };
         /** NamingRules */
         NamingRules: {
@@ -11822,33 +11655,6 @@ export interface components {
              */
             last_failure_at?: string | null;
         };
-        /** ScoreGate */
-        ScoreGate: {
-            /**
-             * Layer
-             * @enum {string}
-             */
-            layer: "core" | "mart";
-            /** Min Score */
-            min_score: number;
-            /**
-             * Configured
-             * @description False: no minimum is set (errors still block approval).
-             */
-            configured: boolean;
-            /** Updated By */
-            updated_by: string | null;
-            /** Updated At */
-            updated_at: string | null;
-        };
-        /** ScoreGates */
-        ScoreGates: {
-            /**
-             * Items
-             * @description Core, then Mart. Staging has no gate.
-             */
-            items: components["schemas"]["ScoreGate"][];
-        };
         /** ScoreHistory */
         ScoreHistory: {
             /**
@@ -12008,14 +11814,6 @@ export interface components {
              * @enum {string}
              */
             delivery: "sent" | "link_for_admin" | "not_sent";
-        };
-        /** SetGateRequest */
-        SetGateRequest: {
-            /**
-             * Min Score
-             * @description Approval needs the Layer at or above it.
-             */
-            min_score: number;
         };
         /** SetKpiLinksRequest */
         SetKpiLinksRequest: {
@@ -13912,8 +13710,6 @@ export interface components {
             refresh_frequency?: string | null;
             /** Targets */
             targets?: components["schemas"]["Target"][] | null;
-            /** Status */
-            status?: ("draft" | "in_review" | "approved") | null;
         };
         /** UpdateMeRequest */
         UpdateMeRequest: {
@@ -14183,11 +13979,6 @@ export interface components {
             status: "active" | "archived";
             /** Archived At */
             archived_at: string | null;
-            /**
-             * Require Distinct Approver
-             * @description Whoever approves the Core or Mart Layer must not be its last editor.
-             */
-            require_distinct_approver: boolean;
             /**
              * Version
              * @description Send it back when editing; a stale one gets 409.
@@ -17438,91 +17229,6 @@ export interface operations {
             };
         };
     };
-    listScoreGates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreGates"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    setScoreGate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                layer: "core" | "mart";
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetGateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreGate"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     listAiEvaluations: {
         parameters: {
             query?: {
@@ -18009,91 +17715,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StagingMappingList"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    listLayerApprovals: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LayerApprovalList"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    moveLayerApproval: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                layer: "core" | "mart";
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MoveLayerRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LayerApproval"];
                 };
             };
             /** @description Validation error */
@@ -21417,50 +21038,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateWorkspaceRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Workspace"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    setApprovalSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovalSettingsRequest"];
             };
         };
         responses: {

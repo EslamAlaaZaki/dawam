@@ -44,7 +44,6 @@ function workspace(role: WorkspaceRole): Workspace {
     permissions: PERMISSIONS[role],
     status: "active",
     archived_at: null,
-    require_distinct_approver: false,
     version: 1,
     created_at: "2026-01-05T09:00:00Z",
     updated_at: "2026-01-05T09:00:00Z",
@@ -80,7 +79,6 @@ const NIM: Kpi = {
   origin: "user",
   rationale: null,
   based_on: [],
-  status: "draft",
   review_state: "live",
   decision: "added",
   decided_by: ADA.id,
@@ -226,7 +224,6 @@ describe("the KPIs folders", () => {
     const requests = renderApp(backend("viewer", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
 
     const row = await screen.findByRole("row", { name: /Net interest margin/ });
-    expect(row).toHaveTextContent("Draft");
     expect(row).toHaveTextContent("CFO office");
     expect(row).toHaveTextContent("Manual");
     expect(row).toHaveTextContent("Words only");
@@ -345,7 +342,6 @@ describe("the KPIs folders", () => {
     const row = await screen.findByRole("row", { name: /Dormant account rate/ });
     expect(row).toHaveTextContent("accounts.last_txn_date measures dormancy.");
     expect(screen.getByRole("columnheader", { name: /Feasibility/ })).toBeInTheDocument();
-    expect(screen.queryByRole("columnheader", { name: /Status/ })).not.toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Accept" }));
 
     expect(
@@ -520,7 +516,6 @@ describe("documenting a KPI", () => {
     }
     expect(within(form).getByLabelText(/^Aggregation/)).toBeInTheDocument();
     expect(within(form).getAllByLabelText("Target label")).toHaveLength(1);
-    expect(within(form).queryByLabelText("Status")).not.toBeInTheDocument();
   });
 
   it("offers the known values with Other… last, and the units grouped", async () => {
@@ -591,22 +586,22 @@ describe("documenting a KPI", () => {
 });
 
 describe("editing a KPI", () => {
-  it("lets an editor change its status", async () => {
+  it("lets an editor rename a KPI", async () => {
     const requests = renderApp(
       backend("editor", { system: [NIM], dw: [] }, (r) =>
-        r.method === "PATCH" ? json({ ...NIM, status: "in_review", version: 2 }) : undefined,
+        r.method === "PATCH" ? json({ ...NIM, name: "NIM", version: 2 }) : undefined,
       ),
       SYSTEM_FOLDER,
     );
 
     const form = await openEditKpi();
-    fireEvent.change(within(form).getByLabelText("Status"), { target: { value: "in_review" } });
+    fireEvent.change(within(form).getByLabelText(/^Name/), { target: { value: "NIM" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(requests.find((r) => r.method === "PATCH")).toMatchObject({
       path: `${KPIS}/${NIM.id}`,
-      body: { version: 1, status: "in_review", name: "Net interest margin" },
+      body: expect.objectContaining({ version: 1, name: "NIM" }),
     });
   });
 
@@ -619,7 +614,6 @@ describe("editing a KPI", () => {
     expect(within(form).getByLabelText("Other aggregation")).toHaveValue("ratio");
     expect(within(form).getByLabelText(/^Unit/)).toHaveValue("%");
     expect(within(form).getByLabelText("Other refresh frequency")).toHaveValue("monthly");
-    expect(within(form).getByLabelText("Status")).toBeInTheDocument();
   });
 
   it("tells the editor when someone else changed the KPI first", async () => {

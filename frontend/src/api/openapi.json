@@ -4383,139 +4383,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/gates": {
-      "get": {
-        "tags": [
-          "data-warehouse",
-          "score"
-        ],
-        "summary": "List Score Gates",
-        "description": "The approval gate of the Core and Mart Layers (any member).",
-        "operationId": "listScoreGates",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScoreGates"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/gates/{layer}": {
-      "put": {
-        "tags": [
-          "data-warehouse",
-          "score"
-        ],
-        "summary": "Set Score Gate",
-        "description": "Set the minimum score of the Core or Mart Layer and whether errors block approval\n(owners only). Approving the Layer then fails with 409 `score_gate_failed` while it has\nerrors or scores below the minimum. Staging has no gate.",
-        "operationId": "setScoreGate",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "layer",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "core",
-                "mart"
-              ],
-              "type": "string",
-              "title": "Layer"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetGateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScoreGate"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations": {
       "get": {
         "tags": [
@@ -5297,139 +5164,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StagingMappingList"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/approvals": {
-      "get": {
-        "tags": [
-          "data-warehouse",
-          "data-warehouse"
-        ],
-        "summary": "List Layer Approvals",
-        "description": "The approval state of the Core and Mart Layers (any member). Staging has none.\n404 `not_set_up` before the Data Warehouse is set up.",
-        "operationId": "listLayerApprovals",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LayerApprovalList"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/approvals/{layer}": {
-      "put": {
-        "tags": [
-          "data-warehouse",
-          "data-warehouse"
-        ],
-        "summary": "Move Layer Approval",
-        "description": "Move the Core or Mart Layer to `draft`, `in_review` or `approved` (owners and\neditors). 409 `core_not_approved` when approving Mart while Core is not approved;\n409 `approver_is_last_editor` when the Workspace requires another approver than the\nLayer's last editor; 409 `score_gate_failed` when the Layer has errors or scores below\nthe minimum an owner set. Moving Core away from `approved` returns an\napproved Mart to `draft`. Every move is in the audit trail.",
-        "operationId": "moveLayerApproval",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "layer",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "core",
-                "mart"
-              ],
-              "type": "string",
-              "title": "Layer"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MoveLayerRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LayerApproval"
                 }
               }
             }
@@ -10952,70 +10686,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/approval-settings": {
-      "put": {
-        "tags": [
-          "workspaces"
-        ],
-        "summary": "Set Approval Settings",
-        "description": "Switch \"approver must not be the last editor\" on or off (owners only). 422\n`single_editor` when switching it on in a Workspace with a single editor (owners\ncount).",
-        "operationId": "setApprovalSettings",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApprovalSettingsRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Workspace"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/archive": {
       "post": {
         "tags": [
@@ -12277,7 +11947,7 @@
           "kpis"
         ],
         "summary": "Update Kpi",
-        "description": "Edit a KPI or move it between `draft`, `in_review` and `approved` (owners and\neditors); fields left out stay as they are. 409 `version_conflict` if `version` is\nstale, 409 `invalid_review_state` for a suggested or rejected KPI (accept it first); 422\n`invalid_kpi`.",
+        "description": "Edit a KPI (owners and editors); fields left out stay as they are. 409 `version_conflict`\nif `version` is stale, 409 `invalid_review_state` for a suggested or rejected KPI (accept it\nfirst); 422 `invalid_kpi`.",
         "operationId": "updateKpi",
         "parameters": [
           {
@@ -12596,7 +12266,7 @@
           "kpis"
         ],
         "summary": "Set Links",
-        "description": "Replace the DW columns a KPI uses (owners and editors); each becomes a `kpi` lineage\nedge. Changing the links of an approved KPI returns it to draft. 404 `not_set_up`\nwithout a Data Warehouse; 409 `version_conflict` if `version` is stale, 409\n`invalid_review_state` for a suggested or rejected KPI; 422\n`invalid_kpi_link`.",
+        "description": "Replace the DW columns a KPI uses (owners and editors); each becomes a `kpi` lineage\nedge. 404 `not_set_up`\nwithout a Data Warehouse; 409 `version_conflict` if `version` is stale, 409\n`invalid_review_state` for a suggested or rejected KPI; 422\n`invalid_kpi_link`.",
         "operationId": "setKpiLinks",
         "parameters": [
           {
@@ -12862,7 +12532,7 @@
           "propagation"
         ],
         "summary": "Propose Platform Change",
-        "description": "Propose moving the Data Warehouse to another target platform (owners only; 403 for\neditors). One `platform_change` Change Set carries the platform, the Staging column types\ntranslated again for it and every stored SQL text (Core and Mart mappings and branches, KPI\nformulas) transpiled to its dialect; text sqlglot cannot translate stays as it is and is\nflagged \"manual\" (`manual`, and a `manual_review` item). Accepting the platform is\nstructural: it returns an approved Core and Mart to draft. 404 `not_set_up`; 409\n`platform_unchanged`.",
+        "description": "Propose moving the Data Warehouse to another target platform (owners only; 403 for\neditors). One `platform_change` Change Set carries the platform, the Staging column types\ntranslated again for it and every stored SQL text (Core and Mart mappings and branches, KPI\nformulas) transpiled to its dialect; text sqlglot cannot translate stays as it is and is\nflagged \"manual\" (`manual`, and a `manual_review` item). 404 `not_set_up`; 409\n`platform_unchanged`.",
         "operationId": "proposePlatformChange",
         "parameters": [
           {
@@ -20194,9 +19864,7 @@
           "installation.list_workspaces",
           "kpi.edit",
           "kpi.view_review",
-          "layer.approve",
           "score.manage_settings",
-          "workspace.require_distinct_approver",
           "comment.create",
           "file.upload",
           "connection.view",
@@ -20985,20 +20653,6 @@
           "needs_owner"
         ],
         "title": "ApplyResult"
-      },
-      "ApprovalSettingsRequest": {
-        "properties": {
-          "require_distinct_approver": {
-            "type": "boolean",
-            "title": "Require Distinct Approver",
-            "description": "Whoever approves a Layer must not be its last editor."
-          }
-        },
-        "type": "object",
-        "required": [
-          "require_distinct_approver"
-        ],
-        "title": "ApprovalSettingsRequest"
       },
       "AuditEntry": {
         "properties": {
@@ -27446,16 +27100,6 @@
             "title": "Based On",
             "description": "The tables an AI suggestion is based on: under a Source System its tables (`schema.table`); under the Data Warehouse tables of two or more Source Systems (`SYSTEM.schema.table`) or of the DW model (`core.table`, `mart.table`). Empty for other KPIs."
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "in_review",
-              "approved"
-            ],
-            "title": "Status",
-            "description": "The sign-off, apart from the review state."
-          },
           "review_state": {
             "type": "string",
             "enum": [
@@ -27565,7 +27209,6 @@
           "origin",
           "rationale",
           "based_on",
-          "status",
           "review_state",
           "decision",
           "decided_by",
@@ -28044,104 +27687,6 @@
           "job"
         ],
         "title": "LatestKpiSuggestionJob"
-      },
-      "LayerApproval": {
-        "properties": {
-          "layer": {
-            "type": "string",
-            "enum": [
-              "core",
-              "mart"
-            ],
-            "title": "Layer"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "in_review",
-              "approved"
-            ],
-            "title": "Status",
-            "description": "`in_review` only asks for a review; a structural change to the Layer returns `approved` to `draft`."
-          },
-          "approved_by": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Approved By"
-          },
-          "approved_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Approved At"
-          },
-          "last_editor_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Editor Id",
-            "description": "Who last changed anything in the Layer."
-          },
-          "last_edited_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Edited At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "layer",
-          "status",
-          "approved_by",
-          "approved_at",
-          "last_editor_id",
-          "last_edited_at"
-        ],
-        "title": "LayerApproval"
-      },
-      "LayerApprovalList": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/LayerApproval"
-            },
-            "type": "array",
-            "title": "Items",
-            "description": "Core, then Mart."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "LayerApprovalList"
       },
       "LayerCoverageOut": {
         "properties": {
@@ -31057,24 +30602,6 @@
           "rerank"
         ],
         "title": "ModelChoices"
-      },
-      "MoveLayerRequest": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "in_review",
-              "approved"
-            ],
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status"
-        ],
-        "title": "MoveLayerRequest"
       },
       "NamingRules": {
         "properties": {
@@ -34424,79 +33951,6 @@
         ],
         "title": "Score"
       },
-      "ScoreGate": {
-        "properties": {
-          "layer": {
-            "type": "string",
-            "enum": [
-              "core",
-              "mart"
-            ],
-            "title": "Layer"
-          },
-          "min_score": {
-            "type": "number",
-            "maximum": 100.0,
-            "minimum": 0.0,
-            "title": "Min Score"
-          },
-          "configured": {
-            "type": "boolean",
-            "title": "Configured",
-            "description": "False: no minimum is set (errors still block approval)."
-          },
-          "updated_by": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated By"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "layer",
-          "min_score",
-          "configured",
-          "updated_by",
-          "updated_at"
-        ],
-        "title": "ScoreGate"
-      },
-      "ScoreGates": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ScoreGate"
-            },
-            "type": "array",
-            "title": "Items",
-            "description": "Core, then Mart. Staging has no gate."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "ScoreGates"
-      },
       "ScoreHistory": {
         "properties": {
           "items": {
@@ -34892,22 +34346,6 @@
           "delivery"
         ],
         "title": "SentInvitationOut"
-      },
-      "SetGateRequest": {
-        "properties": {
-          "min_score": {
-            "type": "number",
-            "maximum": 100.0,
-            "minimum": 0.0,
-            "title": "Min Score",
-            "description": "Approval needs the Layer at or above it."
-          }
-        },
-        "type": "object",
-        "required": [
-          "min_score"
-        ],
-        "title": "SetGateRequest"
       },
       "SetKpiLinksRequest": {
         "properties": {
@@ -39326,22 +38764,6 @@
               }
             ],
             "title": "Targets"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "draft",
-                  "in_review",
-                  "approved"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
           }
         },
         "type": "object",
@@ -40126,11 +39548,6 @@
             ],
             "title": "Archived At"
           },
-          "require_distinct_approver": {
-            "type": "boolean",
-            "title": "Require Distinct Approver",
-            "description": "Whoever approves the Core or Mart Layer must not be its last editor."
-          },
           "version": {
             "type": "integer",
             "title": "Version",
@@ -40157,7 +39574,6 @@
           "permissions",
           "status",
           "archived_at",
-          "require_distinct_approver",
           "version",
           "created_at",
           "updated_at"

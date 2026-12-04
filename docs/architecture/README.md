@@ -30,7 +30,7 @@ with `python tools/generate_erd.py` in `backend/` whenever the schema changes.
 |---------|-----------------|------|
 | [Main flow](workflow-main-flow-20261027-223614/main-flow.html) | The whole product in six steps (connect, documents, understand, KPIs, design, evaluate) and what the AI assistant does at each | workflow |
 | [Use case: understand a source system](workflow-uc-source-analysis-20261027-220352/uc-source-analysis.html) | Connect or import → extract → Snapshot → analysis jobs → review, with error paths | workflow |
-| [Use case: design the data warehouse](workflow-uc-dw-design-20261027-220352/uc-dw-design.html) | Staging → AI Core/Mart as a Change Set → mappings → score gate and approval → DDL | workflow |
+| [Use case: design the data warehouse](workflow-uc-dw-design-20261027-220352/uc-dw-design.html) | Staging → AI Core/Mart as a Change Set → mappings → score → DDL | workflow |
 
 The use cases also rely on
 [Source database access paths](architecture-source-db-flows-20261027-213256/source-db-flows.html) and the

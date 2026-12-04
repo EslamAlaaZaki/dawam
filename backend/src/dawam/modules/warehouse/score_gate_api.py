@@ -1,4 +1,4 @@
-"""``/api/v1/workspaces/{id}/data-warehouse/score``: disabled checks and the approval gates.
+"""``/api/v1/workspaces/{id}/data-warehouse/score``: disabled checks.
 
 Handlers only translate HTTP to ``ScoreGateService`` calls; the service authorizes.
 """
@@ -6,11 +6,10 @@ Handlers only translate HTTP to ``ScoreGateService`` calls; the service authoriz
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from dawam.modules.auth import CurrentUser
 from dawam.modules.workspaces import WorkspaceService
@@ -35,8 +34,6 @@ def score_gate_service(request: Request) -> ScoreGateService:
 
 ScoreGateServiceDep = Annotated[ScoreGateService, Depends(score_gate_service)]
 
-GateLayer = Literal["core", "mart"]
-
 
 class DisabledChecks(BaseModel):
     items: list[DisabledCheck] = Field(description="By check code.")
@@ -44,24 +41,6 @@ class DisabledChecks(BaseModel):
 
 class DisableCheckRequest(BaseModel):
     reason: str = Field(max_length=REASON_MAX_LENGTH, description="Why the check is off.")
-
-
-class ScoreGate(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    layer: GateLayer
-    min_score: float = Field(ge=0, le=100)
-    configured: bool = Field(description="False: no minimum is set (errors still block approval).")
-    updated_by: uuid.UUID | None
-    updated_at: datetime | None
-
-
-class ScoreGates(BaseModel):
-    items: list[ScoreGate] = Field(description="Core, then Mart. Staging has no gate.")
-
-
-class SetGateRequest(BaseModel):
-    min_score: float = Field(ge=0, le=100, description="Approval needs the Layer at or above it.")
 
 
 def _disabled(items: list[svc.DisabledCheck]) -> DisabledChecks:
@@ -97,25 +76,3 @@ def enable_check(
     """Switch a disabled check back on (owners only); the score is recalculated. 404
     `not_disabled`."""
     return _disabled(gates.enable(user, workspace_id, check_code))
-
-
-@router.get("/gates", operation_id="listScoreGates")
-def list_score_gates(
-    workspace_id: uuid.UUID, user: CurrentUser, gates: ScoreGateServiceDep
-) -> ScoreGates:
-    """The approval gate of the Core and Mart Layers (any member)."""
-    return ScoreGates(items=[ScoreGate.model_validate(g) for g in gates.gates(user, workspace_id)])
-
-
-@router.put("/gates/{layer}", operation_id="setScoreGate")
-def set_score_gate(
-    workspace_id: uuid.UUID,
-    layer: GateLayer,
-    body: SetGateRequest,
-    user: CurrentUser,
-    gates: ScoreGateServiceDep,
-) -> ScoreGate:
-    """Set the minimum score of the Core or Mart Layer and whether errors block approval
-    (owners only). Approving the Layer then fails with 409 `score_gate_failed` while it has
-    errors or scores below the minimum. Staging has no gate."""
-    return ScoreGate.model_validate(gates.set_gate(user, workspace_id, layer, body.min_score))

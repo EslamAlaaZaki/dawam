@@ -6,7 +6,7 @@ Public interface. Other modules import only what is re-exported here:
   ``KpiPage``, ``KpiTarget``), under a Source System or under the Data Warehouse
   (``source_system_id`` ``None``; no Data Warehouse setup needed). Every call
   authorizes through the workspaces module's policy; every change is audited and
-  recorded as activity. A KPI has a review state apart from its status: ``live`` (added
+  recorded as activity. A KPI has a review state: ``live`` (added
   by hand or by a rule), ``suggested``, ``accepted`` or ``rejected``; only live and
   accepted KPIs (the KPIs tab) are listed by default and count in DW generation, links,
   lineage, the score, exports and the assistant's reads. ``suggest`` creates the AI's
@@ -21,9 +21,9 @@ Public interface. Other modules import only what is re-exported here:
   Formula SQL is one SELECT query validated with sqlglot against the Core and Mart tables of
   the Data Warehouse (only parsed before it is set up). ``links`` / ``set_links`` read and
   replace the DW columns a KPI uses (``KpiLinks``, ``KpiLink``), at the highest Layer
-  holding the measure, stored with ``kpi`` lineage edges; a structural edit of an approved
-  KPI returns it to draft. ``link_candidates`` (``LinkCandidates``) lists the KPIs with no
-  links or no formula SQL and the DW Schema, for the AI to propose them.
+  holding the measure, stored with ``kpi`` lineage edges.
+  ``link_candidates`` (``LinkCandidates``) lists the KPIs with no links or no formula SQL and
+  the DW Schema, for the AI to propose them.
 - ``rule_suggestions`` / ``accept_suggestion`` / ``dismiss_suggestion`` (``RuleSuggestion``):
   the rule-based KPI suggestions (spec §6.13, story 77): a computed list from the DW Schema
   (sum and average of additive measures, distinct count of dimension keys, ratios, month-over-

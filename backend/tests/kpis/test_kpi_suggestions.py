@@ -130,7 +130,6 @@ def test_accepting_a_suggestion_creates_a_draft_kpi_with_origin_rule(
     assert response.status_code == 201, response.text
     kpi = response.json()
     assert kpi["origin"] == "rule"
-    assert kpi["status"] == "draft"
     assert kpi["source_system_id"] is None
     assert kpi["name"] == suggestion["name"]
     assert kpi["formula_sql"] == suggestion["formula_sql"]

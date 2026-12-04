@@ -71,7 +71,7 @@ def test_suggestions_wait_in_suggested_with_a_rationale(roles, model, fake_llm):
     assert status == "ok"
     assert payload(seen)["created"][0]["name"] == "Net interest margin"
     [kpi] = kpis(roles)
-    assert kpi["origin"] == "ai" and kpi["status"] == "draft"
+    assert kpi["origin"] == "ai"
     assert kpi["review_state"] == "suggested"
     assert kpi["rationale"] == "The ledger has interest columns."
     assert kpi["source_system_id"] == system and kpi["unit"] == "%"

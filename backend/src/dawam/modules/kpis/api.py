@@ -51,7 +51,6 @@ def kpi_service(request: Request) -> KpiService:
 
 KpiServiceDep = Annotated[KpiService, Depends(kpi_service)]
 
-KpiStatus = Literal["draft", "in_review", "approved"]
 KpiOrigin = Literal["user", "ai", "rule"]
 KpiReviewState = Literal["live", "suggested", "accepted", "rejected"]
 KpiDecision = Literal["added", "accepted", "rejected", "removed"]
@@ -114,7 +113,6 @@ class Kpi(BaseModel):
         "(`SYSTEM.schema.table`) or of the DW model (`core.table`, `mart.table`). Empty for "
         "other KPIs."
     )
-    status: KpiStatus = Field(description="The sign-off, apart from the review state.")
     review_state: KpiReviewState = Field(
         description="`live`: added by hand or by a rule; `suggested`: an AI suggestion "
         "waiting for a decision; `accepted`: a suggestion someone accepted; `rejected`: one "
@@ -214,7 +212,6 @@ class UpdateKpiRequest(BaseModel):
     owner: OwnerText | None = None
     refresh_frequency: RefreshText | None = None
     targets: list[Target] | None = Field(default=None, max_length=MAX_TARGETS * 2)
-    status: KpiStatus | None = None
 
 
 def _out(kpi: KpiView) -> Kpi:
@@ -398,10 +395,9 @@ def update_kpi(
     user: CurrentUser,
     kpis: KpiServiceDep,
 ) -> Kpi:
-    """Edit a KPI or move it between `draft`, `in_review` and `approved` (owners and
-    editors); fields left out stay as they are. 409 `version_conflict` if `version` is
-    stale, 409 `invalid_review_state` for a suggested or rejected KPI (accept it first); 422
-    `invalid_kpi`."""
+    """Edit a KPI (owners and editors); fields left out stay as they are. 409 `version_conflict`
+    if `version` is stale, 409 `invalid_review_state` for a suggested or rejected KPI (accept it
+    first); 422 `invalid_kpi`."""
     changes = body.model_dump(exclude_unset=True, exclude={"version"})
     if "targets" in changes and body.targets is not None:
         changes["targets"] = _targets(body.targets)
@@ -454,7 +450,7 @@ def set_links(
     kpis: KpiServiceDep,
 ) -> KpiLinks:
     """Replace the DW columns a KPI uses (owners and editors); each becomes a `kpi` lineage
-    edge. Changing the links of an approved KPI returns it to draft. 404 `not_set_up`
+    edge. 404 `not_set_up`
     without a Data Warehouse; 409 `version_conflict` if `version` is stale, 409
     `invalid_review_state` for a suggested or rejected KPI; 422
     `invalid_kpi_link`."""

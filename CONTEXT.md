@@ -107,8 +107,8 @@ A business metric with an agreed definition and formula, entered by a user or su
 _Avoid_: Metric, measure (a measure is a DW Schema column)
 
 **KPI review state**:
-Whether a KPI counts, apart from its status (draft, in review, approved): **live** (added by hand), **suggested** (an AI suggestion waiting for an owner or editor), **accepted** or **rejected** (rejected, or accepted and later deleted: "removed"). Only live and accepted KPIs, the **KPIs tab**, count anywhere else.
-_Avoid_: KPI status (that is the sign-off), draft suggestion
+Whether a KPI counts: **live** (added by hand), **suggested** (an AI suggestion waiting for an owner or editor), **accepted** or **rejected** (rejected, or accepted and later deleted: "removed"). Only live and accepted KPIs, the **KPIs tab**, count anywhere else.
+_Avoid_: KPI status, draft suggestion
 
 ### Working with the AI
 
@@ -153,10 +153,6 @@ _Avoid_: Mapping draft Change Set, draft item
 **Protected Column**:
 A source column flagged sensitive, or with a suggested or accepted PII finding. Its values never reach the AI or DAWAM's storage.
 _Avoid_: PII column (narrower), sensitive column (narrower)
-
-**Layer Approval**:
-The sign-off state (`draft`, `in_review`, `approved`) of the Core or Mart Layer as a whole; mappings have no approval of their own.
-_Avoid_: Mapping status, design approval
 
 **Propagation**:
 Carrying a structural change (rename, type change, delete…) through lineage to every impacted Asset in one Change Set.

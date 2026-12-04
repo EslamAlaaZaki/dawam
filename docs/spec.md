@@ -82,7 +82,7 @@ Stages 1–3 and everything below are in scope for Release 1. Stage 4 is the nex
 |---|---|
 | **PII Detection** | Scans source column names and sampled values with Arabic and English regex rules (Saudi-focused), tracks review decisions, and follows PII through lineage into the warehouse. |
 | **KPIs** | User-entered KPIs, AI-suggested KPIs after source analysis, and rule-based KPIs once the DW Schema exists. |
-| **DW Scoring** | Rule-based score per Data Warehouse, Layer and table, with fix hints and an approval gate per Layer. The AI adds an advisory evaluation on top. |
+| **DW Scoring** | Rule-based score per Data Warehouse, Layer and table, with fix hints. The AI adds an advisory evaluation on top. |
 | **AI Assistant** | An agentic chat in every Workspace that explores sources, answers questions, generates the DW Schema and mappings, evaluates the design and generates files, always through Change Sets for model changes, except DW generation and mapping drafts, which start the per-Layer jobs whose output waits as suggestions in Model > Suggested and Mappings > Suggested (§6.9). Runs on any pluggable model, self-hosted or cloud. |
 
 Access is controlled at two levels. **System roles** (Admin, User) govern the installation. **Workspace roles** (Owner, Editor, Viewer) govern who can see and change each Workspace. A Workspace and everything in it are visible only to its members.
@@ -138,14 +138,12 @@ Roles apply to the whole Workspace (all Source Systems and the Data Warehouse). 
 | Set up the Data Warehouse (target platform, Layer schema names, naming rules, date dimension settings) | ❌ | ✅ | ✅ | ❌ |
 | Include a source view in staging | ❌ | ✅ | ✅ | ❌ |
 | Request switching a Source System to a live Connection | ❌ | ✅ | ✅ | ❌ |
-| Set "approver must not be the last editor" | ❌ | ✅ | ❌ | ❌ |
 | Cancel another member's job | ❌ | ✅ | ❌ | ❌ |
 | Comment | ❌ | ✅ | ✅ | ✅ |
 | View lineage, scores, AI evaluation findings, exports, audit log | ❌ | ✅ | ✅ | ✅ |
 | Review PII findings, set PII hashing | ❌ | ✅ | ✅ | ❌ |
 | Manage Workspace PII rules | ❌ | ✅ | ❌ | ❌ |
-| Set minimum score gate, disable score checks | ❌ | ✅ | ❌ | ❌ |
-| Move to in review; approve a Layer (core, mart) or KPI | ❌ | ✅ | ✅ | ❌ |
+| Disable score checks | ❌ | ✅ | ❌ | ❌ |
 | Ask the assistant questions, run an AI evaluation | ❌ | ✅ | ✅ | ✅ |
 | See conversations other members shared with the Workspace | ❌ | ✅ | ✅ | ✅ |
 | Post in a conversation another member shared with the Workspace | ❌ | ✅ | ✅ | ❌ |
@@ -276,7 +274,6 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 77. As an editor, I want a list of rule-based KPI suggestions once the DW Schema exists (sums and averages of additive measures, distinct counts of dimension keys, ratios between measures, period-over-period growth when a date dimension exists), with formula SQL pre-filled, where accepting one creates a draft KPI, so that obvious metrics aren't missed. They appear in the Data Warehouse's KPIs folder (Suggested, Rejected), where an editor accepts or rejects them like any suggestion. Suggested and rejected AI KPIs do not hide a rule suggestion of the same name.
 78. As an editor, I want to link a KPI to the DW Schema measures and dimensions it uses, so that it's traceable.
 79. As a member, I want to see each KPI's full lineage back to source columns, so that I can answer "where does this number come from?".
-80. As an editor, I want KPI status (draft, in review, approved), so that sign-off is visible; a structural edit to an approved KPI (formula SQL, links), directly or through propagation, returns it to draft, while text edits don't.
 
 ### Epic I: DW Modeling — Staging
 
@@ -319,7 +316,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 104. As an editor, I want the tool to validate that mapped input columns exist and that the SQL expression parses, so that errors are caught early.
 105. As an editor, I want a data-type compatibility warning when an input type may not fit the target type (e.g. truncation), so that load failures are prevented.
 106. As a member, I want to see mapping coverage per target table, per Layer and for the whole Data Warehouse, so that I know what's left.
-107. As an editor, I want to comment on individual mappings, with review and sign-off tracked through the Layer's approval state, so that analysts and engineers can review together.
+107. As an editor, I want to comment on individual mappings, so that analysts and engineers can review together.
 108. As a member, I want to export mappings as XLSX and CSV in a familiar mapping-sheet layout, so that I can share them with people outside the tool.
 109. As an editor, I want to import mappings from an XLSX in the same layout, with a validation report, ending in a Change Set I accept, so that existing Excel work can be migrated without silently overwriting approved mappings.
 
@@ -339,7 +336,6 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 117. As a member, I want each failed check to have a severity (error, warning, info), link to the object at fault and give a fix hint, so that improving the score is actionable.
 118. As a member, I want the score recalculated automatically after every design change, so that it is always current.
 119. As an owner, I want to disable individual checks with a reason, so that the score reflects our deliberate decisions.
-120. As an owner, I want to set a minimum score per Layer and block approving a Core or Mart Layer while it has errors or is below that score, so that sign-off means something. Staging has no approval gate, and Mart can only be approved while Core is approved. Optionally, the approver must not be the last editor.
 121. As a member, I want to see the score trend over time, so that progress is visible.
 122. As a member, I want an advisory AI evaluation of a Layer (e.g. ambiguous grain statements, dimensions that look like they need SCD2, missing conformed dimensions), and as an editor I want to turn its suggestions into Change Sets, so that design issues that rules can't judge are caught. AI findings never change the score or the gate.
 123. As a member, I want to ask the AI to explain a failed check, and as an editor to have it propose a fix as a Change Set, so that I can resolve issues faster.
@@ -595,14 +591,6 @@ See [ADR 0001](./adr/0001-forward-only-changes-no-revert.md).
 
 **Audit.** Audit tables record who, when, how (`user`, `ai`, `regeneration`, `sync`, `propagation`, `import`, `platform_change`, `system_code_change`) and old vs new values for critical entities: Source Schema enhancements (descriptions, tags, classifications, SCD hints) and relationships, DW Schema tables and columns, mappings, KPIs, PII decisions, members and roles, Connections. Connection entries never contain secrets or ciphertext; host and username are visible to owners only. The audit view shows old values so a user can re-enter them as a new change.
 
-**Approval lifecycle.**
-- Approval exists only for **Layers (Core, Mart)** and **KPIs**. Mappings have no status of their own; their review happens through comments and the Layer's state.
-- `draft → in_review → approved`, moved by editors or owners. `in_review` is informational (it signals "please review" and blocks nothing). Optionally (owner setting) the approver must not be the last editor of anything in the Layer; in a Workspace with a single editor the setting can't be turned on.
-- **Revoking fields** (back to `draft`): table and column structure (names, types, nullability, keys, roles, SCD settings), mapping type, inputs, expressions, joins, filters, group-by and lookups, and for KPIs their formula SQL and links. Text fields (descriptions, rule text, notes, comments) never revoke.
-- Only changes to Core or Mart objects revoke their Layer. A staging-only change revokes nothing by itself; it reaches Core only through a propagation item, which does.
-- Mart can be approved only while Core is approved; revoking Core approval revokes Mart.
-- Every revocation is recorded in the audit trail with its cause.
-
 ### 6.11 DW Scoring & AI evaluation
 
 Scoring is rule-based and deterministic. It recalculates after every design change (debounced) and stores a `ScoreRun`. Checks apply per Layer as listed; staging is scored only on Consistency (naming) and Traceability (including that each Staging type can hold its source column's values), and generated tables (date, time) are exempt from mapping checks.
@@ -640,8 +628,6 @@ Scoring is rule-based and deterministic. It recalculates after every design chan
 **Formula.** Severity weights are error 10, warning 3 and info 1. A table's score is the weighted pass percentage of the checks that apply to it. A Layer's score is the average of its tables' scores, weighted by column count. The **Data Warehouse score** is the weighted pass percentage across the Core and Mart checks plus the DW-wide KPI checks; staging is excluded and shown as its own separate score. A Layer with no tables is "not scored" (neither 0 nor 100). Any unresolved error caps the grade at C.
 
 **Grades.** A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, F < 60.
-
-**Gate.** Owners can set a minimum score per Layer. A Core or Mart Layer cannot move to `approved` while it has errors or is below its minimum, and Mart requires an approved Core (§6.10). Staging has no gate.
 
 Disabled checks are excluded from the formula and listed separately with their reasons. Objects marked `deleted` are excluded from scoring; `source_removed` objects are included. The score trend is kept as one summary row per `ScoreRun` (score, grade, per-Layer scores); full per-check results are kept only for the latest run.
 
@@ -694,7 +680,7 @@ Disabled checks are excluded from the formula and listed separately with their r
 - **AI suggestions** (`suggest_kpis` tool) run after a Source System is analysed and use its Source Schema, profiles and documents. They are created as **suggested** KPIs with `origin = ai`, status draft and a rationale. This is the one exception to "AI changes arrive as Change Sets": the tool only creates new KPIs, never updates or deletes existing ones, skips any suggestion whose name matches a KPI of the same scope in any review state (rejected included, ignoring case), and writes an audit entry with `via=ai` for each KPI.
 - **Suggest KPIs per Source System (#597).** Owners and editors click **Suggest KPIs** (secondary, beside **+ Add KPI**) on a Source System's KPIs page. It starts a background job (`kpi_suggest`, `POST|GET /workspaces/{id}/systems/{id}/kpi-suggestions`), **one per Source System at a time** (409 `kpi_suggestions_running`); the member may leave the page. The **server pins the scope**: the job's model gets lookup tools for that system only (`search_workspace`, `get_object`, `get_profile`, `get_relationships`, `search_documents`, with `system_id` filled in by the job, not by the model) and `suggest_kpis` for that system, and its task lists the system's tables and **every KPI of that system in every review state** (name and definition), with the rule: suggest only KPIs this system's data can measure by itself, never one that needs another system, never a repeat or rewording. Each suggestion lists the source tables it is **based on** (`schema.table`); the server checks every one is a present table of that system and **drops and counts** a suggestion that fails (or lists none). The name skip above still applies. `based_on` is stored on the KPI and shown in the details panel as a **Based on** list (mono), under the rationale. A status bar under the header (`role="status"`) shows the job running ("Suggesting KPIs for <system>…", with the N KPIs already here and M rejected), done with results ("N new KPIs suggested", the dropped count, and the page switches to Suggested), done with none ("No new KPIs to suggest": a normal outcome, not an error), or failed; it is dismissable. The chat's `suggest_kpis` follows the same rules: one scope per call, a first call without suggestions returns every KPI of the scope in every state, the based-on check (for each scope as above and below), the name skip, results in Suggested; its result links to the Suggested tab (`&tab=suggested`).
 - **Suggest cross-system KPIs (#599).** On the Data Warehouse's KPIs page owners and editors click **Suggest cross-system KPIs** (secondary, beside **+ Add cross-system KPI**; no ✦ mark or gradient). It starts the same job at **Data Warehouse scope** (`POST|GET /workspaces/{id}/data-warehouse/kpi-suggestions`), **one per Workspace at a time** (409 `kpi_suggestions_running`). It is **enabled only when** the Workspace has **at least two Source Systems** (deleted ones not counted) **or the DW model exists** (Core or Mart has tables); the GET returns `available`, `source_systems` and `dw_model`, and the server refuses a start otherwise (409 `kpi_suggestions_unavailable`). Until then the button is unavailable (`aria-disabled`, still focusable) and a tooltip on hover or focus says "**Not available yet** — Cross-system KPIs need at least two Source Systems or a Data Warehouse model. This Workspace has <N> Source System(s) and no DW model yet." The **server pins the scope**: created KPIs have no Source System, origin AI, review state suggested. The AI gets **every KPI in the Workspace** (every system and the Data Warehouse, every review state, name and definition), the Source Systems (System Code and name) with lookup tools to read a **summary** of each (tables, descriptions, classifications) and the **relationships** within and between them, and the **DW model** when it exists; the rule: suggest only KPIs that need more than one system or the DW model, never a single-system KPI or a repeat or rewording. **Based on**: Source System tables as `SYSTEM.schema.table` (System Code first) and DW model tables as `core.table` / `mart.table`; every one must exist and together they must span **two or more Source Systems or include a DW model table**, or the suggestion is **dropped and counted**. **Once the DW model exists** a suggestion carries **formula SQL** against the DW Schema, validated like any formula (`validate_formula`), and **links** to the DW columns it reads (stored, no lineage edges until it is accepted), so Feasibility shows; SQL that does not fit leaves it words only. Without a DW model suggestions are words only. The status bar reads "Suggesting cross-system KPIs for the Data Warehouse…" / "The AI reads a summary of each Source System, the relationships between them, the DW model and all N KPIs in the Workspace (M rejected). It only suggests KPIs that need more than one system or the DW model.", then the results ("D more were dropped: it used only one Source System.") or no-results text as above; zero is fine. The chat's `suggest_kpis` without a `system_id` follows the same rules (its first call returns every KPI in the Workspace).
-- **Review state.** Apart from its status (draft, in review, approved; unchanged), a KPI has a review state, like the PII folder (§6.12): **live** (added by hand, or from a rule suggestion), **suggested** (an AI suggestion waiting for a decision), **accepted** (a suggestion someone accepted) or **rejected** (a suggestion someone rejected, or an accepted one someone deleted: "Removed by"). DAWAM stores who decided and when. Owners and editors (`kpi.edit`) **accept** a suggestion, **reject** it, or **accept a rejected one after all**; every decision is audited. **Deleting** a live KPI deletes it; deleting an accepted suggestion moves it to rejected as removed, so it never comes back on its own.
+- **Review state.** A KPI has a review state, like the PII folder (§6.12): **live** (added by hand, or from a rule suggestion), **suggested** (an AI suggestion waiting for a decision), **accepted** (a suggestion someone accepted) or **rejected** (a suggestion someone rejected, or an accepted one someone deleted: "Removed by"). DAWAM stores who decided and when. Owners and editors (`kpi.edit`) **accept** a suggestion, **reject** it, or **accept a rejected one after all**; every decision is audited. **Deleting** a live KPI deletes it; deleting an accepted suggestion moves it to rejected as removed, so it never comes back on its own.
 - **Only the KPIs tab counts.** Only live and accepted KPIs (the KPIs tab) count elsewhere: DW model generation, rule-suggestion de-duplication, KPI links and `propose_kpi_links`, lineage, the warehouse score's KPI checks, exports and the documentation pack, and the assistant's KPI reads (`get_object`, search, context). A KPI that leaves the KPIs tab keeps its links but loses its lineage edges until it is accepted again; a suggested or rejected KPI cannot be linked.
 - **The Data Warehouse's KPIs folder** is the Workspace's KPI catalog: it lists every KPI (those under each Source System and those under the Data Warehouse) with the same tabs, stat cards, search, Status column, details panel and tooltips as a Source System's folder, plus a **Documented under** column (a neutral badge with the Source System name, an indigo one for the Data Warehouse; ⓘ explains it), a system filter (All systems, Data Warehouse, each Source System) that combines with the origin chips and search, and a Rule origin chip. **+ Add cross-system KPI** creates a KPI under the Data Warehouse; editing a KPI keeps it where it is documented, which the form shows and cannot change. Viewers see the KPIs tab with the system filter.
 - **The KPIs folder** has four tabs with counts: **KPIs · Suggested · Accepted · Rejected** (Suggested carries an amber dot while it is not empty). Viewers see the KPIs tab only; `kpi.view_review` (owners and editors, archived Workspaces too) reads the others. Stat cards (KPIs and with formula SQL; to review and rejected for owners and editors), a search (name, definition, owner) and origin chips (All, Manual, AI). The KPIs and Accepted tabs show Name (definition under it), Origin, Status, Formula ("SQL · N links" or "Words only"), Unit, Owner, Refresh and the decision ("Added by / Accepted by / Rejected by / Removed by <name> · <date>"); Rejected drops Status; Suggested shows Feasibility and "Why suggested" instead. Clicking a row opens the KPI's details in a side panel with the same actions as its row. ⓘ tooltips explain Origin, Status, Formula and Feasibility.
@@ -832,7 +818,7 @@ SecurityEvent(id, seq, actor_id?, event_type, target_type?, target_id?, metadata
 UserMfa(user_id, totp_secret_encrypted, recovery_codes_hashed[], enabled_at)
 UserIdentity(user_id, provider, subject, email)   -- OIDC links
 
-Workspace(id, name, description, domain, status[active|archived], require_distinct_approver,
+Workspace(id, name, description, domain, status[active|archived],
           created_by, created_at, updated_at)
 WorkspaceMember(workspace_id, user_id, role[owner|editor|viewer], added_by, added_at)  PK(workspace_id,user_id)
 ActivityEvent(id, workspace_id, actor_id, verb, object_type, object_id, created_at)
@@ -910,10 +896,9 @@ DwColumn(id, table_id, name, ordinal, data_type JSON,      -- neutral type {type
                                                   -- edited_fields = fields the user overrode (§6.9)
 DwIndex(id, table_id, columns[ordered DwColumn ids], generation_key?, generated JSON?,
         edited_fields[], version)            -- non-unique; name derived (§6.9); not on Snowflake/BigQuery
-LayerState(data_warehouse_id, layer[core|mart], status[draft|in_review|approved], approved_by?, approved_at?)
 Kpi(id, workspace_id, source_system_id?, name, definition, formula_text, formula_sql?, unit,
     aggregation, owner, refresh_frequency, targets JSON, rationale?,
-    origin[user|ai|rule], feasibility?, status[draft|in_review|approved], version)
+    origin[user|ai|rule], feasibility?, version)
                                                   -- source_system_id null = Data Warehouse KPI;
                                                   -- formula_sql always targets the DW Schema
 KpiLink(kpi_id, dw_column_id)
@@ -942,7 +927,6 @@ ScoreRun(id, data_warehouse_id, score, grade, per_layer JSON, created_at)    -- 
 ScoreCheckResult(data_warehouse_id, check_code, severity, layer, object_type, object_id, passed)
                                                   -- latest run only
 DisabledCheck(data_warehouse_id, check_code, reason, disabled_by)
-ScoreGate(data_warehouse_id, layer[core|mart], min_score, block_on_errors)
 AiEvaluation(id, data_warehouse_id, layer, findings JSON, created_by, created_at)
 
 PiiRule(id, workspace_id?, name, category, name_keywords[], value_regex?, validator?, enabled)
@@ -1054,12 +1038,12 @@ GET    /workspaces/{id}/activity   GET /workspaces/{id}/audit
 /profile, /relationships, /documents, /explore
 
 …/workspaces/{id}/dw/setup (target platform, Layer schema names, naming rules, date settings), /dw,
-/dw/layers/{layer}/tables|columns|mappings|evaluation|approve,
+/dw/layers/{layer}/tables|columns|mappings|evaluation,
 /dw/staging/sync, /dw/generate, /kpis, /mappings/import, /mappings/export,
 /lineage?node=…&direction=…&depth=…, /impact?node=…, /exports/ddl, /exports/docs
 
 …/workspaces/{id}/pii/findings, /pii/rules, /pii/inventory/export
-…/workspaces/{id}/score, /score/history, /score/gate, /score/report
+…/workspaces/{id}/score, /score/history, /score/disabled-checks, /score/report
 …/workspaces/{id}/files
 …/workspaces/{id}/assistant/conversations, /conversations/{cid}/messages (POST → SSE stream), /conversations/{cid}/stop
 …/workspaces/{id}/change-sets/{csid} (GET), /apply, /reject    POST /workspaces/{id}/fix-impacts
@@ -1126,7 +1110,7 @@ GET    /jobs/{id}              POST /jobs/{id}/cancel   POST /jobs/{id}/answer
 - **Import/export:** round-trip mapping export → import and assert no changes.
 - **Frontend:** component tests for complex editors (mapping grid, model editor, folder tree), plus a small Playwright suite covering sign in → create Workspace → add member → extract → generate staging → generate core → map → view lineage.
 - **PII detection:** unit tests per validator (valid and invalid Saudi IDs, Iqamas, IBANs, mobiles, cards) and name-rule tests including Arabic transliterations and Arabic script. One test asserts that no sampled value appears in the database, logs or job output after a scan. Hashed staging mappings never contain a literal salt.
-- **Scoring:** pass and fail fixtures for every check. The formula, grade cap and per-Layer approval gate are tested end to end.
+- **Scoring:** pass and fail fixtures for every check. The formula and grade cap are tested end to end.
 - **KPI suggestions:** fixture models with known expected rule-based suggestions and feasibility.
 - **Assistant:** a fake LLM provider replays scripted tool calls, so the agent loop, DW generation and mapping drafts (the per-Layer and table jobs, their suggestions, the dependency and stale rules on accept and reject, and that no Change Set is made), change-set creation and partial acceptance are tested deterministically. A table-driven test confirms every tool refuses actions the user's role can't perform, that viewers can't trigger write or source-query tools, and that `run_source_query` is unavailable below the `samples` data level. For internal-only Workspaces, no request reaches an external provider for any model role, including upload-time embedding. Aborted jobs produce no Change Set. `suggest_kpis` never updates, deletes or duplicates existing KPIs. A small set of real tasks against a sample Workspace is run against the real model before each release.
 - **LLM gateway:** a contract test suite every adapter must pass (streaming, tool-call round trip, error mapping, usage reporting), run against recorded fixtures. A CI job runs the assistant against Ollama with a small tool-capable model. Before each release the evaluation set runs against vLLM, SGLang and at least one cloud model. The prompted-tool fallback is tested with malformed and invalid JSON.
@@ -1150,7 +1134,7 @@ GET    /jobs/{id}              POST /jobs/{id}/cancel   POST /jobs/{id}/answer
 
 **Phase 5: Mapping workflow, Lineage & Propagation** (rest of Epic K, Epics L, N, P propagation and hashing). AI mapping drafts, validation, coverage, XLSX import/export, lineage graph and impact report, change propagation, audit trail, PII propagation and hashing, comments and mentions.
 
-**Phase 6: Scoring, Evaluation & Exports** (Epics M, O, H rule-based suggestions). Per-Layer scoring with gate and trend, AI evaluation, rule-based KPI suggestions, PII inventory, score report, documentation pack.
+**Phase 6: Scoring, Evaluation & Exports** (Epics M, O, H rule-based suggestions). Per-Layer scoring with trend, AI evaluation, rule-based KPI suggestions, PII inventory, score report, documentation pack.
 
 **Next phase: DW Implementation** (Epic S). dbt project generation, load-order planning, SCD2 templates, and assistant tools to generate and update them. Whether the tool also runs pipelines and loads data into the warehouse is decided when this phase is specified.
 

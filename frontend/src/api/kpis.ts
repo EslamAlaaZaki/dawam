@@ -6,19 +6,12 @@ import { useApiClient } from "./context";
 import type { components } from "./schema";
 
 export type Kpi = components["schemas"]["Kpi"];
-export type KpiStatus = Kpi["status"];
 export type KpiReviewState = Kpi["review_state"];
 export type KpiFeasibility = NonNullable<Kpi["feasibility"]>;
 export type KpiLink = components["schemas"]["KpiLink"];
 export type KpiTarget = components["schemas"]["Target"];
 export type CreateKpiRequest = components["schemas"]["CreateKpiRequest"];
 export type UpdateKpiRequest = components["schemas"]["UpdateKpiRequest"];
-
-export const KPI_STATUS_LABELS: Record<KpiStatus, string> = {
-  draft: "Draft",
-  in_review: "In review",
-  approved: "Approved",
-};
 
 /**
  * Where a KPIs list reads from: one Source System (`systemId`), the Data Warehouse's own

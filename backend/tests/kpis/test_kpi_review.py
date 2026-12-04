@@ -82,7 +82,7 @@ def test_ai_suggestions_arrive_as_suggested_and_wait_outside_the_kpis_tab(roles,
     [kpi] = suggested(roles, app, "Churn")
 
     assert kpi["review_state"] == "suggested"
-    assert kpi["origin"] == "ai" and kpi["status"] == "draft"
+    assert kpi["origin"] == "ai"
     assert kpi["decision"] is None and kpi["decided_by"] is None
     assert "Churn" not in listed(roles)
     assert listed(roles, review="all")["Churn"]["review_state"] == "suggested"
@@ -108,7 +108,6 @@ def test_accepting_a_suggestion_puts_it_in_the_kpis_tab(roles, app, clock):
     assert accepted["decision"] == "accepted"
     assert accepted["decided_by"] == str(roles.user("editor").id)
     assert accepted["decided_at"] == clock().isoformat().replace("+00:00", "Z")
-    assert accepted["status"] == "draft"
     assert listed(roles, as_role="viewer")["Churn"]["review_state"] == "accepted"
     [entry] = [e for e in audited(app, roles, kpi) if e.old is not None]
     assert entry.old == {"review_state": "suggested", "removed": False}
@@ -305,7 +304,7 @@ def test_a_suggested_or_rejected_kpi_cannot_be_edited_until_accepted(roles, app)
     for kpi in (waiting, rejected):
         response = roles.client("editor").patch(
             f"{kpis_path(roles)}/{kpi['id']}",
-            json={"version": kpi["version"], "name": "Renamed", "status": "approved"},
+            json={"version": kpi["version"], "name": "Renamed"},
         )
         assert response.status_code == 409 and error_code(response) == "invalid_review_state"
 

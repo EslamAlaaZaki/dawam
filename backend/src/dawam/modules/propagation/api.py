@@ -132,8 +132,7 @@ def propose_platform_change(
     editors). One `platform_change` Change Set carries the platform, the Staging column types
     translated again for it and every stored SQL text (Core and Mart mappings and branches, KPI
     formulas) transpiled to its dialect; text sqlglot cannot translate stays as it is and is
-    flagged "manual" (`manual`, and a `manual_review` item). Accepting the platform is
-    structural: it returns an approved Core and Mart to draft. 404 `not_set_up`; 409
+    flagged "manual" (`manual`, and a `manual_review` item). 404 `not_set_up`; 409
     `platform_unchanged`."""
     proposed = changes.propose_platform_change(user, workspace_id, body.target_platform)
     return ProposedChangeSet(
