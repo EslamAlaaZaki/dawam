@@ -7,6 +7,7 @@ this one imports): it needs no change to the engine.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -626,6 +627,41 @@ def mapping_parses(table: DesignTable, design: Design) -> Outcome | None:
     unparsed = table_inputs(table, design).unparsed
     if unparsed:
         return fail(f"Does not parse: {'; '.join(unparsed)}.")
+    return PASS
+
+
+@registry.table_check(
+    "no_duplicate_direct_inputs",
+    category="traceability",
+    severity="warning",
+    layers=MODEL,
+    hint="Delete one of the columns if they are the same thing.",
+    title="No two columns of a branch copy the same input",
+)
+def no_duplicate_direct_inputs(table: DesignTable, design: Design) -> Outcome | None:
+    if _is_generated(table) or not _has_sql(table):
+        return None
+    by_input: dict[tuple[uuid.UUID | None, str], list[str]] = {}
+    for column in table.columns:
+        if column.needs_no_mapping:
+            continue
+        for m in column.mappings:
+            if m.mapping_type != "direct" or not m.sql_expression:
+                continue
+            parsed = _expression(m.sql_expression, design.platform)
+            if isinstance(parsed, str) or len(parsed.value) != 1:
+                continue
+            ref = parsed.value[0]
+            by_input.setdefault((m.branch_id, f"{ref.table}.{ref.column}".lower()), []).append(
+                column.name
+            )
+    copies = [
+        f"{names[0]} and {names[1]} both copy {source}"
+        for (_, source), names in by_input.items()
+        if len(names) > 1
+    ]
+    if copies:
+        return fail(f"{table.name}: {'; '.join(copies)}; delete one if they are the same thing.")
     return PASS
 
 

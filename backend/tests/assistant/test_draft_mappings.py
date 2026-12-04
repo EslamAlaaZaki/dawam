@@ -17,6 +17,7 @@ from dawam.modules.assistant import MAPPING_DRAFT_JOB
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import Reply
 from dawam.modules.warehouse import MappingDraftService
+from dawam.modules.warehouse.mapping_draft import DraftBranch, DraftColumn, DraftTable
 from dawam.modules.warehouse.tables import ColumnMappingRecord
 from dawam.modules.workspaces import WorkspaceService
 from tests.assistant.test_chat import ask, conversation, tool
@@ -335,6 +336,28 @@ def test_a_branch_lists_its_unmapped_columns_and_a_resend_adds_only_those(staged
         "name",
         "city",
     }
+
+
+def test_two_columns_copying_one_input_draw_a_note_not_a_problem(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    state = staged.app.state
+    drafts = MappingDraftService(
+        state.engine, workspaces=WorkspaceService(state.engine, clock=state.services.clock)
+    )
+    cols = [
+        DraftColumn("customer_no", "direct", f"{CUSTOMERS}.customer_no"),
+        DraftColumn("name", "direct", f"{CUSTOMERS}.city"),
+        DraftColumn("city", "direct", f"{CUSTOMERS}.city"),
+    ]
+
+    plan = drafts.plan(
+        staged.user("editor"),
+        staged.workspace_id,
+        [DraftTable("dim_customer", [DraftBranch("Shop", CUSTOMERS, columns=cols)])],
+    )
+
+    [note] = plan.notes
+    assert note.code == "duplicate_input" and "city copies the same input as name" in note.message
 
 
 def test_a_branch_filter_reading_an_unqualified_column_goes_back_to_the_model(

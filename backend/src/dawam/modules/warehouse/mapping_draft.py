@@ -469,6 +469,20 @@ class MappingDraftService:
         columns = {c.name.lower(): c for c in self._helpers._columns(db, table.id)}
         done: set[uuid.UUID] = set()
         out: list[dict[str, Any]] = []
+        copies: dict[str, str] = {}  # a direct input (normalized) -> the column copying it
+        if existing is not None:
+            sent = {c.column.strip().lower() for c in branch.columns}
+            by_id = {c.id: c.name for c in columns.values() if c.name.lower() not in sent}
+            for column_id, sql in db.execute(
+                sa.select(
+                    ColumnMappingRecord.dw_column_id, ColumnMappingRecord.sql_expression
+                ).where(
+                    ColumnMappingRecord.branch_id == existing.id,
+                    ColumnMappingRecord.mapping_type == "direct",
+                )
+            ):
+                if column_id in by_id:
+                    copies.setdefault("".join(sql.lower().split()), by_id[column_id])
         for draft in branch.columns:
             at = f"{where}.{draft.column}"
             column = columns.get(draft.column.strip().lower())
@@ -495,6 +509,17 @@ class MappingDraftService:
             except ApiError as exc:
                 problems.append(f"{at}: {exc.message}")
                 continue
+            if derived.mapping_type == "direct" and derived.sql:
+                other = copies.setdefault("".join(derived.sql.lower().split()), column.name)
+                if other != column.name:
+                    notes.append(
+                        DraftNote(
+                            "duplicate_input",
+                            at,
+                            f"{column.name} copies the same input as {other}; they may be "
+                            "duplicates.",
+                        )
+                    )
             out.append(
                 {
                     "column_id": str(column.id),

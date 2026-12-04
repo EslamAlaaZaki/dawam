@@ -615,6 +615,7 @@ Scoring is rule-based and deterministic. It recalculates after every design chan
 | Consistency | Conformed dimensions used by ≥ 2 facts | Info | core, mart |
 | Dimensional modeling | Every Core fact FK to a dimension is mapped as a lookup | Warning | core |
 | Dimensional modeling | Every bridge table has a group key and two FKs | Warning | core, mart |
+| Traceability | No two columns of a branch copy the same input | Warning | core, mart |
 | Traceability | All mapped input columns exist | Error | all |
 | Traceability | No mapping references a column flagged `source_removed` | Error (core, mart) / Warning (staging) | all |
 | Traceability | Generated names and types are reviewed | Warning | staging |

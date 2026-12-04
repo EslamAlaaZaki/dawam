@@ -199,6 +199,13 @@ const CHECKS: Check[] = [
     fix: EDIT_MAPPINGS,
   },
   {
+    code: "no_duplicate_direct_inputs",
+    category: "Traceability",
+    title: "No two columns of a branch copy the same input",
+    hint: "Delete one of the columns if they are the same thing.",
+    fix: EDIT_MAPPINGS,
+  },
+  {
     code: "inputs_exist",
     category: "Traceability",
     title: "All mapped input columns exist",

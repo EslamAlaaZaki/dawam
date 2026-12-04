@@ -303,6 +303,31 @@ def test_column_covered_in_every_branch():
     assert not by_name["open"].passed
 
 
+def test_two_columns_copying_one_input_are_flagged_a_lookup_pair_is_not():
+    def direct(name, source):
+        return col(name, mappings=(MappingFact(None, "direct", source),))
+
+    dup = table(
+        "dim_x",
+        "dimension",
+        columns=(
+            direct("customer_no", "stg.customer_no"),
+            direct("customer_number", "stg.customer_no"),
+        ),
+    )
+    fine = table(
+        "dim_y",
+        "dimension",
+        columns=(direct("a", "stg.a"), direct("b", "stg.b")),
+    )
+    found = result(run(dup), "no_duplicate_direct_inputs")
+    assert (
+        not found.passed
+        and "customer_no and customer_number both copy stg.customer_no" in found.message
+    )
+    assert result(run(fine), "no_duplicate_direct_inputs").passed
+
+
 def test_generated_tables_are_exempt_from_mapping_checks():
     date = table("dim_date", "generated", columns=(col("date_key", "sk"),))
     assert not [f for f in run(date).findings if f.code == "column_covered"]
