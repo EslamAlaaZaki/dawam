@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -48,6 +48,13 @@ class LinkSuggestion(BaseModel):
     cannot_compute_note: str | None = Field(
         description="What the model lacks to compute the KPI; null when columns are suggested."
     )
+    cannot_compute_reason: Literal["needs_redesign", "not_in_sources"] | None = Field(
+        description="Why the model can't compute it: the data is in Staging but Core or Mart "
+        "doesn't model it, or no Source System has it; null when columns are suggested."
+    )
+    staging_tables: list[str] = Field(
+        description="The Staging tables that hold the data, with `needs_redesign`."
+    )
     stale: bool = Field(
         description="The DW Schema changed since it was suggested: it can only be rejected."
     )
@@ -75,6 +82,8 @@ def _out(s: LinkSuggestionView) -> LinkSuggestion:
         version=s.version,
         columns=[KpiLink.model_validate(c) for c in s.columns],
         cannot_compute_note=s.cannot_compute_note,
+        cannot_compute_reason=s.cannot_compute_reason,
+        staging_tables=s.staging_tables,
         stale=s.stale,
         created_at=s.created_at,
     )

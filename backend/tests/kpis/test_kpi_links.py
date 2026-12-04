@@ -72,7 +72,13 @@ def put_links(
 
 
 def put_mark(
-    roles: RoleClients, kpi: dict, note: str | None = None, *, version=None, as_role="editor"
+    roles: RoleClients,
+    kpi: dict,
+    note: str | None = None,
+    *,
+    version=None,
+    as_role="editor",
+    reason="not_in_sources",
 ):
     return roles.client(as_role).put(
         links_path(roles, kpi),
@@ -81,6 +87,7 @@ def put_mark(
             "dw_column_ids": [],
             "not_computable": True,
             "not_computable_note": note,
+            "not_computable_reason": reason,
         },
     )
 
@@ -118,6 +125,8 @@ def test_links_are_replaced_and_can_be_cleared(roles: RoleClients, model):
         "items": [],
         "not_computable": False,
         "not_computable_note": None,
+        "not_computable_reason": None,
+        "not_computable_tables": [],
     }
 
 
@@ -231,6 +240,8 @@ def test_marking_a_kpi_clears_its_links_and_saving_links_clears_the_mark(roles: 
         "items": [],
         "not_computable": True,
         "not_computable_note": "complaint data from CRM",
+        "not_computable_reason": "not_in_sources",
+        "not_computable_tables": [],
     }
     read = read_kpi(roles, kpi)
     assert (read["not_computable"], read["not_computable_note"], read["link_count"]) == (
@@ -269,7 +280,7 @@ def test_the_read_model_carries_the_link_status(roles: RoleClients, model):
         "Bare": "not_linked",
         "Measure": "supported",
         "Dimension": "not_linked",
-        "Marked": "needs_data",
+        "Marked": "not_in_sources",
     }
     assert read_kpi(roles, measure)["link_status"] == "supported"
     assert bare["link_status"] == "not_linked"
@@ -284,6 +295,19 @@ def test_a_mark_may_have_no_note_and_marking_again_changes_nothing(roles: RoleCl
     assert first.json()["not_computable"] is True
     assert first.json()["not_computable_note"] is None
     assert again.json()["version"] == 2
+
+
+def test_a_mark_needs_a_reason_and_shows_in_the_link_status(roles: RoleClients, model):
+    kpi = created(roles)
+    body = {"version": kpi["version"], "dw_column_ids": [], "not_computable": True}
+
+    refused = roles.client("editor").put(links_path(roles, kpi), json=body)
+    marked = put_mark(roles, kpi, reason="needs_redesign")
+
+    assert refused.status_code == 422
+    assert error_code(refused) == "invalid_kpi_link"
+    assert marked.json()["not_computable_reason"] == "needs_redesign"
+    assert read_kpi(roles, kpi)["link_status"] == "needs_redesign"
 
 
 def test_a_mark_and_columns_together_are_refused(roles: RoleClients, model):
@@ -319,8 +343,10 @@ def test_a_mark_is_audited_and_a_viewer_cannot_mark(roles: RoleClients, model, a
     *_, entry = AuditService(app.state.engine).list(
         roles.workspace_id, entity_type="kpi", entity_id=kpi["id"]
     )
-    assert entry.old == {"links": [], "not_computable": False, "not_computable_note": None}
-    assert entry.new == {"links": [], "not_computable": True, "not_computable_note": "No CRM data"}
+    assert entry.old["not_computable"] is False
+    assert entry.new["not_computable"] is True
+    assert entry.new["not_computable_note"] == "No CRM data"
+    assert entry.new["not_computable_reason"] == "not_in_sources"
 
 
 def test_the_score_feed_carries_the_mark(roles: RoleClients, model, app):
@@ -605,7 +631,7 @@ def test_linkable_columns_are_empty_without_a_data_warehouse(roles: RoleClients)
     assert response.json() == {"items": []}
 
 
-def test_coverage_counts_the_four_states_and_a_marked_kpi_needs_data(roles: RoleClients, model):
+def test_coverage_counts_the_states_and_a_marked_kpi_is_not_in_sources(roles: RoleClients, model):
     key = column(roles, model["core"]["id"], "branch_key", "attribute")
     put_links(roles, created(roles, name="Linked"), [model["amount"]["id"]])
     put_links(roles, created(roles, name="Dimension"), [key["id"]])
@@ -617,7 +643,7 @@ def test_coverage_counts_the_four_states_and_a_marked_kpi_needs_data(roles: Role
     assert response.status_code == 200, response.text
     states = sorted(i["state"] for i in response.json()["items"])
     # The measure is linked but no mapping fills it yet.
-    assert states == ["needs_data", "needs_mapping", "not_linked", "not_linked"]
+    assert states == ["needs_mapping", "not_in_sources", "not_linked", "not_linked"]
     assert all(i["source_system_id"] is None for i in response.json()["items"])
 
 

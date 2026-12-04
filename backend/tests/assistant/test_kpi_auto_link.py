@@ -6,11 +6,16 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime
 from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import KPI_AUTO_LINK_JOB
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import FakeAdapter, Reply
+from dawam.modules.warehouse.tables import DataWarehouseRecord, DwColumnRecord, DwTableRecord
 from tests.assistant import test_chat
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.kpis import test_kpi_links
@@ -38,18 +43,59 @@ def waiting(roles: RoleClients) -> dict[str, dict[str, Any]]:
     return {i["kpi_name"]: i for i in items}
 
 
+def staging_table(app, roles: RoleClients, name: str) -> None:
+    """A Staging table with one column (the modelling API only makes Core and Mart ones)."""
+    now = datetime.now(UTC)
+    with Session(app.state.engine) as db, db.begin():
+        warehouse_id = db.scalars(
+            sa.select(DataWarehouseRecord.id).where(
+                DataWarehouseRecord.workspace_id == roles.workspace_id
+            )
+        ).one()
+        table = DwTableRecord(
+            data_warehouse_id=warehouse_id,
+            layer="staging",
+            name=name,
+            kind="dimension",
+            created_at=now,
+            updated_at=now,
+            version=1,
+        )
+        db.add(table)
+        db.flush()
+        db.add(
+            DwColumnRecord(
+                table_id=table.id,
+                name="amount",
+                ordinal=1,
+                data_type={"type": "decimal"},
+                is_nullable=True,
+                role="attribute",
+                created_at=now,
+                updated_at=now,
+                version=1,
+            )
+        )
+
+
 def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
-    roles, model, warehouse, fake_llm: FakeAdapter
+    roles, model, warehouse, fake_llm: FakeAdapter, app
 ):
     total = created(roles, name="Total loans", definition="Sum of loan amounts")
     mix = created(roles, name="Loan mix")
+    staging_table(app, roles, "stg_writeoffs")
     linked = created(roles, name="Already linked")
     assert test_kpi_links.put_links(roles, linked, [warehouse["amount"]["id"]]).status_code == 200
     core_amount = warehouse["amount"]["id"]
     answer(
         fake_llm,
         {"kpi_id": total["id"], "columns": [warehouse["amount_m"]["id"]]},
-        {"kpi_id": mix["id"], "cannot_compute": "Needs the write-off amount"},
+        {
+            "kpi_id": mix["id"],
+            "cannot_compute": "Needs the write-off amount",
+            "reason": "needs_redesign",
+            "staging_tables": ["stg_writeoffs", "stg_made_up"],
+        },
         {"kpi_id": linked["id"], "columns": [core_amount]},  # not a KPI the job read
         {"kpi_id": str(uuid.uuid4()), "columns": [core_amount]},
     )
@@ -60,12 +106,17 @@ def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
     prompt = " ".join(m.content or "" for m in fake_llm.calls[-1].messages)
     assert "Total loans" in prompt and "Sum of loan amounts" in prompt
     assert "Already linked" not in prompt
+    assert "stg_writeoffs" in prompt
+    system = fake_llm.calls[-1].messages[0].content or ""
+    assert "never answer `cannot_compute` just because Mart lacks a" in system
     job = roles.client("editor").get(f"{base(roles)}/kpi-auto-link").json()["job"]
     assert job["status"] == "succeeded" and job["scope"] == "all"
     assert (job["linked"], job["cannot_compute"], job["dropped"]) == (1, 1, 2)
     shown = waiting(roles)
     assert [c["column_name"] for c in shown["Total loans"]["columns"]] == ["amount_m"]
     assert shown["Loan mix"]["cannot_compute_note"] == "Needs the write-off amount"
+    assert shown["Loan mix"]["cannot_compute_reason"] == "needs_redesign"
+    assert shown["Loan mix"]["staging_tables"] == ["stg_writeoffs"]  # the made-up one is dropped
     assert shown["Loan mix"]["stale"] is False
 
 
@@ -120,6 +171,46 @@ def test_it_is_unavailable_without_core_or_mart_tables(roles, model, fake_llm: F
     assert refused.json()["error"]["code"] == "kpi_auto_link_unavailable"
 
 
+def test_all_reads_a_kpi_with_a_stale_suggestion_again_but_not_a_current_one(
+    roles, model, warehouse, fake_llm: FakeAdapter
+):
+    mix = created(roles, name="Loan mix")
+    answer(fake_llm, {"kpi_id": mix["id"], "cannot_compute": "Needs the write-off amount"})
+    start(roles)
+    calls = len(fake_llm.calls)
+
+    start(roles)  # the suggestion is current: nothing to read
+    assert len(fake_llm.calls) == calls
+
+    test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
+    start(roles)
+
+    assert len(fake_llm.calls) == calls + 1
+    assert [c["column_name"] for c in waiting(roles)["Loan mix"]["columns"]] == ["amount"]
+    assert waiting(roles)["Loan mix"]["stale"] is False
+
+
+def test_all_reads_a_marked_kpi_again_once_the_model_changed(
+    roles, model, warehouse, fake_llm: FakeAdapter
+):
+    mix = created(roles, name="Loan mix")
+    assert (
+        test_kpi_links.put_mark(roles, mix, "No data", reason="not_in_sources").status_code == 200
+    )
+    start(roles)
+    assert fake_llm.calls == []  # marked against the current model
+
+    test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
+    start(roles)
+
+    assert len(fake_llm.calls) == 1
+    marked = roles.client("editor").get(f"{kpis_path(roles)}/{mix['id']}/links").json()
+    assert marked["not_computable"] is True  # the mark stays until the suggestion is accepted
+    assert list(waiting(roles)) == ["Loan mix"]
+
+
 def test_accept_saves_links_or_the_mark_and_accept_all_skips_stale_ones(
     roles, model, warehouse, fake_llm: FakeAdapter
 ):
@@ -153,13 +244,19 @@ def test_accept_saves_links_or_the_mark_and_accept_all_skips_stale_ones(
     assert waiting(roles) == {}
 
 
-def test_accept_all_and_the_mark(roles, model, warehouse, fake_llm: FakeAdapter):
+def test_accept_all_and_the_mark(roles, model, warehouse, fake_llm: FakeAdapter, app):
     total = created(roles, name="Total loans")
     mix = created(roles, name="Loan mix")
+    staging_table(app, roles, "stg_writeoffs")
     answer(
         fake_llm,
         {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]},
-        {"kpi_id": mix["id"], "cannot_compute": "Needs the write-off amount"},
+        {
+            "kpi_id": mix["id"],
+            "cannot_compute": "Needs the write-off amount",
+            "reason": "needs_redesign",
+            "staging_tables": ["stg_writeoffs"],
+        },
     )
     start(roles)
     editor = roles.client("editor")
@@ -170,6 +267,8 @@ def test_accept_all_and_the_mark(roles, model, warehouse, fake_llm: FakeAdapter)
     marked = editor.get(f"{kpis_path(roles)}/{mix['id']}/links").json()
     assert marked["not_computable"] is True
     assert marked["not_computable_note"] == "Needs the write-off amount"
+    assert marked["not_computable_reason"] == "needs_redesign"
+    assert marked["not_computable_tables"] == ["stg_writeoffs"]
     assert waiting(roles) == {}
 
 

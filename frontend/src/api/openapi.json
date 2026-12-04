@@ -27800,15 +27800,40 @@
             "title": "Not Computable Note",
             "description": "What is missing, when marked; null without a note."
           },
+          "not_computable_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needs_redesign",
+                  "not_in_sources"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Computable Reason",
+            "description": "Why, when marked: `needs_redesign` (the data is in Staging but Core or Mart doesn't model it) or `not_in_sources` (no Source System has it)."
+          },
+          "not_computable_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Computable Tables",
+            "description": "The Staging tables that hold the data, with `needs_redesign`."
+          },
           "link_status": {
             "type": "string",
             "enum": [
               "supported",
-              "needs_data",
+              "needs_redesign",
+              "not_in_sources",
               "not_linked"
             ],
             "title": "Link Status",
-            "description": "`needs_data`: marked as one the model can't compute yet; `supported`: links at least one measure; `not_linked`: neither."
+            "description": "`needs_redesign` or `not_in_sources`: marked as one the model can't compute yet, for that reason; `supported`: links at least one measure; `not_linked`: neither."
           },
           "link_count": {
             "type": "integer",
@@ -27871,6 +27896,8 @@
           "decided_at",
           "not_computable",
           "not_computable_note",
+          "not_computable_reason",
+          "not_computable_tables",
           "link_status",
           "link_count",
           "feasibility",
@@ -27922,10 +27949,12 @@
               "supported",
               "needs_mapping",
               "needs_data",
+              "needs_redesign",
+              "not_in_sources",
               "not_linked"
             ],
             "title": "State",
-            "description": "`supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: marked as not computable yet, or linked but needing data; `not_linked`."
+            "description": "`supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: linked but its columns are missing; `needs_redesign` or `not_in_sources`: marked as not computable yet, for that reason; `not_linked`."
           }
         },
         "type": "object",
@@ -28038,6 +28067,30 @@
             ],
             "title": "Not Computable Note",
             "description": "What is missing, when marked; null without a note."
+          },
+          "not_computable_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needs_redesign",
+                  "not_in_sources"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Computable Reason",
+            "description": "Why, when marked; null when not marked."
+          },
+          "not_computable_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Computable Tables",
+            "description": "The Staging tables that hold the data, with `needs_redesign`."
           }
         },
         "type": "object",
@@ -28045,7 +28098,9 @@
           "version",
           "items",
           "not_computable",
-          "not_computable_note"
+          "not_computable_note",
+          "not_computable_reason",
+          "not_computable_tables"
         ],
         "title": "KpiLinks"
       },
@@ -28871,6 +28926,30 @@
             "title": "Cannot Compute Note",
             "description": "What the model lacks to compute the KPI; null when columns are suggested."
           },
+          "cannot_compute_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needs_redesign",
+                  "not_in_sources"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cannot Compute Reason",
+            "description": "Why the model can't compute it: the data is in Staging but Core or Mart doesn't model it, or no Source System has it; null when columns are suggested."
+          },
+          "staging_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Staging Tables",
+            "description": "The Staging tables that hold the data, with `needs_redesign`."
+          },
           "stale": {
             "type": "boolean",
             "title": "Stale",
@@ -28890,6 +28969,8 @@
           "version",
           "columns",
           "cannot_compute_note",
+          "cannot_compute_reason",
+          "staging_tables",
           "stale",
           "created_at"
         ],
@@ -35242,6 +35323,22 @@
             ],
             "title": "Not Computable Note",
             "description": "What is missing for the model to compute the KPI; may be empty."
+          },
+          "not_computable_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needs_redesign",
+                  "not_in_sources"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Computable Reason",
+            "description": "Why the model can't compute it: `needs_redesign` (the data is in a Source System; Core or Mart needs a redesign) or `not_in_sources`. Required with `not_computable` (422)."
           }
         },
         "type": "object",

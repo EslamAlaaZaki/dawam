@@ -9,6 +9,7 @@ Layer that holds the measure. All functions run in the caller's session.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Sequence
 
@@ -110,6 +111,16 @@ def validate_formula(schema: DwSchema | None, sql: str) -> None:
     if problems:
         shown = list(dict.fromkeys(problems))[:MAX_PROBLEMS]
         raise _refused("The formula does not fit the DW Schema: " + "; ".join(shown) + ".")
+
+
+def schema_version(schema: DwSchema | None) -> str:
+    """A fingerprint of the Core and Mart tables and columns a suggestion was made against."""
+    digest = hashlib.sha256()
+    for table in schema.tables if schema is not None else ():
+        digest.update(f"{table.id}|{table.layer}|{table.name}|{table.kind}\n".encode())
+        for c in table.columns:
+            digest.update(f"{c.id}|{c.name}|{c.role}|{c.additivity}\n".encode())
+    return digest.hexdigest()
 
 
 def check_links(

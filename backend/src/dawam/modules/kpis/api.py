@@ -56,6 +56,7 @@ KpiOrigin = Literal["user", "ai", "rule"]
 KpiReviewState = Literal["live", "suggested", "accepted", "rejected"]
 KpiDecision = Literal["added", "accepted", "rejected", "removed"]
 Feasibility = Literal["computable", "needs_mapping", "needs_data"]
+NotComputableReason = Literal["needs_redesign", "not_in_sources"]
 
 
 def _text(max_length: int):
@@ -135,9 +136,17 @@ class Kpi(BaseModel):
     not_computable_note: str | None = Field(
         description="What is missing, when marked; null without a note."
     )
-    link_status: Literal["supported", "needs_data", "not_linked"] = Field(
-        description="`needs_data`: marked as one the model can't compute yet; `supported`: "
-        "links at least one measure; `not_linked`: neither."
+    not_computable_reason: NotComputableReason | None = Field(
+        description="Why, when marked: `needs_redesign` (the data is in Staging but Core or "
+        "Mart doesn't model it) or `not_in_sources` (no Source System has it)."
+    )
+    not_computable_tables: list[str] = Field(
+        description="The Staging tables that hold the data, with `needs_redesign`."
+    )
+    link_status: Literal["supported", "needs_redesign", "not_in_sources", "not_linked"] = Field(
+        description="`needs_redesign` or `not_in_sources`: marked as one the model can't "
+        "compute yet, for that reason; `supported`: links at least one measure; "
+        "`not_linked`: neither."
     )
     link_count: int = Field(description="How many DW columns the KPI links to.")
     feasibility: Feasibility | None = Field(
@@ -347,6 +356,12 @@ class KpiLinks(BaseModel):
     not_computable_note: str | None = Field(
         description="What is missing, when marked; null without a note."
     )
+    not_computable_reason: NotComputableReason | None = Field(
+        description="Why, when marked; null when not marked."
+    )
+    not_computable_tables: list[str] = Field(
+        description="The Staging tables that hold the data, with `needs_redesign`."
+    )
 
 
 class LinkableColumns(BaseModel):
@@ -370,10 +385,12 @@ class KpiCoverageItem(BaseModel):
 
     kpi_id: uuid.UUID
     source_system_id: uuid.UUID | None = Field(description="Null: a cross-system KPI.")
-    state: Literal["supported", "needs_mapping", "needs_data", "not_linked"] = Field(
+    state: Literal[
+        "supported", "needs_mapping", "needs_data", "needs_redesign", "not_in_sources", "not_linked"
+    ] = Field(
         description="`supported`: linked to a measure and computable; `needs_mapping`; "
-        "`needs_data`: marked as not computable yet, or linked but needing data; "
-        "`not_linked`."
+        "`needs_data`: linked but its columns are missing; `needs_redesign` or "
+        "`not_in_sources`: marked as not computable yet, for that reason; `not_linked`."
     )
 
 
@@ -500,6 +517,12 @@ class SetKpiLinksRequest(BaseModel):
         max_length=NOT_COMPUTABLE_NOTE_MAX_LENGTH,
         description="What is missing for the model to compute the KPI; may be empty.",
     )
+    not_computable_reason: NotComputableReason | None = Field(
+        default=None,
+        description="Why the model can't compute it: `needs_redesign` (the data is in a Source "
+        "System; Core or Mart needs a redesign) or `not_in_sources`. Required with "
+        "`not_computable` (422).",
+    )
 
 
 @router.get("/{kpi_id}/links", operation_id="getKpiLinks")
@@ -532,6 +555,7 @@ def set_links(
             dw_column_ids=body.dw_column_ids,
             not_computable=body.not_computable,
             not_computable_note=body.not_computable_note,
+            not_computable_reason=body.not_computable_reason,
         )
     )
 

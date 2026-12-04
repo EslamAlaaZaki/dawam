@@ -265,8 +265,12 @@ const TIPS = {
             "Linked to at least one measure in Core or Mart.",
           ],
           [
-            <LinkStatusBadge key="d" kpi={{ link_status: "needs_data" }} />,
-            "Marked: the model can't compute this KPI yet.",
+            <LinkStatusBadge key="r" kpi={{ link_status: "needs_redesign" }} />,
+            "Marked: the data is in a Source System, but Core or Mart needs a redesign to model it.",
+          ],
+          [
+            <LinkStatusBadge key="d" kpi={{ link_status: "not_in_sources" }} />,
+            "Marked: no Source System has the data.",
           ],
           [
             <LinkStatusBadge key="n" kpi={{ link_status: "not_linked" }} />,

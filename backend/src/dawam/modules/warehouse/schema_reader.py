@@ -117,6 +117,29 @@ def read_schema(db: Session, workspace_id: uuid.UUID) -> DwSchema | None:
     )
 
 
+def read_staging_tables(db: Session, workspace_id: uuid.UUID) -> dict[str, tuple[str, ...]]:
+    """The Staging tables (not deleted) with their column names, by table name; empty before
+    the DW is set up."""
+    warehouse = _warehouse(db, workspace_id)
+    if warehouse is None:
+        return {}
+    rows = db.execute(
+        sa.select(DwTableRecord.name, DwColumnRecord.name)
+        .join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
+        .where(
+            DwTableRecord.data_warehouse_id == warehouse.id,
+            DwTableRecord.layer == "staging",
+            DwTableRecord.status != DELETED,
+            DwColumnRecord.is_system.is_(False),
+        )
+        .order_by(DwTableRecord.name, DwColumnRecord.ordinal)
+    ).all()
+    tables: dict[str, list[str]] = {}
+    for table, column in rows:
+        tables.setdefault(table, []).append(column)
+    return {t: tuple(c) for t, c in tables.items()}
+
+
 def describe_columns(
     db: Session, workspace_id: uuid.UUID, column_ids: Iterable[uuid.UUID]
 ) -> list[SchemaColumn]:

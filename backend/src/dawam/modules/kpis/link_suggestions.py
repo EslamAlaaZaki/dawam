@@ -12,9 +12,8 @@ only be rejected.
 
 from __future__ import annotations
 
-import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 import sqlalchemy as sa
@@ -22,13 +21,18 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
-from dawam.modules.warehouse import DwSchema, describe_columns, read_schema
+from dawam.modules.warehouse import (
+    DwSchema,
+    describe_columns,
+    read_schema,
+    read_staging_tables,
+)
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .links import check_links
+from .links import check_links, schema_version
 from .service import Kpi, KpiLink, KpiService, _link_view, _view
 from .tables import (
     CATALOG_STATES,
@@ -42,16 +46,6 @@ MAX_AUTO_LINK_KPIS = 200
 """KPIs one ``all`` job reads; the rest wait for the next run."""
 
 
-def schema_version(schema: DwSchema | None) -> str:
-    """A fingerprint of the Core and Mart tables and columns a suggestion was made against."""
-    digest = hashlib.sha256()
-    for table in schema.tables if schema is not None else ():
-        digest.update(f"{table.id}|{table.layer}|{table.name}|{table.kind}\n".encode())
-        for c in table.columns:
-            digest.update(f"{c.id}|{c.name}|{c.role}|{c.additivity}\n".encode())
-    return digest.hexdigest()
-
-
 @dataclass(frozen=True)
 class AutoLinkAnswer:
     """What the AI answered for one KPI: columns, or what is missing."""
@@ -59,12 +53,18 @@ class AutoLinkAnswer:
     kpi_id: uuid.UUID
     columns: tuple[uuid.UUID, ...] = ()
     cannot_compute: str | None = None
+    reason: str | None = None
+    """``needs_redesign`` or ``not_in_sources``, with ``cannot_compute``."""
+    staging_tables: tuple[str, ...] = ()
+    """The Staging tables the model says hold the data, with ``needs_redesign``."""
 
 
 @dataclass(frozen=True)
 class AutoLinkTargets:
     kpis: list[Kpi]
     schema: DwSchema | None
+    staging: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    """The Staging tables with their column names."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +83,8 @@ class LinkSuggestion:
     """The KPI's version, to send back when accepting."""
     columns: list[KpiLink]
     cannot_compute_note: str | None
+    cannot_compute_reason: str | None
+    staging_tables: list[str]
     stale: bool
     """The DW Schema changed since it was made."""
     created_at: datetime
@@ -116,24 +118,38 @@ class KpiLinkSuggestionService:
     ) -> AutoLinkTargets:
         """The KPIs an Auto-link job reads, and the DW Schema. One ``kpi_id``: that KPI, any
         live or accepted one (404 otherwise). Without: every live or accepted KPI with no
-        links, no mark and no waiting suggestion (at most ``MAX_AUTO_LINK_KPIS``)."""
+        links and no current suggestion, and either no mark or a mark made against an older DW
+        Schema; a stale suggestion does not exclude (at most ``MAX_AUTO_LINK_KPIS``)."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         query = sa.select(KpiRecord).where(
             KpiRecord.workspace_id == workspace_id, KpiRecord.review_state.in_(CATALOG_STATES)
         )
         if kpi_id is not None:
             query = query.where(KpiRecord.id == kpi_id)
-        else:
-            query = query.where(
-                KpiRecord.id.not_in(sa.select(KpiLinkRecord.kpi_id)),
-                KpiRecord.id.not_in(sa.select(KpiLinkSuggestionRecord.kpi_id)),
-                KpiRecord.not_computable_at.is_(None),
-            ).limit(MAX_AUTO_LINK_KPIS)
         with Session(self._engine) as db:
+            schema = read_schema(db, workspace_id)
+            if kpi_id is None:
+                current = schema_version(schema)
+                query = query.where(
+                    KpiRecord.id.not_in(sa.select(KpiLinkRecord.kpi_id)),
+                    KpiRecord.id.not_in(
+                        sa.select(KpiLinkSuggestionRecord.kpi_id).where(
+                            KpiLinkSuggestionRecord.schema_version == current
+                        )
+                    ),
+                    sa.or_(
+                        KpiRecord.not_computable_at.is_(None),
+                        KpiRecord.not_computable_fingerprint.is_distinct_from(current),
+                    ),
+                ).limit(MAX_AUTO_LINK_KPIS)
             records = list(db.scalars(query.order_by(KpiRecord.name, KpiRecord.id)))
             if kpi_id is not None and not records:
                 raise ApiError(404, "not_found", "KPI not found.")
-            return AutoLinkTargets([_view(r) for r in records], read_schema(db, workspace_id))
+            return AutoLinkTargets(
+                [_view(r) for r in records],
+                schema,
+                read_staging_tables(db, workspace_id),
+            )
 
     def store(
         self,
@@ -144,12 +160,15 @@ class KpiLinkSuggestionService:
     ) -> StoredSuggestions:
         """Keep the valid answers as waiting suggestions, one per KPI, replacing earlier
         ones. An answer is dropped (and counted) for a KPI that is not in the KPIs tab, for
-        columns ``check_links`` refuses, and for neither columns nor a note."""
+        columns ``check_links`` refuses, and for neither columns nor a note. A can't-compute
+        answer keeps only real Staging table names; with none left its reason is
+        ``not_in_sources``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         linked = cannot = dropped = 0
         now = self._clock()
         with Session(self._engine) as db, db.begin():
             version = schema_version(read_schema(db, workspace_id))
+            staging = read_staging_tables(db, workspace_id)
             for answer in answers:
                 record = db.get(KpiRecord, answer.kpi_id)
                 if (
@@ -171,6 +190,13 @@ class KpiLinkSuggestionService:
                 elif not note:
                     dropped += 1
                     continue
+                reason = None
+                tables: list[str] = []
+                if not columns:
+                    named = [t for t in dict.fromkeys(answer.staging_tables) if t in staging]
+                    redesign = answer.reason == "needs_redesign" and named
+                    reason = "needs_redesign" if redesign else "not_in_sources"
+                    tables = named if redesign else []
                 db.execute(
                     sa.delete(KpiLinkSuggestionRecord).where(
                         KpiLinkSuggestionRecord.kpi_id == record.id
@@ -182,6 +208,8 @@ class KpiLinkSuggestionService:
                         workspace_id=workspace_id,
                         columns=[str(c) for c in columns],
                         cannot_compute_note=None if columns else note,
+                        cannot_compute_reason=reason,
+                        staging_tables=tables,
                         job_id=job_id,
                         schema_version=version,
                         created_at=now,
@@ -224,6 +252,8 @@ class KpiLinkSuggestionService:
                         kpi.version,
                         columns,
                         suggestion.cannot_compute_note,
+                        suggestion.cannot_compute_reason,
+                        list(suggestion.staging_tables or []),
                         suggestion.schema_version != current,
                         suggestion.created_at,
                     )
@@ -249,6 +279,8 @@ class KpiLinkSuggestionService:
                 )
             columns = [uuid.UUID(c) for c in row.columns]
             note = row.cannot_compute_note
+            reason = row.cannot_compute_reason
+            tables = list(row.staging_tables or [])
         self._kpis.set_links(
             user,
             workspace_id,
@@ -257,6 +289,8 @@ class KpiLinkSuggestionService:
             dw_column_ids=columns,
             not_computable=not columns,
             not_computable_note=note,
+            not_computable_reason=reason or "not_in_sources",
+            not_computable_tables=tables,
             decision="accepted",
         )
 
@@ -287,7 +321,11 @@ class KpiLinkSuggestionService:
             row = db.get(KpiLinkSuggestionRecord, kpi_id)
             if row is None or row.workspace_id != workspace_id:
                 raise _no_suggestion()
-            old = {"columns": row.columns, "cannot_compute_note": row.cannot_compute_note}
+            old = {
+                "columns": row.columns,
+                "cannot_compute_note": row.cannot_compute_note,
+                "cannot_compute_reason": row.cannot_compute_reason,
+            }
             db.delete(row)
             record_audit(
                 db,

@@ -26,6 +26,63 @@ export function RoleBadge({ role }: { role: string }) {
 const columnLabel = (link: Pick<KpiLink, "layer" | "table_name" | "column_name">) =>
   `${link.layer}.${link.table_name}.${link.column_name}`;
 
+type Reason = "needs_redesign" | "not_in_sources";
+
+export const REASON_LABELS: Record<Reason, string> = {
+  needs_redesign: "Needs redesign",
+  not_in_sources: "Not in sources",
+};
+
+/** Why the model can't compute a KPI: Needs redesign (warning) or Not in sources (danger). */
+export function ReasonBadge({ reason }: { reason: Reason | null }) {
+  return reason === "needs_redesign" ? (
+    <Badge variant="warning">{REASON_LABELS.needs_redesign}</Badge>
+  ) : (
+    <Badge variant="danger">{REASON_LABELS.not_in_sources}</Badge>
+  );
+}
+
+/** The reason in words: the Staging tables Core or Mart doesn't model, or what is missing. A
+ * mark from before the reasons reads as Not in sources. */
+export function ReasonText({
+  reason,
+  tables,
+  note,
+}: {
+  reason: Reason | null;
+  tables: readonly string[];
+  note: string | null;
+}) {
+  if (reason === "needs_redesign") {
+    return (
+      <>
+        {REASON_LABELS.needs_redesign}
+        {tables.length > 0 ? (
+          <>
+            :{" "}
+            {tables.map((t, i) => (
+              <span key={t}>
+                {i > 0 && ", "}
+                <span className={cn(monoClasses, "text-xs")}>{t}</span>
+              </span>
+            ))}{" "}
+            {tables.length === 1 ? "isn't" : "aren't"} modelled in Core or Mart
+          </>
+        ) : note ? (
+          `: ${note}`
+        ) : null}
+        .
+      </>
+    );
+  }
+  return (
+    <>
+      {REASON_LABELS.not_in_sources}
+      {note ? `: ${note}` : ""}.
+    </>
+  );
+}
+
 /** How a KPI stands with the model: it links a measure, is marked, or is not linked. The
  * server works it out (`link_status`), so the list and the side panel always agree. */
 export function LinkStatusBadge({
@@ -40,8 +97,9 @@ export function LinkStatusBadge({
     return <span className="text-subtle-foreground">—</span>;
   }
   switch (kpi.link_status) {
-    case "needs_data":
-      return <Badge variant="danger">Needs data</Badge>;
+    case "needs_redesign":
+    case "not_in_sources":
+      return <ReasonBadge reason={kpi.link_status} />;
     case "supported":
       // Linked, but a column it reads isn't mapped yet (the side panel passes the KPI whole).
       return kpi.feasibility === "needs_mapping" ? (
@@ -86,9 +144,12 @@ export function LinkedColumns({
         </ul>
       ) : kpi.not_computable ? (
         <p className="m-0 text-sm text-muted-foreground">
-          <b className="font-medium text-foreground">Marked:</b> the model can&apos;t compute this
-          yet.
-          {kpi.not_computable_note ? ` Needs ${kpi.not_computable_note}.` : ""}
+          <b className="font-medium text-foreground">Marked:</b>{" "}
+          <ReasonText
+            reason={kpi.not_computable_reason}
+            tables={kpi.not_computable_tables}
+            note={kpi.not_computable_note}
+          />
         </p>
       ) : noModel ? (
         <p className="m-0 text-sm text-muted-foreground">Generate Core first to link this KPI.</p>
@@ -128,6 +189,9 @@ export function EditLinks({
   const links = suggestion ? suggestion.columns : current;
   const [marked, setMarked] = useState(
     suggestion ? suggestion.columns.length === 0 : kpi.not_computable,
+  );
+  const [reason, setReason] = useState<Reason | null>(
+    (suggestion ? suggestion.cannot_compute_reason : kpi.not_computable_reason) ?? null,
   );
   const [note, setNote] = useState(
     (suggestion ? suggestion.cannot_compute_note : kpi.not_computable_note) ?? "",
@@ -174,6 +238,7 @@ export function EditLinks({
         dw_column_ids: marked ? [] : [...selected],
         not_computable: marked,
         not_computable_note: marked ? note.trim() || null : null,
+        not_computable_reason: marked ? reason : null,
       },
       {
         onSuccess: () => {
@@ -203,13 +268,35 @@ export function EditLinks({
           </Label>
         </div>
         {marked && (
-          <Input
-            aria-label="What's missing"
-            placeholder="What's missing, e.g. complaint data from CRM"
-            maxLength={1000}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-          />
+          <>
+            <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+              <legend className="mb-1 p-0 text-xs text-subtle-foreground">Why it can&apos;t</legend>
+              {(
+                [
+                  ["needs_redesign", "The data is in a Source System; Core or Mart needs a redesign"],
+                  ["not_in_sources", "No Source System has this data"],
+                ] as const
+              ).map(([value, text]) => (
+                <label key={value} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="kpi-not-computable-reason"
+                    className="size-4"
+                    checked={reason === value}
+                    onChange={() => setReason(value)}
+                  />
+                  {text}
+                </label>
+              ))}
+            </fieldset>
+            <Input
+              aria-label="What's missing"
+              placeholder="What's missing, e.g. complaint data from CRM"
+              maxLength={1000}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </>
         )}
         <fieldset disabled={marked} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <legend className="mb-2 p-0 text-xs text-subtle-foreground">
@@ -283,7 +370,9 @@ export function EditLinks({
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="button" variant="primary" disabled={save.isPending} onClick={onSave}>
+        <Button type="button" variant="primary" disabled={save.isPending || (marked && reason === null)}
+          onClick={onSave}
+        >
           Save
         </Button>
       </footer>

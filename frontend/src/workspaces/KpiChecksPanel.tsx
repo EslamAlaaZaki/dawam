@@ -92,6 +92,8 @@ const STATES = [
   { state: "supported", label: "Supported", bar: "bg-success" },
   { state: "needs_mapping", label: "Needs mapping", bar: "bg-warning" },
   { state: "needs_data", label: "Needs data", bar: "bg-danger" },
+  { state: "needs_redesign", label: "Needs redesign", bar: "bg-warning" },
+  { state: "not_in_sources", label: "Not in sources", bar: "bg-danger" },
   { state: "not_linked", label: "Not linked", bar: "bg-border-strong" },
 ] as const;
 
@@ -219,11 +221,13 @@ export function KpiChecksPanel({
     list.filter((k) => k.state === state).length;
   const failedAt = score.data.last_failure_at;
 
-  // A marked KPI's note, and the layer and table of a linkable column by its `table.column`.
+  // A marked KPI's reason and note, and the layer and table of a linkable column by its `table.column`.
   const notes = new Map(
     (kpis.data ?? []).map((k) => [
       k.id,
-      k.not_computable ? (k.not_computable_note ?? "") : null,
+      k.not_computable
+        ? { reason: k.not_computable_reason, note: k.not_computable_note ?? "" }
+        : null,
     ]),
   );
   const columnOf = new Map(
@@ -523,7 +527,7 @@ export function KpiChecksPanel({
                                 aren&apos;t mapped yet.
                               </>
                             ) : note !== undefined && note !== null ? (
-                              `Marked: the model can't compute this yet.${note ? ` Needs ${note}.` : ""}`
+                              `Marked: ${note.reason === "needs_redesign" ? "needs a redesign" : "not in sources"}.${note.note ? ` ${note.note}.` : ""}`
                             ) : check.code === "kpi_links_measure" ? (
                               "Not linked to any measure."
                             ) : (

@@ -56,7 +56,8 @@ Public interface. Other modules import only what is re-exported here:
   ``RENAMED_ENTITY_TYPES``).
   ``Renames`` / ``rename_in_sql`` / ``sql_reads`` respell or find renamed identifiers in SQL
   text, in place.
-- ``read_schema`` / ``describe_columns`` / ``mart_columns_reading`` and ``replace_kpi_edges`` /
+- ``read_schema`` / ``read_staging_tables`` / ``describe_columns`` / ``mart_columns_reading`` and
+  ``replace_kpi_edges`` /
   ``clear_kpi_edges`` (in the caller's session, no permission check): the Core and Mart
   tables a KPI's formula SQL and links refer to, and the ``kpi`` lineage edges this module
   stores for them (``DwSchema``, ``SchemaTable``, ``SchemaColumn``; ``SQL_DIALECTS`` maps a
@@ -262,6 +263,7 @@ from .schema_reader import (
     mart_columns_reading,
     read_mapping_state,
     read_schema,
+    read_staging_tables,
     replace_kpi_edges,
 )
 from .score_export import ScoreExportService, ScoreReportFile
@@ -409,6 +411,7 @@ __all__ = [
     "purge_staging",
     "read_mapping_state",
     "read_schema",
+    "read_staging_tables",
     "rename_in_sql",
     "replace_kpi_edges",
     "router",

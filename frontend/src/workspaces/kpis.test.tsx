@@ -81,6 +81,8 @@ const NIM: Kpi = {
   based_on: [],
   not_computable: false,
   not_computable_note: null,
+  not_computable_reason: null,
+  not_computable_tables: [],
   link_status: "not_linked",
   review_state: "live",
   decision: "added",
@@ -441,7 +443,8 @@ describe("the KPIs folders", () => {
 
     for (const line of [
       "Linked to at least one measure in Core or Mart.",
-      "Marked: the model can't compute this KPI yet.",
+      "Marked: the data is in a Source System, but Core or Mart needs a redesign to model it.",
+      "Marked: no Source System has the data.",
       "No links to the model yet. Use Edit links in the KPI's panel.",
     ]) {
       expect((await screen.findAllByText(line)).length).toBeGreaterThan(0);
@@ -1177,13 +1180,14 @@ describe("linking a KPI from its side panel", () => {
       ...NIM,
       not_computable: true,
       not_computable_note: "complaint data",
-      link_status: "needs_data",
+      not_computable_reason: "not_in_sources",
+      link_status: "not_in_sources",
     });
     const marked = await openPanel(NIM.name);
     expect(
-      within(marked).getByText(/the model can't compute this yet\. Needs complaint data\./),
+      within(marked).getByText(/Not in sources: complaint data\./),
     ).toBeInTheDocument();
-    expect(within(marked).getByText("Needs data")).toBeInTheDocument();
+    expect(within(marked).getByText("Not in sources")).toBeInTheDocument();
 
     cleanup();
     linking("viewer", NIM);
@@ -1236,6 +1240,8 @@ describe("linking a KPI from its side panel", () => {
         items: [],
         not_computable: true,
         not_computable_note: "CRM data",
+        not_computable_reason: "not_in_sources",
+        not_computable_tables: [],
       }),
     );
     const panel = await openPanel(NIM.name);
@@ -1248,6 +1254,8 @@ describe("linking a KPI from its side panel", () => {
       }),
     ).toBeDisabled();
     expect(within(panel).getByText("Marked: can't compute yet")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(within(panel).getByLabelText("No Source System has this data"));
     fireEvent.change(within(panel).getByLabelText("What's missing"), {
       target: { value: "CRM data" },
     });
@@ -1259,6 +1267,7 @@ describe("linking a KPI from its side panel", () => {
       dw_column_ids: [],
       not_computable: true,
       not_computable_note: "CRM data",
+      not_computable_reason: "not_in_sources",
     });
   });
 

@@ -45,6 +45,7 @@ from .links import (
     drop_links,
     link_ids,
     restore_links,
+    schema_version,
     validate_formula,
     write_links,
 )
@@ -62,6 +63,7 @@ from .tables import (
     CATALOG_STATES,
     MAX_TARGETS,
     NAME_MAX_LENGTH,
+    NOT_COMPUTABLE_REASONS,
     OWNER_MAX_LENGTH,
     REFRESH_MAX_LENGTH,
     SQL_MAX_LENGTH,
@@ -154,8 +156,13 @@ class Kpi:
     """Someone marked the KPI as one the model can't compute yet."""
     not_computable_note: str | None = None
     """What is missing, when marked; ``None`` without a note."""
+    not_computable_reason: str | None = None
+    """``needs_redesign`` or ``not_in_sources``, when marked; ``None`` when not marked."""
+    not_computable_tables: list[str] = field(default_factory=list)
+    """The Staging tables that hold the data, with ``needs_redesign``."""
     link_status: str = "not_linked"
-    """``supported`` (links a measure), ``needs_data`` (marked) or ``not_linked``."""
+    """``supported`` (links a measure), ``needs_redesign`` or ``not_in_sources`` (marked) or
+    ``not_linked``."""
 
 
 @dataclass(frozen=True)
@@ -195,6 +202,8 @@ class KpiLinks:
     items: list[KpiLink]
     not_computable: bool = False
     not_computable_note: str | None = None
+    not_computable_reason: str | None = None
+    not_computable_tables: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -216,7 +225,8 @@ class KpiCoverageItem:
     source_system_id: uuid.UUID | None
     """``None``: a cross-system KPI (Data Warehouse)."""
     state: str
-    """``supported``, ``needs_mapping``, ``needs_data`` or ``not_linked``."""
+    """``supported``, ``needs_mapping``, ``needs_data`` (linked, but its columns are missing),
+    ``needs_redesign`` or ``not_in_sources`` (marked), or ``not_linked``."""
 
 
 @dataclass(frozen=True)
@@ -364,7 +374,9 @@ def _view(
         based_on=list(record.based_on or []),
         not_computable=record.not_computable_at is not None,
         not_computable_note=record.not_computable_note,
-        link_status="needs_data"
+        not_computable_reason=_reason(record) if record.not_computable_at is not None else None,
+        not_computable_tables=list(record.not_computable_tables or []),
+        link_status=_reason(record)
         if record.not_computable_at is not None
         else "supported"
         if supported
@@ -1151,6 +1163,8 @@ class KpiService:
                 [_link_view(c) for c in described(db, workspace_id, kpi_id)],
                 record.not_computable_at is not None,
                 record.not_computable_note,
+                _reason(record) if record.not_computable_at is not None else None,
+                list(record.not_computable_tables or []),
             )
 
     def links_of(
@@ -1188,13 +1202,16 @@ class KpiService:
         dw_column_ids: Sequence[uuid.UUID],
         not_computable: bool = False,
         not_computable_note: str | None = None,
+        not_computable_reason: str | None = None,
+        not_computable_tables: Sequence[str] = (),
         decision: str = "edited",
     ) -> KpiLinks:
         """Replace the DW columns a KPI uses (owners and editors); each is a Core or Mart
         column, at the highest Layer that holds the measure, and becomes a ``kpi`` lineage
         edge. With ``not_computable`` it marks the KPI as one the model can't compute yet
-        (with a note of what is missing) and clears its links; saving links clears the mark,
-        and a mark with columns is 422 ``invalid_kpi_link``. A stale ``version`` is 409
+        (with its ``not_computable_reason``, required, and a note of what is missing) and clears
+        its links; saving links clears the mark, and a mark with columns or without a reason
+        is 422 ``invalid_kpi_link``. A stale ``version`` is 409
         ``version_conflict``; 404 ``not_set_up`` without a Data Warehouse; 422
         ``invalid_kpi_link``. Saving settles the KPI's waiting Auto-link suggestion, audited as
         ``decision`` (``accepted`` when the suggestion itself was saved)."""
@@ -1204,6 +1221,13 @@ class KpiService:
                 422,
                 "invalid_kpi_link",
                 "A KPI is either marked as not computable or linked to columns, not both.",
+            )
+        if not_computable and not_computable_reason not in NOT_COMPUTABLE_REASONS:
+            raise ApiError(
+                422,
+                "invalid_kpi_link",
+                "Say why the model can't compute the KPI: it needs a redesign, or the data "
+                "is not in the sources.",
             )
         with Session(self._engine) as db, db.begin():
             record = self._load(db, workspace_id, kpi_id, lock=True)
@@ -1218,13 +1242,20 @@ class KpiService:
                 raise _not_in_catalog(record, "Accept this KPI before linking it to DW columns.")
             columns = check_links(db, workspace_id, dw_column_ids)
             note = (not_computable_note or "").strip() or None if not_computable else None
-            change = self._apply_links(db, user, record, columns, not_computable, note)
+            reason = not_computable_reason if not_computable else None
+            tables = list(not_computable_tables) if reason == "needs_redesign" else []
+            fingerprint = schema_version(read_schema(db, workspace_id)) if not_computable else None
+            change = self._apply_links(
+                db, user, record, columns, not_computable, note, reason, tables, fingerprint
+            )
             self._settle_link_suggestion(db, user, record, decision)
             return KpiLinks(
                 record.version if change else version,
                 [_link_view(c) for c in columns],
                 record.not_computable_at is not None,
                 record.not_computable_note,
+                _reason(record) if record.not_computable_at is not None else None,
+                list(record.not_computable_tables or []),
             )
 
     def linkable_columns(self, user: User, workspace_id: uuid.UUID) -> list[KpiLink]:
@@ -1386,7 +1417,11 @@ class KpiService:
         waiting = db.get(KpiLinkSuggestionRecord, record.id)
         if waiting is None:
             return
-        old = {"columns": waiting.columns, "cannot_compute_note": waiting.cannot_compute_note}
+        old = {
+            "columns": waiting.columns,
+            "cannot_compute_note": waiting.cannot_compute_note,
+            "cannot_compute_reason": waiting.cannot_compute_reason,
+        }
         db.delete(waiting)
         record_audit(
             db,
@@ -1407,6 +1442,9 @@ class KpiService:
         columns: Sequence[SchemaColumn],
         not_computable: bool = False,
         note: str | None = None,
+        reason: str | None = None,
+        tables: Sequence[str] = (),
+        fingerprint: str | None = None,
     ) -> bool:
         """Store the links, or the mark that replaces them, on the locked ``record`` and
         audit the change; ``False`` if there was none."""
@@ -1419,9 +1457,16 @@ class KpiService:
             old_fields |= {
                 "not_computable": was_marked,
                 "not_computable_note": record.not_computable_note,
+                "not_computable_reason": record.not_computable_reason,
+                "not_computable_tables": list(record.not_computable_tables or []),
             }
-            new_fields |= {"not_computable": not_computable, "not_computable_note": note}
-        if old_fields == new_fields:
+            new_fields |= {
+                "not_computable": not_computable,
+                "not_computable_note": note,
+                "not_computable_reason": reason,
+                "not_computable_tables": list(tables),
+            }
+        if old_fields == new_fields and record.not_computable_fingerprint == fingerprint:
             return False
         if old != new:
             write_links(db, record.id, [c.id for c in columns])
@@ -1431,6 +1476,9 @@ class KpiService:
         elif not not_computable:
             record.not_computable_at = None
         record.not_computable_note = note
+        record.not_computable_reason = reason
+        record.not_computable_tables = list(tables)
+        record.not_computable_fingerprint = fingerprint
         record.version += 1
         record.updated_at = now
         db.flush()
@@ -1508,9 +1556,14 @@ class KpiService:
         )
 
 
+def _reason(record: KpiRecord) -> str:
+    """Why a marked KPI can't be computed; a mark made before the split has none."""
+    return record.not_computable_reason or "not_in_sources"
+
+
 def _coverage_state(kpi: DesignKpi, measures: Collection[uuid.UUID]) -> str:
     if kpi.not_computable:
-        return NEEDS_DATA
+        return kpi.not_computable_reason or "not_in_sources"
     if kpi.feasibility is None or measures.isdisjoint(kpi.linked_column_ids):
         return "not_linked"
     return {COMPUTABLE: "supported"}.get(kpi.feasibility, kpi.feasibility)

@@ -34,7 +34,7 @@ import {
   TooltipTrigger,
 } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
-import { NO_MODEL_TIP } from "./KpiLinksPanel";
+import { NO_MODEL_TIP, REASON_LABELS, ReasonBadge, ReasonText } from "./KpiLinksPanel";
 import { Message, StatusBar } from "./KpiSuggestJob";
 import { EmptyState, TableCard, linkButtonClasses, monoClasses } from "./parts";
 
@@ -90,8 +90,8 @@ export function useAutoLink(
 
 /**
  * Auto-link on all KPIs (`kpiId` null) or on one. While any job runs every button is disabled;
- * the one being linked reads "Auto-linking…". A KPI with a suggestion waiting shows
- * "Suggestion waiting" instead, which opens the Link suggestions tab. Clicks do not reach the
+ * the one being linked reads "Auto-linking…". A KPI with a current suggestion waiting
+ * shows "Suggestion waiting" instead, which opens the Link suggestions tab. Clicks do not reach the
  * table row around it.
  */
 export function AutoLinkButton({
@@ -107,7 +107,8 @@ export function AutoLinkButton({
   size?: "sm" | "default";
   onOpenSuggestions: () => void;
 }) {
-  if (kpiId !== null && auto.waiting.has(kpiId)) {
+  // A stale suggestion can only be rejected, so its KPI can start Auto-link again.
+  if (kpiId !== null && auto.waiting.get(kpiId)?.stale === false) {
     return (
       <Button
         type="button"
@@ -196,7 +197,10 @@ export function AutoLinkStatusBar({
   const name = kpis.find((k) => k.id === job.kpi_id)?.name ?? "this KPI";
   if (auto.running) {
     const reads = kpis.filter(
-      (k) => k.link_count === 0 && !k.not_computable && !auto.waiting.has(k.id),
+      (k) =>
+        k.link_count === 0 &&
+        !k.not_computable &&
+        auto.waiting.get(k.id)?.stale !== false,
     ).length;
     return (
       <StatusBar tone="running">
@@ -248,12 +252,16 @@ export function AutoLinkStatusBar({
   const linked = job.linked ?? 0;
   const cannot = job.cannot_compute ?? 0;
   const dropped = job.dropped ?? 0;
+  const mine = auto.waiting.get(job.kpi_id ?? "");
+  const reasonLabel = mine?.cannot_compute_reason
+    ? REASON_LABELS[mine.cannot_compute_reason].toLowerCase()
+    : "not in sources";
   const summary =
     job.scope === "kpi"
       ? linked > 0
         ? `${name}: links suggested`
         : cannot > 0
-          ? `${name}: can't be computed from the model`
+          ? `${name}: can't be computed from the model (${reasonLabel})`
           : `${name}: no valid links to suggest`
       : `${plural(linked, "KPI can be linked", "KPIs can be linked")}, ${cannot} can't be computed from the model`;
   return (
@@ -293,11 +301,15 @@ export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
     );
   }
   return (
-    <span className="text-sm text-muted-foreground">
-      Can&apos;t be computed from the model
-      {suggestion.cannot_compute_note
-        ? `. Needs ${suggestion.cannot_compute_note}.`
-        : "."}
+    <span className="flex flex-col items-start gap-1 text-sm text-muted-foreground">
+      <ReasonBadge reason={suggestion.cannot_compute_reason} />
+      <span>
+        <ReasonText
+          reason={suggestion.cannot_compute_reason}
+          tables={suggestion.staging_tables}
+          note={suggestion.cannot_compute_note}
+        />
+      </span>
     </span>
   );
 }

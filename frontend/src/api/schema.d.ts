@@ -8895,11 +8895,21 @@ export interface components {
              */
             not_computable_note: string | null;
             /**
+             * Not Computable Reason
+             * @description Why, when marked: `needs_redesign` (the data is in Staging but Core or Mart doesn't model it) or `not_in_sources` (no Source System has it).
+             */
+            not_computable_reason: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Not Computable Tables
+             * @description The Staging tables that hold the data, with `needs_redesign`.
+             */
+            not_computable_tables: string[];
+            /**
              * Link Status
-             * @description `needs_data`: marked as one the model can't compute yet; `supported`: links at least one measure; `not_linked`: neither.
+             * @description `needs_redesign` or `not_in_sources`: marked as one the model can't compute yet, for that reason; `supported`: links at least one measure; `not_linked`: neither.
              * @enum {string}
              */
-            link_status: "supported" | "needs_data" | "not_linked";
+            link_status: "supported" | "needs_redesign" | "not_in_sources" | "not_linked";
             /**
              * Link Count
              * @description How many DW columns the KPI links to.
@@ -8945,10 +8955,10 @@ export interface components {
             source_system_id: string | null;
             /**
              * State
-             * @description `supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: marked as not computable yet, or linked but needing data; `not_linked`.
+             * @description `supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: linked but its columns are missing; `needs_redesign` or `not_in_sources`: marked as not computable yet, for that reason; `not_linked`.
              * @enum {string}
              */
-            state: "supported" | "needs_mapping" | "needs_data" | "not_linked";
+            state: "supported" | "needs_mapping" | "needs_data" | "needs_redesign" | "not_in_sources" | "not_linked";
         };
         /** KpiFeasibility */
         KpiFeasibility: {
@@ -9007,6 +9017,16 @@ export interface components {
              * @description What is missing, when marked; null without a note.
              */
             not_computable_note: string | null;
+            /**
+             * Not Computable Reason
+             * @description Why, when marked; null when not marked.
+             */
+            not_computable_reason: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Not Computable Tables
+             * @description The Staging tables that hold the data, with `needs_redesign`.
+             */
+            not_computable_tables: string[];
         };
         /** KpiPage */
         KpiPage: {
@@ -9389,6 +9409,16 @@ export interface components {
              * @description What the model lacks to compute the KPI; null when columns are suggested.
              */
             cannot_compute_note: string | null;
+            /**
+             * Cannot Compute Reason
+             * @description Why the model can't compute it: the data is in Staging but Core or Mart doesn't model it, or no Source System has it; null when columns are suggested.
+             */
+            cannot_compute_reason: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Staging Tables
+             * @description The Staging tables that hold the data, with `needs_redesign`.
+             */
+            staging_tables: string[];
             /**
              * Stale
              * @description The DW Schema changed since it was suggested: it can only be rejected.
@@ -12168,6 +12198,11 @@ export interface components {
              * @description What is missing for the model to compute the KPI; may be empty.
              */
             not_computable_note?: string | null;
+            /**
+             * Not Computable Reason
+             * @description Why the model can't compute it: `needs_redesign` (the data is in a Source System; Core or Mart needs a redesign) or `not_in_sources`. Required with `not_computable` (422).
+             */
+            not_computable_reason?: ("needs_redesign" | "not_in_sources") | null;
         };
         /** SetUpRequest */
         SetUpRequest: {

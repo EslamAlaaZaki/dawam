@@ -196,7 +196,7 @@ describe("the KPI Checks page", () => {
     const coverage = screen.getByRole("region", { name: "Coverage" });
     expect(coverage).toHaveTextContent("1of 4 KPIs supported by the model");
     expect(within(coverage).getByRole("img")).toHaveAccessibleName(
-      "1 supported, 1 needs mapping, 1 needs data, 1 not linked",
+      "1 supported, 1 needs mapping, 1 needs data, 0 needs redesign, 0 not in sources, 1 not linked",
     );
     const table = screen.getByRole("table", {
       name: "Coverage by Source System",
@@ -207,8 +207,8 @@ describe("the KPI Checks page", () => {
         .map((c) => c.textContent);
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map(cells)).toEqual([
-      ["Core Banking", "1", "0", "0", "1", "2"],
-      ["Data Warehouse", "0", "1", "1", "0", "2"],
+      ["Core Banking", "1", "0", "0", "0", "0", "1", "2"],
+      ["Data Warehouse", "0", "1", "1", "0", "0", "0", "2"],
     ]);
     expect(screen.getByText("2 of 3 checks fail.")).toBeInTheDocument();
     const links = screen.getByRole("group", {

@@ -45,6 +45,8 @@ const KPI = (id: string, name: string, extra: object = {}) => ({
   based_on: [],
   not_computable: false,
   not_computable_note: null,
+  not_computable_reason: null,
+  not_computable_tables: [],
   link_status: "not_linked",
   review_state: "live",
   decision: "added",
@@ -75,6 +77,8 @@ const SUGGESTION = (kpi: typeof TOTAL, extra: object = {}) => ({
   version: kpi.version,
   columns: [COLUMN],
   cannot_compute_note: null,
+  cannot_compute_reason: null,
+  staging_tables: [],
   stale: false,
   created_at: "2026-12-04T10:00:00Z",
   ...extra,
@@ -276,6 +280,8 @@ describe("Auto-link on the KPIs page", () => {
         SUGGESTION(MIX, {
           columns: [],
           cannot_compute_note: "the write-off amount",
+          cannot_compute_reason: "needs_redesign",
+          staging_tables: ["stg_writeoffs"],
         }),
       ],
     };
@@ -292,11 +298,8 @@ describe("Auto-link on the KPIs page", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("mart.fact_deposit.amount")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Can't be computed from the model. Needs the write-off amount./,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText("stg_writeoffs")).toBeInTheDocument();
+    expect(screen.getAllByText("Needs redesign").length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]!);
     await waitFor(() =>
       expect(
@@ -380,6 +383,20 @@ describe("Auto-link on the KPIs page", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("lets a KPI with a stale suggestion start Auto-link again", async () => {
+    renderApp(
+      backend({ job: null, suggestions: [SUGGESTION(TOTAL, { stale: true })] }),
+      PAGE,
+    );
+
+    const row = (await screen.findByText("Total deposits")).closest("tr")!;
+
+    expect(within(row).getByRole("button", { name: "Auto-link" })).toBeEnabled();
+    expect(
+      within(row).queryByRole("button", { name: "Suggestion waiting" }),
+    ).toBeNull();
   });
 
   it("has an empty Link suggestions tab", async () => {

@@ -153,6 +153,8 @@ class DesignKpi:
     formula) are read against the model; ``None`` when it has no links."""
     unmapped: tuple[str, ...] = ()
     """The ``table.column`` names a *needs mapping* KPI waits on."""
+    not_computable_reason: str | None = None
+    """``needs_redesign`` or ``not_in_sources``, with ``not_computable``."""
 
 
 @dataclass(frozen=True)

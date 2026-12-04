@@ -4,12 +4,12 @@ An owner or editor clicks **Auto-link KPIs** (every live or accepted KPI with no
 not-computable mark and no waiting suggestion) or **Auto-link** on one KPI (``start``); the
 Assistant's ``start_kpi_auto_link`` starts the same job. A ``kpi_auto_link`` job (``run`` is its
 handler) runs as that member: for a few KPIs at a time the model gets each one's name,
-definition, formula text, unit and aggregation, and the DW Schema's Core and Mart columns, and
-answers in JSON (``AUTO_LINK_SCHEMA``) with the columns to link or what the model lacks to
-compute the KPI. ``KpiLinkSuggestionService.store`` validates each answer like a save would and
-keeps it as a waiting suggestion (Link suggestions tab); an invalid one is dropped and counted.
-Nothing changes until a user accepts. One job per Workspace runs at a time (409
-``kpi_auto_link_running``); it starts only once Core or Mart has tables.
+definition, formula text, unit and aggregation, the DW Schema's Core and Mart columns and the
+Staging tables' column names, and answers in JSON (``AUTO_LINK_SCHEMA``) with the columns to
+link or what the model lacks to compute the KPI. ``KpiLinkSuggestionService.store`` validates
+each answer like a save would and keeps it as a waiting suggestion (Link suggestions tab); an
+invalid one is dropped and counted. Nothing changes until a user accepts. One job per Workspace
+runs at a time (409 ``kpi_auto_link_running``); it starts only once Core or Mart has tables.
 """
 
 from __future__ import annotations
@@ -47,9 +47,15 @@ Background job, Auto-link:
 definition, formula text, unit, aggregation) and the DW Schema's columns.
 - Answer with one entry per KPI: `columns`, the ids of the columns to link (a measure and, \
 when the KPI needs them, the columns it is filtered or grouped by), at the highest Layer that \
-holds the measure (Mart if present, otherwise Core). Use only ids from the DW Schema.
+holds the measure (Mart if present, otherwise Core). Use only ids from the DW Schema. \
+A Core column that no Mart column summarises is a valid link (only a Core column a Mart \
+column reads is dropped), so never answer `cannot_compute` just because Mart lacks a \
+breakdown.
 - If the model cannot compute the KPI, answer `cannot_compute` instead, with a short note of \
-what is missing, such as "Needs the loan write-off amount". Never both.
+what is missing, such as "Needs the loan write-off amount". Never both. Always add the \
+`reason`: `needs_redesign` when the data exists in a Staging table but Core or Mart does not \
+model it (then also name those tables in `staging_tables`, exactly as listed), or \
+`not_in_sources` when no Staging table holds it.
 - Nothing is applied: the member reviews each suggestion. Reply with the JSON only.\
 """
 
@@ -75,6 +81,10 @@ def _schema_text(schema: DwSchema) -> str:
     )
 
 
+def _staging_text(staging: Mapping[str, Sequence[str]]) -> str:
+    return "\n".join(f"{name}: {', '.join(columns)}" for name, columns in staging.items())
+
+
 def _kpi_text(kpis: Sequence[Kpi]) -> str:
     return "\n".join(
         f"- id {k.id}: {k.name}"
@@ -92,12 +102,14 @@ def _kpi_text(kpis: Sequence[Kpi]) -> str:
     )
 
 
-def _task(kpis: Sequence[Kpi], schema: DwSchema) -> str:
+def _task(kpis: Sequence[Kpi], schema: DwSchema, staging: Mapping[str, Sequence[str]]) -> str:
     return (
         "Suggest what each KPI below links to.\n\nThe KPIs:\n"
         + quote_data("kpis", _kpi_text(kpis))
         + "\n\nThe DW Schema (Core and Mart tables with their columns):\n"
         + quote_data("dw schema", _schema_text(schema))
+        + "\n\nThe Staging tables (raw copies of the sources) with their columns:\n"
+        + quote_data("staging", _staging_text(staging) or "(none)")
     )
 
 
@@ -200,7 +212,7 @@ class KpiAutoLinkJobs:
             ctx.progress(start * 100 // len(found.kpis))
             messages = [
                 Message("system", SYSTEM_PROMPT + AUTO_LINK_PROMPT + today_line()),
-                Message("user", _task(batch, found.schema)),
+                Message("user", _task(batch, found.schema, found.staging)),
             ]
             reply: list[str] = []
             try:
@@ -230,6 +242,8 @@ class KpiAutoLinkJobs:
                         uuid.UUID(a["kpi_id"]),
                         tuple(uuid.UUID(c) for c in a.get("columns", [])),
                         a.get("cannot_compute"),
+                        a.get("reason"),
+                        tuple(a.get("staging_tables", [])),
                     )
                     for a in valid
                 ],

@@ -105,6 +105,12 @@ AUTO_LINK_SCHEMA: dict[str, Any] = {
                         "items": {"type": "string", "format": "uuid"},
                     },
                     "cannot_compute": {"type": "string", "maxLength": 1000},
+                    "reason": {"enum": ["needs_redesign", "not_in_sources"]},
+                    "staging_tables": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {"type": "string", "maxLength": 200},
+                    },
                 },
                 "required": ["kpi_id"],
                 "additionalProperties": False,
@@ -118,7 +124,7 @@ AUTO_LINK_SCHEMA: dict[str, Any] = {
 
 def parse_auto_link(reply: str) -> list[dict[str, Any]] | None:
     """The answers in a model's JSON ``reply`` (each with ``kpi_id`` and ``columns`` or
-    ``cannot_compute``), or ``None`` when it is not valid."""
+    ``cannot_compute`` with ``reason``), or ``None`` when it is not valid."""
     if len(reply) > MAX_REPLY_CHARS:
         return None
     try:
