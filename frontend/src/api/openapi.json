@@ -4643,7 +4643,7 @@
           "data-warehouse"
         ],
         "summary": "Import Mapping Sheet",
-        "description": "Import a mapping sheet in the layout of the export (owners and editors). It reports\nfirst: rows naming a table, column or branch that does not exist fail validation and\ncreate nothing, Staging rows are ignored, and a `lookup`, `system` or `hashed` mapping\nmay only be repeated as it is. With `dry_run=false`, everything that differs from the Data\nWarehouse becomes one pending Change Set (origin `import`) for review: mappings are\ncreated or their type, rule and SQL changed, and branch join paths, filters, group-by and\nhaving changed. Approval states are never changed by the import. An unreadable file is 422\n`invalid_sheet`; 404 before the Data Warehouse is set up.",
+        "description": "Import a mapping sheet in the layout of the export (owners and editors). It reports\nfirst: rows naming a table, column or branch that does not exist fail validation and\ncreate nothing, Staging rows are ignored, and a `lookup`, `system` or `hashed` mapping\nmay only be repeated as it is. With `dry_run=false`, everything that differs from the Data\nWarehouse becomes one pending Change Set (origin `import`) for review: mappings are\ncreated or their type, rule and SQL changed, and branch join paths, filters, group-by and\nhaving changed. An unreadable file is 422\n`invalid_sheet`; 404 before the Data Warehouse is set up.",
         "operationId": "importMappingSheet",
         "parameters": [
           {
