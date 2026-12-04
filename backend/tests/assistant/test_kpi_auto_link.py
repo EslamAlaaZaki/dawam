@@ -209,6 +209,11 @@ def test_all_reads_a_marked_kpi_again_once_the_model_changed(
     marked = roles.client("editor").get(f"{kpis_path(roles)}/{mix['id']}/links").json()
     assert marked["not_computable"] is True  # the mark stays until the suggestion is accepted
     assert list(waiting(roles)) == ["Loan mix"]
+    # rejected: not asked again until the model changes once more
+    rejected = roles.client("editor").delete(f"{base(roles)}/kpi-link-suggestions/{mix['id']}")
+    assert rejected.status_code == 204
+    start(roles)
+    assert len(fake_llm.calls) == 1
 
 
 def test_accept_saves_links_or_the_mark_and_accept_all_skips_stale_ones(

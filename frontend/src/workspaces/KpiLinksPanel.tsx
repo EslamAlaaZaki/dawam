@@ -281,7 +281,7 @@ export function EditLinks({
                   <input
                     type="radio"
                     name="kpi-not-computable-reason"
-                    className="size-4"
+                    className="size-4 accent-primary"
                     checked={reason === value}
                     onChange={() => setReason(value)}
                   />

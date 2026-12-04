@@ -326,6 +326,11 @@ class KpiLinkSuggestionService:
                 "cannot_compute_note": row.cannot_compute_note,
                 "cannot_compute_reason": row.cannot_compute_reason,
             }
+            # A marked KPI was re-asked against this schema: rejecting keeps the mark, and the
+            # next Auto-link all asks again only after the schema changes once more.
+            kpi = db.get(KpiRecord, kpi_id)
+            if kpi is not None and kpi.not_computable_at is not None:
+                kpi.not_computable_fingerprint = row.schema_version
             db.delete(row)
             record_audit(
                 db,
