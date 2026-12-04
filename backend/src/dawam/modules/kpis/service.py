@@ -1244,7 +1244,7 @@ class KpiService:
             note = (not_computable_note or "").strip() or None if not_computable else None
             reason = not_computable_reason if not_computable else None
             tables = list(not_computable_tables) if reason == "needs_redesign" else []
-            fingerprint = schema_version(read_schema(db, workspace_id)) if not_computable else None
+            fingerprint = schema_version(read_schema(db, workspace_id))
             change = self._apply_links(
                 db, user, record, columns, not_computable, note, reason, tables, fingerprint
             )
@@ -1466,7 +1466,8 @@ class KpiService:
                 "not_computable_reason": reason,
                 "not_computable_tables": list(tables),
             }
-        if old_fields == new_fields and record.not_computable_fingerprint == fingerprint:
+        if old_fields == new_fields:
+            record.checked_fingerprint = fingerprint  # saved again against the current model
             return False
         if old != new:
             write_links(db, record.id, [c.id for c in columns])
@@ -1478,7 +1479,7 @@ class KpiService:
         record.not_computable_note = note
         record.not_computable_reason = reason
         record.not_computable_tables = list(tables)
-        record.not_computable_fingerprint = fingerprint
+        record.checked_fingerprint = fingerprint
         record.version += 1
         record.updated_at = now
         db.flush()

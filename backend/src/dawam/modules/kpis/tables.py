@@ -106,9 +106,10 @@ class KpiRecord(Base):
         JSONB, default=list, server_default=sa.text("'[]'")
     )
     """The Staging table names that hold the data, with ``needs_redesign``."""
-    not_computable_fingerprint: Mapped[str | None] = mapped_column(sa.String(64))
-    """The DW Schema's fingerprint (``schema_version``) when the KPI was marked; Auto-link reads a
-    marked KPI again once the schema differs. ``None`` on an older mark: read as changed."""
+    checked_fingerprint: Mapped[str | None] = mapped_column(sa.String(64))
+    """The DW Schema's fingerprint (``schema_version``) when the KPI's links or mark were saved
+    (or a re-check suggestion was rejected); Auto-link reads a linked or marked KPI again once
+    the schema differs. ``None`` on an older row: read as changed."""
     not_computable_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     """When someone marked the KPI as one the model can't compute yet; ``None``: not marked.
     A marked KPI has no links, and saving links clears the mark."""

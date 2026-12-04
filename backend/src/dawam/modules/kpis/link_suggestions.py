@@ -32,7 +32,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .links import check_links, schema_version
+from .links import check_links, described_many, link_ids, schema_version
 from .service import Kpi, KpiLink, KpiService, _link_view, _view
 from .tables import (
     CATALOG_STATES,
@@ -72,6 +72,8 @@ class StoredSuggestions:
     linked: int
     cannot_compute: int
     dropped: int
+    unchanged: int = 0
+    """Answers that match the KPI's current links: nothing is stored."""
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,8 @@ class LinkSuggestion:
     cannot_compute_note: str | None
     cannot_compute_reason: str | None
     staging_tables: list[str]
+    current_columns: list[KpiLink]
+    """The KPI's links now: a suggestion for a linked KPI changes them."""
     stale: bool
     """The DW Schema changed since it was made."""
     created_at: datetime
@@ -117,9 +121,9 @@ class KpiLinkSuggestionService:
         self, user: User, workspace_id: uuid.UUID, kpi_id: uuid.UUID | None = None
     ) -> AutoLinkTargets:
         """The KPIs an Auto-link job reads, and the DW Schema. One ``kpi_id``: that KPI, any
-        live or accepted one (404 otherwise). Without: every live or accepted KPI with no
-        links and no current suggestion, and either no mark or a mark made against an older DW
-        Schema; a stale suggestion does not exclude (at most ``MAX_AUTO_LINK_KPIS``)."""
+        live or accepted one (404 otherwise). Without: every live or accepted KPI that has no
+        links and no mark, or whose links or mark were saved against an older DW Schema; a
+        waiting suggestion does not exclude (at most ``MAX_AUTO_LINK_KPIS``)."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         query = sa.select(KpiRecord).where(
             KpiRecord.workspace_id == workspace_id, KpiRecord.review_state.in_(CATALOG_STATES)
@@ -131,15 +135,12 @@ class KpiLinkSuggestionService:
             if kpi_id is None:
                 current = schema_version(schema)
                 query = query.where(
-                    KpiRecord.id.not_in(sa.select(KpiLinkRecord.kpi_id)),
-                    KpiRecord.id.not_in(
-                        sa.select(KpiLinkSuggestionRecord.kpi_id).where(
-                            KpiLinkSuggestionRecord.schema_version == current
-                        )
-                    ),
                     sa.or_(
-                        KpiRecord.not_computable_at.is_(None),
-                        KpiRecord.not_computable_fingerprint.is_distinct_from(current),
+                        sa.and_(
+                            KpiRecord.id.not_in(sa.select(KpiLinkRecord.kpi_id)),
+                            KpiRecord.not_computable_at.is_(None),
+                        ),
+                        KpiRecord.checked_fingerprint.is_distinct_from(current),
                     ),
                 ).limit(MAX_AUTO_LINK_KPIS)
             records = list(db.scalars(query.order_by(KpiRecord.name, KpiRecord.id)))
@@ -160,11 +161,12 @@ class KpiLinkSuggestionService:
     ) -> StoredSuggestions:
         """Keep the valid answers as waiting suggestions, one per KPI, replacing earlier
         ones. An answer is dropped (and counted) for a KPI that is not in the KPIs tab, for
-        columns ``check_links`` refuses, and for neither columns nor a note. A can't-compute
+        columns ``check_links`` refuses, and for neither columns nor a note. An answer that matches
+        the KPI's current links stores nothing (``unchanged``). A can't-compute
         answer keeps only real Staging table names; with none left its reason is
         ``not_in_sources``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
-        linked = cannot = dropped = 0
+        linked = cannot = dropped = unchanged = 0
         now = self._clock()
         with Session(self._engine) as db, db.begin():
             version = schema_version(read_schema(db, workspace_id))
@@ -202,6 +204,10 @@ class KpiLinkSuggestionService:
                         KpiLinkSuggestionRecord.kpi_id == record.id
                     )
                 )
+                if columns and set(columns) == set(link_ids(db, record.id)):
+                    record.checked_fingerprint = version  # checked: the links still fit
+                    unchanged += 1
+                    continue
                 db.add(
                     KpiLinkSuggestionRecord(
                         kpi_id=record.id,
@@ -219,7 +225,7 @@ class KpiLinkSuggestionService:
                     linked += 1
                 else:
                     cannot += 1
-        return StoredSuggestions(linked, cannot, dropped)
+        return StoredSuggestions(linked, cannot, dropped, unchanged)
 
     def waiting(self, user: User, workspace_id: uuid.UUID) -> list[LinkSuggestion]:
         """The waiting suggestions (owners and editors), by KPI name; stale ones included."""
@@ -237,6 +243,7 @@ class KpiLinkSuggestionService:
             current = schema_version(read_schema(db, workspace_id))
             ids = {uuid.UUID(c) for s, _ in rows for c in s.columns}
             described = {c.id: c for c in describe_columns(db, workspace_id, ids)}
+            current_links = described_many(db, workspace_id, [k.id for _, k in rows])
             result = []
             for suggestion, kpi in rows:
                 columns = [
@@ -254,6 +261,7 @@ class KpiLinkSuggestionService:
                         suggestion.cannot_compute_note,
                         suggestion.cannot_compute_reason,
                         list(suggestion.staging_tables or []),
+                        [_link_view(c) for c in current_links.get(kpi.id, [])],
                         suggestion.schema_version != current,
                         suggestion.created_at,
                     )
@@ -326,11 +334,11 @@ class KpiLinkSuggestionService:
                 "cannot_compute_note": row.cannot_compute_note,
                 "cannot_compute_reason": row.cannot_compute_reason,
             }
-            # A marked KPI was re-asked against this schema: rejecting keeps the mark, and the
-            # next Auto-link all asks again only after the schema changes once more.
+            # A linked or marked KPI was re-asked against this schema: rejecting keeps it as it
+            # is, and the next Auto-link all asks again only after the schema changes once more.
             kpi = db.get(KpiRecord, kpi_id)
-            if kpi is not None and kpi.not_computable_at is not None:
-                kpi.not_computable_fingerprint = row.schema_version
+            if kpi is not None:
+                kpi.checked_fingerprint = row.schema_version
             db.delete(row)
             record_audit(
                 db,

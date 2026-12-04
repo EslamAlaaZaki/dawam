@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "a8d3e5b1c926"
+  "b9e4f6c2d037"
  ],
  "modules": [
   {
@@ -9926,7 +9926,7 @@ a.tlink:hover { text-decoration: underline; }
      "fk": []
     },
     {
-     "name": "not_computable_fingerprint",
+     "name": "checked_fingerprint",
      "type": "character varying(64)",
      "nullable": true,
      "default": null,
@@ -9934,9 +9934,9 @@ a.tlink:hover { text-decoration: underline; }
      "generated": null,
      "enum": null,
      "in_orm": true,
-     "attribute": "not_computable_fingerprint",
+     "attribute": "checked_fingerprint",
      "app_default": null,
-     "description": "The DW Schema's fingerprint (``schema_version``) when the KPI was marked; Auto-link reads a\nmarked KPI again once the schema differs. ``None`` on an older mark: read as changed.",
+     "description": "The DW Schema's fingerprint (``schema_version``) when the KPI's links or mark were saved\n(or a re-check suggestion was rejected); Auto-link reads a linked or marked KPI again once\nthe schema differs. ``None`` on an older row: read as changed.",
      "pk": false,
      "fk": []
     }

@@ -79,6 +79,7 @@ const SUGGESTION = (kpi: typeof TOTAL, extra: object = {}) => ({
   cannot_compute_note: null,
   cannot_compute_reason: null,
   staging_tables: [],
+  current_columns: [],
   stale: false,
   created_at: "2026-12-04T10:00:00Z",
   ...extra,
@@ -397,6 +398,25 @@ describe("Auto-link on the KPIs page", () => {
     expect(
       within(row).queryByRole("button", { name: "Suggestion waiting" }),
     ).toBeNull();
+  });
+
+  it("reads a suggestion for a linked KPI as Change links, old to new", async () => {
+    renderApp(
+      backend({
+        job: null,
+        suggestions: [
+          SUGGESTION(TOTAL, {
+            current_columns: [{ ...COLUMN, layer: "core", column_name: "old_amount" }],
+          }),
+        ],
+      }),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    expect(await screen.findByText("Change links")).toBeInTheDocument();
+    expect(screen.getByText("core.fact_deposit.old_amount")).toBeInTheDocument();
+    expect(screen.getByText("mart.fact_deposit.amount")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
   });
 
   it("has an empty Link suggestions tab", async () => {

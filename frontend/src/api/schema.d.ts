@@ -5989,6 +5989,11 @@ export interface components {
              */
             dropped: number | null;
             /**
+             * Unchanged
+             * @description Linked KPIs whose answer matches their current links, so nothing was suggested; null until the job has succeeded.
+             */
+            unchanged?: number | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -9419,6 +9424,11 @@ export interface components {
              * @description The Staging tables that hold the data, with `needs_redesign`.
              */
             staging_tables: string[];
+            /**
+             * Current Columns
+             * @description The columns the KPI links to now; a suggestion for a linked KPI changes them.
+             */
+            current_columns: components["schemas"]["KpiLink"][];
             /**
              * Stale
              * @description The DW Schema changed since it was suggested: it can only be rejected.

@@ -55,6 +55,9 @@ class LinkSuggestion(BaseModel):
     staging_tables: list[str] = Field(
         description="The Staging tables that hold the data, with `needs_redesign`."
     )
+    current_columns: list[KpiLink] = Field(
+        description="The columns the KPI links to now; a suggestion for a linked KPI changes them."
+    )
     stale: bool = Field(
         description="The DW Schema changed since it was suggested: it can only be rejected."
     )
@@ -84,6 +87,7 @@ def _out(s: LinkSuggestionView) -> LinkSuggestion:
         cannot_compute_note=s.cannot_compute_note,
         cannot_compute_reason=s.cannot_compute_reason,
         staging_tables=s.staging_tables,
+        current_columns=[KpiLink.model_validate(c) for c in s.current_columns],
         stale=s.stale,
         created_at=s.created_at,
     )

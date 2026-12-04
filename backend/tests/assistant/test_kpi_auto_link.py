@@ -171,24 +171,43 @@ def test_it_is_unavailable_without_core_or_mart_tables(roles, model, fake_llm: F
     assert refused.json()["error"]["code"] == "kpi_auto_link_unavailable"
 
 
-def test_all_reads_a_kpi_with_a_stale_suggestion_again_but_not_a_current_one(
-    roles, model, warehouse, fake_llm: FakeAdapter
-):
+def test_all_overwrites_every_waiting_suggestion(roles, model, warehouse, fake_llm: FakeAdapter):
     mix = created(roles, name="Loan mix")
     answer(fake_llm, {"kpi_id": mix["id"], "cannot_compute": "Needs the write-off amount"})
     start(roles)
-    calls = len(fake_llm.calls)
 
-    start(roles)  # the suggestion is current: nothing to read
-    assert len(fake_llm.calls) == calls
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
+    start(roles)  # the suggestion is current, and is read again anyway
+
+    assert len(fake_llm.calls) == 2
+    assert [c["column_name"] for c in waiting(roles)["Loan mix"]["columns"]] == ["amount"]
+
+
+def test_all_reads_a_linked_kpi_again_after_a_model_change_and_stores_only_changes(
+    roles, model, warehouse, fake_llm: FakeAdapter
+):
+    total = created(roles, name="Total loans")
+    amount = warehouse["amount"]["id"]
+    assert test_kpi_links.put_links(roles, total, [amount]).status_code == 200
+    start(roles)
+    assert fake_llm.calls == []  # linked against the current model
 
     test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
-    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount]})
     start(roles)
 
-    assert len(fake_llm.calls) == calls + 1
-    assert [c["column_name"] for c in waiting(roles)["Loan mix"]["columns"]] == ["amount"]
-    assert waiting(roles)["Loan mix"]["stale"] is False
+    assert len(fake_llm.calls) == 1
+    assert waiting(roles) == {}  # same columns: nothing stored
+    start(roles)
+    assert len(fake_llm.calls) == 1  # and checked against this model
+
+    test_kpi_links.column(roles, warehouse["core"]["id"], "fee2", "measure", additivity="additive")
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [warehouse["amount_m"]["id"]]})
+    start(roles)
+
+    shown = waiting(roles)["Total loans"]
+    assert [c["column_name"] for c in shown["columns"]] == ["amount_m"]
+    assert [c["column_name"] for c in shown["current_columns"]] == ["amount"]
 
 
 def test_all_reads_a_marked_kpi_again_once_the_model_changed(

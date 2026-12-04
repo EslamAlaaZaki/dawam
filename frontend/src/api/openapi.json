@@ -21367,6 +21367,18 @@
             "title": "Dropped",
             "description": "Suggestions dropped because their columns were not valid links; null until the job has succeeded."
           },
+          "unchanged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged",
+            "description": "Linked KPIs whose answer matches their current links, so nothing was suggested; null until the job has succeeded."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -28950,6 +28962,14 @@
             "title": "Staging Tables",
             "description": "The Staging tables that hold the data, with `needs_redesign`."
           },
+          "current_columns": {
+            "items": {
+              "$ref": "#/components/schemas/KpiLink"
+            },
+            "type": "array",
+            "title": "Current Columns",
+            "description": "The columns the KPI links to now; a suggestion for a linked KPI changes them."
+          },
           "stale": {
             "type": "boolean",
             "title": "Stale",
@@ -28971,6 +28991,7 @@
           "cannot_compute_note",
           "cannot_compute_reason",
           "staging_tables",
+          "current_columns",
           "stale",
           "created_at"
         ],

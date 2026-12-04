@@ -174,6 +174,11 @@ class AutoLinkJob(BaseModel):
         description="Suggestions dropped because their columns were not valid links; null "
         "until the job has succeeded."
     )
+    unchanged: int | None = Field(
+        default=None,
+        description="Linked KPIs whose answer matches their current links, so nothing was "
+        "suggested; null until the job has succeeded.",
+    )
     created_at: datetime
     finished_at: datetime | None
 
@@ -199,6 +204,7 @@ def _auto_link_out(job: Job) -> AutoLinkJob:
         linked=count("linked"),
         cannot_compute=count("cannot_compute"),
         dropped=count("dropped"),
+        unchanged=count("unchanged"),
         created_at=job.created_at,
         finished_at=job.finished_at,
     )

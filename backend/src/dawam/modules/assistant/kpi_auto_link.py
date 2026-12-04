@@ -1,7 +1,8 @@
 """Auto-link: the AI suggests what each KPI links to, as a background job (spec §6.13).
 
-An owner or editor clicks **Auto-link KPIs** (every live or accepted KPI with no links, no
-not-computable mark and no waiting suggestion) or **Auto-link** on one KPI (``start``); the
+An owner or editor clicks **Auto-link KPIs** (every live or accepted KPI with no links and no
+mark, or whose links or mark were saved against an older DW Schema) or **Auto-link** on one
+KPI (``start``); the
 Assistant's ``start_kpi_auto_link`` starts the same job. A ``kpi_auto_link`` job (``run`` is its
 handler) runs as that member: for a few KPIs at a time the model gets each one's name,
 definition, formula text, unit and aggregation, the DW Schema's Core and Mart columns and the
@@ -204,7 +205,7 @@ class KpiAutoLinkJobs:
         if found.schema is None or not found.schema.tables:
             raise RuntimeError(_unavailable("no_tables").message)
         ctx.log(f"Started: {len(found.kpis)} KPIs, {len(found.schema.tables)} DW tables.")
-        linked = cannot = dropped = 0
+        linked = cannot = dropped = unchanged = 0
         for start in range(0, len(found.kpis), BATCH):
             if ctx.cancelled:
                 raise JobCancelledError
@@ -251,5 +252,8 @@ class KpiAutoLinkJobs:
             linked += stored.linked
             cannot += stored.cannot_compute
             dropped += stored.dropped
+            unchanged += stored.unchanged
         ctx.log(f"Done: {linked} linked, {cannot} can't be computed, {dropped} dropped.")
-        ctx.set_result({"linked": linked, "cannot_compute": cannot, "dropped": dropped})
+        ctx.set_result(
+            {"linked": linked, "cannot_compute": cannot, "dropped": dropped, "unchanged": unchanged}
+        )

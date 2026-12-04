@@ -197,10 +197,7 @@ export function AutoLinkStatusBar({
   const name = kpis.find((k) => k.id === job.kpi_id)?.name ?? "this KPI";
   if (auto.running) {
     const reads = kpis.filter(
-      (k) =>
-        k.link_count === 0 &&
-        !k.not_computable &&
-        auto.waiting.get(k.id)?.stale !== false,
+      (k) => k.link_count === 0 && !k.not_computable,
     ).length;
     return (
       <StatusBar tone="running">
@@ -287,18 +284,39 @@ export function AutoLinkStatusBar({
 const columnLabel = (link: LinkSuggestion["columns"][number]) =>
   `${link.layer}.${link.table_name}.${link.column_name}`;
 
-/** The suggested columns, one per line, or what the model lacks to compute the KPI. */
+function ColumnList({ columns }: { columns: LinkSuggestion["columns"] }) {
+  return (
+    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+      {columns.map((c) => (
+        <li key={c.dw_column_id} className={cn(monoClasses, "text-xs")}>
+          {columnLabel(c)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The suggested columns, one per line, or what the model lacks to compute the KPI. For a KPI
+ * that is linked already it reads "Change links": the current columns, then the suggestion. */
 export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
-  if (suggestion.columns.length > 0) {
+  if (suggestion.current_columns.length > 0) {
     return (
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {suggestion.columns.map((c) => (
-          <li key={c.dw_column_id} className={cn(monoClasses, "text-xs")}>
-            {columnLabel(c)}
-          </li>
-        ))}
-      </ul>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-foreground">Change links</span>
+        <ColumnList columns={suggestion.current_columns} />
+        <span aria-hidden className="text-subtle-foreground">
+          →
+        </span>
+        <SuggestedText suggestion={suggestion} />
+      </div>
     );
+  }
+  return <SuggestedText suggestion={suggestion} />;
+}
+
+function SuggestedText({ suggestion }: { suggestion: LinkSuggestion }) {
+  if (suggestion.columns.length > 0) {
+    return <ColumnList columns={suggestion.columns} />;
   }
   return (
     <span className="flex flex-col items-start gap-1 text-sm text-muted-foreground">
