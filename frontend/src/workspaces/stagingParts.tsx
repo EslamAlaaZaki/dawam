@@ -11,10 +11,22 @@ export type Group = {
   schemas: { name: string; tables: DwTableSummary[] }[];
 };
 
-/** A Staging Table is named `stg_<system code>_<database schema>_<table>`; the codes are the Workspace's. */
+/** Where a Staging Table comes from, as its mapping says (a rename does not change it). */
+export interface TableSource {
+  systemId: string | null;
+  systemCode: string | null;
+  schema: string | null;
+}
+
+/**
+ * Groups Staging Tables by Source System and database schema. The source is the table's
+ * mapping (`sources`, by table id); a table with none (or while mappings load) falls back to
+ * its name, `stg_<system code>_<database schema>_<table>`, with the Workspace's codes.
+ */
 export function groupTables(
   tables: DwTableSummary[],
   systems: SourceSystem[],
+  sources: Map<string, TableSource> = new Map(),
 ): { groups: Group[]; other: DwTableSummary[] } {
   // The longest code first, so `erp_eu` wins over `erp` for `stg_erp_eu_dbo_orders`.
   const known = [...systems].sort((a, b) => b.code.length - a.code.length);
@@ -24,7 +36,19 @@ export function groupTables(
     const name = table.name.toLowerCase();
     // The longest matching code first; the next one if it leaves no schema and table.
     let placed: { system: SourceSystem; schema: string } | null = null;
-    for (const system of known) {
+    const source = sources.get(table.id);
+    const mapped = source
+      ? systems.find(
+          (s) =>
+            (source.systemId !== null && s.id === source.systemId) ||
+            (source.systemCode !== null &&
+              s.code.toLowerCase() === source.systemCode.toLowerCase()),
+        )
+      : undefined;
+    if (mapped) {
+      placed = { system: mapped, schema: source?.schema ?? "" };
+    }
+    for (const system of placed ? [] : known) {
       const prefix = `stg_${system.code.toLowerCase()}_`;
       if (!name.startsWith(prefix)) {
         continue;

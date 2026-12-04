@@ -158,7 +158,17 @@ export function StagingOverviewPanel({
     );
   }
 
-  const { groups, other } = groupTables(tableData, systems.data);
+  const sources = new Map(
+    (mappings.data?.tables ?? []).map((t) => [
+      t.table_id,
+      {
+        systemId: t.system_id,
+        systemCode: t.system_code,
+        schema: t.source_db_schema,
+      },
+    ]),
+  );
+  const { groups, other } = groupTables(tableData, systems.data, sources);
   const columns = tableData.reduce((sum, t) => sum + t.column_count, 0);
   // The table list does not carry Staging naming issues; the mappings do.
   const misnamed = new Set(
@@ -196,7 +206,10 @@ export function StagingOverviewPanel({
         key: system.code,
         name: system.name,
         code: system.code,
-        schemas: schemas.map((s) => s.name).join(", "),
+        schemas: schemas
+          .map((s) => s.name)
+          .filter(Boolean)
+          .join(", "),
         items,
       };
     }),

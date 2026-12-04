@@ -122,7 +122,14 @@ const SCORE = {
   checks_passed: 0,
 };
 
-function backend(tables: DwTableSummary[], score: object | null = SCORE) {
+/** The source a table's mapping names, by table id. */
+type Sources = Record<string, { code: string; schema: string }>;
+
+function backend(
+  tables: DwTableSummary[],
+  score: object | null = SCORE,
+  sources: Sources = {},
+) {
   return (r: ApiRequest) => {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/v1/me":
@@ -154,8 +161,8 @@ function backend(tables: DwTableSummary[], score: object | null = SCORE) {
             review_flags: [],
             system_id: null,
             system_name: null,
-            system_code: null,
-            source_db_schema: null,
+            system_code: sources[t.id]?.code ?? null,
+            source_db_schema: sources[t.id]?.schema ?? null,
             source_table_name: null,
             version: 1,
             edited_fields: [],
@@ -290,6 +297,25 @@ describe("the Staging overview", () => {
     expect(
       screen.queryByRole("heading", { name: "Top failed checks" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("groups a renamed Staging Table by its mapping's source, not Other", async () => {
+    const renamed = stagingTable(5, "cbs_banking_accounts");
+    renderApp(
+      backend([...TABLES.slice(0, 1), renamed], SCORE, {
+        [renamed.id]: { code: "cbs", schema: "banking" },
+      }),
+      PATH,
+    );
+
+    const table = await screen.findByRole("table");
+    const row = within(table).getByRole("row", { name: /Core Banking/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["Core Bankingcbs", "banking", "2", "8", "1"]);
+    expect(within(table).queryByRole("row", { name: /Other/ })).toBeNull();
   });
 
   it("opens a sub-folder from its card", async () => {
