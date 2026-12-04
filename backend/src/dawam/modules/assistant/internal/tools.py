@@ -4164,12 +4164,11 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "start_kpi_auto_link",
-        "Start the background job that suggests which DW columns KPIs link to (the Auto-link "
-        "KPIs button, or Auto-link on one KPI). Use it when asked to link KPIs to the Data "
-        "Warehouse. Leave out `kpi_id` for every KPI with no links; the suggestions wait in "
-        "KPIs > Link suggestions until the member accepts, edits or rejects each, and no "
-        "Change Set is made. It returns at once: answer then, saying the job started and "
-        "where to review, without waiting for it. If a run is already going it says so.",
+        "Start the Auto-link job (the Auto-link KPIs button, or Auto-link on one KPI): the AI "
+        "suggests what KPIs link to. Use it when asked to link KPIs. Leave out `kpi_id` for "
+        "every KPI with no links. Suggestions wait in KPIs > Link suggestions for the member to "
+        "accept, edit or reject; no Change Set. It returns at once: answer then, saying the job "
+        "started and where to review, without waiting for it. A run already going is reported.",
         _StartKpiAutoLink,
         "write",
         Action.EDIT_KPI,
