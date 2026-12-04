@@ -95,7 +95,7 @@ const sectionLabelClasses =
 
 /**
  * A Core or Mart Layer's root page: what the Layer holds, in three cards that open its Model,
- * Mappings and Evaluation folders, and its tables. `onOpen` takes the folder's last path
+ * Mappings and Checks folders, and its tables. `onOpen` takes the folder's last path
  * segment.
  */
 export function LayerOverviewPanel({
@@ -161,7 +161,7 @@ export function LayerOverviewPanel({
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
         {header()}
         <EmptyState title={`No ${name} tables yet`}>
-          Build the {name} Layer on the Model page. Its mappings and evaluation
+          Build the {name} Layer on the Model page. Its mappings and checks
           show here once it exists.
           <span className="mt-3 block">
             <Button type="button" onClick={() => onOpen("model")}>
@@ -306,15 +306,15 @@ export function LayerOverviewPanel({
           )}
         </Card>
         <Card
-          name="Evaluation"
+          name="Checks"
           label={
             scored
-              ? `Evaluation: score ${Math.round(scored.score ?? 0)}`
-              : "Evaluation: not scored"
+              ? `Checks: score ${Math.round(scored.score ?? 0)}`
+              : "Checks: not scored"
           }
-          folder={`dw/${layer}/evaluation`}
+          folder={`dw/${layer}/checks`}
           icon={CircleCheck}
-          onOpen={() => onOpen("evaluation")}
+          onOpen={() => onOpen("checks")}
         >
           {scored ? (
             <span className="flex items-center gap-4">
@@ -455,14 +455,14 @@ export function LayerOverviewPanel({
             className={facts.length > 0 ? "lg:col-span-2" : "lg:col-span-5"}
             action={
               <a
-                href={`?${new URLSearchParams({ folder: `dw/${layer}/evaluation` })}`}
+                href={`?${new URLSearchParams({ folder: `dw/${layer}/checks` })}`}
                 onClick={(event) => {
                   event.preventDefault();
-                  onOpen("evaluation");
+                  onOpen("checks");
                 }}
                 className={cn(linkClasses, "text-xs no-underline")}
               >
-                All in Evaluation
+                All in Checks
               </a>
             }
           >

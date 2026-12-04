@@ -278,10 +278,10 @@ export function DataWarehouseOverviewPanel({
                 ? `Score ${Math.round(overall.score ?? 0)}${overall.grade ? `, grade ${overall.grade}` : ""}`
                 : "Not scored"
             }
-            folder="dw/score"
+            folder="dw/core/checks"
             icon={Gauge}
-            openLabel="Open Score"
-            onOpen={() => onOpen("score")}
+            openLabel="Open Core Checks"
+            onOpen={() => onOpen("core/checks")}
           >
             {overall ? (
               <span className="flex items-center gap-4">
@@ -470,18 +470,29 @@ export function DataWarehouseOverviewPanel({
                       {r.issues}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
-                      {s ? (
-                        <>
-                          {Math.round(s.score ?? 0)}{" "}
-                          {s.grade && (
-                            <Badge variant={GRADE_VARIANTS[s.grade]}>
-                              {s.grade}
-                            </Badge>
-                          )}
-                        </>
-                      ) : (
-                        "-"
-                      )}
+                      <a
+                        href={`?${new URLSearchParams({ folder: `dw/${r.layer}/checks` })}`}
+                        aria-label={`Open ${r.name} Checks`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onOpen(`${r.layer}/checks`);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-foreground hover:text-primary hover:underline"
+                      >
+                        {s ? (
+                          <>
+                            {Math.round(s.score ?? 0)}{" "}
+                            {s.grade && (
+                              <Badge variant={GRADE_VARIANTS[s.grade]}>
+                                {s.grade}
+                              </Badge>
+                            )}
+                          </>
+                        ) : (
+                          "-"
+                        )}
+                      </a>
                     </TableCell>
                     <TableCell className="text-end">
                       <a

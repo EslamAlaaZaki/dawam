@@ -1355,7 +1355,21 @@ describe("explaining and fixing a failed check", () => {
         return json({ items: [], next_cursor: null });
       }
       if (r.path === `${API}/data-warehouse/score`) {
-        return json({ failed_checks: checks });
+        return json({
+          score: 80,
+          grade: "B",
+          capped: false,
+          calculated_at: "2026-12-03T10:14:00Z",
+          layers: [
+            { layer: "core", score: 85, grade: "B", scored: true, table_count: 3 },
+          ],
+          tables: [],
+          failed_checks: checks,
+          checks_passed: 0,
+          checks_failed: checks.length,
+          disabled_checks: [],
+          last_failure_at: null,
+        });
       }
       if (r.method === "POST" && r.path === `${API}/fix-impacts`) {
         return json({
@@ -1377,7 +1391,7 @@ describe("explaining and fixing a failed check", () => {
   it("lets a viewer explain but not propose a fix, sending the check as context", async () => {
     const requests = renderApp(
       withChecks(["assistant.ask", "workspace.view"]),
-      `${PATH}?folder=dw/score`,
+      `${PATH}?folder=dw/core/checks`,
     );
     await openAssistant();
 
@@ -1405,29 +1419,29 @@ describe("explaining and fixing a failed check", () => {
   it("offers an editor a Propose fix action", async () => {
     renderApp(
       withChecks(["assistant.ask", "change_set.review", "workspace.view"]),
-      `${PATH}?folder=dw/score`,
+      `${PATH}?folder=dw/core/checks`,
     );
     await openAssistant();
 
     expect(
       await screen.findByRole("button", { name: "Propose fix" }),
     ).toBeInTheDocument();
-    // This check is not about a change's impacts: nothing for propagation to fix.
+    // This check is a design change, not about a change's impacts: nothing for propagation to fix.
     expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
   });
 
   it("offers an editor Fix impacts for a check a change's impacts fail", async () => {
     const broken = {
       ...CHECK,
-      check_code: "inputs_exist",
-      title: "All mapped input columns exist",
+      check_code: "no_source_removed_inputs",
+      title: "No mapping reads a column removed from the source",
     };
     const requests = renderApp(
       withChecks(
         ["assistant.ask", "change_set.review", "workspace.view"],
         [broken],
       ),
-      `${PATH}?folder=dw/score`,
+      `${PATH}?folder=dw/core/checks`,
     );
     await openAssistant();
 
@@ -1450,9 +1464,9 @@ describe("explaining and fixing a failed check", () => {
     renderApp(
       withChecks(
         ["assistant.ask", "workspace.view"],
-        [{ ...CHECK, check_code: "inputs_exist" }],
+        [{ ...CHECK, check_code: "no_source_removed_inputs" }],
       ),
-      `${PATH}?folder=dw/score`,
+      `${PATH}?folder=dw/core/checks`,
     );
     await openAssistant();
 

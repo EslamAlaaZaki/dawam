@@ -127,18 +127,17 @@ describe("the folder tree", () => {
       "Data Warehouse",
       "Staging",
       "Mappings",
-      "Evaluation",
+      "Checks",
       "Core",
       "Model",
       "Mappings",
-      "Evaluation",
+      "Checks",
       "Mart",
       "Model",
       "Mappings",
-      "Evaluation",
+      "Checks",
       "KPIs",
       "Lineage",
-      "Score",
       "Files",
       "DDL",
       "Document index",
@@ -152,7 +151,7 @@ describe("the folder tree", () => {
     open("viewer");
     await tree();
 
-    expect(screen.getAllByRole("treeitem")).toHaveLength(20);
+    expect(screen.getAllByRole("treeitem")).toHaveLength(19);
     expect(
       screen.getByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
@@ -264,20 +263,20 @@ describe("the folder tree", () => {
   });
 
   it("opens the folder named in the URL, so a link or a reload lands on it", async () => {
-    open("viewer", "?folder=dw/core/evaluation");
+    open("viewer", "?folder=dw/ddl");
     await tree();
 
     expect(
-      screen.getByRole("heading", { name: "Evaluation" }),
+      screen.getByRole("heading", { name: "DDL" }),
     ).toBeInTheDocument();
     const selected = screen
       .getAllByRole("treeitem")
       .filter((n) => n.getAttribute("aria-selected") === "true");
     expect(selected).toHaveLength(1);
-    expect(selected[0]).toHaveAttribute("aria-level", "4");
+    expect(selected[0]).toHaveAttribute("aria-level", "3");
     expect(
       screen.getByText(
-        "The Core Layer's evaluation will appear here once it exists.",
+        "DDL is generated here once there is a DW Schema.",
       ),
     ).toBeInTheDocument();
   });

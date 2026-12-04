@@ -64,6 +64,8 @@ import {
   type KpiRow,
   type SystemFilter,
 } from "./KpiDwParts";
+import type { AssistantRequest } from "./assistantRequests";
+import { KpiChecksCallout } from "./KpiChecksCallout";
 import { KpiSuggestJob } from "./KpiSuggestJob";
 import { DecidedBy } from "./PiiPanel";
 import {
@@ -416,6 +418,7 @@ export function KpiCatalog({
   description,
   hideTitle = false,
   systemName = "Data Warehouse",
+  onAsk,
 }: {
   workspace: Workspace;
   scope: KpiScope;
@@ -426,6 +429,8 @@ export function KpiCatalog({
   hideTitle?: boolean;
   /** The Source System the KPIs are documented under; "Data Warehouse" when omitted. */
   systemName?: string;
+  /** Asks the assistant; given, the Data Warehouse's KPI check failures show above the list. */
+  onAsk?: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
   const canEdit = allows(workspace, "kpi.edit");
   // Owners and editors see every tab, archived too; they change KPIs only while active.
@@ -443,14 +448,16 @@ export function KpiCatalog({
     [members.data],
   );
   // A chat's suggested KPIs link here with `tab=suggested`.
-  const linkedTab = useSearchParams().get("tab");
+  const searchParams = useSearchParams();
+  const linkedTab = searchParams.get("tab");
   const [tab, setTab] = useState<KpiTab>(linkedTab === "suggested" ? "suggested" : "kpis");
   const shownTab: KpiTab = canSee ? tab : "kpis";
   const [origin, setOrigin] = useState<OriginFilter>("all");
   const [systemFilter, setSystemFilter] = useState<SystemFilter>("all");
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // A failed KPI check links here with `kpi`: that KPI opens.
+  const [openId, setOpenId] = useState<string | null>(searchParams.get("kpi"));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -553,6 +560,13 @@ export function KpiCatalog({
           </Button>
         )}
       </div>
+      {workspaceWide && onAsk && (
+        <KpiChecksCallout
+          workspace={workspace}
+          onOpenKpi={setOpenId}
+          onAsk={onAsk}
+        />
+      )}
       {kpis.isSuccess && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard

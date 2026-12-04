@@ -943,8 +943,16 @@ function TableDetail({
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
-  const [dialog, setDialog] = useState<"edit" | "column" | "delete" | "index" | null>(null);
-  const [editingColumn, setEditingColumn] = useState<string | null>(null);
+  // A link from the Checks page opens the table's Edit dialog (`rename`) or one column's
+  // (`column`) at once.
+  const params = useSearchParams();
+  const linked = params.get("table") === tableId;
+  const [dialog, setDialog] = useState<"edit" | "column" | "delete" | "index" | null>(
+    linked && params.get("rename") === "1" ? "edit" : null,
+  );
+  const [editingColumn, setEditingColumn] = useState<string | null>(
+    linked ? params.get("column") : null,
+  );
   const [editingIndex, setEditingIndex] = useState<string | null>(null);
   // A menu item that opens a dialog keeps the menu from taking focus back to its trigger,
   // which would close the dialog it just opened.

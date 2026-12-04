@@ -92,7 +92,7 @@ import {
   optionId,
   unavailable,
 } from "./FileMentions";
-import type { AssistantRequest } from "./FailedChecksPanel";
+import type { AssistantRequest } from "./assistantRequests";
 import {
   ErrorText,
   Hint,

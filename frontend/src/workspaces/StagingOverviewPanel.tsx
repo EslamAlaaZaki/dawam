@@ -59,7 +59,7 @@ const plural = (n: number, one: string, many: string) =>
 
 /**
  * The Staging Layer's root page: what the Layer holds, in three cards (Tables and Mappings
- * both open its Mappings folder, the third its Evaluation), and the Staging Tables per
+ * both open its Mappings folder, the third its Checks), and the Staging Tables per
  * Source System. `onOpen` takes the folder's last path segment.
  */
 export function StagingOverviewPanel({
@@ -131,7 +131,7 @@ export function StagingOverviewPanel({
         {header()}
         <EmptyState title="No Staging Tables yet">
           Generate the Staging Layer on the Mappings page. Its tables and
-          evaluation show here once it exists.
+          checks show here once it exists.
           <span className="mt-3 block">
             <Button type="button" onClick={() => onOpen("mappings")}>
               Open Mappings
@@ -231,14 +231,14 @@ export function StagingOverviewPanel({
           )}
         </Card>
         <Card
-          name="Evaluation"
+          name="Checks"
           label={
             scored
-              ? `Evaluation: score ${Math.round(scored.score ?? 0)}`
-              : "Evaluation: not scored"
+              ? `Checks: score ${Math.round(scored.score ?? 0)}`
+              : "Checks: not scored"
           }
-          folder="dw/staging/evaluation"
-          onOpen={() => onOpen("evaluation")}
+          folder="dw/staging/checks"
+          onOpen={() => onOpen("checks")}
         >
           {scored ? (
             <span className="flex items-baseline gap-2">

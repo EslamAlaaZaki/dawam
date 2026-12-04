@@ -39,7 +39,7 @@ import { Loading } from "../shell/Loading";
 import { DataWarehouseOverviewPanel } from "./DataWarehouseOverviewPanel";
 import { DataWarehouseSetup } from "./DataWarehouseSetup";
 import { AssistantPanel } from "./AssistantPanel";
-import { FailedChecksPanel, type AssistantRequest } from "./FailedChecksPanel";
+import { type AssistantRequest } from "./assistantRequests";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { DeletedObjectsPanel } from "./DeletedObjectsPanel";
 import { LineagePanel } from "./LineagePanel";
@@ -50,7 +50,8 @@ import { SourceSchemaPanel } from "./SourceSchemaPanel";
 import { PiiPanel } from "./PiiPanel";
 import { ProfilingPanel } from "./ProfilingPanel";
 import { LayerMappingsPanel } from "./LayerMappingsPanel";
-import { StagingEvaluationPanel } from "./StagingEvaluationPanel";
+import { LayerChecksPanel } from "./LayerChecksPanel";
+import { StagingChecksPanel } from "./StagingChecksPanel";
 import { StagingMappingsPanel } from "./StagingMappingsPanel";
 import { LayerOverviewPanel } from "./LayerOverviewPanel";
 import { StagingOverviewPanel } from "./StagingOverviewPanel";
@@ -265,6 +266,11 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
     (layer) => folder.id === `dw/${layer}/mappings`,
   );
 
+  // `dw/core/checks` and `dw/mart/checks`: a Layer's rule-based score and checks.
+  const checksLayer = (["core", "mart"] as const).find(
+    (layer) => folder.id === `dw/${layer}/checks`,
+  );
+
   // `dw/core` and `dw/mart`: a Layer's overview.
   const overviewLayer = (["core", "mart"] as const).find(
     (layer) => folder.id === `dw/${layer}`,
@@ -397,6 +403,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               }
               hideTitle={kpiSystem != null}
               systemName={kpiSystem?.name}
+              onAsk={ask}
             />
           ) : folder.id === "document-index" ? (
             <IndexStatusPanel workspace={workspace.data} />
@@ -433,19 +440,34 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             />
           ) : folder.id === "dw/staging/mappings" ? (
             <StagingMappingsPanel
-              // A link from the Evaluation page opens with a column or table ready to fix.
+              // A link from the Checks page opens with a column or table ready to fix.
               key={`${table ?? ""}:${column ?? ""}:${rename}`}
               workspace={workspace.data}
               initialTableId={table}
               initialColumnId={column}
               initialRename={rename}
             />
-          ) : folder.id === "dw/staging/evaluation" ? (
-            <StagingEvaluationPanel
+          ) : folder.id === "dw/staging/checks" ? (
+            <StagingChecksPanel
               workspace={workspace.data}
               onOpenMappings={(tableId, open) =>
                 select("dw/staging/mappings", tableId, open)
               }
+              onAsk={ask}
+            />
+          ) : checksLayer ? (
+            <LayerChecksPanel
+              // Another Layer starts from its own page.
+              key={folder.id}
+              workspace={workspace.data}
+              layer={checksLayer}
+              onOpenModel={(tableId, open) =>
+                select(`dw/${checksLayer}/model`, tableId, open)
+              }
+              onOpenMappings={(tableId, open) =>
+                select(`dw/${checksLayer}/mappings`, tableId, open)
+              }
+              onAsk={ask}
             />
           ) : mappingsLayer ? (
             <LayerMappingsPanel
@@ -458,8 +480,6 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
                 select(`dw/${mappingsLayer}/model`, tableId)
               }
             />
-          ) : folder.id === "dw/score" ? (
-            <FailedChecksPanel workspace={workspace.data} onAsk={ask} />
           ) : folder.id === "dw/lineage" ? (
             <LineagePanel workspace={workspace.data} />
           ) : folder.id === "dw/files" ? (

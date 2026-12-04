@@ -293,20 +293,20 @@ describe("the Core overview", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the Evaluation card with this Layer's score and checks", async () => {
+  it("shows the Checks card with this Layer's score and checks", async () => {
     renderApp(backend(all), CORE);
 
-    const evaluation = await screen.findByRole("link", {
-      name: /^Evaluation: score 81/,
+    const checks = await screen.findByRole("link", {
+      name: /^Checks: score 81/,
     });
-    expect(evaluation).toHaveAttribute(
+    expect(checks).toHaveAttribute(
       "href",
-      "?folder=dw%2Fcore%2Fevaluation",
+      "?folder=dw%2Fcore%2Fchecks",
     );
-    expect(within(evaluation).getByText("Grade B")).toBeInTheDocument();
-    expect(within(evaluation).getByText("1 error")).toBeInTheDocument();
-    expect(within(evaluation).getByText("3 warnings")).toBeInTheDocument();
-    expect(within(evaluation).getByText("1 info")).toBeInTheDocument();
+    expect(within(checks).getByText("Grade B")).toBeInTheDocument();
+    expect(within(checks).getByText("1 error")).toBeInTheDocument();
+    expect(within(checks).getByText("3 warnings")).toBeInTheDocument();
+    expect(within(checks).getByText("1 info")).toBeInTheDocument();
   });
 
   it("lists the dimensions with SCD, conformed, mapped and score", async () => {
@@ -367,8 +367,8 @@ describe("the Core overview", () => {
     expect(within(section).queryByText(/Fifth check/)).not.toBeInTheDocument();
     expect(within(section).queryByText(/stg_x/)).not.toBeInTheDocument();
     expect(
-      within(section).getByRole("link", { name: "All in Evaluation" }),
-    ).toHaveAttribute("href", "?folder=dw%2Fcore%2Fevaluation");
+      within(section).getByRole("link", { name: "All in Checks" }),
+    ).toHaveAttribute("href", "?folder=dw%2Fcore%2Fchecks");
   });
 
   it("opens a sub-folder from its card", async () => {
@@ -412,11 +412,11 @@ describe("the Mart overview", () => {
     expect(
       within(mappings).getByText("42 of 44 columns · 2 system columns"),
     ).toBeInTheDocument();
-    const evaluation = await screen.findByRole("link", {
-      name: /^Evaluation: not scored/,
+    const checks = await screen.findByRole("link", {
+      name: /^Checks: not scored/,
     });
-    expect(within(evaluation).getByText("Not scored")).toBeInTheDocument();
-    expect(within(evaluation).getByText("1 warning")).toBeInTheDocument();
+    expect(within(checks).getByText("Not scored")).toBeInTheDocument();
+    expect(within(checks).getByText("1 warning")).toBeInTheDocument();
 
     const facts = await screen.findByRole("table", { name: "Facts" });
     expect(

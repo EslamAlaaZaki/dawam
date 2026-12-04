@@ -482,6 +482,17 @@ describe("the Core and Mart Mappings page", () => {
     expect(within(region).getByText("Not mapped yet")).toBeInTheDocument();
   });
 
+  it("opens the column named in the URL, for an editor", async () => {
+    renderApp(
+      backend({ role: "editor" }),
+      core(`&table=${CUSTOMER}&column=${COL_EMAIL}`),
+    );
+
+    expect(
+      await screen.findByRole("form", { name: "Mapping of email" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a generated table as needing no mapping", async () => {
     renderApp(backend(), core(`&table=${DATE}`));
 

@@ -476,6 +476,28 @@ describe("editing a table", () => {
     });
   });
 
+  it("opens a column's Edit dialog at once when the link names one", async () => {
+    renderApp(
+      backend("editor", [CUSTOMER]),
+      `${PATH}?folder=dw/core/model&table=${CUSTOMER.id}&column=${KEY.id}`,
+    );
+
+    expect(
+      await screen.findByRole("form", { name: "Edit dim_customer_key" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the table's Edit dialog at once when the link asks to rename it", async () => {
+    renderApp(
+      backend("editor", [SALES]),
+      `${PATH}?folder=dw/core/model&table=${SALES.id}&rename=1`,
+    );
+
+    expect(
+      await screen.findByRole("form", { name: "Edit fact_sales" }),
+    ).toBeInTheDocument();
+  });
+
   it("deletes a column and a table", async () => {
     const requests = renderApp(
       backend("owner", [CUSTOMER], (r) =>

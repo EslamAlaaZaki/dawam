@@ -11,7 +11,7 @@ import {
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
-const PATH = `/workspaces/${WORKSPACE_ID}?folder=dw/staging/evaluation`;
+const PATH = `/workspaces/${WORKSPACE_ID}?folder=dw/staging/checks`;
 
 const ADA = {
   id: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -248,7 +248,7 @@ const HISTORY = [100, 100, 85, 88.2].map(run);
 
 function backend(
   current: object,
-  role: "viewer" | "editor" = "viewer",
+  role: "viewer" | "asker" | "editor" = "viewer",
   history: object[] = HISTORY,
 ) {
   return (r: ApiRequest) => {
@@ -261,12 +261,16 @@ function backend(
             ? WORKSPACE
             : {
                 ...WORKSPACE,
-                role,
-                permissions: [
-                  "dw_schema.edit",
-                  "change_set.review",
-                  "workspace.view",
-                ],
+                role: role === "asker" ? "viewer" : role,
+                permissions:
+                  role === "asker"
+                    ? ["assistant.ask", "workspace.view"]
+                    : [
+                        "assistant.ask",
+                        "dw_schema.edit",
+                        "change_set.review",
+                        "workspace.view",
+                      ],
               },
         );
       case `GET ${API}/progress`:
@@ -306,12 +310,12 @@ beforeEach(() => {
 });
 afterEach(() => clearCookie());
 
-describe("the Staging Evaluation page", () => {
+describe("the Staging Checks page", () => {
   it("shows the header, the score band and the trend", async () => {
     renderApp(backend(score()), PATH);
 
     expect(
-      await screen.findByRole("heading", { name: /Staging evaluation/ }),
+      await screen.findByRole("heading", { name: /Staging checks/ }),
     ).toHaveTextContent("Grade B");
     expect(
       screen.getByText(
@@ -385,11 +389,11 @@ describe("the Staging Evaluation page", () => {
     ];
     renderApp(backend(score({}, failed)), PATH);
 
-    await screen.findByRole("heading", { name: /Staging evaluation/ });
+    await screen.findByRole("heading", { name: /Staging checks/ });
     expect(
       screen.getByText("4 of 5 failing · 5 issues on 2 tables"),
     ).toBeInTheDocument();
-    const titles = within(screen.getByRole("region", { name: "Checks" }))
+    const titles = within(screen.getByRole("region", { name: "Results" }))
       .getAllByRole("group")
       .map((g) => g.getAttribute("aria-label"));
     expect(titles).toEqual([
@@ -530,11 +534,43 @@ describe("the Staging Evaluation page", () => {
     expect(
       within(sql).queryByRole("button", { name: /in Mappings/ }),
     ).not.toBeInTheDocument();
-    // Explain and Propose fix are not on this page.
+    // A viewer cannot ask the Assistant.
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
   });
 
-  it("shows a failed run and retries it for an editor", async () => {
+  it("offers Explain on every failed object, before its fix, and never Propose fix", async () => {
+    const failed = [
+      FAILURES[0]!,
+      failure(
+        "mapping_parses",
+        "error",
+        CUSTOMERS,
+        "stg_cbs_customers",
+        "Does not parse: x.",
+      ),
+    ];
+    renderApp(backend(score({}, failed), "asker"), PATH);
+
+    const explains = await screen.findAllByRole("button", { name: "Explain" });
+    expect(explains).toHaveLength(2);
+    // The fix (or "Not fixable here") follows Explain.
+    expect(explains[0]!.nextElementSibling).toHaveTextContent(
+      "Rename in Mappings",
+    );
+    expect(explains[1]!.nextElementSibling).toHaveTextContent(
+      "Not fixable here",
+    );
+    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
+  });
+
+  it("hides Explain from a viewer without the Assistant", async () => {
+    renderApp(backend(score()), PATH);
+
+    await screen.findByRole("heading", { name: /Staging checks/ });
+    expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+  });
+
+  it("shows a failed run, and Run checks scores again for an editor", async () => {
     const stale = score({
       last_failure_at: "2026-11-30T09:44:00Z",
     });
@@ -542,14 +578,17 @@ describe("the Staging Evaluation page", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      `The last scoring run failed at ${clock("2026-11-30T09:44:00Z")}. What you see is the score from ${clock("2026-11-30T09:42:00Z")}.`,
+      `The last run failed at ${clock("2026-11-30T09:44:00Z")}. What you see is the result from ${clock("2026-11-30T09:42:00Z")}. Run the checks again.`,
     );
+    expect(
+      within(alert).queryByRole("button", { name: "Retry scoring" }),
+    ).toBeNull();
     expect(
       screen.getByText(new RegExp(`Scored ${at("2026-11-30T09:42:00Z")}$`)),
     ).toBeInTheDocument();
     expect(screen.queryByText(/updates after every change/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry scoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run checks" }));
 
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(
@@ -558,16 +597,80 @@ describe("the Staging Evaluation page", () => {
     expect(screen.getByText(/updates after every change/)).toBeInTheDocument();
   });
 
-  it("does not offer the retry to a viewer", async () => {
+  it("disables Run checks and reads Running checks while it runs", async () => {
+    const fake = backend(score(), "editor");
+    let finish: (() => void) | undefined;
+    renderApp((r) => {
+      if (r.method === "POST" && r.path.endsWith("/score/recalculate")) {
+        return new Promise((resolve) => {
+          finish = () => resolve(fake(r));
+        });
+      }
+      return fake(r);
+    }, PATH);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Run checks" }));
+
+    const running = await screen.findByRole("button", {
+      name: "Running checks…",
+    });
+    expect(running).toBeDisabled();
+    finish?.();
+    expect(
+      await screen.findByRole("button", { name: "Run checks" }),
+    ).toBeEnabled();
+  });
+
+  it("shows the error under the header when Run checks fails", async () => {
+    const fake = backend(score(), "editor");
+    renderApp((r) => {
+      if (r.method === "POST" && r.path.endsWith("/score/recalculate")) {
+        return json(
+          { error: { code: "boom", message: "The scorer is down." } },
+          500,
+        );
+      }
+      return fake(r);
+    }, PATH);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Run checks" }));
+
+    expect(await screen.findByText(/The scorer is down\./)).toBeInTheDocument();
+  });
+
+  it("does not offer Run checks to a viewer", async () => {
     renderApp(
       backend(score({ last_failure_at: "2026-11-30T09:44:00Z" })),
       PATH,
     );
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Retry scoring" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
+  });
+
+  it("does not offer Run checks, Explain or Fix impacts in an archived Workspace", async () => {
+    const fake = backend(score(), "editor");
+    renderApp((r) => {
+      if (r.method === "GET" && r.path === API) {
+        return json({
+          ...WORKSPACE,
+          role: "editor",
+          status: "archived",
+          permissions: [
+            "assistant.ask",
+            "dw_schema.edit",
+            "change_set.review",
+            "workspace.view",
+          ],
+        });
+      }
+      return fake(r);
+    }, PATH);
+
+    await screen.findByRole("heading", { name: /Staging checks/ });
+    expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
   });
 
   it("is Not scored before Staging exists, with a way to Mappings", async () => {

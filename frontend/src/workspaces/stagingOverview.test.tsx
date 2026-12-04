@@ -219,15 +219,15 @@ describe("the Staging overview", () => {
       within(mappings).getByText("18 columns, generated 1:1 from the source"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Tables:/ })).toBeNull();
-    const evaluation = await screen.findByRole("link", {
-      name: /^Evaluation: score 72/,
+    const checks = await screen.findByRole("link", {
+      name: /^Checks: score 72/,
     });
-    expect(within(evaluation).getByText("Grade C")).toBeInTheDocument();
+    expect(within(checks).getByText("Grade C")).toBeInTheDocument();
     // Only the staging checks count, not the core one.
-    expect(within(evaluation).getByText("2 warnings")).toBeInTheDocument();
-    expect(within(evaluation).queryByText(/error/)).not.toBeInTheDocument();
+    expect(within(checks).getByText("2 warnings")).toBeInTheDocument();
+    expect(within(checks).queryByText(/error/)).not.toBeInTheDocument();
     expect(
-      within(evaluation).getByText("Not part of the DW score"),
+      within(checks).getByText("Not part of the DW score"),
     ).toBeInTheDocument();
   });
 
@@ -237,10 +237,10 @@ describe("the Staging overview", () => {
       PATH,
     );
 
-    const evaluation = await screen.findByRole("link", {
-      name: /^Evaluation: not scored/,
+    const checks = await screen.findByRole("link", {
+      name: /^Checks: not scored/,
     });
-    expect(within(evaluation).getByText("Not scored")).toBeInTheDocument();
+    expect(within(checks).getByText("Not scored")).toBeInTheDocument();
     expect(screen.queryByText(/with naming issues/)).not.toBeInTheDocument();
   });
 
