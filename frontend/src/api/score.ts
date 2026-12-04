@@ -36,7 +36,7 @@ export function useFailedChecks(workspaceId: string) {
   return useScoreQuery(workspaceId, failedChecksOf);
 }
 
-/** The latest Data Warehouse score: overall, per Layer (staging is scored apart), per table. */
+/** The latest Data Warehouse score: overall, per area (KPIs, Staging, Core, Mart), per table. */
 export function useScore(workspaceId: string) {
   return useScoreQuery(workspaceId, wholeScore);
 }

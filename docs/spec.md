@@ -331,7 +331,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 ### Epic M: DW Scoring & AI Evaluation
 
 114. As a member, I want an overall DW Checks score (0–100) and a letter grade, the average of four areas (KPIs, Staging, Core and Mart), with a breakdown by category (completeness, dimensional modeling, consistency, traceability, documentation, performance readiness, privacy), so that I can see design quality at a glance.
-115. As a member, I want a score for each Layer and each DW table, so that I can find the weakest parts of the design; staging is scored separately, only on naming and traceability, and is not part of the DW score. A Layer with no tables shows "not scored".
+115. As a member, I want a score for each Layer and each DW table, so that I can find the weakest parts of the design; staging is scored only on naming and traceability, and counts as one of the four areas (KPIs, Staging, Core, Mart) averaged into the DW score. A Layer with no tables shows "not scored".
 116. As a member, I want a star-schema health card for each fact table (grain, linked dimensions, conformed dimensions, measure additivity, date dimension), so that I can review one star at a time.
 117. As a member, I want each failed check to have a severity (error, warning, info), link to the object at fault and give a fix hint, so that improving the score is actionable.
 118. As a member, I want the score recalculated automatically after every design change, so that it is always current.
