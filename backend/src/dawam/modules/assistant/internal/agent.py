@@ -220,6 +220,10 @@ NAME_WEIGHT = 3
 """A query word found in a tool's name counts this many times a hit in its description."""
 
 TOOL_KEYWORDS: dict[str, str] = {
+    "start_kpi_auto_link": "link them",
+    "get_score": "healthy health grade design quality",
+    "get_relationships": "tables related relate each other",
+    "draft_core_mappings": "map source",
     "explore_graph": "lineage upstream downstream trace path",
     "evaluate_dw": "design review",
     "run_validation": "validate check",
