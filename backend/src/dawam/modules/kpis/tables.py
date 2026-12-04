@@ -137,3 +137,30 @@ class KpiSuggestionDismissalRecord(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
     dismissed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+class KpiLinkSuggestionRecord(Base):
+    """What the Auto-link job suggests for one KPI (spec §6.13): the DW columns to link, or a
+    note of what the model lacks to compute it. It waits here until a user accepts, edits or
+    rejects it, and changes nothing meanwhile. One per KPI; a new job replaces it."""
+
+    __tablename__ = "kpi_link_suggestions"
+
+    kpi_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("kpis.id", ondelete="CASCADE"), primary_key=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    columns: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'"))
+    """The ids of the Core or Mart columns to link; empty with a note."""
+    cannot_compute_note: Mapped[str | None] = mapped_column(
+        sa.String(NOT_COMPUTABLE_NOTE_MAX_LENGTH)
+    )
+    """What is missing for the model to compute the KPI; ``None`` when columns are suggested."""
+    job_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
+    """The Auto-link job that made the suggestion."""
+    schema_version: Mapped[str] = mapped_column(sa.String(64))
+    """A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made; a
+    suggestion is stale once the schema differs."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

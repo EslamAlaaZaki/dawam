@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "e6b1d4f8a203"
+  "f7c2a9d4e815"
  ],
  "modules": [
   {
@@ -8946,6 +8946,211 @@ a.tlink:hover { text-decoration: underline; }
    "orm_class": "JobRecord",
    "source": "backend/src/dawam/modules/jobs/tables.py",
    "description": null
+  },
+  {
+   "name": "kpi_link_suggestions",
+   "columns": [
+    {
+     "name": "kpi_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "kpi_id",
+     "app_default": null,
+     "description": null,
+     "pk": true,
+     "fk": [
+      {
+       "table": "kpis",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "workspace_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "workspaces",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "columns",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'[]'::jsonb",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "columns",
+     "app_default": "list()",
+     "description": "The ids of the Core or Mart columns to link; empty with a note.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "cannot_compute_note",
+     "type": "character varying(1000)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "cannot_compute_note",
+     "app_default": null,
+     "description": "What is missing for the model to compute the KPI; ``None`` when columns are suggested.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "job_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "job_id",
+     "app_default": null,
+     "description": "The Auto-link job that made the suggestion.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "schema_version",
+     "type": "character varying(64)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "schema_version",
+     "app_default": null,
+     "description": "A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made; a\nsuggestion is stale once the schema differs.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "kpi_id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_kpi_link_suggestions_kpi_id_kpis",
+     "columns": [
+      "kpi_id"
+     ],
+     "ref_table": "kpis",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    },
+    {
+     "name": "fk_kpi_link_suggestions_workspace_id_workspaces",
+     "columns": [
+      "workspace_id"
+     ],
+     "ref_table": "workspaces",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "fk_kpi_link_suggestions_kpi_id_kpis",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "kpi_id"
+     ],
+     "definition": "FOREIGN KEY (kpi_id) REFERENCES kpis(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "fk_kpi_link_suggestions_workspace_id_workspaces",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "workspace_id"
+     ],
+     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_kpi_link_suggestions",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "kpi_id"
+     ],
+     "definition": "PRIMARY KEY (kpi_id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_kpi_link_suggestions_workspace_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "workspace_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_kpi_link_suggestions_workspace_id ON public.kpi_link_suggestions USING btree (workspace_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_kpi_link_suggestions",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "kpi_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_kpi_link_suggestions ON public.kpi_link_suggestions USING btree (kpi_id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "kpis",
+   "orm_class": "KpiLinkSuggestionRecord",
+   "source": "backend/src/dawam/modules/kpis/tables.py",
+   "description": "What the Auto-link job suggests for one KPI (spec §6.13): the DW columns to link, or a\nnote of what the model lacks to compute it. It waits here until a user accepts, edits or\nrejects it, and changes nothing meanwhile. One per KPI; a new job replaces it."
   },
   {
    "name": "kpi_links",
@@ -22407,6 +22612,36 @@ a.tlink:hover { text-decoration: underline; }
   {
    "name": "fk_jobs_workspace_id_workspaces",
    "from_table": "jobs",
+   "from_columns": [
+    "workspace_id"
+   ],
+   "to_table": "workspaces",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_kpi_link_suggestions_kpi_id_kpis",
+   "from_table": "kpi_link_suggestions",
+   "from_columns": [
+    "kpi_id"
+   ],
+   "to_table": "kpis",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "1:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_kpi_link_suggestions_workspace_id_workspaces",
+   "from_table": "kpi_link_suggestions",
    "from_columns": [
     "workspace_id"
    ],

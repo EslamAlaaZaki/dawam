@@ -12506,6 +12506,238 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions": {
+      "get": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "List Link Suggestions",
+        "description": "The waiting Auto-link suggestions (owners and editors), by KPI name; stale ones\nincluded, flagged.",
+        "operationId": "listKpiLinkSuggestions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkSuggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/accept-all": {
+      "post": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "Accept All Link Suggestions",
+        "description": "Accept every waiting suggestion that can be (owners and editors): each saves like\n`PUT .../links`. Stale ones and ones that no longer save are skipped and stay.",
+        "operationId": "acceptAllKpiLinkSuggestions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedAllLinkSuggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}/accept": {
+      "post": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "Accept Link Suggestion",
+        "description": "Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not\ncomputable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;\n409 `stale_suggestion` when the DW Schema changed since; 409 `version_conflict` if\n`version` is stale.",
+        "operationId": "acceptKpiLinkSuggestion",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "kpi_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Kpi Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptLinkSuggestionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}": {
+      "delete": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "Reject Link Suggestion",
+        "description": "Reject a suggestion (owners and editors); a stale one too. 404 without one.",
+        "operationId": "rejectKpiLinkSuggestion",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "kpi_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Kpi Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/fix-impacts": {
       "post": {
         "tags": [
@@ -19106,6 +19338,122 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/kpi-auto-link": {
+      "post": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "Start Kpi Auto Link",
+        "description": "Start Auto-link with the AI, as a background job (owners and editors): it suggests\nthe DW columns each KPI links to, or what the model lacks to compute it; suggestions\nwait in the Link suggestions tab and nothing changes until accepted. 409\n`kpi_auto_link_unavailable` before Core or Mart has tables (or without an agent model);\n409 `kpi_auto_link_running` while a job runs for the Workspace.",
+        "operationId": "startKpiAutoLink",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAutoLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoLinkJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "Get Kpi Auto Link",
+        "description": "The newest Auto-link job of the Workspace, with its counts once it has succeeded\n(owners and editors).",
+        "operationId": "getKpiAutoLink",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LatestAutoLinkJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}": {
       "get": {
         "tags": [
@@ -19933,6 +20281,39 @@
           "password"
         ],
         "title": "AcceptInvitationRequest"
+      },
+      "AcceptLinkSuggestionRequest": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The KPI's `version` you last saw."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "AcceptLinkSuggestionRequest"
+      },
+      "AcceptedAllLinkSuggestions": {
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped",
+            "description": "Stale ones and ones that no longer save; they stay."
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted",
+          "skipped"
+        ],
+        "title": "AcceptedAllLinkSuggestions"
       },
       "Action": {
         "type": "string",
@@ -20878,6 +21259,127 @@
           "next_cursor"
         ],
         "title": "AuditPage"
+      },
+      "AutoLinkJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the job failed; null otherwise."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "kpi"
+            ],
+            "title": "Scope"
+          },
+          "kpi_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kpi Id",
+            "description": "The KPI of a one-KPI job; null for `all`."
+          },
+          "linked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked",
+            "description": "KPIs with links suggested; null until the job has succeeded."
+          },
+          "cannot_compute": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cannot Compute",
+            "description": "KPIs the model can't compute, suggested as such; null until it succeeded."
+          },
+          "dropped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped",
+            "description": "Suggestions dropped because their columns were not valid links; null until the job has succeeded."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "error",
+          "scope",
+          "kpi_id",
+          "linked",
+          "cannot_compute",
+          "dropped",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "AutoLinkJob"
       },
       "Body_importMappingSheet": {
         "properties": {
@@ -27823,6 +28325,26 @@
         ],
         "title": "KpiSuggestions"
       },
+      "LatestAutoLinkJob": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoLinkJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest job; null if none ran yet."
+          }
+        },
+        "type": "object",
+        "required": [
+          "job"
+        ],
+        "title": "LatestAutoLinkJob"
+      },
       "LatestCatalogSuggestionJob": {
         "properties": {
           "job": {
@@ -28280,6 +28802,95 @@
           "object_id"
         ],
         "title": "LinkDocumentRequest"
+      },
+      "LinkSuggestion": {
+        "properties": {
+          "kpi_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Kpi Id"
+          },
+          "kpi_name": {
+            "type": "string",
+            "title": "Kpi Name"
+          },
+          "source_system_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source System Id",
+            "description": "Null: a Data Warehouse KPI."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The KPI's version; send it back to accept."
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/KpiLink"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "The columns to link; empty with a note."
+          },
+          "cannot_compute_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cannot Compute Note",
+            "description": "What the model lacks to compute the KPI; null when columns are suggested."
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "The DW Schema changed since it was suggested: it can only be rejected."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kpi_id",
+          "kpi_name",
+          "source_system_id",
+          "version",
+          "columns",
+          "cannot_compute_note",
+          "stale",
+          "created_at"
+        ],
+        "title": "LinkSuggestion"
+      },
+      "LinkSuggestions": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LinkSuggestion"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "LinkSuggestions"
       },
       "LinkableColumns": {
         "properties": {
@@ -36974,6 +37585,38 @@
           "link"
         ],
         "title": "StarMeasure"
+      },
+      "StartAutoLinkRequest": {
+        "properties": {
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "all"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope",
+            "description": "`all`: every live or accepted KPI with no links, no mark and no waiting suggestion. Leave out with `kpi_id`."
+          },
+          "kpi_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kpi Id",
+            "description": "Auto-link this one live or accepted KPI instead."
+          }
+        },
+        "type": "object",
+        "title": "StartAutoLinkRequest"
       },
       "StartMappingDraft": {
         "properties": {

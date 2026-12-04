@@ -50,6 +50,8 @@ from .dw_generation import DW_GENERATE_JOB, DwGenerationJobs
 from .dw_generation_api import router as dw_generation_router
 from .internal.agent import DEFAULT_MAX_JOB_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS
 from .internal.tools import ASSISTANT_JOB, ToolRegistry, ToolServices
+from .kpi_auto_link import KPI_AUTO_LINK_JOB, KpiAutoLinkJobs
+from .kpi_job_api import auto_link_router
 from .kpi_job_api import dw_router as dw_kpi_job_router
 from .kpi_job_api import router as kpi_job_router
 from .kpi_suggestions import KPI_SUGGEST_JOB, KpiSuggestionJobs
@@ -76,6 +78,7 @@ router.include_router(chat_router)
 router.include_router(admin_router)
 router.include_router(kpi_job_router)
 router.include_router(dw_kpi_job_router)
+router.include_router(auto_link_router)
 router.include_router(dw_generation_router)
 router.include_router(mapping_draft_router)
 
@@ -84,6 +87,7 @@ __all__ = [
     "DEFAULT_MAX_JOB_TOOL_CALLS",
     "DEFAULT_MAX_TOOL_CALLS",
     "DW_GENERATE_JOB",
+    "KPI_AUTO_LINK_JOB",
     "KPI_SUGGEST_JOB",
     "MAPPING_DRAFT_JOB",
     "AssistantService",
@@ -94,6 +98,7 @@ __all__ = [
     "DwGenerationJobs",
     "FeedbackItem",
     "FeedbackView",
+    "KpiAutoLinkJobs",
     "KpiSuggestionJobs",
     "MappingDraftJobs",
     "PageContext",

@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from dawam.modules.assistant import (
     ASSISTANT_JOB,
     DW_GENERATE_JOB,
+    KPI_AUTO_LINK_JOB,
     KPI_SUGGEST_JOB,
     MAPPING_DRAFT_JOB,
     DwGenerationJobs,
@@ -75,6 +76,7 @@ JOB_HANDLERS: Mapping[str, JobHandler] = {}
 AI_FEATURES: Mapping[str, str] = {
     ASSISTANT_JOB: "assistant",
     KPI_SUGGEST_JOB: "kpi_suggestions",
+    KPI_AUTO_LINK_JOB: "kpi_suggestions",
     DW_GENERATE_JOB: "dw_generation",
     MAPPING_DRAFT_JOB: "mapping_drafts",
     CATALOG_SUGGEST_JOB: "catalog_suggestions",
@@ -259,6 +261,7 @@ def _service_handlers(
     return {
         ASSISTANT_JOB: assistant.run_job,
         KPI_SUGGEST_JOB: assistant.kpi_suggestions().run,
+        KPI_AUTO_LINK_JOB: assistant.kpi_auto_link().run,
         DW_GENERATE_JOB: assistant.dw_generation().run,
         MAPPING_DRAFT_JOB: assistant.mapping_drafts().run,
         EXTRACT_JOB: snapshots.run_extraction,

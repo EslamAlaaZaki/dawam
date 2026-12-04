@@ -1,0 +1,134 @@
+"""``/api/v1/workspaces/{workspace_id}/kpi-link-suggestions``: what the Auto-link job suggests
+for KPIs, waiting for a decision (spec §6.13).
+
+Handlers only translate HTTP to ``KpiLinkSuggestionService`` calls; the service authorizes
+every call through the workspaces module's policy.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, Field
+
+from dawam.modules.auth import CurrentUser
+from dawam.modules.workspaces import WorkspaceService
+from dawam.platform.clock import Clock
+
+from .api import KpiLink, KpiServiceDep
+from .link_suggestions import KpiLinkSuggestionService
+from .link_suggestions import LinkSuggestion as LinkSuggestionView
+
+router = APIRouter(prefix="/workspaces/{workspace_id}/kpi-link-suggestions", tags=["kpis"])
+
+
+def link_suggestion_service(request: Request, kpis: KpiServiceDep) -> KpiLinkSuggestionService:
+    state = request.app.state
+    clock: Clock = state.services.clock
+    return KpiLinkSuggestionService(
+        state.engine,
+        workspaces=WorkspaceService(state.engine, clock=clock),
+        kpis=kpis,
+        clock=clock,
+    )
+
+
+SuggestionsDep = Annotated[KpiLinkSuggestionService, Depends(link_suggestion_service)]
+
+
+class LinkSuggestion(BaseModel):
+    kpi_id: uuid.UUID
+    kpi_name: str
+    source_system_id: uuid.UUID | None = Field(description="Null: a Data Warehouse KPI.")
+    version: int = Field(description="The KPI's version; send it back to accept.")
+    columns: list[KpiLink] = Field(description="The columns to link; empty with a note.")
+    cannot_compute_note: str | None = Field(
+        description="What the model lacks to compute the KPI; null when columns are suggested."
+    )
+    stale: bool = Field(
+        description="The DW Schema changed since it was suggested: it can only be rejected."
+    )
+    created_at: datetime
+
+
+class LinkSuggestions(BaseModel):
+    items: list[LinkSuggestion]
+
+
+class AcceptLinkSuggestionRequest(BaseModel):
+    version: int = Field(description="The KPI's `version` you last saw.")
+
+
+class AcceptedAllLinkSuggestions(BaseModel):
+    accepted: int
+    skipped: int = Field(description="Stale ones and ones that no longer save; they stay.")
+
+
+def _out(s: LinkSuggestionView) -> LinkSuggestion:
+    return LinkSuggestion(
+        kpi_id=s.kpi_id,
+        kpi_name=s.kpi_name,
+        source_system_id=s.source_system_id,
+        version=s.version,
+        columns=[KpiLink.model_validate(c) for c in s.columns],
+        cannot_compute_note=s.cannot_compute_note,
+        stale=s.stale,
+        created_at=s.created_at,
+    )
+
+
+@router.get("", operation_id="listKpiLinkSuggestions")
+def list_link_suggestions(
+    workspace_id: uuid.UUID, user: CurrentUser, suggestions: SuggestionsDep
+) -> LinkSuggestions:
+    """The waiting Auto-link suggestions (owners and editors), by KPI name; stale ones
+    included, flagged."""
+    return LinkSuggestions(items=[_out(s) for s in suggestions.waiting(user, workspace_id)])
+
+
+@router.post("/accept-all", operation_id="acceptAllKpiLinkSuggestions")
+def accept_all_link_suggestions(
+    workspace_id: uuid.UUID, user: CurrentUser, suggestions: SuggestionsDep
+) -> AcceptedAllLinkSuggestions:
+    """Accept every waiting suggestion that can be (owners and editors): each saves like
+    `PUT .../links`. Stale ones and ones that no longer save are skipped and stay."""
+    done = suggestions.accept_all(user, workspace_id)
+    return AcceptedAllLinkSuggestions(accepted=done.accepted, skipped=done.skipped)
+
+
+@router.post(
+    "/{kpi_id}/accept",
+    operation_id="acceptKpiLinkSuggestion",
+    status_code=204,
+    response_class=Response,
+)
+def accept_link_suggestion(
+    workspace_id: uuid.UUID,
+    kpi_id: uuid.UUID,
+    body: AcceptLinkSuggestionRequest,
+    user: CurrentUser,
+    suggestions: SuggestionsDep,
+) -> Response:
+    """Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not
+    computable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;
+    409 `stale_suggestion` when the DW Schema changed since; 409 `version_conflict` if
+    `version` is stale."""
+    suggestions.accept(user, workspace_id, kpi_id, version=body.version)
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{kpi_id}",
+    operation_id="rejectKpiLinkSuggestion",
+    status_code=204,
+    response_class=Response,
+)
+def reject_link_suggestion(
+    workspace_id: uuid.UUID, kpi_id: uuid.UUID, user: CurrentUser, suggestions: SuggestionsDep
+) -> Response:
+    """Reject a suggestion (owners and editors); a stale one too. 404 without one."""
+    suggestions.reject(user, workspace_id, kpi_id)
+    return Response(status_code=204)

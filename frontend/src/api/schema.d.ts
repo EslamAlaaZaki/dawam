@@ -3405,6 +3405,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Link Suggestions
+         * @description The waiting Auto-link suggestions (owners and editors), by KPI name; stale ones
+         *     included, flagged.
+         */
+        get: operations["listKpiLinkSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/accept-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept All Link Suggestions
+         * @description Accept every waiting suggestion that can be (owners and editors): each saves like
+         *     `PUT .../links`. Stale ones and ones that no longer save are skipped and stay.
+         */
+        post: operations["acceptAllKpiLinkSuggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Link Suggestion
+         * @description Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not
+         *     computable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;
+         *     409 `stale_suggestion` when the DW Schema changed since; 409 `version_conflict` if
+         *     `version` is stale.
+         */
+        post: operations["acceptKpiLinkSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Reject Link Suggestion
+         * @description Reject a suggestion (owners and editors); a stale one too. 404 without one.
+         */
+        delete: operations["rejectKpiLinkSuggestion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/fix-impacts": {
         parameters: {
             query?: never;
@@ -5177,6 +5262,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/kpi-auto-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Kpi Auto Link
+         * @description The newest Auto-link job of the Workspace, with its counts once it has succeeded
+         *     (owners and editors).
+         */
+        get: operations["getKpiAutoLink"];
+        put?: never;
+        /**
+         * Start Kpi Auto Link
+         * @description Start Auto-link with the AI, as a background job (owners and editors): it suggests
+         *     the DW columns each KPI links to, or what the model lacks to compute it; suggestions
+         *     wait in the Link suggestions tab and nothing changes until accepted. 409
+         *     `kpi_auto_link_unavailable` before Core or Mart has tables (or without an agent model);
+         *     409 `kpi_auto_link_running` while a job runs for the Workspace.
+         */
+        post: operations["startKpiAutoLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}": {
         parameters: {
             query?: never;
@@ -5402,6 +5516,24 @@ export interface components {
             display_name: string;
             /** Password */
             password: string;
+        };
+        /** AcceptLinkSuggestionRequest */
+        AcceptLinkSuggestionRequest: {
+            /**
+             * Version
+             * @description The KPI's `version` you last saw.
+             */
+            version: number;
+        };
+        /** AcceptedAllLinkSuggestions */
+        AcceptedAllLinkSuggestions: {
+            /** Accepted */
+            accepted: number;
+            /**
+             * Skipped
+             * @description Stale ones and ones that no longer save; they stay.
+             */
+            skipped: number;
         };
         /**
          * Action
@@ -5813,6 +5945,56 @@ export interface components {
              * @description The `cursor` of the next page; null on the last.
              */
             next_cursor: string | null;
+        };
+        /** AutoLinkJob */
+        AutoLinkJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Error
+             * @description Why the job failed; null otherwise.
+             */
+            error: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "all" | "kpi";
+            /**
+             * Kpi Id
+             * @description The KPI of a one-KPI job; null for `all`.
+             */
+            kpi_id: string | null;
+            /**
+             * Linked
+             * @description KPIs with links suggested; null until the job has succeeded.
+             */
+            linked: number | null;
+            /**
+             * Cannot Compute
+             * @description KPIs the model can't compute, suggested as such; null until it succeeded.
+             */
+            cannot_compute: number | null;
+            /**
+             * Dropped
+             * @description Suggestions dropped because their columns were not valid links; null until the job has succeeded.
+             */
+            dropped: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
         };
         /** Body_importMappingSheet */
         Body_importMappingSheet: {
@@ -8960,6 +9142,11 @@ export interface components {
             /** Items */
             items: components["schemas"]["KpiSuggestion"][];
         };
+        /** LatestAutoLinkJob */
+        LatestAutoLinkJob: {
+            /** @description The newest job; null if none ran yet. */
+            job: components["schemas"]["AutoLinkJob"] | null;
+        };
         /** LatestCatalogSuggestionJob */
         LatestCatalogSuggestionJob: {
             /** @description The newest run; null if none ran yet. */
@@ -9172,6 +9359,51 @@ export interface components {
              * @description The Source Table or Column to link to.
              */
             object_id: string;
+        };
+        /** LinkSuggestion */
+        LinkSuggestion: {
+            /**
+             * Kpi Id
+             * Format: uuid
+             */
+            kpi_id: string;
+            /** Kpi Name */
+            kpi_name: string;
+            /**
+             * Source System Id
+             * @description Null: a Data Warehouse KPI.
+             */
+            source_system_id: string | null;
+            /**
+             * Version
+             * @description The KPI's version; send it back to accept.
+             */
+            version: number;
+            /**
+             * Columns
+             * @description The columns to link; empty with a note.
+             */
+            columns: components["schemas"]["KpiLink"][];
+            /**
+             * Cannot Compute Note
+             * @description What the model lacks to compute the KPI; null when columns are suggested.
+             */
+            cannot_compute_note: string | null;
+            /**
+             * Stale
+             * @description The DW Schema changed since it was suggested: it can only be rejected.
+             */
+            stale: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** LinkSuggestions */
+        LinkSuggestions: {
+            /** Items */
+            items: components["schemas"]["LinkSuggestion"][];
         };
         /** LinkableColumns */
         LinkableColumns: {
@@ -13011,6 +13243,19 @@ export interface components {
             additivity: ("additive" | "semi_additive" | "non_additive") | null;
             /** Link */
             link: string;
+        };
+        /** StartAutoLinkRequest */
+        StartAutoLinkRequest: {
+            /**
+             * Scope
+             * @description `all`: every live or accepted KPI with no links, no mark and no waiting suggestion. Leave out with `kpi_id`.
+             */
+            scope?: "all" | null;
+            /**
+             * Kpi Id
+             * @description Auto-link this one live or accepted KPI instead.
+             */
+            kpi_id?: string | null;
         };
         /** StartMappingDraft */
         StartMappingDraft: {
@@ -22281,6 +22526,168 @@ export interface operations {
             };
         };
     };
+    listKpiLinkSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkSuggestions"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptAllKpiLinkSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedAllLinkSuggestions"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptKpiLinkSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                kpi_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptLinkSuggestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rejectKpiLinkSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                kpi_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     fixImpacts: {
         parameters: {
             query?: never;
@@ -26547,6 +26954,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KpiSuggestionJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getKpiAutoLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestAutoLinkJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startKpiAutoLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartAutoLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoLinkJob"];
                 };
             };
             /** @description Validation error */

@@ -68,6 +68,7 @@ from .tables import (
     TEXT_MAX_LENGTH,
     UNIT_MAX_LENGTH,
     KpiLinkRecord,
+    KpiLinkSuggestionRecord,
     KpiRecord,
     KpiSuggestionDismissalRecord,
 )
@@ -1174,6 +1175,7 @@ class KpiService:
         dw_column_ids: Sequence[uuid.UUID],
         not_computable: bool = False,
         not_computable_note: str | None = None,
+        decision: str = "edited",
     ) -> KpiLinks:
         """Replace the DW columns a KPI uses (owners and editors); each is a Core or Mart
         column, at the highest Layer that holds the measure, and becomes a ``kpi`` lineage
@@ -1181,7 +1183,8 @@ class KpiService:
         (with a note of what is missing) and clears its links; saving links clears the mark,
         and a mark with columns is 422 ``invalid_kpi_link``. A stale ``version`` is 409
         ``version_conflict``; 404 ``not_set_up`` without a Data Warehouse; 422
-        ``invalid_kpi_link``."""
+        ``invalid_kpi_link``. Saving settles the KPI's waiting Auto-link suggestion, audited as
+        ``decision`` (``accepted`` when the suggestion itself was saved)."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         if not_computable and dw_column_ids:
             raise ApiError(
@@ -1203,6 +1206,7 @@ class KpiService:
             columns = check_links(db, workspace_id, dw_column_ids)
             note = (not_computable_note or "").strip() or None if not_computable else None
             change = self._apply_links(db, user, record, columns, not_computable, note)
+            self._settle_link_suggestion(db, user, record, decision)
             return KpiLinks(
                 record.version if change else version,
                 [_link_view(c) for c in columns],
@@ -1361,6 +1365,26 @@ class KpiService:
             for s in suggest(schema, read_mapping_state(db, workspace_id))
             if s.key not in hidden and _name_key(s.name) not in taken
         ], schema
+
+    def _settle_link_suggestion(
+        self, db: Session, user: User, record: KpiRecord, decision: str
+    ) -> None:
+        """Delete the KPI's waiting Auto-link suggestion, if any, and audit the decision."""
+        waiting = db.get(KpiLinkSuggestionRecord, record.id)
+        if waiting is None:
+            return
+        old = {"columns": waiting.columns, "cannot_compute_note": waiting.cannot_compute_note}
+        db.delete(waiting)
+        record_audit(
+            db,
+            workspace_id=record.workspace_id,
+            actor_id=user.id,
+            entity_type="kpi_link_suggestion",
+            entity_id=record.id,
+            old=old,
+            new={"decision": decision},
+            at=self._clock(),
+        )
 
     def _apply_links(
         self,

@@ -83,6 +83,7 @@ from .agent import ToolOutcome
 
 if TYPE_CHECKING:
     from ..dw_generation import DwGenerationJobs
+    from ..kpi_auto_link import KpiAutoLinkJobs
     from ..mapping_drafts import MappingDraftJobs
 from .file_query import run_file_query
 
@@ -133,6 +134,8 @@ class ToolServices:
     mapping_draft_jobs: MappingDraftJobs | None = None
     """Starts the mapping draft jobs (``draft_core_mappings``, ``draft_mart_mappings``);
     ``None``: refused."""
+    kpi_auto_link_jobs: KpiAutoLinkJobs | None = None
+    """Starts the Auto-link jobs (``start_kpi_auto_link``); ``None``: refused."""
 
 
 @dataclass(frozen=True)
@@ -402,9 +405,7 @@ class _ListChangeSets(BaseModel):
     origin: str | None = Field(
         default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
     )
-    scope: str | None = Field(
-        default=None, max_length=64, description="A scope kind, e.g. `file`, `kpi_links`."
-    )
+    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `file`.")
     this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
     since: datetime | None = Field(default=None, description="Only those created at or after this.")
     with_items: bool = Field(
@@ -804,105 +805,46 @@ class _GetRelationships(BaseModel):
     )
 
 
-class _GetKpiLinkCandidates(BaseModel):
-    pass
-
-
-class _KpiLinkItem(BaseModel):
-    kpi_id: uuid.UUID = Field(description="The KPI's id.")
-    formula_sql: str | None = Field(
+class _StartKpiAutoLink(BaseModel):
+    kpi_id: uuid.UUID | None = Field(
         default=None,
-        max_length=20_000,
-        description="One SELECT query against the DW Schema's Core and Mart tables; leave out "
-        "to keep the KPI's own.",
+        description="One KPI's id; leave out to Auto-link every live or accepted KPI that has "
+        "no links, no not-computable mark and no waiting suggestion.",
     )
-    dw_column_ids: list[uuid.UUID] | None = Field(
-        default=None,
-        max_length=100,
-        description="Ids of the DW columns the KPI uses, at the highest Layer that holds the "
-        "measure (Mart if present, otherwise Core); leave out to keep the KPI's own links.",
-    )
-    label: str = Field(default="", max_length=200, description="The KPI's name.")
 
 
-class _ProposeKpiLinks(BaseModel):
-    title: str = Field(min_length=1, max_length=200, description="What the proposal is for.")
-    items: list[_KpiLinkItem] = Field(min_length=1, max_length=MAX_PROPOSED_ITEMS)
-
-
-def _get_kpi_link_candidates(ctx: ToolContext, args: _GetKpiLinkCandidates) -> Any:
-    found = ctx.services.kpis.link_candidates(ctx.user, ctx.workspace_id)
-    schema = found.schema
-    return {
-        "kpis": [
-            {
-                "id": k.id,
-                "name": k.name,
-                "definition": k.definition,
-                "formula_text": k.formula_text,
-                "formula_sql": k.formula_sql,
-                "unit": k.unit,
-                "aggregation": k.aggregation,
-            }
-            for k in found.kpis
-        ],
-        "dw_schema": None
-        if schema is None
-        else {
-            "platform": schema.platform,
-            "layer_schemas": schema.layer_schemas,
-            "tables": [
-                {
-                    "layer": t.layer,
-                    "name": t.name,
-                    "kind": t.kind,
-                    "columns": [
-                        {"id": c.id, "name": c.name, "role": c.role, "additivity": c.additivity}
-                        for c in t.columns
-                    ],
-                }
-                for t in schema.tables
-            ],
+def _start_kpi_auto_link(ctx: ToolContext, args: _StartKpiAutoLink) -> Any:
+    """Starts an Auto-link job, the same start as the Auto-link KPIs button (or a KPI's
+    Auto-link); the member accepts or rejects each suggestion in KPIs > Link suggestions, so
+    no Change Set. A run already going is reported, not raised."""
+    jobs = ctx.services.kpi_auto_link_jobs
+    if jobs is None:
+        raise ApiError(409, "kpi_auto_link_unavailable", "Auto-link is not available here.")
+    link = "?folder=kpis&tab=link-suggestions"
+    try:
+        job = jobs.start(ctx.user, ctx.workspace_id, args.kpi_id)
+    except ApiError as exc:
+        if exc.code != "kpi_auto_link_running":
+            raise
+        return {
+            "status": "already_running",
+            "job_id": exc.details.get("job_id"),
+            "link": link,
+            "note": f"{exc.message} Nothing has changed yet: when it ends the member reviews "
+            "each suggestion in KPIs > Link suggestions.",
+        }
+    return Reported(
+        {
+            "status": "started",
+            "job_id": str(job.id),
+            "link": link,
+            "note": "A background job is suggesting KPI links. Nothing has changed yet: the "
+            "suggestions will appear in KPIs > Link suggestions, where the member accepts, "
+            "edits or rejects each. Tell them it started and where to review; do not wait "
+            "for it, poll get_jobs or read its results.",
         },
-        "note": "KPIs here have no links or no formula SQL. Without a dw_schema the Data "
-        "Warehouse is not set up and nothing can be proposed.",
-    }
-
-
-def _propose_kpi_links(ctx: ToolContext, args: _ProposeKpiLinks) -> Any:
-    """The changes are not made: they become a Change Set the user reviews."""
-    items = []
-    for n, item in enumerate(args.items):
-        payload: dict[str, Any] = {}
-        if item.formula_sql is not None:
-            payload["formula_sql"] = item.formula_sql
-        if item.dw_column_ids is not None:
-            payload["links"] = [str(i) for i in item.dw_column_ids]
-        items.append(
-            ProposedItem(
-                key=f"kpi{n}",
-                object_type="kpi",
-                operation="update",
-                object_id=item.kpi_id,
-                payload=payload,
-                label=item.label,
-            )
-        )
-    detail = ctx.services.change_sets.propose(
-        ctx.user,
-        ctx.workspace_id,
-        origin="ai",
-        scope={"kind": "kpi_links"},
-        title=args.title,
-        conversation_id=ctx.conversation_id,
-        items=items,
+        {"job_id": str(job.id), "title": job.title},
     )
-    return {
-        "change_set_id": detail.change_set.id,
-        "status": "proposed",
-        "note": "The user reviews these changes; nothing has been changed yet.",
-        "items": len(detail.items),
-    }
 
 
 class _RenderDiagram(BaseModel):
@@ -4221,22 +4163,17 @@ TOOLS: tuple[Tool, ...] = (
         _find_relationships,
     ),
     Tool(
-        "get_kpi_link_candidates",
-        "List the KPIs that have no links to DW columns or no formula SQL, with the Data "
-        "Warehouse's Core and Mart tables and columns (ids included) to propose them from.",
-        _GetKpiLinkCandidates,
-        "read",
-        Action.REVIEW_CHANGE_SETS,
-        _get_kpi_link_candidates,
-    ),
-    Tool(
-        "propose_kpi_links",
-        "Propose links from KPIs to DW columns and their formula SQL against the DW Schema. "
-        "Nothing changes until the user accepts the proposal as a Change Set.",
-        _ProposeKpiLinks,
+        "start_kpi_auto_link",
+        "Start the background job that suggests which DW columns KPIs link to (the Auto-link "
+        "KPIs button, or Auto-link on one KPI). Use it when asked to link KPIs to the Data "
+        "Warehouse. Leave out `kpi_id` for every KPI with no links; the suggestions wait in "
+        "KPIs > Link suggestions until the member accepts, edits or rejects each, and no "
+        "Change Set is made. It returns at once: answer then, saying the job started and "
+        "where to review, without waiting for it. If a run is already going it says so.",
+        _StartKpiAutoLink,
         "write",
-        Action.REVIEW_CHANGE_SETS,
-        _propose_kpi_links,
+        Action.EDIT_KPI,
+        _start_kpi_auto_link,
     ),
     Tool(
         "generate_dw_schema",
@@ -4460,7 +4397,7 @@ BASE_TOOLS = frozenset(
 """The tools sent on every page once tool search is on (``agent.TOOL_SEARCH_THRESHOLD``)."""
 
 _FILE_TOOLS = frozenset({"list_files", "read_file", "query_file", "describe_image"})
-_KPI_TOOLS = frozenset({"suggest_kpis", "get_kpi_link_candidates", "propose_kpi_links"})
+_KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link"})
 _SCORE_TOOLS = frozenset({"get_score", "explain_check", "propose_check_fix", "run_validation"})
 
 PAGE_TOOLS: dict[str, frozenset[str]] = {
