@@ -493,6 +493,21 @@ describe("the Core and Mart Mappings page", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not reopen the linked column when switching away and back", async () => {
+    renderApp(
+      backend({ role: "editor" }),
+      core(`&table=${CUSTOMER}&column=${COL_EMAIL}`),
+    );
+
+    await screen.findByRole("form", { name: "Mapping of email" });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: /fact_sales/ }));
+    await screen.findByRole("region", { name: "Mappings of fact_sales" });
+    fireEvent.click(screen.getByRole("button", { name: /dim_customer/ }));
+    await screen.findByRole("region", { name: "Mappings of dim_customer" });
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
   it("shows a generated table as needing no mapping", async () => {
     renderApp(backend(), core(`&table=${DATE}`));
 

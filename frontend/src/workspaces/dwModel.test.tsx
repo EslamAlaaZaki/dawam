@@ -498,6 +498,22 @@ describe("editing a table", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not reopen the linked dialog when switching away and back", async () => {
+    renderApp(
+      backend("editor", [CUSTOMER, SALES]),
+      `${PATH}?folder=dw/core/model&table=${CUSTOMER.id}&column=${KEY.id}`,
+    );
+
+    const form = await screen.findByRole("form", { name: "Edit dim_customer_key" });
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    await screen.findByRole("region", { name: "Table fact_sales" });
+    fireEvent.click(screen.getByRole("button", { name: "dim_customer" }));
+    await screen.findByRole("region", { name: "Table dim_customer" });
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
   it("deletes a column and a table", async () => {
     const requests = renderApp(
       backend("owner", [CUSTOMER], (r) =>

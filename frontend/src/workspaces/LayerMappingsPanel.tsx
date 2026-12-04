@@ -176,6 +176,7 @@ export function LayerMappingsPanel({
       ? params.get("column")
       : null;
   const [search, setSearch] = useState("");
+  const [leftLink, setLeftLink] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<"mappings" | "suggested">(
     params.get("tab") === "suggested" && editable ? "suggested" : "mappings",
@@ -364,6 +365,10 @@ export function LayerMappingsPanel({
   const shown = list.filter((t) => t.name.toLowerCase().includes(needle));
   // The chosen table, or the first one the search leaves.
   const selected = shown.find((t) => t.id === chosen) ?? shown[0] ?? null;
+  // The Checks link's `column` opens a row once: leaving its table ends it.
+  if (selected && !leftLink && selected.id !== initialTableId) {
+    setLeftLink(true);
+  }
   const groups: [string, DwTableSummary[]][] = [];
   for (const table of shown) {
     const group = groups.find(([kind]) => kind === table.kind);
@@ -586,7 +591,7 @@ export function LayerMappingsPanel({
               covered={byTable.get(selected.id)}
               layerName={copy.name}
               initialColumnId={
-                selected.id === initialTableId ? linkedColumn : null
+                !leftLink && selected.id === initialTableId ? linkedColumn : null
               }
               waiting={pending.filter((s) => s.table_id === selected.id).length}
               canDraft={editable && why === null}

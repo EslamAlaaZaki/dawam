@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { currentLocation } from "../test/navigation";
 import {
@@ -796,12 +796,17 @@ describe("edge cases", () => {
 
   it("lists an object that fails the same check twice", async () => {
     const twice = [FAILURES[2]!, { ...FAILURES[2]!, message: "Again." }];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     renderApp(backend(score(CORE_SCORED, twice)), core);
 
     const row = await screen.findByRole("group", {
       name: "Every fact has a grain statement",
     });
     expect(within(row).getAllByRole("link")).toHaveLength(2);
+    expect(
+      errors.mock.calls.filter((c) => String(c[0]).includes("same key")),
+    ).toEqual([]);
+    errors.mockRestore();
   });
 
   it("keeps Run checks in the header when the score fails to load", async () => {
