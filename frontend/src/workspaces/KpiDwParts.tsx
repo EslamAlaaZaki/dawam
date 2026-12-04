@@ -46,6 +46,7 @@ export function ruleSuggestionRow(
     based_on: [],
     not_computable: false,
     not_computable_note: null,
+    link_status: "not_linked",
     review_state: decided ? "rejected" : "suggested",
     decision: decided ? "rejected" : null,
     decided_by: decided?.decided_by ?? null,

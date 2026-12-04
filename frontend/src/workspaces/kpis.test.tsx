@@ -81,6 +81,7 @@ const NIM: Kpi = {
   based_on: [],
   not_computable: false,
   not_computable_note: null,
+  link_status: "not_linked",
   review_state: "live",
   decision: "added",
   decided_by: ADA.id,
@@ -229,7 +230,18 @@ describe("the KPIs folders", () => {
     expect(row).toHaveTextContent("CFO office");
     expect(row).toHaveTextContent("Manual");
     expect(row).toHaveTextContent("Words only");
-    await waitFor(() => expect(row).toHaveTextContent("Added by Ada Lovelace"));
+    expect(row).toHaveTextContent("Not linked");
+    // The KPIs tab shows how each KPI is linked instead of who decided on it.
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Name",
+      "Origin",
+      "Formula",
+      "Unit",
+      "Links",
+      "Owner",
+      "Refresh",
+    ]);
+    expect(row).not.toHaveTextContent("Added by");
     expect(screen.queryByRole("button", { name: "Add KPI" })).not.toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and editors can document KPIs.")).toBeInTheDocument();
@@ -308,12 +320,17 @@ describe("the KPIs folders", () => {
     expect(screen.getByRole("tab", { name: /^Rejected/ })).toHaveTextContent("1");
     expect(screen.getByText("To review")).toBeInTheDocument();
     expect(screen.getByText("1 added by hand")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /^Decision/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Dormant account rate/ })).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Accepted/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Accepted/ }));
+    expect(await screen.findByRole("columnheader", { name: /^Decision/ })).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /Cost to income/ })).toHaveTextContent(
         "Accepted by Ada Lovelace",
       ),
     );
-    expect(screen.queryByRole("row", { name: /Dormant account rate/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /^Links/ })).not.toBeInTheDocument();
   });
 
   it("filters by origin and searches the name, definition and owner", async () => {
@@ -414,6 +431,20 @@ describe("the KPIs folders", () => {
     expect(
       (await screen.findAllByText(/Only the formula in words. SQL can be added once/)).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("explains the Links column with one line per badge", async () => {
+    renderApp(backend("editor", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
+
+    fireEvent.focus(await screen.findByRole("button", { name: "What is links?" }));
+
+    for (const line of [
+      "Linked to at least one measure in Core or Mart.",
+      "Marked: the model can't compute this KPI yet.",
+      "No links to the model yet. Use Edit links in the KPI's panel.",
+    ]) {
+      expect((await screen.findAllByText(line)).length).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -1133,7 +1164,7 @@ describe("linking a KPI from its side panel", () => {
   }
 
   it("shows the linked columns, the mark, or that the KPI is not linked", async () => {
-    linking("viewer", { ...NIM, link_count: 2 }, [AMOUNT, BRANCH]);
+    linking("viewer", { ...NIM, link_count: 2, link_status: "supported" }, [AMOUNT, BRANCH]);
     const panel = await openPanel(NIM.name);
     expect(await within(panel).findByText("core.fact_loan.amount")).toBeInTheDocument();
     expect(within(panel).getByText("measure")).toBeInTheDocument();
@@ -1145,6 +1176,7 @@ describe("linking a KPI from its side panel", () => {
       ...NIM,
       not_computable: true,
       not_computable_note: "complaint data",
+      link_status: "needs_data",
     });
     const marked = await openPanel(NIM.name);
     expect(
@@ -1283,6 +1315,23 @@ describe("linking a KPI from its side panel", () => {
     fireEvent.click(await screen.findByText(SUGGESTED.name));
     expect(screen.queryByRole("button", { name: "Edit links" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
+
+  it("disables linking and shows dashes until Core or Mart has a table", async () => {
+    const empty = (r: ApiRequest) =>
+      r.path === `${KPIS}/linkable-columns` ? json({ items: [] }) : undefined;
+    renderApp(backend("editor", { system: [NIM], dw: [] }, empty), SYSTEM_FOLDER);
+
+    const row = await screen.findByRole("row", { name: /Net interest margin/ });
+    await waitFor(() => expect(row).not.toHaveTextContent("Not linked"));
+    const panel = await openPanel(NIM.name);
+    expect(within(panel).getByText("Generate Core first to link this KPI.")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Edit links" })).toBeDisabled();
+
+    cleanup();
+    renderApp(backend("editor", { system: [NIM], dw: [] }, empty), SYSTEM_FOLDER);
+    const form = await openEditKpi();
+    expect(within(form).getByRole("button", { name: "Edit links" })).toBeDisabled();
   });
 
   it("tells the editor to reload after a version conflict", async () => {

@@ -253,6 +253,28 @@ def test_marking_a_kpi_clears_its_links_and_saving_links_clears_the_mark(roles: 
     assert [i["column_name"] for i in relinked.json()["items"]] == ["rate"]
 
 
+def test_the_read_model_carries_the_link_status(roles: RoleClients, model):
+    bare = created(roles, name="Bare")
+    measure = created(roles, name="Measure")
+    dimension = created(roles, name="Dimension")
+    marked = created(roles, name="Marked")
+    key = column(roles, model["core"]["id"], "branch_key", "attribute")
+    put_links(roles, measure, [model["amount"]["id"]])
+    put_links(roles, dimension, [key["id"]])
+    put_mark(roles, marked, "No CRM data")
+
+    listed = roles.client("viewer").get(kpis_path(roles)).json()["items"]
+
+    assert {k["name"]: k["link_status"] for k in listed} == {
+        "Bare": "not_linked",
+        "Measure": "supported",
+        "Dimension": "not_linked",
+        "Marked": "needs_data",
+    }
+    assert read_kpi(roles, measure)["link_status"] == "supported"
+    assert bare["link_status"] == "not_linked"
+
+
 def test_a_mark_may_have_no_note_and_marking_again_changes_nothing(roles: RoleClients, model):
     kpi = created(roles)
 

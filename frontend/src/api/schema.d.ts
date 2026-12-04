@@ -8688,6 +8688,12 @@ export interface components {
              */
             not_computable_note: string | null;
             /**
+             * Link Status
+             * @description `needs_data`: marked as one the model can't compute yet; `supported`: links at least one measure; `not_linked`: neither.
+             * @enum {string}
+             */
+            link_status: "supported" | "needs_data" | "not_linked";
+            /**
              * Link Count
              * @description How many DW columns the KPI links to.
              */

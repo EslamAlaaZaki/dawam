@@ -138,6 +138,8 @@ class Kpi:
     """Someone marked the KPI as one the model can't compute yet."""
     not_computable_note: str | None = None
     """What is missing, when marked; ``None`` without a note."""
+    link_status: str = "not_linked"
+    """``supported`` (links a measure), ``needs_data`` (marked) or ``not_linked``."""
 
 
 @dataclass(frozen=True)
@@ -319,7 +321,13 @@ def _decision(record: KpiRecord) -> tuple[str | None, uuid.UUID | None, datetime
     return record.review_state, record.decided_by, record.decided_at
 
 
-def _view(record: KpiRecord, *, link_count: int = 0, feasibility: str | None = None) -> Kpi:
+def _view(
+    record: KpiRecord,
+    *,
+    link_count: int = 0,
+    feasibility: str | None = None,
+    supported: bool = False,
+) -> Kpi:
     decision, decided_by, decided_at = _decision(record)
     return Kpi(
         review_state=record.review_state,
@@ -331,6 +339,11 @@ def _view(record: KpiRecord, *, link_count: int = 0, feasibility: str | None = N
         based_on=list(record.based_on or []),
         not_computable=record.not_computable_at is not None,
         not_computable_note=record.not_computable_note,
+        link_status="needs_data"
+        if record.not_computable_at is not None
+        else "supported"
+        if supported
+        else "not_linked",
         id=record.id,
         workspace_id=record.workspace_id,
         source_system_id=record.source_system_id,
@@ -1458,10 +1471,16 @@ def _views(db: Session, workspace_id: uuid.UUID, records: Sequence[KpiRecord]) -
             links[kpi_id].add(column_id)
     schema = read_schema(db, workspace_id) if links else None
     mapped = read_mapping_state(db, workspace_id).mapped if schema is not None else set()
+    measures = (
+        {c.id for t in schema.tables for c in t.columns if c.role == "measure"}
+        if schema is not None
+        else set()
+    )
     return [
         _view(
             r,
             link_count=len(links.get(r.id, ())),
+            supported=not measures.isdisjoint(links.get(r.id, ())),
             feasibility=_feasibility(schema, mapped, links[r.id], r.formula_sql).feasibility
             if schema is not None and links.get(r.id)
             else None,

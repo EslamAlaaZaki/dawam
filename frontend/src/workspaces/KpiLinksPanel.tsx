@@ -25,21 +25,27 @@ export function RoleBadge({ role }: { role: string }) {
 const columnLabel = (link: Pick<KpiLink, "layer" | "table_name" | "column_name">) =>
   `${link.layer}.${link.table_name}.${link.column_name}`;
 
-/** How a KPI stands with the model: it links a measure, is marked, or is not linked. */
+/** How a KPI stands with the model: it links a measure, is marked, or is not linked. The
+ * server works it out (`link_status`), so the list and the side panel always agree. */
 export function LinkStatusBadge({
   kpi,
-  links,
+  noModel = false,
 }: {
-  kpi: Pick<Kpi, "not_computable">;
-  links: readonly KpiLink[];
+  kpi: Pick<Kpi, "link_status">;
+  /** Core and Mart have no tables yet: nothing can be linked, so there is no status. */
+  noModel?: boolean;
 }) {
-  if (kpi.not_computable) {
-    return <Badge variant="danger">Needs data</Badge>;
+  if (noModel) {
+    return <span className="text-subtle-foreground">—</span>;
   }
-  if (links.some((link) => link.role === "measure")) {
-    return <Badge variant="success">Supported</Badge>;
+  switch (kpi.link_status) {
+    case "needs_data":
+      return <Badge variant="danger">Needs data</Badge>;
+    case "supported":
+      return <Badge variant="success">Supported</Badge>;
+    default:
+      return <Badge variant="warning">Not linked</Badge>;
   }
-  return <Badge variant="warning">Not linked</Badge>;
 }
 
 /** The "Linked columns" section of a KPI's side panel: its columns, its mark, or neither. */
@@ -48,11 +54,13 @@ export function LinkedColumns({
   links,
   loading,
   error,
+  noModel,
 }: {
   kpi: Kpi;
   links: readonly KpiLink[];
   loading: boolean;
   error: Error | null;
+  noModel: boolean;
 }) {
   return (
     <section aria-label="Linked columns" className="flex flex-col gap-2">
@@ -76,6 +84,8 @@ export function LinkedColumns({
           yet.
           {kpi.not_computable_note ? ` Needs ${kpi.not_computable_note}.` : ""}
         </p>
+      ) : noModel ? (
+        <p className="m-0 text-sm text-muted-foreground">Generate Core first to link this KPI.</p>
       ) : (
         <p className="m-0 text-sm text-muted-foreground">
           Not linked to the model. Link the columns it&apos;s computed from, so it can be traced and
@@ -84,7 +94,7 @@ export function LinkedColumns({
       )}
       {!loading && !error && (
         <div>
-          <LinkStatusBadge kpi={kpi} links={links} />
+          <LinkStatusBadge kpi={kpi} noModel={noModel} />
         </div>
       )}
     </section>
@@ -267,15 +277,47 @@ export function EditLinks({
   );
 }
 
+export const NO_MODEL_TIP = "Generate Core first. There are no Core or Mart columns to link yet.";
+
+/** The Edit links button; a reason (`tip`) disables it and shows as a tooltip. */
+export function EditLinksButton({
+  disabled = false,
+  tip,
+  onClick,
+}: {
+  disabled?: boolean;
+  tip?: string;
+  onClick: () => void;
+}) {
+  const button = (
+    <Button type="button" disabled={disabled || tip != null} onClick={onClick}>
+      <Link2 aria-hidden />
+      Edit links
+    </Button>
+  );
+  return tip ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0}>{button}</span>
+      </TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
+  ) : (
+    button
+  );
+}
+
 /** The Edit KPI form's "Linked columns" row: a short summary and the Edit links button. */
 export function LinksRow({
   kpi,
-  disabled,
+  changed,
+  noModel,
   onEdit,
 }: {
   kpi: Pick<Kpi, "link_count" | "not_computable">;
   /** The form has unsaved changes: opening the panel would lose them. */
-  disabled: boolean;
+  changed: boolean;
+  noModel: boolean;
   onEdit: () => void;
 }) {
   const summary = kpi.not_computable
@@ -283,27 +325,15 @@ export function LinksRow({
     : kpi.link_count > 0
       ? `${kpi.link_count} linked ${kpi.link_count === 1 ? "column" : "columns"}`
       : "Not linked";
-  const button = (
-    <Button type="button" disabled={disabled} onClick={onEdit}>
-      <Link2 aria-hidden />
-      Edit links
-    </Button>
-  );
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-sm font-medium">Linked columns</span>
       <div className="flex items-center gap-3">
         <span className="text-sm text-muted-foreground">{summary}</span>
-        {disabled ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span tabIndex={0}>{button}</span>
-            </TooltipTrigger>
-            <TooltipContent>Save or cancel your changes first</TooltipContent>
-          </Tooltip>
-        ) : (
-          button
-        )}
+        <EditLinksButton
+          tip={noModel ? NO_MODEL_TIP : changed ? "Save or cancel your changes first" : undefined}
+          onClick={onEdit}
+        />
       </div>
     </div>
   );

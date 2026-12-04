@@ -27219,6 +27219,16 @@
             "title": "Not Computable Note",
             "description": "What is missing, when marked; null without a note."
           },
+          "link_status": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "needs_data",
+              "not_linked"
+            ],
+            "title": "Link Status",
+            "description": "`needs_data`: marked as one the model can't compute yet; `supported`: links at least one measure; `not_linked`: neither."
+          },
           "link_count": {
             "type": "integer",
             "title": "Link Count",
@@ -27280,6 +27290,7 @@
           "decided_at",
           "not_computable",
           "not_computable_note",
+          "link_status",
           "link_count",
           "feasibility",
           "version",

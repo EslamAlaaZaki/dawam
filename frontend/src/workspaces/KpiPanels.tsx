@@ -1,6 +1,6 @@
 "use client";
 
-import { Link2, MoreHorizontal, Plus, X } from "lucide-react";
+import { MoreHorizontal, Plus, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
@@ -12,6 +12,7 @@ import {
   useDeleteKpi,
   useKpiLinks,
   useKpiList,
+  useLinkableColumns,
   useUpdateKpi,
   type Kpi,
   type KpiFeasibility,
@@ -64,7 +65,14 @@ import {
 } from "./KpiDwParts";
 import type { AssistantRequest } from "./assistantRequests";
 import { KpiChecksCallout } from "./KpiChecksCallout";
-import { EditLinks, LinkedColumns, LinksRow } from "./KpiLinksPanel";
+import {
+  EditLinks,
+  EditLinksButton,
+  LinkedColumns,
+  LinkStatusBadge,
+  LinksRow,
+  NO_MODEL_TIP,
+} from "./KpiLinksPanel";
 import { KpiSuggestJob } from "./KpiSuggestJob";
 import { DecidedBy } from "./PiiPanel";
 import {
@@ -226,6 +234,30 @@ const TIPS = {
             <Badge key="w">Words only</Badge>,
             "Only the formula in words. SQL can be added once the Data Warehouse model exists.",
           ],
+        ]}
+      />
+    </>
+  ),
+  Links: (
+    <>
+      <p className="m-0">
+        <b>Links</b>: how the KPI is tied to the Data Warehouse model.
+      </p>
+      <TipItems
+        items={[
+          [
+            <LinkStatusBadge key="s" kpi={{ link_status: "supported" }} />,
+            "Linked to at least one measure in Core or Mart.",
+          ],
+          [
+            <LinkStatusBadge key="d" kpi={{ link_status: "needs_data" }} />,
+            "Marked: the model can't compute this KPI yet.",
+          ],
+          [
+            <LinkStatusBadge key="n" kpi={{ link_status: "not_linked" }} />,
+            "No links to the model yet. Use Edit links in the KPI's panel.",
+          ],
+          [<Badge key="x">—</Badge>, "The Data Warehouse has no Core or Mart tables yet."],
         ]}
       />
     </>
@@ -413,6 +445,9 @@ export function KpiCatalog({
   const kpis = useKpiList(workspace.id, scope, canSee ? "all" : "catalog");
   const decide = useDecideKpi(workspace.id);
   const decideRule = useDecideRuleSuggestion(workspace.id);
+  // Until Core or Mart has a table there is nothing to link to (no list yet: assume there is).
+  const linkable = useLinkableColumns(workspace.id, true);
+  const noModel = linkable.isSuccess && linkable.data.length === 0;
   const sourceSystems = useSourceSystems(workspace.id);
   const systems = sourceSystems.data ?? [];
   const members = useMembers(workspace.id);
@@ -488,15 +523,18 @@ export function KpiCatalog({
   };
 
   const suggestedTab = shownTab === "suggested";
+  // The KPIs tab shows how each KPI is linked to the model instead of who decided on it.
+  const kpisTab = shownTab === "kpis";
   const heads = [
     "Name",
     ...(workspaceWide ? ["Documented under"] : []),
     "Origin",
     suggestedTab ? "Feasibility" : "Formula",
     "Unit",
+    ...(kpisTab ? ["Links"] : []),
     "Owner",
     "Refresh",
-    suggestedTab ? "Why suggested" : "Decision",
+    ...(kpisTab ? [] : [suggestedTab ? "Why suggested" : "Decision"]),
   ];
 
   const openOnEnter = (kpi: KpiRow) => (event: KeyboardEvent) => {
@@ -700,17 +738,24 @@ export function KpiCatalog({
                     )}
                   </TableCell>
                   <TableCell className="align-top">{kpi.unit || <Dash />}</TableCell>
+                  {kpisTab && (
+                    <TableCell className="align-top">
+                      <LinkStatusBadge kpi={kpi} noModel={noModel} />
+                    </TableCell>
+                  )}
                   <TableCell className="align-top">{kpi.owner || <Dash />}</TableCell>
                   <TableCell className="align-top">{kpi.refresh_frequency || <Dash />}</TableCell>
-                  <TableCell className="align-top whitespace-normal">
-                    {suggestedTab ? (
-                      <p className="m-0 max-w-64 text-xs text-muted-foreground">
-                        {kpi.rationale ?? "—"}
-                      </p>
-                    ) : (
-                      <Decision kpi={kpi} names={names} />
-                    )}
-                  </TableCell>
+                  {!kpisTab && (
+                    <TableCell className="align-top whitespace-normal">
+                      {suggestedTab ? (
+                        <p className="m-0 max-w-64 text-xs text-muted-foreground">
+                          {kpi.rationale ?? "—"}
+                        </p>
+                      ) : (
+                        <Decision kpi={kpi} names={names} />
+                      )}
+                    </TableCell>
+                  )}
                   {canEdit && (
                     <TableCell className="align-top" onClick={(event) => event.stopPropagation()}>
                       <div className="flex justify-end gap-1.5">
@@ -730,6 +775,7 @@ export function KpiCatalog({
         names={names}
         systems={systems}
         actions={opened && canEdit ? <KpiActions kpi={opened} handlers={handlers} /> : null}
+        noModel={noModel}
         canEditLinks={
           canEdit && opened != null && inTab(opened, "kpis") && !isRuleSuggestion(opened)
         }
@@ -759,6 +805,7 @@ export function KpiCatalog({
           owners={owners}
           reload={() => void kpis.refetch()}
           canEditLinks={inTab(editing, "kpis")}
+          noModel={noModel}
           onEditLinks={() => {
             setEditingId(null);
             setOpenId(editing.id);
@@ -797,6 +844,7 @@ function KpiDetails({
   systems,
   actions,
   canEditLinks,
+  noModel,
   editingLinks,
   onEditingLinks,
   onClose,
@@ -808,6 +856,8 @@ function KpiDetails({
   actions: ReactNode;
   /** Owners and editors, on a KPI of the KPIs tab (live or accepted), in an active Workspace. */
   canEditLinks: boolean;
+  /** Core and Mart have no tables yet: links cannot be edited. */
+  noModel: boolean;
   /** The panel is in Edit links mode (it can start there, from the Edit KPI form). */
   editingLinks: boolean;
   onEditingLinks: (editing: boolean) => void;
@@ -887,6 +937,7 @@ function KpiDetails({
                     links={linked}
                     loading={kpi.link_count > 0 && links.isLoading}
                     error={links.isError ? links.error : null}
+                noModel={noModel}
                   />
                 )}
                 {kpi.based_on.length > 0 && (
@@ -990,14 +1041,11 @@ function KpiDetails({
               {(actions || canEditLinks) && (
                 <footer className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
                   {canEditLinks && (
-                    <Button
-                      type="button"
+                    <EditLinksButton
                       disabled={links.isLoading || links.isError}
+                      tip={noModel ? NO_MODEL_TIP : undefined}
                       onClick={() => onEditingLinks(true)}
-                    >
-                      <Link2 aria-hidden />
-                      Edit links
-                    </Button>
+                    />
                   )}
                   {actions}
                 </footer>
@@ -1128,6 +1176,7 @@ function EditKpiDialog({
   owners,
   reload,
   canEditLinks,
+  noModel,
   onEditLinks,
   open,
   onOpenChange,
@@ -1139,6 +1188,7 @@ function EditKpiDialog({
   reload: () => void;
   /** The KPI is in the KPIs tab (live or accepted): its links can be edited. */
   canEditLinks: boolean;
+  noModel: boolean;
   /** Closes this form and opens the KPI's side panel in Edit links mode. */
   onEditLinks: () => void;
   open: boolean;
@@ -1206,7 +1256,7 @@ function EditKpiDialog({
           owners={owners}
           afterFormulaSql={
             canEditLinks && (
-              <LinksRow kpi={kpi} disabled={changed} onEdit={onEditLinks} />
+              <LinksRow kpi={kpi} changed={changed} noModel={noModel} onEdit={onEditLinks} />
             )
           }
         />

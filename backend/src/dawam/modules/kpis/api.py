@@ -135,6 +135,10 @@ class Kpi(BaseModel):
     not_computable_note: str | None = Field(
         description="What is missing, when marked; null without a note."
     )
+    link_status: Literal["supported", "needs_data", "not_linked"] = Field(
+        description="`needs_data`: marked as one the model can't compute yet; `supported`: "
+        "links at least one measure; `not_linked`: neither."
+    )
     link_count: int = Field(description="How many DW columns the KPI links to.")
     feasibility: Feasibility | None = Field(
         description="Whether it can be computed from the Data Warehouse now; null when the "

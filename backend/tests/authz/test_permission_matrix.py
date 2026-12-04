@@ -1339,6 +1339,12 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=True),
     ),
     Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns",
+        "Open Workspace content (the columns a KPI can link to)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
         "PUT",
         "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}/links",
         "Edit KPIs (link one to DW columns)",
