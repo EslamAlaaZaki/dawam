@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
@@ -95,6 +96,18 @@ _TEXT_FIELDS: dict[str, tuple[str, int]] = {
     "owner": ("owner", OWNER_MAX_LENGTH),
     "refresh_frequency": ("refresh frequency", REFRESH_MAX_LENGTH),
 }
+
+
+_REF_MAX_LENGTH = 64
+
+
+def suggestion_ref(key: str) -> str:
+    """A rule suggestion's key as an audit or activity id (at most 64 characters): the key
+    itself when it fits, else its start and a hash, so a long key still has one stable id."""
+    if len(key) <= _REF_MAX_LENGTH:
+        return key
+    digest = hashlib.sha256(key.encode()).hexdigest()[:16]
+    return f"{key[: _REF_MAX_LENGTH - len(digest) - 1]}~{digest}"
 
 
 @dataclass(frozen=True)
@@ -819,9 +832,9 @@ class KpiService:
                 workspace_id=workspace_id,
                 actor_id=user.id,
                 entity_type="kpi_suggestion",
-                entity_id=key,
+                entity_id=suggestion_ref(key),
                 old={"review_state": "suggested"},
-                new={"review_state": "rejected", "name": found.name},
+                new={"review_state": "rejected", "name": found.name, "key": key},
                 at=now,
             )
             record_activity(
@@ -830,7 +843,7 @@ class KpiService:
                 actor_id=user.id,
                 verb="kpi.rejected",
                 object_type="kpi_suggestion",
-                object_id=key,
+                object_id=suggestion_ref(key),
                 object_label=found.name,
                 details={"origin": "rule"},
                 at=now,
