@@ -1,19 +1,8 @@
-import {
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { KpiSuggestionJob } from "../api/kpiSuggestions";
-import type {
-  Kpi,
-  KpiLink,
-  RejectedRuleSuggestion,
-  RuleSuggestion,
-} from "../api/kpis";
+import type { Kpi, KpiLink, RejectedRuleSuggestion, RuleSuggestion } from "../api/kpis";
 import type { Me } from "../api/queries";
 import type { SourceSystem } from "../api/systems";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
@@ -162,8 +151,7 @@ const RULE_REJECTED: RejectedRuleSuggestion = {
   decided_at: "2026-01-06T09:00:00Z",
 };
 
-const inCatalog = (kpi: Kpi) =>
-  kpi.review_state === "live" || kpi.review_state === "accepted";
+const inCatalog =(kpi: Kpi) => kpi.review_state === "live" || kpi.review_state === "accepted";
 
 const SYSTEM_FOLDER = `${PATH}?folder=systems/${CBS.id}/kpis`;
 const DW_FOLDER = `${PATH}?folder=dw/kpis`;
@@ -188,15 +176,9 @@ function backend(
       case `GET /api/v1/workspaces/${WORKSPACE_ID}`:
         return json(workspace(role));
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
+        return json({ source_analysis: [], kpis: { status: "not_started" }, dw_modeling: [] });
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/members`:
-        return json({
-          items: [{ user_id: ADA.id, display_name: ADA.display_name }],
-        });
+        return json({ items: [{ user_id: ADA.id, display_name: ADA.display_name }] });
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/data-warehouse`:
         return json({ set_up: false });
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/systems`:
@@ -241,105 +223,57 @@ async function openEditKpi() {
 
 describe("the KPIs folders", () => {
   it("lists a Source System's KPIs", async () => {
-    const requests = renderApp(
-      backend("viewer", { system: [NIM], dw: [] }),
-      SYSTEM_FOLDER,
-    );
+    const requests = renderApp(backend("viewer", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
 
     const row = await screen.findByRole("row", { name: /Net interest margin/ });
     expect(row).toHaveTextContent("CFO office");
     expect(row).toHaveTextContent("Manual");
     expect(row).toHaveTextContent("Words only");
     await waitFor(() => expect(row).toHaveTextContent("Added by Ada Lovelace"));
-    expect(
-      screen.queryByRole("button", { name: "Add KPI" }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(row).queryByRole("button", { name: "Edit" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("Only owners and editors can document KPIs."),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("tab", { name: /Suggested/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add KPI" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.getByText("Only owners and editors can document KPIs.")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Suggested/ })).not.toBeInTheDocument();
     expect(screen.queryByText("To review")).not.toBeInTheDocument();
     expect(requests.find((r) => r.path === KPIS)?.query.review).toBe("catalog");
   });
 
   it("lists every KPI of the Workspace on the Data Warehouse page, in one request", async () => {
-    const dwKpi = {
-      ...NIM,
-      id: DW_KPI_ID,
-      name: "Customer count",
-      source_system_id: null,
-    };
-    const requests = renderApp(
-      backend("viewer", { system: [], dw: [NIM, dwKpi] }),
-      DW_FOLDER,
-    );
+    const dwKpi = { ...NIM, id: DW_KPI_ID, name: "Customer count", source_system_id: null };
+    const requests = renderApp(backend("viewer", { system: [], dw: [NIM, dwKpi] }), DW_FOLDER);
 
-    const system = await screen.findByRole("row", {
-      name: /Net interest margin/,
-    });
+    const system = await screen.findByRole("row", { name: /Net interest margin/ });
     const dw = screen.getByRole("row", { name: /Customer count/ });
     await waitFor(() => expect(system).toHaveTextContent("Core Banking"));
     expect(dw).toHaveTextContent("Data Warehouse");
-    expect(
-      screen.getByRole("button", { name: "What is documented under?" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "What is documented under?" })).toBeInTheDocument();
     const lists = requests.filter((r) => r.path === KPIS);
     expect(lists).toHaveLength(1);
     expect(lists[0]!.query.data_warehouse).toBeUndefined();
     expect(lists[0]!.query.source_system_id).toBeUndefined();
     // viewers: the KPIs tab only, but the filter is theirs too
-    expect(
-      screen.queryByRole("tab", { name: /Suggested/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Suggested/ })).not.toBeInTheDocument();
     expect(lists[0]!.query.rule_suggestions).toBeUndefined();
     const filter = screen.getByRole("combobox", { name: "Documented under" });
     fireEvent.change(filter, { target: { value: "dw" } });
-    expect(
-      screen.queryByRole("row", { name: /Net interest margin/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Net interest margin/ })).not.toBeInTheDocument();
     fireEvent.change(filter, { target: { value: CBS.id } });
-    expect(
-      screen.getByRole("row", { name: /Net interest margin/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("row", { name: /Customer count/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /Net interest margin/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Customer count/ })).not.toBeInTheDocument();
   });
 
   it("combines the system filter with the origin chips and the search", async () => {
-    const dwAi = {
-      ...AI_KPI,
-      id: DW_KPI_ID,
-      name: "Cross-sell ratio",
-      source_system_id: null,
-    };
-    renderApp(
-      backend("editor", { system: [], dw: [NIM, AI_KPI, dwAi] }),
-      DW_FOLDER,
-    );
+    const dwAi = { ...AI_KPI, id: DW_KPI_ID, name: "Cross-sell ratio", source_system_id: null };
+    renderApp(backend("editor", { system: [], dw: [NIM, AI_KPI, dwAi] }), DW_FOLDER);
 
     await screen.findByRole("row", { name: /Net interest margin/ });
-    fireEvent.change(
-      screen.getByRole("combobox", { name: "Documented under" }),
-      {
-        target: { value: "dw" },
-      },
-    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Documented under" }), {
+      target: { value: "dw" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "AI" }));
-    expect(
-      screen.getByRole("row", { name: /Cross-sell ratio/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("row", { name: /Cost to income/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("row", { name: /Net interest margin/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /Cross-sell ratio/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Cost to income/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Net interest margin/ })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search KPIs" }), {
       target: { value: "nothing like this" },
     });
@@ -350,15 +284,9 @@ describe("the KPIs folders", () => {
     renderApp(backend("editor", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
 
     await screen.findByRole("row", { name: /Net interest margin/ });
-    expect(
-      screen.queryByRole("combobox", { name: "Documented under" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Rule" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("columnheader", { name: /Documented under/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Documented under" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /Documented under/ })).not.toBeInTheDocument();
   });
 
   it("shows an empty state", async () => {
@@ -375,129 +303,81 @@ describe("the KPIs folders", () => {
 
     const kpisTab = await screen.findByRole("tab", { name: /^KPIs/ });
     await waitFor(() => expect(kpisTab).toHaveTextContent("2"));
-    expect(screen.getByRole("tab", { name: /^Suggested/ })).toHaveTextContent(
-      "1",
-    );
-    expect(screen.getByRole("tab", { name: /^Accepted/ })).toHaveTextContent(
-      "1",
-    );
-    expect(screen.getByRole("tab", { name: /^Rejected/ })).toHaveTextContent(
-      "1",
-    );
+    expect(screen.getByRole("tab", { name: /^Suggested/ })).toHaveTextContent("1");
+    expect(screen.getByRole("tab", { name: /^Accepted/ })).toHaveTextContent("1");
+    expect(screen.getByRole("tab", { name: /^Rejected/ })).toHaveTextContent("1");
     expect(screen.getByText("To review")).toBeInTheDocument();
     expect(screen.getByText("1 added by hand")).toBeInTheDocument();
     await waitFor(() =>
-      expect(
-        screen.getByRole("row", { name: /Cost to income/ }),
-      ).toHaveTextContent("Accepted by Ada Lovelace"),
+      expect(screen.getByRole("row", { name: /Cost to income/ })).toHaveTextContent(
+        "Accepted by Ada Lovelace",
+      ),
     );
-    expect(
-      screen.queryByRole("row", { name: /Dormant account rate/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Dormant account rate/ })).not.toBeInTheDocument();
   });
 
   it("filters by origin and searches the name, definition and owner", async () => {
-    renderApp(
-      backend("editor", { system: [NIM, AI_KPI], dw: [] }),
-      SYSTEM_FOLDER,
-    );
+    renderApp(backend("editor", { system: [NIM, AI_KPI], dw: [] }), SYSTEM_FOLDER);
 
     await screen.findByRole("row", { name: /Cost to income/ });
     fireEvent.click(screen.getByRole("button", { name: "AI" }));
-    expect(
-      screen.queryByRole("row", { name: /Net interest margin/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Net interest margin/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search KPIs" }), {
       target: { value: "operating cost" },
     });
-    expect(
-      screen.getByRole("row", { name: /Cost to income/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("row", { name: /Net interest margin/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /Cost to income/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Net interest margin/ })).not.toBeInTheDocument();
   });
 
   it("accepts a suggestion from the Suggested tab", async () => {
     const requests = renderApp(
       backend("editor", { system: [NIM, SUGGESTED], dw: [] }, (r) =>
         r.method === "POST" && r.path === `${KPIS}/${SUGGESTED.id}/accept`
-          ? json({
-              ...SUGGESTED,
-              review_state: "accepted",
-              decision: "accepted",
-            })
+          ? json({ ...SUGGESTED, review_state: "accepted", decision: "accepted" })
           : undefined,
       ),
       SYSTEM_FOLDER,
     );
 
     fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Suggested/ }));
-    const row = await screen.findByRole("row", {
-      name: /Dormant account rate/,
-    });
+    const row = await screen.findByRole("row", { name: /Dormant account rate/ });
     expect(row).toHaveTextContent("accounts.last_txn_date measures dormancy.");
-    expect(
-      screen.getByRole("columnheader", { name: /Feasibility/ }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Feasibility/ })).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Accept" }));
 
     expect(
-      await screen.findByText(
-        "Dormant account rate accepted. It is now in KPIs.",
-      ),
+      await screen.findByText("Dormant account rate accepted. It is now in KPIs."),
     ).toBeInTheDocument();
-    expect(
-      requests.some((r) => r.method === "POST" && r.path.endsWith("/accept")),
-    ).toBe(true);
+    expect(requests.some((r) => r.method === "POST" && r.path.endsWith("/accept"))).toBe(true);
   });
 
   it("rejects a suggestion, and accepts a rejected one after all", async () => {
     const requests = renderApp(
       backend("editor", { system: [SUGGESTED, REJECTED], dw: [] }, (r) =>
-        r.method === "POST"
-          ? json({ ...SUGGESTED, review_state: "rejected" })
-          : undefined,
+        r.method === "POST" ? json({ ...SUGGESTED, review_state: "rejected" }) : undefined,
       ),
       SYSTEM_FOLDER,
     );
 
     fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Suggested/ }));
-    const row = await screen.findByRole("row", {
-      name: /Dormant account rate/,
-    });
+    const row = await screen.findByRole("row", { name: /Dormant account rate/ });
     fireEvent.click(within(row).getByRole("button", { name: "Reject" }));
-    expect(
-      await screen.findByText("Dormant account rate rejected."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Dormant account rate rejected.")).toBeInTheDocument();
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: /^Rejected/ }));
-    const rejected = await screen.findByRole("row", {
-      name: /Branch cash utilisation/,
-    });
-    await waitFor(() =>
-      expect(rejected).toHaveTextContent("Rejected by Ada Lovelace"),
-    );
-    fireEvent.click(
-      within(rejected).getByRole("button", { name: "Accept after all" }),
-    );
+    const rejected = await screen.findByRole("row", { name: /Branch cash utilisation/ });
+    await waitFor(() => expect(rejected).toHaveTextContent("Rejected by Ada Lovelace"));
+    fireEvent.click(within(rejected).getByRole("button", { name: "Accept after all" }));
 
     await waitFor(() =>
-      expect(
-        requests.some((r) => r.path === `${KPIS}/${REJECTED.id}/accept`),
-      ).toBe(true),
+      expect(requests.some((r) => r.path === `${KPIS}/${REJECTED.id}/accept`)).toBe(true),
     );
-    expect(
-      requests.some((r) => r.path === `${KPIS}/${SUGGESTED.id}/reject`),
-    ).toBe(true);
+    expect(requests.some((r) => r.path === `${KPIS}/${SUGGESTED.id}/reject`)).toBe(true);
   });
 
   it("opens an AI KPI's details in a side panel with its rationale and actions", async () => {
-    renderApp(
-      backend("editor", { system: [NIM, AI_KPI], dw: [] }),
-      SYSTEM_FOLDER,
-    );
+    renderApp(backend("editor", { system: [NIM, AI_KPI], dw: [] }), SYSTEM_FOLDER);
 
     const ai = await screen.findByRole("row", { name: /Cost to income/ });
     expect(ai).toHaveTextContent("AI");
@@ -508,51 +388,31 @@ describe("the KPIs folders", () => {
       "The ledger holds cost and income columns.",
     );
     expect(
-      within(panel).getByText(
-        "Not yet. The AI proposes it once the Data Warehouse exists.",
-      ),
+      within(panel).getByText("Not yet. The AI proposes it once the Data Warehouse exists."),
     ).toBeInTheDocument();
-    expect(
-      within(panel).getByRole("button", { name: "Edit" }),
-    ).toBeInTheDocument();
-    expect(
-      within(panel).getByRole("button", { name: "Delete" }),
-    ).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Delete" })).toBeInTheDocument();
   });
 
   it("shows a viewer a KPI's details read-only", async () => {
     renderApp(backend("viewer", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Net interest margin" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Net interest margin" }));
 
-    const details = await screen.findByRole("dialog", {
-      name: "Net interest margin",
-    });
-    expect(
-      within(details).getByText("Interest earned minus interest paid"),
-    ).toBeInTheDocument();
+    const details = await screen.findByRole("dialog", { name: "Net interest margin" });
+    expect(within(details).getByText("Interest earned minus interest paid")).toBeInTheDocument();
     expect(within(details).getByText("FY2027: 3.2%")).toBeInTheDocument();
-    expect(
-      within(details).queryByRole("button", { name: "Edit" }),
-    ).not.toBeInTheDocument();
+    expect(within(details).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
   it("explains a column in a tooltip on keyboard focus", async () => {
     renderApp(backend("editor", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
 
-    const info = await screen.findByRole("button", {
-      name: "What is formula?",
-    });
+    const info = await screen.findByRole("button", { name: "What is formula?" });
     fireEvent.focus(info);
 
     expect(
-      (
-        await screen.findAllByText(
-          /Only the formula in words. SQL can be added once/,
-        )
-      ).length,
+      (await screen.findAllByText(/Only the formula in words. SQL can be added once/)).length,
     ).toBeGreaterThan(0);
   });
 });
@@ -575,15 +435,9 @@ describe("documenting a KPI", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Net interest margin" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Unit/), {
-      target: { value: "%" },
-    });
-    fireEvent.change(within(form).getByLabelText("Target label"), {
-      target: { value: "FY2027" },
-    });
-    fireEvent.change(within(form).getByLabelText("Target value"), {
-      target: { value: "3.2%" },
-    });
+    fireEvent.change(within(form).getByLabelText(/^Unit/), { target: { value: "%" } });
+    fireEvent.change(within(form).getByLabelText("Target label"), { target: { value: "FY2027" } });
+    fireEvent.change(within(form).getByLabelText("Target value"), { target: { value: "3.2%" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add target" }));
     // The second row is left empty, so it is ignored; the third is filled.
     fireEvent.click(within(form).getByRole("button", { name: "Add target" }));
@@ -593,9 +447,7 @@ describe("documenting a KPI", () => {
     fireEvent.change(values[2]!, { target: { value: "3.4%" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add KPI" }));
 
-    expect(
-      await screen.findByText("Net interest margin added."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Net interest margin added.")).toBeInTheDocument();
     expect(requests.find((r) => r.method === "POST")?.body).toEqual({
       name: "Net interest margin",
       source_system_id: CBS.id,
@@ -623,28 +475,18 @@ describe("documenting a KPI", () => {
       DW_FOLDER,
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Add cross-system KPI" }),
-    );
-    const form = await screen.findByRole("dialog", {
-      name: "Add cross-system KPI",
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "Add cross-system KPI" }));
+    const form = await screen.findByRole("dialog", { name: "Add cross-system KPI" });
     expect(
       within(form).getByText(
         "Document a KPI that needs more than one Source System: what it means and how it is calculated.",
       ),
     ).toBeInTheDocument();
     expect(form).toHaveTextContent("Documented under Data Warehouse");
-    fireEvent.change(within(form).getByLabelText("Name"), {
-      target: { value: "Customer count" },
-    });
-    fireEvent.click(
-      within(form).getByRole("button", { name: "Add cross-system KPI" }),
-    );
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Customer count" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add cross-system KPI" }));
 
-    await waitFor(() =>
-      expect(requests.some((r) => r.method === "POST")).toBe(true),
-    );
+    await waitFor(() => expect(requests.some((r) => r.method === "POST")).toBe(true));
     expect(requests.find((r) => r.method === "POST")?.body).toMatchObject({
       name: "Customer count",
       source_system_id: null,
@@ -652,18 +494,11 @@ describe("documenting a KPI", () => {
   });
 
   it("refuses a target with only a label or a value without asking the server", async () => {
-    const requests = renderApp(
-      backend("editor", { system: [], dw: [] }),
-      SYSTEM_FOLDER,
-    );
+    const requests = renderApp(backend("editor", { system: [], dw: [] }), SYSTEM_FOLDER);
 
     const form = await openAddKpi();
-    fireEvent.change(within(form).getByLabelText("Name"), {
-      target: { value: "X" },
-    });
-    fireEvent.change(within(form).getByLabelText("Target label"), {
-      target: { value: "FY2027" },
-    });
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "X" } });
+    fireEvent.change(within(form).getByLabelText("Target label"), { target: { value: "FY2027" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add KPI" }));
 
     expect(await within(form).findByRole("alert")).toHaveTextContent(
@@ -678,15 +513,8 @@ describe("documenting a KPI", () => {
     const form = await openAddKpi();
     expect(form).toHaveTextContent("Documented under");
     expect(form).toHaveTextContent(CBS.name);
-    for (const heading of [
-      "What it measures",
-      "How it is calculated",
-      "Ownership",
-      "Targets",
-    ]) {
-      expect(
-        within(form).getByRole("heading", { name: new RegExp(heading) }),
-      ).toBeInTheDocument();
+    for (const heading of ["What it measures", "How it is calculated", "Ownership", "Targets"]) {
+      expect(within(form).getByRole("heading", { name: new RegExp(heading) })).toBeInTheDocument();
     }
     expect(within(form).getByLabelText(/^Aggregation/)).toBeInTheDocument();
     expect(within(form).getAllByLabelText("Target label")).toHaveLength(1);
@@ -701,38 +529,14 @@ describe("documenting a KPI", () => {
         .getAllByRole("option")
         .map((o) => o.textContent);
     expect(names(/^Aggregation/)).toEqual([
-      "Choose…",
-      "Sum",
-      "Average",
-      "Count",
-      "Count distinct",
-      "Minimum",
-      "Maximum",
-      "Ratio",
-      "Percentage",
-      "Growth (period over period)",
-      "Other…",
+      "Choose…", "Sum", "Average", "Count", "Count distinct", "Minimum", "Maximum", "Ratio",
+      "Percentage", "Growth (period over period)", "Other…",
     ]);
-    expect(names(/^Unit/).slice(0, 6)).toEqual([
-      "Choose…",
-      "SAR",
-      "USD",
-      "EUR",
-      "EGP",
-      "%",
-    ]);
+    expect(names(/^Unit/).slice(0, 6)).toEqual(["Choose…", "SAR", "USD", "EUR", "EGP", "%"]);
     expect(names(/^Unit/).at(-1)).toBe("Other…");
     expect(names(/^Refresh frequency/)).toEqual([
-      "Choose…",
-      "Real time",
-      "Hourly",
-      "Daily",
-      "Weekly",
-      "Monthly",
-      "Quarterly",
-      "Yearly",
-      "On demand",
-      "Other…",
+      "Choose…", "Real time", "Hourly", "Daily", "Weekly", "Monthly", "Quarterly", "Yearly",
+      "On demand", "Other…",
     ]);
   });
 
@@ -745,15 +549,9 @@ describe("documenting a KPI", () => {
     );
 
     const form = await openAddKpi();
-    fireEvent.change(within(form).getByLabelText("Name"), {
-      target: { value: "X" },
-    });
-    expect(
-      within(form).queryByLabelText("Other aggregation"),
-    ).not.toBeInTheDocument();
-    fireEvent.change(within(form).getByLabelText(/^Aggregation/), {
-      target: { value: "__other" },
-    });
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "X" } });
+    expect(within(form).queryByLabelText("Other aggregation")).not.toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText(/^Aggregation/), { target: { value: "__other" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add KPI" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(
       "Type the aggregation, or choose one from the list.",
@@ -764,12 +562,8 @@ describe("documenting a KPI", () => {
       target: { value: "Median" },
     });
     fireEvent.click(within(form).getByRole("button", { name: "Add KPI" }));
-    await waitFor(() =>
-      expect(requests.some((r) => r.method === "POST")).toBe(true),
-    );
-    expect(requests.find((r) => r.method === "POST")?.body).toMatchObject({
-      aggregation: "Median",
-    });
+    await waitFor(() => expect(requests.some((r) => r.method === "POST")).toBe(true));
+    expect(requests.find((r) => r.method === "POST")?.body).toMatchObject({ aggregation: "Median" });
   });
 
   it("suggests the owners already on the page", async () => {
@@ -778,11 +572,9 @@ describe("documenting a KPI", () => {
     const form = await openAddKpi();
     const owner = within(form).getByLabelText(/^Owner/);
     const list = document.getElementById(owner.getAttribute("list") ?? "");
-    expect(
-      [...(list?.querySelectorAll("option") ?? [])].map((o) =>
-        o.getAttribute("value"),
-      ),
-    ).toEqual(["CFO office"]);
+    expect([...(list?.querySelectorAll("option") ?? [])].map((o) => o.getAttribute("value"))).toEqual(
+      ["CFO office"],
+    );
   });
 
   it("removes a target row", async () => {
@@ -790,12 +582,8 @@ describe("documenting a KPI", () => {
 
     const form = await openEditKpi();
     expect(within(form).getByLabelText("Target label")).toHaveValue("FY2027");
-    fireEvent.click(
-      within(form).getByRole("button", { name: "Remove target" }),
-    );
-    expect(
-      within(form).queryByLabelText("Target label"),
-    ).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: "Remove target" }));
+    expect(within(form).queryByLabelText("Target label")).not.toBeInTheDocument();
   });
 });
 
@@ -803,17 +591,13 @@ describe("editing a KPI", () => {
   it("lets an editor rename a KPI", async () => {
     const requests = renderApp(
       backend("editor", { system: [NIM], dw: [] }, (r) =>
-        r.method === "PATCH"
-          ? json({ ...NIM, name: "NIM", version: 2 })
-          : undefined,
+        r.method === "PATCH" ? json({ ...NIM, name: "NIM", version: 2 }) : undefined,
       ),
       SYSTEM_FOLDER,
     );
 
     const form = await openEditKpi();
-    fireEvent.change(within(form).getByLabelText(/^Name/), {
-      target: { value: "NIM" },
-    });
+    fireEvent.change(within(form).getByLabelText(/^Name/), { target: { value: "NIM" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -829,13 +613,9 @@ describe("editing a KPI", () => {
     const form = await openEditKpi();
     // NIM stores "ratio" and "monthly", which are not the list's exact spellings.
     expect(within(form).getByLabelText(/^Aggregation/)).toHaveValue("__other");
-    expect(within(form).getByLabelText("Other aggregation")).toHaveValue(
-      "ratio",
-    );
+    expect(within(form).getByLabelText("Other aggregation")).toHaveValue("ratio");
     expect(within(form).getByLabelText(/^Unit/)).toHaveValue("%");
-    expect(within(form).getByLabelText("Other refresh frequency")).toHaveValue(
-      "monthly",
-    );
+    expect(within(form).getByLabelText("Other refresh frequency")).toHaveValue("monthly");
   });
 
   it("tells the editor when someone else changed the KPI first", async () => {
@@ -867,17 +647,13 @@ describe("editing a KPI", () => {
     const row = await screen.findByRole("row", { name: /Cost to income/ });
     openMenu(within(row).getByRole("button", { name: /^Actions for / }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Delete Cost to income?",
-    });
+    const dialog = await screen.findByRole("dialog", { name: "Delete Cost to income?" });
     expect(dialog).toHaveTextContent(
       /came from a suggestion. It moves to Rejected as “Removed by you”/,
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete KPI" }));
 
-    expect(
-      await screen.findByText("Cost to income moved to Rejected."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Cost to income moved to Rejected.")).toBeInTheDocument();
   });
 
   it("deletes a KPI added by hand for good", async () => {
@@ -895,34 +671,23 @@ describe("editing a KPI", () => {
     const row = await screen.findByRole("row", { name: /Net interest margin/ });
     openMenu(within(row).getByRole("button", { name: /^Actions for / }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Delete Net interest margin?",
-    });
-    expect(dialog).toHaveTextContent(
-      "This KPI was added by hand. It is removed for good.",
-    );
+    const dialog = await screen.findByRole("dialog", { name: "Delete Net interest margin?" });
+    expect(dialog).toHaveTextContent("This KPI was added by hand. It is removed for good.");
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete KPI" }));
 
     await waitFor(() =>
-      expect(
-        screen.queryByRole("row", { name: /Net interest margin/ }),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryByRole("row", { name: /Net interest margin/ })).not.toBeInTheDocument(),
     );
-    expect(
-      requests.some(
-        (r) => r.method === "DELETE" && r.path === `${KPIS}/${NIM.id}`,
-      ),
-    ).toBe(true);
+    expect(requests.some((r) => r.method === "DELETE" && r.path === `${KPIS}/${NIM.id}`)).toBe(
+      true,
+    );
     expect(await screen.findByText(/No KPIs yet/)).toBeInTheDocument();
   });
 });
 
 describe("rule suggestions on the Data Warehouse page", () => {
-  const ruleBackend = (
-    handle?: (r: ApiRequest) => Response | undefined,
-    kpis: Kpi[] = [],
-  ) =>
+  const ruleBackend = (handle?: (r: ApiRequest) => Response | undefined, kpis: Kpi[] = []) =>
     backend("editor", { system: [], dw: kpis }, handle, {
       open: [RULE],
       rejected: [RULE_REJECTED],
@@ -938,29 +703,19 @@ describe("rule suggestions on the Data Warehouse page", () => {
     const suggested = await screen.findByRole("tab", { name: /^Suggested/ });
     await waitFor(() => expect(suggested).toHaveTextContent("1"));
     fireEvent.mouseDown(suggested);
-    const row = await screen.findByRole("row", {
-      name: /Sum of amount \(fact_loan\)/,
-    });
+    const row = await screen.findByRole("row", { name: /Sum of amount \(fact_loan\)/ });
     expect(row).toHaveTextContent("Rule");
     expect(row).toHaveTextContent("Data Warehouse");
     expect(row).toHaveTextContent("Needs mapping");
-    fireEvent.click(
-      within(row).getByRole("button", { name: "Sum of amount (fact_loan)" }),
-    );
-    const panel = await screen.findByRole("dialog", {
-      name: "Sum of amount (fact_loan)",
-    });
+    fireEvent.click(within(row).getByRole("button", { name: "Sum of amount (fact_loan)" }));
+    const panel = await screen.findByRole("dialog", { name: "Sum of amount (fact_loan)" });
     expect(within(panel).getByText(/SELECT SUM\(amount\)/)).toBeInTheDocument();
-    expect(
-      within(panel).getByText("core.fact_loan.amount"),
-    ).toBeInTheDocument();
+    expect(within(panel).getByText("core.fact_loan.amount")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: /^Rejected/ }));
     const rejected = await screen.findByRole("row", { name: /Average of fee/ });
-    await waitFor(() =>
-      expect(rejected).toHaveTextContent("Rejected by Ada Lovelace"),
-    );
+    await waitFor(() => expect(rejected).toHaveTextContent("Rejected by Ada Lovelace"));
     // one request for the page, and none for a suggestion's links
     expect(requests.filter((r) => r.path === KPIS)).toHaveLength(1);
     expect(requests.some((r) => r.path.includes("/links"))).toBe(false);
@@ -974,13 +729,9 @@ describe("rule suggestions on the Data Warehouse page", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Accept" }));
 
     expect(
-      await screen.findByText(
-        "Sum of amount (fact_loan) accepted. It is now in KPIs.",
-      ),
+      await screen.findByText("Sum of amount (fact_loan) accepted. It is now in KPIs."),
     ).toBeInTheDocument();
-    expect(
-      requests.find((r) => r.path === `${KPIS}/suggestions/accept`)?.body,
-    ).toEqual({
+    expect(requests.find((r) => r.path === `${KPIS}/suggestions/accept`)?.body).toEqual({
       key: RULE.key,
     });
   });
@@ -998,24 +749,16 @@ describe("rule suggestions on the Data Warehouse page", () => {
     fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Suggested/ }));
     const row = await screen.findByRole("row", { name: /Sum of amount/ });
     fireEvent.click(within(row).getByRole("button", { name: "Reject" }));
-    expect(
-      await screen.findByText("Sum of amount (fact_loan) rejected."),
-    ).toBeInTheDocument();
-    expect(
-      requests.find((r) => r.path === `${KPIS}/suggestions/dismiss`)?.body,
-    ).toEqual({
+    expect(await screen.findByText("Sum of amount (fact_loan) rejected.")).toBeInTheDocument();
+    expect(requests.find((r) => r.path === `${KPIS}/suggestions/dismiss`)?.body).toEqual({
       key: RULE.key,
     });
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: /^Rejected/ }));
     const rejected = await screen.findByRole("row", { name: /Average of fee/ });
-    fireEvent.click(
-      within(rejected).getByRole("button", { name: "Accept after all" }),
-    );
+    fireEvent.click(within(rejected).getByRole("button", { name: "Accept after all" }));
     await waitFor(() =>
-      expect(
-        requests.find((r) => r.path === `${KPIS}/suggestions/accept`)?.body,
-      ).toEqual({
+      expect(requests.find((r) => r.path === `${KPIS}/suggestions/accept`)?.body).toEqual({
         key: RULE_REJECTED.key,
       }),
     );
@@ -1032,32 +775,23 @@ describe("rule suggestions on the Data Warehouse page", () => {
       decision: "accepted",
     };
     const requests = renderApp(
-      ruleBackend(
-        (r) => (r.method === "DELETE" ? noContent() : undefined),
-        [accepted],
-      ),
+      ruleBackend((r) => (r.method === "DELETE" ? noContent() : undefined), [accepted]),
       DW_FOLDER,
     );
 
     const row = await screen.findByRole("row", { name: /Sum of fee/ });
     openMenu(within(row).getByRole("button", { name: /^Actions for / }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Delete Sum of fee (fact_loan)?",
-    });
-    expect(dialog).toHaveTextContent(
-      "It moves to Rejected as “Removed by you”",
-    );
+    const dialog = await screen.findByRole("dialog", { name: "Delete Sum of fee (fact_loan)?" });
+    expect(dialog).toHaveTextContent("It moves to Rejected as “Removed by you”");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete KPI" }));
 
     expect(
       await screen.findByText("Sum of fee (fact_loan) moved to Rejected."),
     ).toBeInTheDocument();
-    expect(
-      requests.some(
-        (r) => r.method === "DELETE" && r.path === `${KPIS}/${DW_KPI_ID}`,
-      ),
-    ).toBe(true);
+    expect(requests.some((r) => r.method === "DELETE" && r.path === `${KPIS}/${DW_KPI_ID}`)).toBe(
+      true,
+    );
   });
 });
 
@@ -1076,11 +810,7 @@ describe("suggesting KPIs with the AI", () => {
   });
 
   /** The job endpoints: GET answers `before` until a job starts, then `after`. */
-  function jobs(
-    before: KpiSuggestionJob | null,
-    after: KpiSuggestionJob,
-    onEnd?: () => void,
-  ) {
+  function jobs(before: KpiSuggestionJob | null, after: KpiSuggestionJob, onEnd?: () => void) {
     let started = false;
     return (r: ApiRequest) => {
       if (r.path !== JOBS) {
@@ -1100,31 +830,21 @@ describe("suggesting KPIs with the AI", () => {
   it("shows owners and editors the button, never viewers", async () => {
     renderApp(backend("viewer", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
     await screen.findByRole("row", { name: /Net interest margin/ });
-    expect(
-      screen.queryByRole("button", { name: "Suggest KPIs" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suggest KPIs" })).not.toBeInTheDocument();
   });
 
   it("disables the button while a job runs and says what the AI reads", async () => {
     renderApp(
-      backend(
-        "editor",
-        { system: [NIM, REJECTED], dw: [] },
-        jobs(job({}), job({})),
-      ),
+      backend("editor", { system: [NIM, REJECTED], dw: [] }, jobs(job({}), job({}))),
       SYSTEM_FOLDER,
     );
 
     const button = await screen.findByRole("button", { name: "Suggesting…" });
     expect(button).toBeDisabled();
     const status = await screen.findByRole("status");
-    await waitFor(() =>
-      expect(status).toHaveTextContent("Suggesting KPIs for Core Banking…"),
-    );
+    await waitFor(() => expect(status).toHaveTextContent("Suggesting KPIs for Core Banking…"));
     expect(status).toHaveTextContent("the 2 KPIs already here (1 rejected)");
-    expect(status).toHaveTextContent(
-      "You can leave this page; the job keeps running.",
-    );
+    expect(status).toHaveTextContent("You can leave this page; the job keeps running.");
   });
 
   it("reports new suggestions, counts the dropped ones and shows the Suggested tab", async () => {
@@ -1133,15 +853,11 @@ describe("suggesting KPIs with the AI", () => {
       backend(
         "editor",
         { system, dw: [] },
-        jobs(
-          null,
-          job({ status: "succeeded", created: 1, dropped: 1, skipped: 0 }),
-          () => {
-            if (!system.includes(SUGGESTED)) {
-              system.push(SUGGESTED);
-            }
-          },
-        ),
+        jobs(null, job({ status: "succeeded", created: 1, dropped: 1, skipped: 0 }), () => {
+          if (!system.includes(SUGGESTED)) {
+            system.push(SUGGESTED);
+          }
+        }),
       ),
       SYSTEM_FOLDER,
     );
@@ -1159,12 +875,8 @@ describe("suggesting KPIs with the AI", () => {
         "true",
       ),
     );
-    expect(
-      await screen.findByRole("row", { name: /Dormant account rate/ }),
-    ).toBeInTheDocument();
-    expect(requests.some((r) => r.method === "POST" && r.path === JOBS)).toBe(
-      true,
-    );
+    expect(await screen.findByRole("row", { name: /Dormant account rate/ })).toBeInTheDocument();
+    expect(requests.some((r) => r.method === "POST" && r.path === JOBS)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("1 new KPI suggested")).not.toBeInTheDocument();
   });
@@ -1174,26 +886,18 @@ describe("suggesting KPIs with the AI", () => {
       backend(
         "editor",
         { system: [NIM, REJECTED], dw: [] },
-        jobs(
-          null,
-          job({ status: "succeeded", created: 0, dropped: 0, skipped: 0 }),
-        ),
+        jobs(null, job({ status: "succeeded", created: 0, dropped: 0, skipped: 0 })),
       ),
       SYSTEM_FOLDER,
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Suggest KPIs" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Suggest KPIs" }));
 
     const title = await screen.findByText("No new KPIs to suggest");
     expect(title.closest("[role=status]")).toHaveTextContent(
       "The AI found nothing that differs from the 2 KPIs already here, including rejected ones.",
     );
-    expect(screen.getByRole("tab", { name: /^KPIs/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByRole("tab", { name: /^KPIs/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Suggest KPIs" })).toBeEnabled();
   });
 
@@ -1207,30 +911,17 @@ describe("suggesting KPIs with the AI", () => {
       SYSTEM_FOLDER,
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Suggest KPIs" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Suggest KPIs" }));
 
     const title = await screen.findByText("Suggesting KPIs failed");
-    expect(title.closest("[role=status]")).toHaveTextContent(
-      "No model is assigned.",
-    );
+    expect(title.closest("[role=status]")).toHaveTextContent("No model is assigned.");
   });
 
   it("shows a job that ended while the page was closed until it is dismissed", async () => {
-    const ended = job({
-      status: "succeeded",
-      created: 1,
-      dropped: 1,
-      skipped: 0,
-    });
+    const ended = job({ status: "succeeded", created: 1, dropped: 1, skipped: 0 });
     const open = () =>
       renderApp(
-        backend(
-          "editor",
-          { system: [NIM, SUGGESTED], dw: [] },
-          jobs(ended, ended),
-        ),
+        backend("editor", { system: [NIM, SUGGESTED], dw: [] }, jobs(ended, ended)),
         SYSTEM_FOLDER,
       );
     open();
@@ -1253,54 +944,35 @@ describe("suggesting KPIs with the AI", () => {
     await screen.findByRole("button", { name: "Suggest KPIs" });
     await screen.findByRole("tab", { name: /^Suggested/ });
     expect(screen.queryByText("1 new KPI suggested")).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^KPIs/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByRole("tab", { name: /^KPIs/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("disables the button in an archived Workspace", async () => {
-    const live = backend(
-      "editor",
-      { system: [NIM], dw: [] },
-      jobs(null, job({})),
-    );
+    const live = backend("editor", { system: [NIM], dw: [] }, jobs(null, job({})));
     renderApp(
       (r) =>
         r.method === "GET" && r.path === `/api/v1/workspaces/${WORKSPACE_ID}`
-          ? json({
-              ...workspace("editor"),
-              status: "archived",
-              archived_at: "2026-02-01T09:00:00Z",
-            })
+          ? json({ ...workspace("editor"), status: "archived", archived_at: "2026-02-01T09:00:00Z" })
           : live(r),
       SYSTEM_FOLDER,
     );
 
-    expect(
-      await screen.findByRole("button", { name: "Suggest KPIs" }),
-    ).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Suggest KPIs" })).toBeDisabled();
   });
 
   it("lists the tables a suggestion is based on in its details", async () => {
     renderApp(
       backend("editor", {
-        system: [
-          { ...SUGGESTED, based_on: ["core.accounts", "core.transactions"] },
-        ],
+        system: [{ ...SUGGESTED, based_on: ["core.accounts", "core.transactions"] }],
         dw: [],
       }),
       SYSTEM_FOLDER,
     );
 
     fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Suggested/ }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Dormant account rate" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Dormant account rate" }));
 
-    const panel = await screen.findByRole("dialog", {
-      name: "Dormant account rate",
-    });
+    const panel = await screen.findByRole("dialog", { name: "Dormant account rate" });
     const list = within(panel).getByText("Based on").parentElement!;
     expect(within(list).getByText("core.accounts")).toBeInTheDocument();
     expect(within(list).getByText("core.transactions")).toBeInTheDocument();
@@ -1334,50 +1006,32 @@ describe("suggesting KPIs with the AI", () => {
         backend(
           "editor",
           { system: [], dw: [NIM] },
-          dwJobs(null, job({}), {
-            available: false,
-            source_systems: 1,
-            dw_model: false,
-          }),
+          dwJobs(null, job({}), { available: false, source_systems: 1, dw_model: false }),
         ),
         DW_FOLDER,
       );
 
-      const button = await screen.findByRole("button", {
-        name: "Suggest cross-system KPIs",
-      });
-      await waitFor(() =>
-        expect(button).toHaveAttribute("aria-disabled", "true"),
-      );
+      const button = await screen.findByRole("button", { name: "Suggest cross-system KPIs" });
+      await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
       expect(button).toBeEnabled();
       fireEvent.focus(button);
-      expect(
-        (await screen.findAllByText("Not available yet")).length,
-      ).toBeGreaterThan(0);
+      expect((await screen.findAllByText("Not available yet")).length).toBeGreaterThan(0);
       expect(
         screen.getAllByText(
           "Cross-system KPIs need at least two Source Systems or a Data Warehouse model. This Workspace has one Source System and no DW model yet.",
         ).length,
       ).toBeGreaterThan(0);
       fireEvent.click(button);
-      expect(
-        requests.some((r) => r.method === "POST" && r.path === DW_JOBS),
-      ).toBe(false);
+      expect(requests.some((r) => r.method === "POST" && r.path === DW_JOBS)).toBe(false);
     });
 
     it("says what the AI reads while it runs", async () => {
       renderApp(
-        backend(
-          "editor",
-          { system: [], dw: [NIM, REJECTED] },
-          dwJobs(job({}), job({})),
-        ),
+        backend("editor", { system: [], dw: [NIM, REJECTED] }, dwJobs(job({}), job({}))),
         DW_FOLDER,
       );
 
-      expect(
-        await screen.findByRole("button", { name: "Suggesting…" }),
-      ).toBeDisabled();
+      expect(await screen.findByRole("button", { name: "Suggesting…" })).toBeDisabled();
       const status = await screen.findByText(
         "Suggesting cross-system KPIs for the Data Warehouse…",
       );
@@ -1391,27 +1045,18 @@ describe("suggesting KPIs with the AI", () => {
         backend(
           "editor",
           { system: [], dw: [NIM] },
-          dwJobs(
-            null,
-            job({ status: "succeeded", created: 2, dropped: 1, skipped: 0 }),
-          ),
+          dwJobs(null, job({ status: "succeeded", created: 2, dropped: 1, skipped: 0 })),
         ),
         DW_FOLDER,
       );
 
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: "Suggest cross-system KPIs",
-        }),
-      );
+      fireEvent.click(await screen.findByRole("button", { name: "Suggest cross-system KPIs" }));
 
       const title = await screen.findByText("2 new KPIs suggested");
       expect(title.closest("[role=status]")).toHaveTextContent(
         "They are in the Suggested tab for you to accept or reject. 1 more was dropped: it used only one Source System or named tables that don't exist.",
       );
-      expect(
-        requests.some((r) => r.method === "POST" && r.path === DW_JOBS),
-      ).toBe(true);
+      expect(requests.some((r) => r.method === "POST" && r.path === DW_JOBS)).toBe(true);
     });
 
     it("says when there is nothing new, or why it failed", async () => {
@@ -1419,45 +1064,25 @@ describe("suggesting KPIs with the AI", () => {
         backend(
           "editor",
           { system: [], dw: [NIM] },
-          dwJobs(
-            null,
-            job({ status: "succeeded", created: 0, dropped: 0, skipped: 0 }),
-          ),
+          dwJobs(null, job({ status: "succeeded", created: 0, dropped: 0, skipped: 0 })),
         ),
         DW_FOLDER,
       );
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: "Suggest cross-system KPIs",
-        }),
-      );
-      expect(
-        await screen.findByText("No new KPIs to suggest"),
-      ).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("button", { name: "Suggest cross-system KPIs" }));
+      expect(await screen.findByText("No new KPIs to suggest")).toBeInTheDocument();
 
       cleanup();
       renderApp(
         backend(
           "editor",
           { system: [], dw: [NIM] },
-          dwJobs(
-            null,
-            job({ status: "failed", error: "No model is assigned." }),
-          ),
+          dwJobs(null, job({ status: "failed", error: "No model is assigned." })),
         ),
         DW_FOLDER,
       );
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: "Suggest cross-system KPIs",
-        }),
-      );
-      const failed = await screen.findByText(
-        "Suggesting cross-system KPIs failed",
-      );
-      expect(failed.closest("[role=status]")).toHaveTextContent(
-        "No model is assigned.",
-      );
+      fireEvent.click(await screen.findByRole("button", { name: "Suggest cross-system KPIs" }));
+      const failed = await screen.findByText("Suggesting cross-system KPIs failed");
+      expect(failed.closest("[role=status]")).toHaveTextContent("No model is assigned.");
     });
   });
 });
@@ -1510,9 +1135,7 @@ describe("linking a KPI from its side panel", () => {
   it("shows the linked columns, the mark, or that the KPI is not linked", async () => {
     linking("viewer", { ...NIM, link_count: 2 }, [AMOUNT, BRANCH]);
     const panel = await openPanel(NIM.name);
-    expect(
-      await within(panel).findByText("core.fact_loan.amount"),
-    ).toBeInTheDocument();
+    expect(await within(panel).findByText("core.fact_loan.amount")).toBeInTheDocument();
     expect(within(panel).getByText("measure")).toBeInTheDocument();
     expect(within(panel).getByText("dimension")).toBeInTheDocument();
     expect(within(panel).getByText("Supported")).toBeInTheDocument();
@@ -1525,51 +1148,34 @@ describe("linking a KPI from its side panel", () => {
     });
     const marked = await openPanel(NIM.name);
     expect(
-      within(marked).getByText(
-        /the model can't compute this yet\. Needs complaint data\./,
-      ),
+      within(marked).getByText(/the model can't compute this yet\. Needs complaint data\./),
     ).toBeInTheDocument();
     expect(within(marked).getByText("Needs data")).toBeInTheDocument();
 
     cleanup();
     linking("viewer", NIM);
     const bare = await openPanel(NIM.name);
-    expect(
-      within(bare).getByText(/^Not linked to the model\./),
-    ).toBeInTheDocument();
+    expect(within(bare).getByText(/^Not linked to the model\./)).toBeInTheDocument();
     expect(within(bare).getByText("Not linked")).toBeInTheDocument();
   });
 
   it("hides Edit links from viewers and on Suggested KPIs", async () => {
     linking("viewer", NIM);
     const panel = await openPanel(NIM.name);
-    expect(
-      within(panel).queryByRole("button", { name: "Edit links" }),
-    ).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Edit links" })).not.toBeInTheDocument();
 
     cleanup();
-    renderApp(
-      backend("editor", { system: [SUGGESTED], dw: [] }),
-      `${SYSTEM_FOLDER}&tab=suggested`,
-    );
+    renderApp(backend("editor", { system: [SUGGESTED], dw: [] }), `${SYSTEM_FOLDER}&tab=suggested`);
     const suggested = await openPanel(SUGGESTED.name);
-    expect(
-      within(suggested).queryByRole("button", { name: "Edit links" }),
-    ).not.toBeInTheDocument();
+    expect(within(suggested).queryByRole("button", { name: "Edit links" })).not.toBeInTheDocument();
   });
 
   it("saves the chosen columns", async () => {
-    const requests = linking("editor", NIM, [], () =>
-      json({ version: 2, items: [AMOUNT] }),
-    );
+    const requests = linking("editor", NIM, [], () => json({ version: 2, items: [AMOUNT] }));
     const panel = await openPanel(NIM.name);
 
-    fireEvent.click(
-      await within(panel).findByRole("button", { name: "Edit links" }),
-    );
-    expect(
-      await within(panel).findByText("Core Banking · Edit links"),
-    ).toBeInTheDocument();
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit links" }));
+    expect(await within(panel).findByText("Core Banking · Edit links")).toBeInTheDocument();
     fireEvent.click(
       await within(panel).findByRole("checkbox", {
         name: "core.fact_loan.amount",
@@ -1601,30 +1207,20 @@ describe("linking a KPI from its side panel", () => {
     );
     const panel = await openPanel(NIM.name);
 
-    fireEvent.click(
-      await within(panel).findByRole("button", { name: "Edit links" }),
-    );
-    fireEvent.click(
-      await within(panel).findByLabelText(
-        "The model can't compute this KPI yet",
-      ),
-    );
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit links" }));
+    fireEvent.click(await within(panel).findByLabelText("The model can't compute this KPI yet"));
     expect(
       await within(panel).findByRole("checkbox", {
         name: "core.fact_loan.amount",
       }),
     ).toBeDisabled();
-    expect(
-      within(panel).getByText("Marked: can't compute yet"),
-    ).toBeInTheDocument();
+    expect(within(panel).getByText("Marked: can't compute yet")).toBeInTheDocument();
     fireEvent.change(within(panel).getByLabelText("What's missing"), {
       target: { value: "CRM data" },
     });
     fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
 
-    await waitFor(() =>
-      expect(requests.some((r) => r.method === "PUT")).toBe(true),
-    );
+    await waitFor(() => expect(requests.some((r) => r.method === "PUT")).toBe(true));
     expect(requests.find((r) => r.method === "PUT")?.body).toEqual({
       version: 1,
       dw_column_ids: [],
@@ -1633,21 +1229,38 @@ describe("linking a KPI from its side panel", () => {
     });
   });
 
-  it("tells the editor to reload after a version conflict", async () => {
-    linking("editor", NIM, [], () =>
-      apiError(409, "version_conflict", "Stale."),
+  it("keeps a link the picker does not list, and lets it be unticked", async () => {
+    const SYSTEM_COLUMN: KpiLink = {
+      ...AMOUNT,
+      dw_column_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      column_name: "dw_loaded_ts",
+      role: "attribute",
+    };
+    const requests = linking("editor", { ...NIM, link_count: 1 }, [SYSTEM_COLUMN], () =>
+      json({ version: 2, items: [], not_computable: false, not_computable_note: null }),
     );
     const panel = await openPanel(NIM.name);
 
-    fireEvent.click(
-      await within(panel).findByRole("button", { name: "Edit links" }),
-    );
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit links" }));
+    expect(await within(panel).findByText("Other linked columns")).toBeInTheDocument();
+    fireEvent.click(await within(panel).findByRole("checkbox", { name: "core.fact_loan.amount" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(requests.some((r) => r.method === "PUT")).toBe(true));
+    expect(requests.find((r) => r.method === "PUT")?.body).toMatchObject({
+      dw_column_ids: [SYSTEM_COLUMN.dw_column_id, AMOUNT.dw_column_id],
+    });
+  });
+
+  it("tells the editor to reload after a version conflict", async () => {
+    linking("editor", NIM, [], () => apiError(409, "version_conflict", "Stale."));
+    const panel = await openPanel(NIM.name);
+
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit links" }));
     fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
 
     expect(
-      await within(panel).findByText(
-        "This KPI changed since you opened it. Reload and try again.",
-      ),
+      await within(panel).findByText("This KPI changed since you opened it. Reload and try again."),
     ).toBeInTheDocument();
   });
 });

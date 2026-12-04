@@ -24,8 +24,7 @@ export interface KpiScope {
 }
 
 export type RuleSuggestion = components["schemas"]["KpiSuggestion"];
-export type RejectedRuleSuggestion =
-  components["schemas"]["RejectedKpiSuggestion"];
+export type RejectedRuleSuggestion = components["schemas"]["RejectedKpiSuggestion"];
 
 /** What one list request returns: the KPIs and, for the whole Workspace, the rule suggestions. */
 export interface KpiList {
@@ -34,8 +33,7 @@ export interface KpiList {
   rejectedRuleSuggestions: RejectedRuleSuggestion[];
 }
 
-const kpisKey = (workspaceId: string) =>
-  ["workspace", workspaceId, "kpis"] as const;
+const kpisKey = (workspaceId: string) => ["workspace", workspaceId, "kpis"] as const;
 
 /**
  * Every KPI of the scope, ordered by name (all pages): the KPIs tab (live and accepted), or
@@ -74,11 +72,7 @@ function useKpiListQuery<T>(
     ],
     select,
     queryFn: async (): Promise<KpiList> => {
-      const list: KpiList = {
-        kpis: [],
-        ruleSuggestions: [],
-        rejectedRuleSuggestions: [],
-      };
+      const list: KpiList = { kpis: [], ruleSuggestions: [], rejectedRuleSuggestions: [] };
       let cursor: string | undefined;
       do {
         const { data, error, response } = await client.GET(
@@ -129,8 +123,7 @@ export function useCreateKpi(workspaceId: string) {
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
   });
 }
 
@@ -142,18 +135,14 @@ export function useUpdateKpi(workspaceId: string, kpiId: string) {
     mutationFn: async (body: UpdateKpiRequest) => {
       const { data, error, response } = await client.PATCH(
         "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}",
-        {
-          params: { path: { workspace_id: workspaceId, kpi_id: kpiId } },
-          body,
-        },
+        { params: { path: { workspace_id: workspaceId, kpi_id: kpiId } }, body },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
   });
 }
 
@@ -170,8 +159,7 @@ export function useDeleteKpi(workspaceId: string, kpiId: string) {
         throw new ApiError(response.status, error.error);
       }
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
   });
 }
 
@@ -180,13 +168,7 @@ export function useDecideKpi(workspaceId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      kpiId,
-      action,
-    }: {
-      kpiId: string;
-      action: "accept" | "reject";
-    }) => {
+    mutationFn: async ({ kpiId, action }: { kpiId: string; action: "accept" | "reject" }) => {
       const path =
         action === "accept"
           ? "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}/accept"
@@ -199,8 +181,7 @@ export function useDecideKpi(workspaceId: string) {
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
   });
 }
 
@@ -209,45 +190,28 @@ export function useDecideRuleSuggestion(workspaceId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      key,
-      action,
-    }: {
-      key: string;
-      action: "accept" | "reject";
-    }) => {
+    mutationFn: async ({ key, action }: { key: string; action: "accept" | "reject" }) => {
       const params = { path: { workspace_id: workspaceId } };
       const { error, response } =
         action === "accept"
-          ? await client.POST(
-              "/api/v1/workspaces/{workspace_id}/kpis/suggestions/accept",
-              {
-                params,
-                body: { key },
-              },
-            )
-          : await client.POST(
-              "/api/v1/workspaces/{workspace_id}/kpis/suggestions/dismiss",
-              {
-                params,
-                body: { key },
-              },
-            );
+          ? await client.POST("/api/v1/workspaces/{workspace_id}/kpis/suggestions/accept", {
+              params,
+              body: { key },
+            })
+          : await client.POST("/api/v1/workspaces/{workspace_id}/kpis/suggestions/dismiss", {
+              params,
+              body: { key },
+            });
       if (error) {
         throw new ApiError(response.status, error.error);
       }
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
   });
 }
 
 /** The DW columns a KPI links to (asked only while `enabled`, e.g. its details are open). */
-export function useKpiLinks(
-  workspaceId: string,
-  kpiId: string,
-  enabled: boolean,
-) {
+export function useKpiLinks(workspaceId: string, kpiId: string, enabled: boolean) {
   const client = useApiClient();
   return useQuery({
     queryKey: [...kpisKey(workspaceId), kpiId, "links"],

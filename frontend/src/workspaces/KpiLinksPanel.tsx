@@ -3,12 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { ApiError } from "../api/client";
-import {
-  useLinkableColumns,
-  useSetKpiLinks,
-  type Kpi,
-  type KpiLink,
-} from "../api/kpis";
+import { useLinkableColumns, useSetKpiLinks, type Kpi, type KpiLink } from "../api/kpis";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
@@ -18,21 +13,15 @@ import { toast } from "../components/ui/sonner";
 import { cn } from "../lib/utils";
 import { ErrorText, monoClasses } from "./parts";
 
-const RELOAD_MESSAGE =
-  "This KPI changed since you opened it. Reload and try again.";
+const RELOAD_MESSAGE = "This KPI changed since you opened it. Reload and try again.";
 
 /** `measure` or `dimension`: every column that is not a measure reads as a dimension column. */
 export function RoleBadge({ role }: { role: string }) {
-  return role === "measure" ? (
-    <Badge variant="accent">measure</Badge>
-  ) : (
-    <Badge>dimension</Badge>
-  );
+  return role === "measure" ? <Badge variant="accent">measure</Badge> : <Badge>dimension</Badge>;
 }
 
-const columnLabel = (
-  link: Pick<KpiLink, "layer" | "table_name" | "column_name">,
-) => `${link.layer}.${link.table_name}.${link.column_name}`;
+const columnLabel = (link: Pick<KpiLink, "layer" | "table_name" | "column_name">) =>
+  `${link.layer}.${link.table_name}.${link.column_name}`;
 
 /** How a KPI stands with the model: it links a measure, is marked, or is not linked. */
 export function LinkStatusBadge({
@@ -65,9 +54,7 @@ export function LinkedColumns({
 }) {
   return (
     <section aria-label="Linked columns" className="flex flex-col gap-2">
-      <h3 className="m-0 text-xs font-medium text-subtle-foreground">
-        Linked columns
-      </h3>
+      <h3 className="m-0 text-xs font-medium text-subtle-foreground">Linked columns</h3>
       {error ? (
         <ErrorText>Could not load the links: {error.message}</ErrorText>
       ) : loading ? (
@@ -76,23 +63,21 @@ export function LinkedColumns({
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
           {links.map((link) => (
             <li key={link.dw_column_id} className="flex items-center gap-2">
-              <span className={cn(monoClasses, "text-xs")}>
-                {columnLabel(link)}
-              </span>
+              <span className={cn(monoClasses, "text-xs")}>{columnLabel(link)}</span>
               <RoleBadge role={link.role} />
             </li>
           ))}
         </ul>
       ) : kpi.not_computable ? (
         <p className="m-0 text-sm text-muted-foreground">
-          <b className="font-medium text-foreground">Marked:</b> the model
-          can&apos;t compute this yet.
+          <b className="font-medium text-foreground">Marked:</b> the model can&apos;t compute this
+          yet.
           {kpi.not_computable_note ? ` Needs ${kpi.not_computable_note}.` : ""}
         </p>
       ) : (
         <p className="m-0 text-sm text-muted-foreground">
-          Not linked to the model. Link the columns it&apos;s computed from, so
-          it can be traced and checked.
+          Not linked to the model. Link the columns it&apos;s computed from, so it can be traced and
+          checked.
         </p>
       )}
       {!loading && !error && (
@@ -108,13 +93,13 @@ export function LinkedColumns({
 export function EditLinks({
   workspaceId,
   kpi,
-  current,
+  links,
   onDone,
 }: {
   workspaceId: string;
   kpi: Kpi;
-  /** The ids of the columns the KPI links to now. */
-  current: readonly string[];
+  /** The columns the KPI links to now. */
+  links: readonly KpiLink[];
   onDone: () => void;
 }) {
   const columns = useLinkableColumns(workspaceId, true);
@@ -122,9 +107,16 @@ export function EditLinks({
   const [marked, setMarked] = useState(kpi.not_computable);
   const [note, setNote] = useState(kpi.not_computable_note ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(
-    () => new Set(current),
+    () => new Set(links.map((link) => link.dw_column_id)),
   );
   const [query, setQuery] = useState("");
+
+  // Links the picker does not list (a system column, a Core column behind a Mart one) stay
+  // on save unless unticked here.
+  const hidden = useMemo(() => {
+    const listed = new Set((columns.data ?? []).map((column) => column.dw_column_id));
+    return links.filter((link) => !listed.has(link.dw_column_id));
+  }, [columns.data, links]);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -166,8 +158,7 @@ export function EditLinks({
     );
   }
 
-  const conflict =
-    save.error instanceof ApiError && save.error.code === "version_conflict";
+  const conflict = save.error instanceof ApiError && save.error.code === "version_conflict";
   const count = marked
     ? "Marked: can't compute yet"
     : `${selected.size} ${selected.size === 1 ? "column" : "columns"} selected`;
@@ -194,13 +185,10 @@ export function EditLinks({
             onChange={(event) => setNote(event.target.value)}
           />
         )}
-        <fieldset
-          disabled={marked}
-          className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
-        >
+        <fieldset disabled={marked} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <legend className="mb-2 p-0 text-xs text-subtle-foreground">
-            Measures first, then dimension columns. Only the highest Layer that
-            holds a column is listed.
+            Measures first, then dimension columns. Only the highest Layer that holds a column is
+            listed.
           </legend>
           <Input
             type="search"
@@ -210,25 +198,16 @@ export function EditLinks({
             onChange={(event) => setQuery(event.target.value)}
           />
           {columns.isError ? (
-            <ErrorText>
-              Could not load the columns: {columns.error.message}
-            </ErrorText>
+            <ErrorText>Could not load the columns: {columns.error.message}</ErrorText>
           ) : columns.isLoading ? (
             <span className="text-sm text-muted-foreground">Loading…</span>
           ) : groups.length === 0 ? (
-            <p className="m-0 text-sm text-muted-foreground">
-              No columns to link.
-            </p>
+            <p className="m-0 text-sm text-muted-foreground">No columns to link.</p>
           ) : (
             <div className="flex flex-col gap-3">
               {groups.map(([table, items]) => (
                 <div key={table} className="flex flex-col gap-1">
-                  <h4
-                    className={cn(
-                      monoClasses,
-                      "m-0 text-xs font-medium text-subtle-foreground",
-                    )}
-                  >
+                  <h4 className={cn(monoClasses, "m-0 text-xs font-medium text-subtle-foreground")}>
                     {table}
                   </h4>
                   {items.map((column) => (
@@ -239,13 +218,9 @@ export function EditLinks({
                       <Checkbox
                         aria-label={columnLabel(column)}
                         checked={selected.has(column.dw_column_id)}
-                        onCheckedChange={(checked) =>
-                          toggle(column.dw_column_id, checked === true)
-                        }
+                        onCheckedChange={(checked) => toggle(column.dw_column_id, checked === true)}
                       />
-                      <span className={cn(monoClasses, "text-xs")}>
-                        {column.column_name}
-                      </span>
+                      <span className={cn(monoClasses, "text-xs")}>{column.column_name}</span>
                       <RoleBadge role={column.role} />
                     </label>
                   ))}
@@ -253,24 +228,36 @@ export function EditLinks({
               ))}
             </div>
           )}
+          {hidden.length > 0 && !query.trim() && (
+            <div className="flex flex-col gap-1">
+              <h4 className="m-0 text-xs font-medium text-subtle-foreground">
+                Other linked columns
+              </h4>
+              {hidden.map((column) => (
+                <label
+                  key={column.dw_column_id}
+                  className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-muted"
+                >
+                  <Checkbox
+                    aria-label={columnLabel(column)}
+                    checked={selected.has(column.dw_column_id)}
+                    onCheckedChange={(checked) => toggle(column.dw_column_id, checked === true)}
+                  />
+                  <span className={cn(monoClasses, "text-xs")}>{columnLabel(column)}</span>
+                  <RoleBadge role={column.role} />
+                </label>
+              ))}
+            </div>
+          )}
         </fieldset>
-        {save.error && (
-          <ErrorText>
-            {conflict ? RELOAD_MESSAGE : save.error.message}
-          </ErrorText>
-        )}
+        {save.error && <ErrorText>{conflict ? RELOAD_MESSAGE : save.error.message}</ErrorText>}
       </div>
       <footer className="flex items-center gap-2 border-t border-border px-5 py-3">
         <span className="mr-auto text-xs text-subtle-foreground">{count}</span>
-        <Button type="button" onClick={onDone}>
+        <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button
-          type="button"
-          variant="primary"
-          disabled={save.isPending}
-          onClick={onSave}
-        >
+        <Button type="button" variant="primary" disabled={save.isPending} onClick={onSave}>
           Save
         </Button>
       </footer>
