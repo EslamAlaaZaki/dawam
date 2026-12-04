@@ -297,7 +297,7 @@ describe("the Core overview", () => {
     renderApp(backend(all), CORE);
 
     const checks = await screen.findByRole("link", {
-      name: /^Checks: score 81/,
+      name: /^Checks score 81/,
     });
     expect(checks).toHaveAttribute(
       "href",

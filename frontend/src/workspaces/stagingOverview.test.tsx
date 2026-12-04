@@ -220,7 +220,7 @@ describe("the Staging overview", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Tables:/ })).toBeNull();
     const checks = await screen.findByRole("link", {
-      name: /^Checks: score 72/,
+      name: /^Checks score 72/,
     });
     expect(within(checks).getByText("Grade C")).toBeInTheDocument();
     // Only the staging checks count, not the core one.

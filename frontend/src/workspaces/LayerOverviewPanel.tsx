@@ -309,7 +309,7 @@ export function LayerOverviewPanel({
           name="Checks"
           label={
             scored
-              ? `Checks: score ${Math.round(scored.score ?? 0)}`
+              ? `Checks score ${Math.round(scored.score ?? 0)}`
               : "Checks: not scored"
           }
           folder={`dw/${layer}/checks`}
@@ -353,7 +353,7 @@ export function LayerOverviewPanel({
                 <TableHead className="text-end">Columns</TableHead>
                 <TableHead className="text-end">Mapped</TableHead>
                 <TableHead className="text-end">Naming issues</TableHead>
-                <TableHead className="text-end">Score</TableHead>
+                <TableHead className="text-end">Checks score</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

@@ -341,10 +341,10 @@ describe("the Core Checks page: header and score", () => {
     expect(screen.getByText(/10 tables · 112 columns/)).toHaveTextContent(
       `10 tables · 112 columns · Scored ${at("2026-12-03T10:14:00Z")}, updates after every change`,
     );
-    expect(screen.getByText("Core score")).toBeInTheDocument();
+    expect(screen.getByText("Checks score")).toBeInTheDocument();
     expect(screen.getByText("85")).toBeInTheDocument();
     expect(
-      screen.getByRole("img", { name: /^Core score over the last 3 runs/ }),
+      screen.getByRole("img", { name: /^Core checks score over the last 3 runs/ }),
     ).toBeInTheDocument();
     expect(screen.getByText("Minimum 80")).toBeInTheDocument();
   });
@@ -374,7 +374,7 @@ describe("the Core Checks page: header and score", () => {
       core,
     );
 
-    await screen.findByText("Core score");
+    await screen.findByText("Checks score");
     expect(screen.queryByText(/^Minimum/)).toBeNull();
     expect(screen.getByLabelText("Approval")).toHaveTextContent(
       "Ready to approveNo errors",

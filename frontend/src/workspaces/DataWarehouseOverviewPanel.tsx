@@ -272,7 +272,7 @@ export function DataWarehouseOverviewPanel({
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5 lg:items-start">
         <div className="flex min-w-0 flex-col lg:col-span-3">
           <Card
-            name="Data Warehouse score"
+            name="Checks score"
             label={
               overall
                 ? `Score ${Math.round(overall.score ?? 0)}${overall.grade ? `, grade ${overall.grade}` : ""}`
@@ -414,7 +414,7 @@ export function DataWarehouseOverviewPanel({
                 <TableHead className="text-end">Columns</TableHead>
                 <TableHead className="text-end">Mapped</TableHead>
                 <TableHead className="text-end">Naming issues</TableHead>
-                <TableHead className="text-end">Score</TableHead>
+                <TableHead className="text-end">Checks score</TableHead>
                 <TableHead>
                   <span className="sr-only">Open</span>
                 </TableHead>

@@ -321,7 +321,7 @@ export function StagingChecksPanel({
             className="flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4 [&_svg]:text-subtle-foreground"
           >
             <Gauge aria-hidden />
-            Staging score
+            Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
             {Math.round(value)}
@@ -346,7 +346,7 @@ export function StagingChecksPanel({
             )}
           </p>
         </div>
-        <Trend runs={runs} name="Staging score" />
+        <Trend runs={runs} name="Staging checks score" />
       </section>
 
       <section aria-labelledby="checks-title" className="flex flex-col gap-3">

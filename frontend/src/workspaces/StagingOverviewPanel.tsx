@@ -234,7 +234,7 @@ export function StagingOverviewPanel({
           name="Checks"
           label={
             scored
-              ? `Checks: score ${Math.round(scored.score ?? 0)}`
+              ? `Checks score ${Math.round(scored.score ?? 0)}`
               : "Checks: not scored"
           }
           folder="dw/staging/checks"

@@ -266,7 +266,7 @@ describe("the Data Warehouse overview", () => {
       name: "Score 84, grade B. Open Core Checks",
     });
     expect(card).toHaveAttribute("href", "?folder=dw%2Fcore%2Fchecks");
-    expect(within(card).getByText("Data Warehouse score")).toBeInTheDocument();
+    expect(within(card).getByText("Checks score")).toBeInTheDocument();
     expect(within(card).getByText("Open Core Checks")).toBeInTheDocument();
     expect(within(card).getByText("Grade B")).toBeInTheDocument();
     expect(within(card).getByText("81 · B")).toBeInTheDocument();

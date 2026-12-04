@@ -327,7 +327,7 @@ describe("the Staging Checks page", () => {
     ).toHaveTextContent(
       `Scored ${at("2026-11-30T09:42:00Z")}, updates after every change`,
     );
-    const band = screen.getByRole("region", { name: "Staging score" });
+    const band = screen.getByRole("region", { name: "Checks score" });
     expect(band).toHaveTextContent("88");
     expect(band).toHaveTextContent("/ 100");
     // 88.2 against 85 in the run before: up 3.
@@ -336,7 +336,7 @@ describe("the Staging Checks page", () => {
     );
     expect(
       within(band).getByRole("img", {
-        name: "Staging score over the last 4 runs, from 100 to 88",
+        name: "Staging checks score over the last 4 runs, from 100 to 88",
       }),
     ).toBeInTheDocument();
     expect(within(band).getByText("4 runs ago")).toBeInTheDocument();
@@ -370,7 +370,7 @@ describe("the Staging Checks page", () => {
     );
     renderApp(backend(current), PATH);
 
-    const band = await screen.findByRole("region", { name: "Staging score" });
+    const band = await screen.findByRole("region", { name: "Checks score" });
     expect(band).toHaveTextContent(
       "Capped at grade C while 1 error is unresolved. The score alone would be grade A.",
     );

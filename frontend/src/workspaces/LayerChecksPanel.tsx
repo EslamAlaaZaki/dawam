@@ -540,7 +540,7 @@ export function LayerChecksPanel({
             className="flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4 [&_svg]:text-subtle-foreground"
           >
             <Gauge aria-hidden />
-            {name} score
+            Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
             {Math.round(value)}
@@ -566,7 +566,7 @@ export function LayerChecksPanel({
             {approval}
           </p>
         </div>
-        <Trend runs={runs} name={`${name} score`} minimum={minimum} />
+        <Trend runs={runs} name={`${name} checks score`} minimum={minimum} />
       </section>
 
       <section aria-labelledby="checks-title" className="flex flex-col gap-3">

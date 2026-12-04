@@ -130,7 +130,7 @@ export function Trend({
   minimum,
 }: {
   runs: number[];
-  /** What was scored, for the chart's text alternative ("Core score"). */
+  /** What was scored, for the chart's text alternative ("Core checks score"). */
   name: string;
   /** The Layer's minimum score; omitted, the second guide is at 80 and has no label. */
   minimum?: number;
