@@ -1340,6 +1340,12 @@ ROWS: list[Row] = [
     ),
     Row(
         "GET",
+        "/api/v1/workspaces/{workspace_id}/kpis/coverage",
+        "Open Workspace content (how far the model supports the KPIs)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
+        "GET",
         "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns",
         "Open Workspace content (the columns a KPI can link to)",
         workspace(admin=False, owner=True, editor=True, viewer=True),

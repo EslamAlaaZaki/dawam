@@ -31,7 +31,7 @@ export function LinkStatusBadge({
   kpi,
   noModel = false,
 }: {
-  kpi: Pick<Kpi, "link_status">;
+  kpi: Pick<Kpi, "link_status"> & Partial<Pick<Kpi, "feasibility">>;
   /** Core and Mart have no tables yet: nothing can be linked, so there is no status. */
   noModel?: boolean;
 }) {
@@ -42,7 +42,12 @@ export function LinkStatusBadge({
     case "needs_data":
       return <Badge variant="danger">Needs data</Badge>;
     case "supported":
-      return <Badge variant="success">Supported</Badge>;
+      // Linked, but a column it reads isn't mapped yet (the side panel passes the KPI whole).
+      return kpi.feasibility === "needs_mapping" ? (
+        <Badge variant="warning">Needs mapping</Badge>
+      ) : (
+        <Badge variant="success">Supported</Badge>
+      );
     default:
       return <Badge variant="warning">Not linked</Badge>;
   }

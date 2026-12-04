@@ -63,7 +63,6 @@ import {
   type KpiRow,
   type SystemFilter,
 } from "./KpiDwParts";
-import type { AssistantRequest } from "./assistantRequests";
 import { KpiChecksCallout } from "./KpiChecksCallout";
 import {
   EditLinks,
@@ -423,7 +422,7 @@ export function KpiCatalog({
   description,
   hideTitle = false,
   systemName = "Data Warehouse",
-  onAsk,
+  onOpenChecks,
 }: {
   workspace: Workspace;
   scope: KpiScope;
@@ -434,8 +433,8 @@ export function KpiCatalog({
   hideTitle?: boolean;
   /** The Source System the KPIs are documented under; "Data Warehouse" when omitted. */
   systemName?: string;
-  /** Asks the assistant; given, the Data Warehouse's KPI check failures show above the list. */
-  onAsk?: (request: Omit<AssistantRequest, "nonce">) => void;
+  /** Given, the Data Warehouse's KPI check failures show above the list, with this link. */
+  onOpenChecks?: () => void;
 }) {
   const canEdit = allows(workspace, "kpi.edit");
   // Owners and editors see every tab, archived too; they change KPIs only while active.
@@ -468,7 +467,10 @@ export function KpiCatalog({
   const [openId, setOpenId] = useState<string | null>(searchParams.get("kpi"));
   const [editingId, setEditingId] = useState<string | null>(null);
   // The KPI whose side panel opens straight in Edit links mode (from the Edit KPI form).
-  const [linksForId, setLinksForId] = useState<string | null>(null);
+  // The KPI Checks page's Edit links opens it that way too (`links=1`).
+  const [linksForId, setLinksForId] = useState<string | null>(
+    searchParams.get("links") === "1" ? searchParams.get("kpi") : null,
+  );
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // A rule suggestion is not a stored KPI: it is a row of Suggested (open) or Rejected.
@@ -571,12 +573,8 @@ export function KpiCatalog({
           </Button>
         )}
       </div>
-      {workspaceWide && onAsk && (
-        <KpiChecksCallout
-          workspace={workspace}
-          onOpenKpi={setOpenId}
-          onAsk={onAsk}
-        />
+      {workspaceWide && onOpenChecks && shownTab === "kpis" && (
+        <KpiChecksCallout workspace={workspace} onOpenChecks={onOpenChecks} />
       )}
       {kpis.isSuccess && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -740,7 +738,7 @@ export function KpiCatalog({
                   <TableCell className="align-top">{kpi.unit || <Dash />}</TableCell>
                   {kpisTab && (
                     <TableCell className="align-top">
-                      <LinkStatusBadge kpi={kpi} noModel={noModel} />
+                      <LinkStatusBadge kpi={{ link_status: kpi.link_status }} noModel={noModel} />
                     </TableCell>
                   )}
                   <TableCell className="align-top">{kpi.owner || <Dash />}</TableCell>

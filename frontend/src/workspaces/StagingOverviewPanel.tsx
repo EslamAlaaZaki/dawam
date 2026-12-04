@@ -248,7 +248,7 @@ export function StagingOverviewPanel({
           name="Checks"
           label={
             scored
-              ? `Checks score ${Math.round(scored.score ?? 0)}`
+              ? `Checks score ${Math.floor(scored.score ?? 0)}`
               : "Checks: not scored"
           }
           folder="dw/staging/checks"
@@ -256,7 +256,7 @@ export function StagingOverviewPanel({
         >
           {scored ? (
             <span className="flex items-baseline gap-2">
-              <Big value={Math.round(scored.score ?? 0)} unit="/ 100" />
+              <Big value={Math.floor(scored.score ?? 0)} unit="/ 100" />
               {scored.grade && (
                 <Badge variant={GRADE_VARIANTS[scored.grade]}>
                   Grade {scored.grade}
@@ -277,7 +277,6 @@ export function StagingOverviewPanel({
                 </Badge>
               ) : null;
             })}
-            Not part of the DW score
           </span>
         </Card>
       </div>

@@ -1,40 +1,32 @@
 "use client";
 
-import { MessageCircle, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 
-import { useScore } from "../api/score";
-import { allows, type Workspace } from "../api/workspaces";
-import { Button } from "../components/ui/button";
-import {
-  explainPrompt,
-  failedCheckContext,
-  type AssistantRequest,
-} from "./assistantRequests";
-import { plural } from "./checksParts";
+import { useKpiCoverage } from "../api/kpis";
+import type { Workspace } from "../api/workspaces";
 import { Callout, linkClasses } from "./parts";
 
 /**
- * The two Data Warehouse-wide KPI checks (a KPI has a description and links a measure) belong to
- * no Layer, so their failures show here, above the Data Warehouse's KPIs. Nothing shows while
- * they pass.
+ * One line above the Data Warehouse's KPIs: how many KPIs fail a KPI check, and why. The list
+ * of KPIs is on the KPI Checks page. Nothing shows while every KPI passes.
  */
 export function KpiChecksCallout({
   workspace,
-  onOpenKpi,
-  onAsk,
+  onOpenChecks,
 }: {
   workspace: Workspace;
-  /** Opens the KPI the failure is about. */
-  onOpenKpi: (kpiId: string) => void;
-  onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
+  onOpenChecks: () => void;
 }) {
-  const score = useScore(workspace.id);
-  const canAsk =
-    allows(workspace, "assistant.ask") && workspace.status !== "archived";
-  const failed = (score.data?.failed_checks ?? []).filter(
-    (c) => c.layer === "dw",
-  );
-  if (failed.length === 0) {
+  const coverage = useKpiCoverage(workspace.id);
+  const count = (state: string) =>
+    (coverage.data ?? []).filter((k) => k.state === state).length;
+  const parts = [
+    [count("not_linked"), "not linked"],
+    [count("needs_data"), "can't be computed yet"],
+    [count("needs_mapping"), "need mapping"],
+  ] as const;
+  const failing = parts.reduce((n, [part]) => n + part, 0);
+  if (failing === 0) {
     return null;
   }
   return (
@@ -44,47 +36,27 @@ export function KpiChecksCallout({
       role="region"
       aria-label="KPI checks"
     >
-      <b className="font-medium">
-        {plural(failed.length, "KPI needs", "KPIs need")} attention
-      </b>
-      <ul className="flex flex-col gap-1.5">
-        {failed.map((item) => (
-          <li
-            key={`${item.check_code}:${item.object_id}`}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1"
-          >
-            <span className="min-w-0 flex-1">
-              <a
-                href={`?${new URLSearchParams({ folder: "dw/kpis", kpi: item.object_id })}`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  onOpenKpi(item.object_id);
-                }}
-                className={linkClasses}
-              >
-                {item.object_name}
-              </a>
-              : <span className="text-muted-foreground">{item.message}</span>
-            </span>
-            {canAsk && (
-              <Button
-                type="button"
-                size="sm"
-                title="Asks the Assistant why this check failed"
-                onClick={() =>
-                  onAsk({
-                    prompt: explainPrompt(item),
-                    context: failedCheckContext(item),
-                  })
-                }
-              >
-                <MessageCircle aria-hidden />
-                Explain
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
+      <span>
+        <b className="font-medium">
+          {failing} {failing === 1 ? "KPI fails" : "KPIs fail"} a check
+        </b>
+        :{" "}
+        {parts
+          .filter(([n]) => n > 0)
+          .map(([n, text]) => `${n} ${text}`)
+          .join(", ")}
+        .{" "}
+        <a
+          href={`?${new URLSearchParams({ folder: "dw/kpis/checks" })}`}
+          onClick={(event) => {
+            event.preventDefault();
+            onOpenChecks();
+          }}
+          className={linkClasses}
+        >
+          Open KPI Checks
+        </a>
+      </span>
     </Callout>
   );
 }

@@ -796,6 +796,26 @@ def kpi_links_measure(kpi: DesignKpi, design: Design) -> Outcome:
     return fail(f"{kpi.name} is not linked to any measure.")
 
 
+@registry.kpi_check(
+    "kpi_computable",
+    category="traceability",
+    severity="warning",
+    hint="Map the linked columns, so the KPI can be computed. Runs only on KPIs that link a "
+    "measure.",
+    title="Every linked KPI can be computed from the model",
+)
+def kpi_computable(kpi: DesignKpi, design: Design) -> Outcome | None:
+    if kpi_links_measure(kpi, design) is not PASS or kpi.feasibility is None:
+        return None
+    if kpi.feasibility == "needs_data":
+        return fail(
+            f"Needs data: {', '.join(kpi.unmapped) or 'its columns'} don't exist in the model"
+        )
+    if kpi.feasibility == "needs_mapping":
+        return fail(f"Needs mapping: {', '.join(kpi.unmapped)} aren't mapped yet", severity="info")
+    return PASS
+
+
 # --- performance readiness -----------------------------------------------------------
 
 _INTEGER_TYPES = ("smallint", "integer", "bigint")

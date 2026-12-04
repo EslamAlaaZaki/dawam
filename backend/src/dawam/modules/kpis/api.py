@@ -365,6 +365,31 @@ def list_linkable_columns(
     )
 
 
+class KpiCoverageItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kpi_id: uuid.UUID
+    source_system_id: uuid.UUID | None = Field(description="Null: a cross-system KPI.")
+    state: Literal["supported", "needs_mapping", "needs_data", "not_linked"] = Field(
+        description="`supported`: linked to a measure and computable; `needs_mapping`; "
+        "`needs_data`: marked as not computable yet, or linked but needing data; "
+        "`not_linked`."
+    )
+
+
+class KpiCoverage(BaseModel):
+    items: list[KpiCoverageItem]
+
+
+@router.get("/coverage", operation_id="getKpiCoverage")
+def get_coverage(workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep) -> KpiCoverage:
+    """How far the model supports each KPI of the KPIs tab (any member), with its Source
+    System, so a client can count by state and by Source System."""
+    return KpiCoverage(
+        items=[KpiCoverageItem.model_validate(c) for c in kpis.coverage(user, workspace_id)]
+    )
+
+
 @router.get("/suggestions", operation_id="listKpiSuggestions")
 def list_suggestions(
     workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep

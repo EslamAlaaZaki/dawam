@@ -603,3 +603,35 @@ def test_linkable_columns_are_empty_without_a_data_warehouse(roles: RoleClients)
     response = roles.client("viewer").get(f"{kpis_path(roles)}/linkable-columns")
 
     assert response.json() == {"items": []}
+
+
+def test_coverage_counts_the_four_states_and_a_marked_kpi_needs_data(roles: RoleClients, model):
+    key = column(roles, model["core"]["id"], "branch_key", "attribute")
+    put_links(roles, created(roles, name="Linked"), [model["amount"]["id"]])
+    put_links(roles, created(roles, name="Dimension"), [key["id"]])
+    put_mark(roles, created(roles, name="Marked"), "No CRM data")
+    created(roles, name="Bare")
+
+    response = roles.client("viewer").get(f"{kpis_path(roles)}/coverage")
+
+    assert response.status_code == 200, response.text
+    states = sorted(i["state"] for i in response.json()["items"])
+    # The measure is linked but no mapping fills it yet.
+    assert states == ["needs_data", "needs_mapping", "not_linked", "not_linked"]
+    assert all(i["source_system_id"] is None for i in response.json()["items"])
+
+
+def test_the_score_reports_the_kpis_area_and_computable_check(roles: RoleClients, model):
+    put_links(roles, created(roles, name="Linked"), [model["amount"]["id"]])
+    created(roles, name="Bare")
+
+    response = roles.client("editor").post(f"{dw(roles)}/score/recalculate")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    area = next(item for item in body["layers"] if item["layer"] == "kpis")
+    assert area["table_count"] == 2 and area["score"] is not None
+    failed = {(f["check_code"], f["object_name"]) for f in body["failed_checks"]}
+    assert ("kpi_computable", "Linked") in failed
+    assert ("kpi_links_measure", "Bare") in failed
+    assert not any(code == "kpi_computable" and name == "Bare" for code, name in failed)

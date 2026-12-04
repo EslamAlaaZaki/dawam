@@ -3194,6 +3194,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/kpis/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Coverage
+         * @description How far the model supports each KPI of the KPIs tab (any member), with its Source
+         *     System, so a client can count by state and by Source System.
+         */
+        get: operations["getKpiCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/kpis/suggestions": {
         parameters: {
             query?: never;
@@ -8723,6 +8744,30 @@ export interface components {
              */
             updated_at: string;
         };
+        /** KpiCoverage */
+        KpiCoverage: {
+            /** Items */
+            items: components["schemas"]["KpiCoverageItem"][];
+        };
+        /** KpiCoverageItem */
+        KpiCoverageItem: {
+            /**
+             * Kpi Id
+             * Format: uuid
+             */
+            kpi_id: string;
+            /**
+             * Source System Id
+             * @description Null: a cross-system KPI.
+             */
+            source_system_id: string | null;
+            /**
+             * State
+             * @description `supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: marked as not computable yet, or linked but needing data; `not_linked`.
+             * @enum {string}
+             */
+            state: "supported" | "needs_mapping" | "needs_data" | "not_linked";
+        };
         /** KpiFeasibility */
         KpiFeasibility: {
             /**
@@ -8993,10 +9038,10 @@ export interface components {
              * Layer
              * @enum {string}
              */
-            layer: "staging" | "core" | "mart";
+            layer: "staging" | "core" | "mart" | "kpis";
             /**
              * Score
-             * @description 0-100; null: the Layer is not scored.
+             * @description 0-100; null: the area is not scored.
              */
             score: number | null;
             /** Grade */
@@ -11666,7 +11711,7 @@ export interface components {
         Score: {
             /**
              * Score
-             * @description The Data Warehouse score (Core and Mart), 0-100; null: nothing to score.
+             * @description The Data Warehouse score, the average of the scored areas (KPIs, Staging, Core and Mart), 0-100; null: nothing to score.
              */
             score: number | null;
             /** Grade */
@@ -11683,7 +11728,7 @@ export interface components {
             calculated_at: string;
             /**
              * Layers
-             * @description Staging is scored apart and is not part of the Data Warehouse score.
+             * @description The four areas of the score: Staging, Core, Mart and KPIs (`table_count` is the number of KPIs for `kpis`).
              */
             layers: components["schemas"]["LayerScore"][];
             /** Tables */
@@ -21714,6 +21759,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LinkableColumns"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getKpiCoverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KpiCoverage"];
                 };
             };
             /** @description Validation error */

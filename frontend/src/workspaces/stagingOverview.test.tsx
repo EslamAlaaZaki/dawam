@@ -233,9 +233,7 @@ describe("the Staging overview", () => {
     // Only the staging checks count, not the core one.
     expect(within(checks).getByText("2 warnings")).toBeInTheDocument();
     expect(within(checks).queryByText(/error/)).not.toBeInTheDocument();
-    expect(
-      within(checks).getByText("Not part of the DW score"),
-    ).toBeInTheDocument();
+    expect(within(checks).queryByText(/Not part of/)).not.toBeInTheDocument();
   });
 
   it("hides the naming badge without issues and says Not scored without a score", async () => {

@@ -43,6 +43,7 @@ import { type AssistantRequest } from "./assistantRequests";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { DeletedObjectsPanel } from "./DeletedObjectsPanel";
 import { LineagePanel } from "./LineagePanel";
+import { KpiChecksPanel } from "./KpiChecksPanel";
 import { KpiCatalog } from "./KpiPanels";
 import { useWorkspaceFolders } from "./useWorkspaceFolders";
 import { SourceErDiagram } from "./SourceErDiagram";
@@ -147,7 +148,7 @@ function ChatResizer({
  */
 export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const workspace = useWorkspace(workspaceId);
-  const { folder, wanted, table, column, rename, select, warehouse, systems, systemList } =
+  const { folder, wanted, table, column, rename, select, openKpi, warehouse, systems, systemList } =
     useWorkspaceFolders(workspaceId, workspace.data?.name ?? "");
   const [assistantOpen, setAssistantOpen] = useState(false);
   // The chat's width once the member has dragged it; null keeps the default. Not kept
@@ -403,6 +404,19 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               }
               hideTitle={kpiSystem != null}
               systemName={kpiSystem?.name}
+              onOpenChecks={
+                warehouse.data?.set_up
+                  ? () => select("dw/kpis/checks")
+                  : undefined
+              }
+            />
+          ) : folder.id === "dw/kpis/checks" ? (
+            <KpiChecksPanel
+              workspace={workspace.data}
+              onOpenKpi={openKpi}
+              onOpenMappings={(layer, tableId, open) =>
+                select(`dw/${layer}/mappings`, tableId, open)
+              }
               onAsk={ask}
             />
           ) : folder.id === "document-index" ? (

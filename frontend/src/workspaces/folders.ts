@@ -61,14 +61,28 @@ function systemFolder(system: SystemFolderInfo): Folder {
   };
 }
 
-/** The Data Warehouse's KPIs: after the Layers once it is set up, under Set up before. */
-const kpisFolder: Folder = {
-  id: "dw/kpis",
-  label: "KPIs",
-  children: [],
-  empty:
-    "No KPIs yet. Business metrics for the Data Warehouse will be listed here.",
-};
+/**
+ * The Data Warehouse's KPIs: first under it once it is set up (with its Checks page, the
+ * fourth area of the Checks score), under Set up before.
+ */
+function kpisFolder(dwSetUp: boolean): Folder {
+  return {
+    id: "dw/kpis",
+    label: "KPIs",
+    children: dwSetUp
+      ? [
+          {
+            id: "dw/kpis/checks",
+            label: "Checks",
+            children: [],
+            empty: "The KPI checks will appear here once there are KPIs.",
+          },
+        ]
+      : [],
+    empty:
+      "No KPIs yet. Business metrics for the Data Warehouse will be listed here.",
+  };
+}
 
 const LAYER_FOLDERS = ["Model", "Mappings", "Checks"] as const;
 
@@ -128,14 +142,14 @@ export function workspaceFolders(
                   children: [],
                   empty: "",
                 },
-                kpisFolder,
+                kpisFolder(false),
               ]),
           ...(dwSetUp
             ? [
+                kpisFolder(true),
                 layer("staging", "Staging", STAGING_FOLDERS),
                 layer("core", "Core"),
                 layer("mart", "Mart"),
-                kpisFolder,
                 {
                   id: "dw/lineage",
                   label: "Lineage",

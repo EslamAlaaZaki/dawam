@@ -298,7 +298,7 @@ export function LayerOverviewPanel({
           name="Checks"
           label={
             scored
-              ? `Checks score ${Math.round(scored.score ?? 0)}`
+              ? `Checks score ${Math.floor(scored.score ?? 0)}`
               : "Checks: not scored"
           }
           folder={`dw/${layer}/checks`}
@@ -307,7 +307,7 @@ export function LayerOverviewPanel({
         >
           {scored ? (
             <span className="flex items-center gap-4">
-              <Big value={Math.round(scored.score ?? 0)} unit="/ 100" />
+              <Big value={Math.floor(scored.score ?? 0)} unit="/ 100" />
               {scored.grade && (
                 <Badge variant={GRADE_VARIANTS[scored.grade]}>
                   Grade {scored.grade}
@@ -382,7 +382,7 @@ export function LayerOverviewPanel({
                       {t.naming_violation_count}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
-                      {tableScore === undefined ? "-" : Math.round(tableScore)}
+                      {tableScore === undefined ? "-" : Math.floor(tableScore)}
                     </TableCell>
                   </TableRow>
                 );

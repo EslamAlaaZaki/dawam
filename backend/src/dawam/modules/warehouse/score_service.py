@@ -31,6 +31,7 @@ from .score_checks import registry as default_registry
 from .score_trigger import failure_reason
 from .scoring import (
     ALL_LAYERS,
+    KPIS,
     SEVERITY_WEIGHTS,
     CheckRegistry,
     Design,
@@ -209,7 +210,7 @@ def _layer_views(per_layer: dict) -> list[LayerView]:
             per_layer.get(name, {}).get("grade"),
             per_layer.get(name, {}).get("tables", 0),
         )
-        for name in ALL_LAYERS
+        for name in (*ALL_LAYERS, KPIS)
     ]
 
 
@@ -659,7 +660,7 @@ class ScoreService:
         failed = [r for r in rows if not r.passed]
         order = {"error": 0, "warning": 1, "info": 2}
         failed.sort(key=lambda r: (order[r.severity], r.object_name.lower(), r.check_code))
-        errors = any(r.severity == "error" and r.layer != "staging" for r in failed)
+        errors = any(r.severity == "error" for r in failed)
         return Score(
             score=run.score,
             grade=run.grade,

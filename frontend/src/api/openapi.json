@@ -11758,6 +11758,60 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/kpis/coverage": {
+      "get": {
+        "tags": [
+          "kpis"
+        ],
+        "summary": "Get Coverage",
+        "description": "How far the model supports each KPI of the KPIs tab (any member), with its Source\nSystem, so a client can count by state and by Source System.",
+        "operationId": "getKpiCoverage",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KpiCoverage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/kpis/suggestions": {
       "get": {
         "tags": [
@@ -27305,6 +27359,62 @@
         ],
         "title": "Kpi"
       },
+      "KpiCoverage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KpiCoverageItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "KpiCoverage"
+      },
+      "KpiCoverageItem": {
+        "properties": {
+          "kpi_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Kpi Id"
+          },
+          "source_system_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source System Id",
+            "description": "Null: a cross-system KPI."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "needs_mapping",
+              "needs_data",
+              "not_linked"
+            ],
+            "title": "State",
+            "description": "`supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: marked as not computable yet, or linked but needing data; `not_linked`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kpi_id",
+          "source_system_id",
+          "state"
+        ],
+        "title": "KpiCoverageItem"
+      },
       "KpiFeasibility": {
         "properties": {
           "feasibility": {
@@ -27882,7 +27992,8 @@
             "enum": [
               "staging",
               "core",
-              "mart"
+              "mart",
+              "kpis"
             ],
             "title": "Layer"
           },
@@ -27896,7 +28007,7 @@
               }
             ],
             "title": "Score",
-            "description": "0-100; null: the Layer is not scored."
+            "description": "0-100; null: the area is not scored."
           },
           "grade": {
             "anyOf": [
@@ -33972,7 +34083,7 @@
               }
             ],
             "title": "Score",
-            "description": "The Data Warehouse score (Core and Mart), 0-100; null: nothing to score."
+            "description": "The Data Warehouse score, the average of the scored areas (KPIs, Staging, Core and Mart), 0-100; null: nothing to score."
           },
           "grade": {
             "anyOf": [
@@ -34008,7 +34119,7 @@
             },
             "type": "array",
             "title": "Layers",
-            "description": "Staging is scored apart and is not part of the Data Warehouse score."
+            "description": "The four areas of the score: Staging, Core, Mart and KPIs (`table_count` is the number of KPIs for `kpis`)."
           },
           "tables": {
             "items": {

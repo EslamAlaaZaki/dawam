@@ -9,6 +9,7 @@ export type Kpi = components["schemas"]["Kpi"];
 export type KpiReviewState = Kpi["review_state"];
 export type KpiFeasibility = NonNullable<Kpi["feasibility"]>;
 export type KpiLink = components["schemas"]["KpiLink"];
+export type KpiCoverageItem = components["schemas"]["KpiCoverageItem"];
 export type KpiTarget = components["schemas"]["Target"];
 export type CreateKpiRequest = components["schemas"]["CreateKpiRequest"];
 export type UpdateKpiRequest = components["schemas"]["UpdateKpiRequest"];
@@ -220,6 +221,24 @@ export function useKpiLinks(workspaceId: string, kpiId: string, enabled: boolean
       const { data, error, response } = await client.GET(
         "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}/links",
         { params: { path: { workspace_id: workspaceId, kpi_id: kpiId } } },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** How far the model supports each KPI of the KPIs tab, with its Source System. */
+export function useKpiCoverage(workspaceId: string) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...kpisKey(workspaceId), "coverage"],
+    queryFn: async () => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/kpis/coverage",
+        { params: { path: { workspace_id: workspaceId } } },
       );
       if (error) {
         throw new ApiError(response.status, error.error);

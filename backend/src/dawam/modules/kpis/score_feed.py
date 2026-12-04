@@ -14,14 +14,16 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dawam.modules.warehouse import DesignKpi, touch_score
+from dawam.modules.warehouse import DesignKpi, read_mapping_state, read_schema, touch_score
 
 from .tables import CATALOG_STATES, KpiLinkRecord, KpiRecord
 
 
 def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
     """The Workspace's KPIs in the KPIs tab (live and accepted) with the DW columns each
-    links to."""
+    links to, and for one that links any, whether the model can compute it."""
+    from .service import _feasibility  # service imports this module (through links)
+
     kpis = list(
         db.execute(
             sa.select(
@@ -29,6 +31,7 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
                 KpiRecord.name,
                 KpiRecord.definition,
                 KpiRecord.not_computable_at.is_not(None),
+                KpiRecord.formula_sql,
             )
             .where(
                 KpiRecord.workspace_id == workspace_id,
@@ -44,10 +47,28 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
         .where(KpiRecord.workspace_id == workspace_id, KpiRecord.review_state.in_(CATALOG_STATES))
     ):
         links[kpi_id].append(column_id)
-    return [
-        DesignKpi(i, name, definition, tuple(links.get(i, ())), marked)
-        for i, name, definition, marked in kpis
-    ]
+    schema = read_schema(db, workspace_id) if links else None
+    mapped = read_mapping_state(db, workspace_id).mapped if schema is not None else set()
+    designs = []
+    for i, name, definition, marked, formula_sql in kpis:
+        linked = links.get(i, [])
+        state = (
+            _feasibility(schema, mapped, set(linked), formula_sql)
+            if schema is not None and linked
+            else None
+        )
+        designs.append(
+            DesignKpi(
+                i,
+                name,
+                definition,
+                tuple(linked),
+                marked,
+                state.feasibility if state else None,
+                tuple(state.unmapped) if state else (),
+            )
+        )
+    return designs
 
 
 def touch_kpi_links(db: Session, kpi_id: uuid.UUID) -> None:

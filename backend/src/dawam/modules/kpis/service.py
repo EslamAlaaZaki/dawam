@@ -19,6 +19,7 @@ from dawam.modules.sources import (
     workspace_source_table_names,
 )
 from dawam.modules.warehouse import (
+    DesignKpi,
     DwSchema,
     SchemaColumn,
     mart_columns_reading,
@@ -46,6 +47,7 @@ from .links import (
     validate_formula,
     write_links,
 )
+from .score_feed import kpis_for_score
 from .suggestions import (
     COMPUTABLE,
     NEEDS_DATA,
@@ -192,6 +194,15 @@ class LinkCandidates:
 
 
 MAX_CANDIDATES = 100
+
+
+@dataclass(frozen=True)
+class KpiCoverageItem:
+    kpi_id: uuid.UUID
+    source_system_id: uuid.UUID | None
+    """``None``: a cross-system KPI (Data Warehouse)."""
+    state: str
+    """``supported``, ``needs_mapping``, ``needs_data`` or ``not_linked``."""
 
 
 @dataclass(frozen=True)
@@ -1218,6 +1229,32 @@ class KpiService:
                 if c.id not in higher and not c.is_system
             ]
 
+    def coverage(self, user: User, workspace_id: uuid.UUID) -> list[KpiCoverageItem]:
+        """How far the model supports each KPI of the KPIs tab (any member): *supported*
+        (linked to a measure and computable), *needs mapping*, *needs data* (marked, or
+        linked but needing data) or *not linked*, with the KPI's Source System."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            systems = {
+                kpi_id: system_id
+                for kpi_id, system_id in db.execute(
+                    sa.select(KpiRecord.id, KpiRecord.source_system_id).where(
+                        KpiRecord.workspace_id == workspace_id,
+                        KpiRecord.review_state.in_(CATALOG_STATES),
+                    )
+                )
+            }
+            schema = read_schema(db, workspace_id)
+            measures = (
+                {c.id for t in schema.tables for c in t.columns if c.role == "measure"}
+                if schema is not None
+                else set()
+            )
+            return [
+                KpiCoverageItem(k.id, systems[k.id], _coverage_state(k, measures))
+                for k in kpis_for_score(db, workspace_id)
+            ]
+
     def link_candidates(self, user: User, workspace_id: uuid.UUID) -> LinkCandidates:
         """The KPIs of the KPIs tab (live and accepted) that have no links or no formula SQL,
         with the DW Schema to propose them from (any member): the AI's input for a Change
@@ -1432,6 +1469,14 @@ class KpiService:
             },
             at=self._clock(),
         )
+
+
+def _coverage_state(kpi: DesignKpi, measures: Collection[uuid.UUID]) -> str:
+    if kpi.not_computable:
+        return NEEDS_DATA
+    if kpi.feasibility is None or measures.isdisjoint(kpi.linked_column_ids):
+        return "not_linked"
+    return {COMPUTABLE: "supported"}.get(kpi.feasibility, kpi.feasibility)
 
 
 def _feasibility(

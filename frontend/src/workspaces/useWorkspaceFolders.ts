@@ -59,6 +59,16 @@ export function useWorkspaceFolders(
     router.push(id === "" ? pathname : `${pathname}?${params}`);
   }
 
+  /** The Data Warehouse's KPIs with one open in its side panel, optionally in Edit links. */
+  function openKpi(kpiId: string, links = false) {
+    const params = new URLSearchParams({
+      folder: "dw/kpis",
+      kpi: kpiId,
+      ...(links ? { links: "1" } : {}),
+    });
+    router.push(`${pathname}?${params}`);
+  }
+
   return {
     root,
     folder,
@@ -67,6 +77,7 @@ export function useWorkspaceFolders(
     column,
     rename,
     select,
+    openKpi,
     warehouse,
     systems,
     systemList,

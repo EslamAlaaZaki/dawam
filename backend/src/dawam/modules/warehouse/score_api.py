@@ -40,8 +40,8 @@ Grade = Literal["A", "B", "C", "D", "F"]
 class LayerScore(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    layer: Literal["staging", "core", "mart"]
-    score: float | None = Field(description="0-100; null: the Layer is not scored.")
+    layer: Literal["staging", "core", "mart", "kpis"]
+    score: float | None = Field(description="0-100; null: the area is not scored.")
     grade: Grade | None
     scored: bool
     table_count: int
@@ -89,13 +89,15 @@ class Score(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     score: float | None = Field(
-        description="The Data Warehouse score (Core and Mart), 0-100; null: nothing to score."
+        description="The Data Warehouse score, the average of the scored areas (KPIs, Staging, "
+        "Core and Mart), 0-100; null: nothing to score."
     )
     grade: Grade | None
     capped: bool = Field(description="An unresolved error holds the grade at C.")
     calculated_at: datetime
     layers: list[LayerScore] = Field(
-        description="Staging is scored apart and is not part of the Data Warehouse score."
+        description="The four areas of the score: Staging, Core, Mart and KPIs (`table_count` is "
+        "the number of KPIs for `kpis`)."
     )
     tables: list[TableScore]
     failed_checks: list[FailedCheck] = Field(description="Errors first.")

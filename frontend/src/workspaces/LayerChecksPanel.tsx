@@ -413,7 +413,7 @@ export function LayerChecksPanel({
     return s == null ? [] : [s];
   });
   const previous = runs.length > 1 ? runs[runs.length - 2] : undefined;
-  const delta = previous === undefined ? null : Math.round(value - previous);
+  const delta = previous === undefined ? null : Math.floor(value) - Math.floor(previous);
   const columnCount = tables.data?.reduce((n, t) => n + t.column_count, 0);
   const failedAt = score.data.last_failure_at;
 
@@ -483,7 +483,7 @@ export function LayerChecksPanel({
             Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
-            {Math.round(value)}
+            {Math.floor(value)}
             <small className="text-sm font-normal text-muted-foreground">
               / 100
             </small>

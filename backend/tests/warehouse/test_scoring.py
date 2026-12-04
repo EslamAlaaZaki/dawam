@@ -167,7 +167,8 @@ def test_a_layer_with_no_tables_is_not_scored_and_staging_is_apart():
     assert report.layer("mart").grade is None
     assert report.layer("staging").score is not None and report.layer("staging").score < 100
     assert report.layer("core").score == 100
-    assert report.score == 100
+    # Staging counts: the average of the scored areas (Staging and Core).
+    assert report.score == round((report.layer("staging").score + 100) / 2, 2)
 
 
 def test_nothing_to_score_is_none_not_zero_or_100():
@@ -176,7 +177,7 @@ def test_nothing_to_score_is_none_not_zero_or_100():
     assert all(layer.score is None for layer in report.layers)
 
 
-def test_staging_findings_never_count_towards_the_dw_score():
+def test_staging_findings_count_towards_the_dw_score():
     registry = CheckRegistry()
     registry.table_check(
         "stg", category="traceability", severity="error", layers=("staging",), hint=""
@@ -188,7 +189,8 @@ def test_staging_findings_never_count_towards_the_dw_score():
         design(table("stg_a", "staging", layer="staging"), table("dim_a", "dimension")), registry
     )
     assert report.layer("staging").score == 0
-    assert report.score == 100 and report.grade == "A"
+    assert report.score == 50 and report.grade == "F"
+    assert report.capped is False
 
 
 def test_a_layer_score_averages_its_tables_weighted_by_column_count():
@@ -203,8 +205,8 @@ def test_a_layer_score_averages_its_tables_weighted_by_column_count():
     report = evaluate(design(wide, narrow), registry)
     # (100 * 3 + 0 * 1) / 4
     assert report.layer("core").score == 75
-    # The Data Warehouse score is the weighted pass percentage over findings: 1 of 2.
-    assert report.score == 50
+    # Core is the only scored area, so the Data Warehouse score is its score.
+    assert report.score == 75
 
 
 def test_a_table_score_includes_its_columns_findings():
@@ -826,7 +828,7 @@ def test_staging_is_scored_only_on_naming_and_traceability():
         "naming_conventions"
     }
     assert report.layer("staging").score is not None
-    assert report.score is None  # staging is never part of the Data Warehouse score
+    assert report.score == report.layer("staging").score  # the only scored area
 
 
 def test_staging_names_follow_the_staging_convention():
@@ -929,14 +931,76 @@ def test_the_kpi_checks_count_towards_the_dw_score_only():
     assert [(t.name, t.score) for t in with_kpi.tables] == [
         (t.name, t.score) for t in without.tables
     ]
-    assert with_kpi.layers == without.layers
+    assert [layer for layer in with_kpi.layers if layer.layer != "kpis"] == [
+        layer for layer in without.layers if layer.layer != "kpis"
+    ]
 
 
 def test_kpi_checks_are_weighted_like_any_other():
     assert run().score is None
     report = run(kpis=(kpi("Orphan"),))  # description passes (info 1), no measure fails (warning 3)
     assert report.score == 25.0
-    assert [layer.score for layer in report.layers] == [None, None, None]
+    assert [layer.score for layer in report.layers] == [None, None, None, 25.0]
+
+
+def test_kpi_computable_fails_on_needs_data_and_needs_mapping_and_skips_unlinked():
+    customers, sales, amount = _sales_with_measure()
+    linked = lambda name, state, unmapped=(): DesignKpi(  # noqa: E731
+        uuid.uuid4(), name, "Net", (amount.id,), False, state, unmapped
+    )
+    kpis = (
+        linked("Data", "needs_data"),
+        linked("Mapping", "needs_mapping", ("fact_sales.amount",)),
+        linked("Fine", "computable"),
+        kpi("Orphan"),
+    )
+    report = run(customers, sales, kpis=kpis)
+    data, mapping = (
+        result(report, "kpi_computable", name="Data"),
+        result(report, "kpi_computable", name="Mapping"),
+    )
+    assert not data.passed and data.severity == "warning" and "Needs data" in data.message
+    assert not mapping.passed and mapping.severity == "info"
+    assert "fact_sales.amount aren't mapped yet" in mapping.message
+    assert result(report, "kpi_computable", name="Fine").passed
+    assert not [
+        f for f in report.findings if f.code == "kpi_computable" and f.object_name == "Orphan"
+    ]
+
+
+def test_the_kpis_area_averages_the_kpi_scores_and_the_total_averages_the_areas():
+    customers, sales, amount = _sales_with_measure()
+    perfect = DesignKpi(uuid.uuid4(), "Revenue", "Net", (amount.id,), False, "computable")
+    report = run(customers, sales, kpis=(perfect, kpi("Orphan")))  # 100 and 25
+    area = report.layer("kpis")
+    assert area.score == 62.5 and area.table_count == 2
+    assert report.score == round((report.layer("core").score + 62.5) / 2, 2)
+
+
+def test_an_error_in_any_area_caps_the_grade_at_c():
+    registry = CheckRegistry()
+    registry.table_check(
+        "stg", category="traceability", severity="error", layers=("staging",), hint=""
+    )(lambda t, d: fail("bad"))
+    registry.table_check("ok", category="traceability", severity="info", layers=("core",), hint="")(
+        lambda t, d: PASS
+    )
+    registry.table_check(
+        "ok2", category="traceability", severity="info", layers=("mart",), hint=""
+    )(lambda t, d: PASS)
+    registry.table_check(
+        "ok3", category="traceability", severity="error", layers=("staging",), hint=""
+    )(lambda t, d: PASS)
+    report = evaluate(
+        design(
+            table("stg_a", "staging", layer="staging"),
+            table("dim_a", "dimension"),
+            table("dim_b", "dimension", layer="mart"),
+        ),
+        registry,
+    )
+    # Staging 50, Core and Mart 100: an average of 83.33 is a B, held at C by the error.
+    assert report.score == 83.33 and report.grade == "C" and report.capped
 
 
 # --- performance readiness -----------------------------------------------------------
