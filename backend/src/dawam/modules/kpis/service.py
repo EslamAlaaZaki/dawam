@@ -23,7 +23,6 @@ from dawam.modules.warehouse import (
     DesignKpi,
     DwSchema,
     SchemaColumn,
-    mart_columns_reading,
     read_mapping_state,
     read_schema,
 )
@@ -1219,11 +1218,11 @@ class KpiService:
         check: Callable[[Session, KpiRecord], None] | None = None,
     ) -> KpiLinks:
         """Replace the DW columns a KPI uses (owners and editors); each is a Core or Mart
-        column, at the highest Layer that holds the measure, and becomes a ``kpi`` lineage
-        edge. With ``not_computable`` it marks the KPI as one the model can't compute yet
-        (with its ``not_computable_reason``, required, and a note of what is missing) and clears
-        its links; saving links clears the mark, and a mark with columns or without a reason
-        is 422 ``invalid_kpi_link``. A stale ``version`` is 409
+        column (Mart when it holds the measure and the KPI's breakdowns, otherwise Core),
+        and becomes a ``kpi`` lineage edge. With ``not_computable`` it marks the KPI as one the
+        model can't compute yet (with its ``not_computable_reason``, required, and a note of
+        what is missing) and clears its links; saving links clears the mark, and a mark with
+        columns or without a reason is 422 ``invalid_kpi_link``. A stale ``version`` is 409
         ``version_conflict``; 404 ``not_set_up`` without a Data Warehouse; 422
         ``invalid_kpi_link``. Saving settles the KPI's waiting Auto-link suggestion, audited as
         ``decision`` (``accepted`` when the suggestion itself was saved). ``check`` runs in
@@ -1276,21 +1275,18 @@ class KpiService:
 
     def linkable_columns(self, user: User, workspace_id: uuid.UUID) -> list[KpiLink]:
         """The Core and Mart columns a KPI can link to (any member): within each table
-        measures first, tables by Layer and name. A Core column a Mart column is mapped from
-        is left out (a KPI links to the highest Layer that holds it); none before the Data
-        Warehouse exists. System columns (load timestamps and the like) are left out."""
+        measures first, tables by Layer and name; none before the Data Warehouse exists.
+        System columns (load timestamps and the like) are left out."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         with Session(self._engine) as db:
             schema = read_schema(db, workspace_id)
             if schema is None:
                 return []
-            columns = [c for t in schema.tables for c in t.columns]
-            higher = mart_columns_reading(db, [c.id for c in columns if c.layer == "core"])
             return [
                 _link_view(c)
                 for t in schema.tables
                 for c in sorted(t.columns, key=lambda c: c.role != "measure")
-                if c.id not in higher and not c.is_system
+                if not c.is_system
             ]
 
     def coverage(self, user: User, workspace_id: uuid.UUID) -> list[KpiCoverageItem]:

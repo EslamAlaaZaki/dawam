@@ -203,7 +203,7 @@ def test_links_need_a_data_warehouse(roles: RoleClients):
     assert error_code(response) == "not_set_up"
 
 
-def test_a_kpi_links_to_the_highest_layer_holding_the_measure(roles: RoleClients, model):
+def test_a_kpi_may_link_a_core_column_a_mart_column_is_built_from(roles: RoleClients, model):
     kpi = created(roles)
     mapped = roles.client("editor").put(
         f"{dw(roles)}/tables/{model['mart']['id']}/mapping/columns/{model['amount_m']['id']}",
@@ -216,11 +216,9 @@ def test_a_kpi_links_to_the_highest_layer_holding_the_measure(roles: RoleClients
     assert mapped.status_code == 200, mapped.text
 
     core = put_links(roles, kpi, [model["amount"]["id"]])
-    mart = put_links(roles, kpi, [model["amount_m"]["id"]])
+    mart = put_links(roles, kpi, [model["amount_m"]["id"]], version=core.json()["version"])
 
-    assert core.status_code == 422
-    assert error_code(core) == "invalid_kpi_link"
-    assert "mart_loan.amount_m" in core.json()["error"]["message"]
+    assert core.status_code == 200, core.text
     assert mart.status_code == 200, mart.text
 
 
@@ -609,7 +607,7 @@ def test_a_kpi_changed_since_the_proposal_makes_the_item_stale(roles: RoleClient
     assert unchanged["formula_sql"] == "SELECT SUM(rate) FROM fact_loan"
 
 
-def test_linkable_columns_skip_core_columns_a_mart_column_reads(roles: RoleClients, model):
+def test_linkable_columns_include_core_columns_a_mart_column_reads(roles: RoleClients, model):
     mapped = roles.client("editor").put(
         f"{dw(roles)}/tables/{model['mart']['id']}/mapping/columns/{model['amount_m']['id']}",
         json={"mapping_type": "direct", "rule_text": "As is", "sql_expression": "fact_loan.amount"},
@@ -620,6 +618,7 @@ def test_linkable_columns_skip_core_columns_a_mart_column_reads(roles: RoleClien
 
     assert response.status_code == 200, response.text
     assert [(i["layer"], i["table_name"], i["column_name"]) for i in response.json()["items"]] == [
+        ("core", "fact_loan", "amount"),
         ("core", "fact_loan", "rate"),
         ("mart", "mart_loan", "amount_m"),
     ]

@@ -45,7 +45,12 @@ from dawam.modules.llm import (
     TextDelta,
     WorkspaceAiService,
 )
-from dawam.modules.warehouse import DwSchema, SkippedAction, SkippedActionService
+from dawam.modules.warehouse import (
+    DwSchema,
+    SchemaColumn,
+    SkippedAction,
+    SkippedActionService,
+)
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
@@ -70,11 +75,16 @@ Background job, Auto-link:
 - For each KPI in the task, decide which Core or Mart columns it uses, from its words (name, \
 definition, formula text, unit, aggregation) and the DW Schema's columns.
 - Answer with one entry per KPI: `columns`, the ids of the columns to link (a measure and, \
-when the KPI needs them, the columns it is filtered or grouped by), at the highest Layer that \
-holds the measure (Mart if present, otherwise Core). Use only ids from the DW Schema. \
-A Core column that no Mart column summarises is a valid link (only a Core column a Mart \
-column reads is dropped), so never answer `cannot_compute` just because Mart lacks a \
-breakdown.
+when the KPI needs them, the columns it is filtered or grouped by). Use only ids from the DW \
+Schema. Any Core column is a valid link, so never answer `cannot_compute` just because Mart \
+lacks a breakdown.
+- The linked columns must join: take them from one fact table and the dimensions its keys \
+reach (a key column shows `joins` and the table it points to; a dimension's keys reach \
+further), or from facts that share such a key, like the date. A Mart table holds totals: \
+link it only when it has every column the KPI needs, its filters and breakdowns included; \
+otherwise link the Core fact that has them. For example, a share by channel needs the \
+channel and the count from the same table, and a share by customer segment needs a fact \
+with the customer key.
 - If the model cannot compute the KPI, answer `cannot_compute` instead, with a short note of \
 what is missing, such as "Needs the loan write-off amount". Never both. Always add the \
 `reason`: `needs_redesign` when the data exists in a Staging table but Core or Mart does not \
@@ -94,13 +104,21 @@ def _unavailable(reason: str) -> ApiError:
 
 
 def _schema_text(schema: DwSchema) -> str:
-    return "\n".join(
-        f"{schema.layer_schemas.get(t.layer, t.layer)}.{t.name} ({t.layer} {t.kind}): "
-        + ", ".join(
-            f"{c.name} [id {c.id}, {c.role}" + (f", {c.additivity}" if c.additivity else "") + "]"
-            for c in t.columns
-            if not c.is_system
+    """One line per table; a key column names the table it joins (``joins core.dim_x``)."""
+    names = {t.id: f"{schema.layer_schemas.get(t.layer, t.layer)}.{t.name}" for t in schema.tables}
+
+    def column(c: SchemaColumn) -> str:
+        joins = names.get(c.references_table_id) if c.references_table_id else None
+        return (
+            f"{c.name} [id {c.id}, {c.role}"
+            + (f", {c.additivity}" if c.additivity else "")
+            + (f", joins {joins}" if joins else "")
+            + "]"
         )
+
+    return "\n".join(
+        f"{names[t.id]} ({t.layer} {t.kind}): "
+        + ", ".join(column(c) for c in t.columns if not c.is_system)
         for t in schema.tables
     )
 

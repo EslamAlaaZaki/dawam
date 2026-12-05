@@ -3225,8 +3225,7 @@ export interface paths {
         /**
          * List Linkable Columns
          * @description The Core and Mart columns a KPI can link to (any member): measures first, then the
-         *     others, by Layer and table. A Core column a Mart column is mapped from is left out (a
-         *     KPI links to the highest Layer that holds it). Empty before the Data Warehouse exists.
+         *     others, by Layer and table. Empty before the Data Warehouse exists.
          */
         get: operations["listLinkableColumns"];
         put?: never;
@@ -12262,7 +12261,7 @@ export interface components {
             version: number;
             /**
              * Dw Column Ids
-             * @description Every DW column the KPI uses (replaces the current links): Core or Mart columns, at the highest Layer that holds the measure. Empty with `not_computable`.
+             * @description Every DW column the KPI uses (replaces the current links): Core or Mart columns: Mart when it holds the measure and the KPI's breakdowns, otherwise Core. Empty with `not_computable`.
              */
             dw_column_ids: string[];
             /**

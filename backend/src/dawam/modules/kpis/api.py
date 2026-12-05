@@ -374,8 +374,7 @@ def list_linkable_columns(
     workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep
 ) -> LinkableColumns:
     """The Core and Mart columns a KPI can link to (any member): measures first, then the
-    others, by Layer and table. A Core column a Mart column is mapped from is left out (a
-    KPI links to the highest Layer that holds it). Empty before the Data Warehouse exists."""
+    others, by Layer and table. Empty before the Data Warehouse exists."""
     return LinkableColumns(
         items=[KpiLink.model_validate(c) for c in kpis.linkable_columns(user, workspace_id)]
     )
@@ -506,7 +505,8 @@ class SetKpiLinksRequest(BaseModel):
     dw_column_ids: list[uuid.UUID] = Field(
         max_length=MAX_LINKS * 2,
         description="Every DW column the KPI uses (replaces the current links): Core or Mart "
-        "columns, at the highest Layer that holds the measure. Empty with `not_computable`.",
+        "columns: Mart when it holds the measure and the KPI's breakdowns, otherwise Core. "
+        "Empty with `not_computable`.",
     )
     not_computable: bool = Field(
         default=False,

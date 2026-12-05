@@ -20,8 +20,8 @@ Public interface. Other modules import only what is re-exported here:
   on them; ``delete`` moves a KPI that came from a suggestion to rejected ("removed").
   Formula SQL is one SELECT query validated with sqlglot against the Core and Mart tables of
   the Data Warehouse (only parsed before it is set up). ``links`` / ``set_links`` read and
-  replace the DW columns a KPI uses (``KpiLinks``, ``KpiLink``), at the highest Layer
-  holding the measure, stored with ``kpi`` lineage edges.
+  replace the DW columns a KPI uses (``KpiLinks``, ``KpiLink``), Core or Mart columns,
+  stored with ``kpi`` lineage edges.
   ``link_candidates`` (``LinkCandidates``) lists the KPIs with no links or no formula SQL and
   the DW Schema, for the AI to propose them.
 - ``rule_suggestions`` / ``accept_suggestion`` / ``dismiss_suggestion`` (``RuleSuggestion``):

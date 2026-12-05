@@ -15,12 +15,12 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import KPI_AUTO_LINK_JOB
-from dawam.modules.assistant.kpi_auto_link import _read
+from dawam.modules.assistant.kpi_auto_link import AUTO_LINK_PROMPT, _read, _schema_text
 from dawam.modules.assistant.kpi_job_api import _auto_link_out
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.kpis.tables import KpiLinkSuggestionRecord, KpiRecord
 from dawam.modules.llm import FakeAdapter, Reply
-from dawam.modules.warehouse import column_layers
+from dawam.modules.warehouse import DwSchema, SchemaColumn, SchemaTable, column_layers
 from dawam.modules.warehouse.tables import (
     DataWarehouseRecord,
     DwColumnRecord,
@@ -511,7 +511,7 @@ def test_the_old_link_tools_are_gone_and_the_new_one_starts_the_job(
     assert "propose_kpi_links" not in offered and "get_kpi_link_candidates" not in offered
 
 
-def test_a_column_check_links_refuses_is_skipped_with_its_message_and_goes_out_of_date(
+def test_a_core_column_a_mart_column_reads_is_still_a_valid_link(
     roles, model, warehouse, fake_llm: FakeAdapter, app
 ):
     total = created(roles, name="Total loans")
@@ -519,7 +519,6 @@ def test_a_column_check_links_refuses_is_skipped_with_its_message_and_goes_out_o
     amount = warehouse["amount"]["id"]
     answer(fake_llm, {"kpi_id": total["id"], "columns": [amount]})
     start(roles)
-    assert waiting(roles)["Total loans"]["out_of_date"] is None
     with Session(app.state.engine) as db, db.begin():  # a Mart column now reads Core's amount
         db.add(
             LineageEdgeRecord(
@@ -530,15 +529,13 @@ def test_a_column_check_links_refuses_is_skipped_with_its_message_and_goes_out_o
                 to_id=uuid.UUID(warehouse["amount_m"]["id"]),
             )
         )
-    rule = (
-        "Link the highest Layer that holds the measure: fact_loan.amount (use mart_loan.amount_m)."
-    )
 
-    assert waiting(roles)["Total loans"]["out_of_date"] == rule
-    for _ in range(2):
-        answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount]})
+    # The Mart total may lack the KPI's breakdown, so the Core link stays valid.
+    assert waiting(roles)["Total loans"]["out_of_date"] is None
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount]})
     assert start(roles, {"kpi_id": mix["id"]}).status_code == 202
-    assert skipped(roles) == [("Loan mix", rule)]
+    assert skipped(roles) == []
+    assert set(waiting(roles)) == {"Total loans", "Loan mix"}
 
 
 def test_the_skipped_list_reads_the_kpis_current_name(
@@ -619,3 +616,40 @@ def test_an_older_job_reads_its_dropped_count_as_skipped():
 
     assert _auto_link_out(job({"linked": 1, "dropped": 2})).skipped == 2
     assert _auto_link_out(job({"skipped": 3, "dropped": 2})).skipped == 3
+
+
+def test_the_schema_names_each_key_s_table_and_the_prompt_asks_for_columns_that_join():
+    fact_id, dim_id = uuid.uuid4(), uuid.uuid4()
+
+    def col(table_id: uuid.UUID, table: str, layer: str, name: str, **extra: Any) -> SchemaColumn:
+        return SchemaColumn(uuid.uuid4(), table_id, table, layer, name, "fk", None, **extra)
+
+    schema = DwSchema(
+        "postgresql",
+        {"core": "core", "mart": "mart"},
+        (
+            SchemaTable(dim_id, "core", "dim_customer", "dimension", ()),
+            SchemaTable(
+                fact_id,
+                "mart",
+                "fact_sales",
+                "fact",
+                (
+                    col(
+                        fact_id,
+                        "fact_sales",
+                        "mart",
+                        "dim_customer_key",
+                        references_table_id=dim_id,
+                    ),
+                    col(fact_id, "fact_sales", "mart", "fact_sales_key", is_system=True),
+                ),
+            ),
+        ),
+    )
+
+    text = _schema_text(schema)
+    assert "dim_customer_key [id" in text and "fk, joins core.dim_customer]" in text
+    assert "fact_sales_key" not in text
+    assert "The linked columns must join" in AUTO_LINK_PROMPT
+    assert "link it only when it has every column the KPI needs" in AUTO_LINK_PROMPT

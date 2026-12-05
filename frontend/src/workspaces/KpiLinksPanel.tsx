@@ -300,8 +300,8 @@ export function EditLinks({
         )}
         <fieldset disabled={marked} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <legend className="mb-2 p-0 text-xs text-subtle-foreground">
-            Measures first, then dimension columns. Only the highest Layer that holds a column is
-            listed.
+            Measures first, then dimension columns. Link Mart when it holds the measure and the
+            KPI's breakdowns, otherwise Core.
           </legend>
           <Input
             type="search"
