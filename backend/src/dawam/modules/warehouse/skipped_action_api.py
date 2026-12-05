@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from dawam.modules.auth import CurrentUser
 from dawam.modules.workspaces import WorkspaceService
 
-from .skipped_actions import SkippedAction, SkippedActionService
+from .skipped_actions import SkipLayer, SkippedAction, SkippedActionService, SkipSource
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/data-warehouse/skipped-actions",
@@ -34,9 +34,6 @@ def skipped_action_service(request: Request) -> SkippedActionService:
 
 
 SkippedActionServiceDep = Annotated[SkippedActionService, Depends(skipped_action_service)]
-
-SkipSource = Literal["dw_generation", "mapping", "auto_link"]
-SkipLayer = Literal["core", "mart", "kpi"]
 
 
 class SkippedActionOut(BaseModel):

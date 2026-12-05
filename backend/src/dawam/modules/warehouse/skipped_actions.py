@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal, get_args
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -21,6 +22,9 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 
 from .tables import SkippedActionRecord
+
+SkipSource = Literal["dw_generation", "mapping", "auto_link"]
+SkipLayer = Literal["core", "mart", "kpi"]
 
 
 @dataclass(frozen=True)
@@ -43,11 +47,13 @@ class SkippedActionService:
     def replace(
         self,
         workspace_id: uuid.UUID,
-        source: str,
-        layer: str,
+        source: SkipSource,
+        layer: SkipLayer,
         skips: Sequence[SkippedAction],
     ) -> None:
         """Make ``skips`` the latest run's list: the previous rows, dismissed or not, go."""
+        if source not in get_args(SkipSource) or layer not in get_args(SkipLayer):
+            raise ValueError(f"Unknown skipped-actions scope {source}/{layer}.")
         now = self._clock()
         with Session(self._engine) as db, db.begin():
             db.execute(_scope(sa.delete(SkippedActionRecord), workspace_id, source, layer))
@@ -75,7 +81,7 @@ class SkippedActionService:
             rows = db.scalars(
                 _scope(sa.select(SkippedActionRecord), workspace_id, source, layer)
                 .where(SkippedActionRecord.dismissed_at.is_(None))
-                .order_by(SkippedActionRecord.position)
+                .order_by(SkippedActionRecord.position, SkippedActionRecord.id)
             )
             return [SkippedAction(r.action, r.target, r.reason, r.created_at) for r in rows]
 
