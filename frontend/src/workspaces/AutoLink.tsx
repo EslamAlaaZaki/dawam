@@ -1,7 +1,7 @@
 // Auto-link (spec §6.13): the button that starts the AI job for every KPI without links or for
 // one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
 // or reject. Nothing changes until a suggestion is accepted.
-import { Loader2, Trash2, Wand, X } from "lucide-react";
+import { Check, Loader2, Pencil, Trash2, Wand, X } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -372,7 +372,7 @@ export function SuggestionActions({
   const stale = Boolean(suggestion.out_of_date);
   return (
     <span
-      className="inline-flex gap-1"
+      className="inline-flex gap-1.5"
       onClick={(event) => event.stopPropagation()}
     >
       {!stale && (
@@ -380,7 +380,7 @@ export function SuggestionActions({
           <Button
             type="button"
             size="sm"
-            variant="primary"
+            variant="secondary"
             disabled={busy}
             onClick={() =>
               accept.mutate(suggestion, {
@@ -396,9 +396,17 @@ export function SuggestionActions({
               })
             }
           >
+            <Check aria-hidden />
             Accept
           </Button>
-          <Button type="button" size="sm" disabled={busy} onClick={onEdit}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={onEdit}
+          >
+            <Pencil aria-hidden />
             Edit
           </Button>
         </>
@@ -414,6 +422,7 @@ export function SuggestionActions({
           })
         }
       >
+        <X aria-hidden />
         Reject
       </Button>
       {onDelete && suggestion.columns.length === 0 && (
