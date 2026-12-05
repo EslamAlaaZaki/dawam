@@ -220,6 +220,8 @@ const DETAIL = (id: string, name: string) => ({
 interface Options {
   role?: "viewer" | "editor";
   saveBranch?: (r: ApiRequest) => Response;
+  updateBranch?: (r: ApiRequest) => Response;
+  salesMapping?: () => Response;
   saveTable?: (r: ApiRequest) => Response;
   tableMapping?: () => Response;
   suggestions?: unknown[];
@@ -347,7 +349,9 @@ function backend(options: Options = {}) {
       case `GET ${DW}/tables/${CUSTOMER}/mapping`:
         return options.tableMapping?.() ?? json(CUSTOMER_MAPPING);
       case `GET ${DW}/tables/${SALES}/mapping`:
-        return json(SALES_MAPPING);
+        return options.salesMapping?.() ?? json(SALES_MAPPING);
+      case `PATCH ${DW}/tables/${SALES}/mapping/branches/${BRANCH_A}`:
+        return options.updateBranch?.(r);
       case `PUT ${DW}/tables/${CUSTOMER}/mapping/columns/${COL_NAME}`:
         return options.saveTable?.(r);
       case `PUT ${DW}/tables/${SALES}/mapping/branches/${BRANCH_B}/columns/${COL_NAME}`:
@@ -487,6 +491,88 @@ describe("the Core and Mart Mappings page", () => {
       "FROM stg_web_orders o",
     );
     expect(within(region).getByText("Not mapped yet")).toBeInTheDocument();
+  });
+
+  it("offers no branch query Edit to a viewer", async () => {
+    renderApp(backend(), core(`&table=${SALES}`));
+    const viewerRegion = await screen.findByRole("region", { name: "Mappings of fact_sales" });
+    await within(viewerRegion).findByLabelText("Branch SQL");
+    expect(
+      within(viewerRegion).queryByRole("button", { name: /Edit the query/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("saves the five query fields and the version through the branch endpoint", async () => {
+    const [first, second] = SALES_MAPPING.branches as Record<string, unknown>[];
+    const edited = {
+      ...SALES_MAPPING,
+      branches: [{ ...first, filters: "s.deleted = 1", version: 2 }, second],
+    };
+    let saved = false;
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        updateBranch: () => {
+          saved = true;
+          return json(edited);
+        },
+        salesMapping: () => json(saved ? edited : SALES_MAPPING),
+      }),
+      core(`&table=${SALES}`),
+    );
+    const region = await screen.findByRole("region", { name: "Mappings of fact_sales" });
+
+    fireEvent.click(
+      await within(region).findByRole("button", { name: "Edit the query of Core Banking" }),
+    );
+    const form = screen.getByRole("form", { name: "Query of Core Banking" });
+    expect(within(form).getByLabelText("From")).toHaveValue("stg_cbs_sales s");
+    expect(within(form).getByLabelText("Joins")).toHaveValue(
+      "JOIN stg_cbs_customers c ON c.id = s.customer_id",
+    );
+    fireEvent.change(within(form).getByLabelText("Where"), {
+      target: { value: "s.deleted = 1" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save query" }));
+
+    await waitFor(() => expect(requests.some((r) => r.method === "PATCH")).toBe(true));
+    expect(requests.find((r) => r.method === "PATCH")?.body).toEqual({
+      version: 1,
+      driving_input: "stg_cbs_sales s",
+      joins: "JOIN stg_cbs_customers c ON c.id = s.customer_id",
+      filters: "s.deleted = 1",
+      group_by: "",
+      having: "",
+    });
+    await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+    expect(await within(region).findByLabelText("Branch SQL")).toHaveTextContent(
+      "WHERE s.deleted = 1",
+    );
+  });
+
+  it("shows a branch save error; on a version conflict it refetches and keeps the draft", async () => {
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        updateBranch: () => apiError(409, "version_conflict", "Someone else changed this."),
+      }),
+      core(`&table=${SALES}`),
+    );
+    const region = await screen.findByRole("region", { name: "Mappings of fact_sales" });
+    fireEvent.click(
+      await within(region).findByRole("button", { name: "Edit the query of Core Banking" }),
+    );
+    const form = screen.getByRole("form", { name: "Query of Core Banking" });
+    fireEvent.change(within(form).getByLabelText("Where"), { target: { value: "my draft" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save query" }));
+
+    expect(await within(form).findByText("Someone else changed this.")).toBeInTheDocument();
+    const mappingGets = () =>
+      requests.filter((r) => r.method === "GET" && r.path === `${DW}/tables/${SALES}/mapping`);
+    await waitFor(() => expect(mappingGets().length).toBeGreaterThan(1));
+    expect(
+      within(screen.getByRole("form", { name: "Query of Core Banking" })).getByLabelText("Where"),
+    ).toHaveValue("my draft");
   });
 
   it("opens the column named in the URL, for an editor", async () => {

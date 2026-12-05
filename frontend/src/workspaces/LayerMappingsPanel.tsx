@@ -32,6 +32,7 @@ import {
   useSaveBranchColumnMapping,
   useSaveColumnMapping,
   useTableMapping,
+  useUpdateBranch,
   useValidation,
   type ColumnMapping,
   type MappingBranch,
@@ -1038,7 +1039,15 @@ function MappedTable({
               </TabsList>
             </div>
           </Tabs>
-          <BranchSql branch={branch} />
+          <BranchQuery
+            key={branch.id}
+            branch={branch}
+            workspaceId={workspace.id}
+            tableId={tableId}
+            tableName={tableName}
+            editable={editable}
+            onConflict={() => void mapping.refetch()}
+          />
         </>
       )}
       <div className="overflow-x-auto">
@@ -1147,7 +1156,13 @@ function Integration({ mapping }: { mapping: TableMapping }) {
 }
 
 /** The branch's query around the column expressions: FROM, joins, WHERE, GROUP BY, HAVING. */
-function BranchSql({ branch }: { branch: MappingBranch }) {
+function BranchSql({
+  branch,
+  className,
+}: {
+  branch: MappingBranch;
+  className?: string;
+}) {
   const lines = [
     branch.driving_input && `FROM ${branch.driving_input}`,
     branch.joins,
@@ -1164,10 +1179,157 @@ function BranchSql({ branch }: { branch: MappingBranch }) {
       className={cn(
         monoClasses,
         "border-b border-border bg-surface px-5 py-3 text-xs break-words whitespace-pre-wrap text-muted-foreground",
+        className,
       )}
     >
       {lines.join("\n")}
     </pre>
+  );
+}
+
+/** The branch query fields an editor can change, with their labels and placeholders. */
+const BRANCH_FIELDS = [
+  { field: "driving_input", label: "From", rows: 1, placeholder: "stg_table alias" },
+  { field: "joins", label: "Joins", rows: 3, placeholder: "JOIN stg_other o ON o.id = t.other_id" },
+  { field: "filters", label: "Where", rows: 2, placeholder: "t.deleted = 0" },
+  { field: "group_by", label: "Group by", rows: 1, placeholder: "t.date_key" },
+  { field: "having", label: "Having", rows: 1, placeholder: "COUNT(*) > 0" },
+] as const;
+
+type BranchField = (typeof BRANCH_FIELDS)[number]["field"];
+
+function branchDraft(branch: MappingBranch): Record<BranchField, string> {
+  return {
+    driving_input: branch.driving_input ?? "",
+    joins: branch.joins ?? "",
+    filters: branch.filters ?? "",
+    group_by: branch.group_by ?? "",
+    having: branch.having ?? "",
+  };
+}
+
+/** The branch's query, with an Edit dialog for an editor: FROM, joins, WHERE, GROUP BY
+ * and HAVING are saved straight away (the branch name stays). */
+function BranchQuery({
+  branch,
+  workspaceId,
+  tableId,
+  tableName,
+  editable,
+  onConflict,
+}: {
+  branch: MappingBranch;
+  workspaceId: string;
+  tableId: string;
+  tableName: string;
+  editable: boolean;
+  onConflict: () => void;
+}) {
+  const fieldId = useId();
+  const save = useUpdateBranch(workspaceId, tableId, branch.id);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(() => branchDraft(branch));
+
+  function start() {
+    setDraft(branchDraft(branch));
+    save.reset();
+    setOpen(true);
+  }
+
+  function submit() {
+    save.mutate(
+      { version: branch.version, ...draft },
+      {
+        onSuccess: () => setOpen(false),
+        // A stale version: reload the mapping and keep the dialog open with what was typed.
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === "version_conflict") {
+            onConflict();
+          }
+        },
+      },
+    );
+  }
+
+  return (
+    <div className="relative">
+      <BranchSql branch={branch} className={editable ? "pe-20" : undefined} />
+      {editable && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Edit the query of ${branch.name}`}
+            onClick={start}
+            className="absolute end-3 top-2"
+          >
+            <Pencil aria-hidden className="size-3.5" />
+            Edit
+          </Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent className="w-full max-w-2xl gap-0 overflow-hidden p-0">
+              <form
+                aria-label={`Query of ${branch.name}`}
+                className="flex min-h-0 flex-col"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submit();
+                }}
+              >
+                <div className="flex flex-col gap-1 border-b border-border px-5 pt-4 pb-3.5 pe-12">
+                  <DialogTitle className="text-lg font-semibold">
+                    Edit branch query
+                  </DialogTitle>
+                  <DialogDescription className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+                    <span className={cn(monoClasses, "font-medium text-foreground")}>
+                      {tableName}
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span>{branch.name}</span>
+                  </DialogDescription>
+                </div>
+                <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4.5">
+                  {BRANCH_FIELDS.map(({ field, label, rows, placeholder }) => (
+                    <div key={field} className="flex flex-col gap-2">
+                      <label
+                        htmlFor={`${fieldId}-${field}`}
+                        className="text-xs font-medium text-muted-foreground"
+                      >
+                        {label}
+                      </label>
+                      <Textarea
+                        id={`${fieldId}-${field}`}
+                        rows={rows}
+                        value={draft[field]}
+                        placeholder={placeholder}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, [field]: e.target.value }))
+                        }
+                        className={monoClasses}
+                      />
+                    </div>
+                  ))}
+                  {save.error && <ErrorText>{save.error.message}</ErrorText>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
+                  <span className="text-xs text-muted-foreground">
+                    Every column of this branch reads through this query.
+                  </span>
+                  <span className="flex-1" />
+                  <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={save.isPending}>
+                    Save query
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
+    </div>
   );
 }
 
