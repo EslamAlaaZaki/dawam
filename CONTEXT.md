@@ -143,12 +143,23 @@ A non-unique index of a Core or Mart table: one or more of its columns, in order
 _Avoid_: Index name chosen by the user or the AI
 
 **DW suggestion**:
-One change a DW generation run proposes for the Core or Mart Layer (a table to create, the date dimension, a column or an index to add, a field to change, or a conflict with a field the user edited), waiting in that Layer's Model > Suggested until an owner or editor accepts it (applied as the generator's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the pending ones.
+One change a DW generation run proposes for the Core or Mart Layer: Add (a table, the date dimension, a column or an index), Change, Rename, Rename + Change, or Remove (with its **Also removes**). It waits in that Layer's Model > Suggested until an owner or editor accepts it (applied as the generator's) or rejects it (deleted, nothing remembered). A ⚠ marks one that overwrites a member's hand edit. A new run of the Layer replaces the pending ones. Generation is change-only: the AI sends actions for what changes, and an empty answer means "No changes suggested".
 _Avoid_: Generation Change Set, generation item
 
 **Mapping suggestion**:
-One change a mapping draft run proposes for a Core or Mart table (a new branch with its column mappings, a mapping for an unmapped column, a table rule of integration rule and match keys, a change to a mapping the AI wrote, or a conflict with one a member wrote or edited), waiting in that Layer's Mappings > Suggested until an owner or editor accepts it (applied as the AI's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the waiting ones; a run of some tables replaces only theirs.
+One change a mapping draft run proposes for a Core or Mart table (a new branch with its column mappings, a mapping for an unmapped column, a table rule of integration rule and match keys, or a change to a mapping, with a ⚠ when it overwrites one a member wrote or edited), waiting in that Layer's Mappings > Suggested until an owner or editor accepts it (applied as the AI's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the waiting ones; a run of some tables replaces only theirs.
 _Avoid_: Mapping draft Change Set, draft item
+
+**Skipped action**:
+An action of a DW generation run, a mapping run or KPI Auto-link that DAWAM did not keep (invalid, or depending on one that is), stored with its target and reason. The AI gets up to 3 fix rounds to correct them; what stays skipped is listed in a collapsed Skipped section of the Layer's Suggested tab (Link suggestions for Auto-link) until a later run replaces it or a member dismisses it, which hides it for everyone. In a mapping run the branch is the unit of a skip; in Auto-link, the KPI.
+_Avoid_: Conflict, failed suggestion
+
+**Out of date**:
+A waiting suggestion whose target changed or is gone since the run, found when the list is read. It shows the reason and offers Reject only; accepting it is refused (409 `suggestion_stale`).
+_Avoid_: Stale (in the UI), Conflict
+
+**Also removes**:
+What accepting a Remove suggestion takes along, listed on its row: for a table, its columns and indexes, the foreign keys other tables have to it, its mapping and the mappings that read its columns, and the KPI links on them. Editors may accept it; the table goes to Deleted items.
 
 **Protected Column**:
 A source column flagged sensitive, or with a suggested or accepted PII finding. Its values never reach the AI or DAWAM's storage.
