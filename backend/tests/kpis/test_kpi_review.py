@@ -16,7 +16,7 @@ from dawam.modules.audit import AuditService
 from dawam.modules.kpis import KpiService, KpiSuggestion, kpi_names, kpis_for_score
 from dawam.modules.sources import SourceSystemService
 from dawam.modules.workspaces import WorkspaceService
-from tests.authz.matrix import dw_model_table, snapshot_id
+from tests.authz.matrix import dw_model_column, snapshot_id
 from tests.authz.matrix import system_id as extracted_system
 from tests.kpis.test_kpi_links import column, dw, put_links, table
 from tests.kpis.test_kpis import created, error_code, kpis_path
@@ -49,7 +49,7 @@ def suggested(
     """The AI's suggestions, as ``suggest_kpis`` makes them (under a Source System, based
     on its table ``TABLE``; under the Data Warehouse, on a DW model table)."""
     editor = roles.client("editor")  # a member from now on
-    based_on = (TABLE,) if system_id else (dw_model_table(roles),)
+    based_on = (f"{TABLE}.id",) if system_id else (dw_model_column(roles),)
     result = service(app).suggest(
         roles.user("editor"),
         roles.workspace_id,
@@ -190,7 +190,7 @@ def test_a_suggestion_named_like_any_kpi_of_its_scope_is_skipped_in_every_state(
         roles.user("editor"),
         roles.workspace_id,
         [
-            KpiSuggestion(name=n, rationale="r", based_on=(TABLE,))
+            KpiSuggestion(name=n, rationale="r", based_on=(f"{TABLE}.id",))
             for n in ("REVENUE", "churn", "cost TO income", "Deposits")
         ],
         source_system_id=uuid.UUID(system),

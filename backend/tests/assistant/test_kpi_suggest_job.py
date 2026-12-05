@@ -9,13 +9,19 @@ in tests and the model is the scripted fake provider.
 
 from __future__ import annotations
 
+import uuid
+from datetime import UTC, datetime
 from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import KPI_SUGGEST_JOB
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.kpis import KpiService, KpiSuggestion
 from dawam.modules.llm import FakeAdapter, Reply
 from dawam.modules.sources import SourceSystemService
+from dawam.modules.sources.tables import ColumnProfileRecord, SrcColumnRecord
 from dawam.modules.workspaces import WorkspaceService
 from tests.assistant import test_chat
 from tests.assistant.test_chat import tool
@@ -30,6 +36,8 @@ settings = test_chat.settings
 
 TABLE = "public.accounts"
 """The one table of the stand-in source the Source System is extracted from."""
+COLUMN = f"{TABLE}.id"
+"""One of its two columns (the other is ``national_id``)."""
 
 
 def path(roles: RoleClients, system: Any) -> str:
@@ -79,10 +87,10 @@ def test_the_scope_is_pinned_and_out_of_scope_suggestions_are_dropped_and_counte
     crm = other_system(roles)
     fake_llm.calls.clear()
     suggestions = [
-        idea("Accounts opened", "PUBLIC.Accounts"),
-        idea("Churn", "crm.customers"),
-        idea("Mixed", TABLE, "crm.customers"),
-        idea("No tables"),
+        idea("Accounts opened", "PUBLIC.Accounts.ID"),
+        idea("Churn", "crm.customers.id"),
+        idea("Mixed", COLUMN, "crm.customers.id"),
+        idea("No columns"),
     ]
     # The model names another system: the job runs suggest_kpis with its own anyway.
     fake_llm.script(
@@ -96,7 +104,7 @@ def test_the_scope_is_pinned_and_out_of_scope_suggestions_are_dropped_and_counte
     assert (job["created"], job["dropped"], job["skipped"]) == (1, 3, 0)
     [kpi] = kpis(roles, system)
     assert kpi["name"] == "Accounts opened" and kpi["review_state"] == "suggested"
-    assert kpi["origin"] == "ai" and kpi["based_on"] == [TABLE]
+    assert kpi["origin"] == "ai" and kpi["based_on"] == [COLUMN]
     assert kpis(roles, crm) == []
     offered = {t.name: t for t in fake_llm.calls[0].tools}
     # Profiles and documents are offered too when the Workspace shares them with the AI.
@@ -145,7 +153,7 @@ def test_every_kpi_of_the_system_in_every_state_reaches_the_prompt(
         roles.user("owner"),
         roles.workspace_id,
         [
-            KpiSuggestion(name=name, rationale="r", based_on=(TABLE,))
+            KpiSuggestion(name=name, rationale="r", based_on=(COLUMN,))
             for name in ("Waiting KPI", "Accepted KPI", "Rejected KPI")
         ],
         source_system_id=system,
@@ -168,6 +176,83 @@ def test_every_kpi_of_the_system_in_every_state_reaches_the_prompt(
     ):
         assert line in task
     assert "Warehouse KPI" not in task and TABLE in task
+
+
+def profile(roles: RoleClients, column: str, *, rows: int, null_pct: float) -> None:
+    """A profile of the stand-in source's ``column`` (of ``public.accounts``)."""
+    with Session(roles.app.state.engine) as db, db.begin():
+        found = db.scalars(sa.select(SrcColumnRecord.id).where(SrcColumnRecord.name == column))
+        for column_id in found:
+            db.add(
+                ColumnProfileRecord(
+                    id=uuid.uuid4(),
+                    src_column_id=column_id,
+                    row_count=rows,
+                    row_cap=100_000,
+                    null_pct=null_pct,
+                    profiled_at=datetime.now(UTC),
+                )
+            )
+
+
+def test_a_suggestion_reading_an_empty_column_is_dropped(roles, model, fake_llm: FakeAdapter):
+    system = scoped_system(roles)
+    profile(roles, "national_id", rows=500, null_pct=100.0)  # every value is null
+    profile(roles, "id", rows=500, null_pct=0.0)
+    fake_llm.script(
+        Reply(
+            tool_calls=(
+                tool(
+                    "suggest_kpis",
+                    suggestions=[
+                        idea("Identified accounts", f"{TABLE}.national_id"),
+                        idea("Accounts", COLUMN),
+                    ],
+                ),
+            )
+        ),
+        Reply(text="Done."),
+    )
+
+    job = run(roles, system)
+
+    assert (job["created"], job["dropped"]) == (1, 1)
+    assert [k["name"] for k in kpis(roles, system)] == ["Accounts"]
+    sent = fake_llm.calls[1].messages[-1].content or ""
+    assert "public.accounts.national_id holds no data" in sent
+
+
+def test_a_dropped_suggestion_corrected_in_a_fix_round_is_not_counted_dropped(
+    roles, model, fake_llm: FakeAdapter
+):
+    system = scoped_system(roles)
+    wrong, fixed = idea("Accounts", f"{TABLE}.balance"), idea("Accounts", COLUMN)
+    fake_llm.script(
+        Reply(tool_calls=(tool("suggest_kpis", suggestions=[wrong]),)),
+        Reply(tool_calls=(tool("suggest_kpis", suggestions=[fixed]),)),
+        Reply(text="Done."),
+    )
+
+    job = run(roles, system)
+
+    assert (job["created"], job["dropped"], job["skipped"]) == (1, 0, 0)
+    assert kpis(roles, system)[0]["based_on"] == [COLUMN]
+
+
+def test_fix_rounds_stop_after_three(roles, model, fake_llm: FakeAdapter):
+    system = scoped_system(roles)
+    wrong = idea("Accounts", f"{TABLE}.balance")
+    fake_llm.script(
+        *(Reply(tool_calls=(tool("suggest_kpis", suggestions=[wrong]),)) for _ in range(5)),
+        Reply(text="Done."),
+    )
+
+    job = run(roles, system)
+
+    assert (job["created"], job["dropped"]) == (0, 1)
+    answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
+    assert sum('"dropped"' in a for a in answers) == 4  # the first answer and 3 fix rounds
+    assert '"finished"' in answers[-1]
 
 
 def test_zero_suggestions_is_a_normal_outcome(roles, model, fake_llm: FakeAdapter):

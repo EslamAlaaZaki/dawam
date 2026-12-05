@@ -38,13 +38,20 @@ class KpiSuggestionJob(BaseModel):
         "outcome: nothing differs from the KPIs already there."
     )
     dropped: int | None = Field(
-        description="Suggestions dropped because of the tables they were based on: outside "
-        "the Source System or, for the Data Warehouse, one Source System's only; null until "
-        "the job has succeeded."
+        description="Suggestions the data can't compute, still dropped after the fix rounds: "
+        "they named a column that is not there or holds no data or, for the Data Warehouse, "
+        "one Source System's columns only (the job log gives each reason); null until the "
+        "job has succeeded."
     )
     skipped: int | None = Field(
         description="Suggestions skipped because a KPI of that name exists there (any review "
         "state); null until the job has succeeded."
+    )
+    without_sql: int | None = Field(
+        default=None,
+        description="Data Warehouse suggestions created in words only, their formula SQL not "
+        "fitting the DW Schema; 0 for a Source System; null until the job has succeeded "
+        "(and for jobs before #703).",
     )
     created_at: datetime
     finished_at: datetime | None
@@ -78,6 +85,7 @@ def _out(job: Job) -> KpiSuggestionJob:
         created=count("created"),
         dropped=count("dropped"),
         skipped=count("skipped"),
+        without_sql=count("without_sql"),
         created_at=job.created_at,
         finished_at=job.finished_at,
     )

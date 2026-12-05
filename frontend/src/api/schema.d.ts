@@ -8906,7 +8906,7 @@ export interface components {
             rationale: string | null;
             /**
              * Based On
-             * @description The tables an AI suggestion is based on: under a Source System its tables (`schema.table`); under the Data Warehouse tables of two or more Source Systems (`SYSTEM.schema.table`) or of the DW model (`core.table`, `mart.table`). Empty for other KPIs.
+             * @description What an AI suggestion is based on: the columns its formula reads, each checked to exist and hold data. Under a Source System its columns (`schema.table.column`); under the Data Warehouse columns of two or more Source Systems (`SYSTEM.schema.table.column`) or of the DW model (`core.table.column`, `mart.table.column`). Suggestions made before #703 list tables. Empty for other KPIs.
              */
             based_on: string[];
             /**
@@ -9184,7 +9184,7 @@ export interface components {
             created: number | null;
             /**
              * Dropped
-             * @description Suggestions dropped because of the tables they were based on: outside the Source System or, for the Data Warehouse, one Source System's only; null until the job has succeeded.
+             * @description Suggestions the data can't compute, still dropped after the fix rounds: they named a column that is not there or holds no data or, for the Data Warehouse, one Source System's columns only (the job log gives each reason); null until the job has succeeded.
              */
             dropped: number | null;
             /**
@@ -9192,6 +9192,11 @@ export interface components {
              * @description Suggestions skipped because a KPI of that name exists there (any review state); null until the job has succeeded.
              */
             skipped: number | null;
+            /**
+             * Without Sql
+             * @description Data Warehouse suggestions created in words only, their formula SQL not fitting the DW Schema; 0 for a Source System; null until the job has succeeded (and for jobs before #703).
+             */
+            without_sql?: number | null;
             /**
              * Created At
              * Format: date-time

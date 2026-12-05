@@ -15,9 +15,9 @@ from dawam.modules.activity import record_activity
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.sources import (
+    SourceColumnData,
     SourceSystemService,
-    source_table_names,
-    workspace_source_table_names,
+    source_column_data,
 )
 from dawam.modules.warehouse import (
     DesignKpi,
@@ -261,10 +261,11 @@ class KpiSuggestion:
     unit: str = ""
     aggregation: str = ""
     based_on: Sequence[str] = ()
-    """The tables it uses. Under a Source System: ``schema.table``, each a table of that
-    system. Under the Data Warehouse: Source System tables as ``SYSTEM.schema.table`` (its
-    System Code first) and DW model tables as ``core.table`` or ``mart.table``, spanning two
-    or more Source Systems or including a DW model table."""
+    """The columns its formula reads. Under a Source System: ``schema.table.column``, each a
+    column of that system. Under the Data Warehouse: Source System columns as
+    ``SYSTEM.schema.table.column`` (its System Code first) and DW model columns as
+    ``core.table.column`` or ``mart.table.column``, spanning two or more Source Systems or
+    including a DW model column."""
     formula_sql: str = ""
     """Under the Data Warehouse once its model exists: the formula against the DW Schema."""
 
@@ -275,8 +276,10 @@ class SuggestedKpis:
     skipped: list[str]
     """Names of suggestions left out because a KPI of that name already exists."""
     dropped: list[str] = field(default_factory=list)
-    """Names of suggestions left out because of the tables they are based on: none, one
-    outside the Source System or, under the Data Warehouse, only one Source System's."""
+    """Names of suggestions the data can't compute: they name no column, a column that is
+    not there or holds no data or, under the Data Warehouse, one Source System's only."""
+    why_dropped: dict[str, str] = field(default_factory=dict)
+    """Each dropped name -> why, for the AI to correct it."""
     without_sql: list[str] = field(default_factory=list)
     """Names of Data Warehouse suggestions created without their formula SQL (words only)
     because it did not fit the DW Schema."""
@@ -305,45 +308,54 @@ def _dw_model(schema: DwSchema | None) -> DwSchema | None:
     return schema if schema is not None and schema.tables else None
 
 
-def _dw_table_names(schema: DwSchema | None) -> dict[str, str]:
-    """The DW model's tables as ``core.table`` / ``mart.table`` (the Layer's schema name), keyed
-    in lower case by that name and by the Layer's own name."""
+def _dw_column_names(schema: DwSchema | None) -> dict[str, str]:
+    """The DW model's columns as ``core.table.column`` / ``mart.table.column`` (the Layer's
+    schema name), keyed in lower case by that name and by the Layer's own name."""
     if schema is None:
         return {}
     names: dict[str, str] = {}
     for table in schema.tables:
         shown = f"{schema.layer_schemas.get(table.layer, table.layer)}.{table.name}"
-        names[shown.lower()] = shown
-        names[f"{table.layer}.{table.name}".lower()] = shown
+        for column in table.columns:
+            names[f"{shown}.{column.name}".lower()] = f"{shown}.{column.name}"
+            names[f"{table.layer}.{table.name}.{column.name}".lower()] = f"{shown}.{column.name}"
     return names
 
 
-def _cross_system(
+def _computable(
     wanted: Sequence[str],
-    sources: Mapping[str, tuple[str, uuid.UUID]],
-    dw_tables: Mapping[str, str],
-) -> list[str] | None:
-    """The tables a Data Warehouse suggestion is based on, as stored; ``None`` (drop it) unless
-    every one is a Source System or DW model table and together they span two or more Source
-    Systems or include a DW model table."""
+    sources: Mapping[str, SourceColumnData],
+    dw_columns: Mapping[str, str],
+    *,
+    cross_system: bool,
+) -> list[str] | str:
+    """The columns a suggestion's formula reads, as stored, or why the data can't compute
+    it: it names no column, or one that is not a present column of the scope (a source
+    column, or under the Data Warehouse a DW model column too), or one whose profile found no
+    data; under the Data Warehouse its columns must also span two or more Source Systems or
+    include a DW model column."""
     found: list[str] = []
     systems: set[uuid.UUID] = set()
     uses_model = False
-    for name in (t.strip() for t in wanted):
-        if not name:
-            continue
-        if name.lower() in dw_tables:
-            found.append(dw_tables[name.lower()])
+    for name in dict.fromkeys(c.strip() for c in wanted if c.strip()):
+        key = name.lower()
+        if key in dw_columns:
+            found.append(dw_columns[key])
             uses_model = True
-        elif name.lower() in sources:
-            shown, system_id = sources[name.lower()]
-            found.append(shown)
-            systems.add(system_id)
-        else:
-            return None
-    if not uses_model and len(systems) < 2:
-        return None
-    return list(dict.fromkeys(found))
+            continue
+        column = sources.get(key)
+        if column is None:
+            where = "a Source System or DW model" if cross_system else "this Source System"
+            return f"{name} is not a column of {where}."
+        if column.has_data is False:
+            return f"{name} holds no data: its profile found no rows or only nulls."
+        found.append(column.name)
+        systems.add(column.system_id)
+    if not found:
+        return "It names no column: give every column its formula reads."
+    if cross_system and not uses_model and len(systems) < 2:
+        return "Its columns come from one Source System only: suggest it on that system."
+    return found
 
 
 def _decision(record: KpiRecord) -> tuple[str | None, uuid.UUID | None, datetime | None]:
@@ -543,13 +555,16 @@ class KpiService:
     ) -> SuggestedKpis:
         """Create the AI's suggestions as ``suggested`` KPIs (``origin`` ``ai``, with a
         rationale) waiting for an owner or editor to accept or reject them,
-        under a Source System or the Data Warehouse. Under a Source System each suggestion
-        must be based on its tables: one based on no table, or on a table (``schema.table``,
-        ignoring case) that is not a present table of that system, is dropped. Under the Data
-        Warehouse a suggestion is cross-system: its tables (Source System tables as
-        ``SYSTEM.schema.table``, DW model tables as ``core.table`` or ``mart.table``) must all
-        exist and span two or more Source Systems or include a DW model table, or it is
-        dropped. Once the DW model exists its formula SQL is kept when it fits the DW Schema
+        under a Source System or the Data Warehouse. Each suggestion is based on the columns its
+        formula reads, and the data must be able to compute it (#703): one that names no column,
+        a column (ignoring case) that is not a present column of the scope, or a source column
+        whose profile found no rows or only nulls (a column never profiled is trusted), is
+        dropped with the reason (``why_dropped``). Under a Source System the columns are
+        ``schema.table.column`` of that system; under the Data Warehouse a suggestion is
+        cross-system: Source System columns as ``SYSTEM.schema.table.column`` and DW model
+        columns as ``core.table.column`` or ``mart.table.column``, spanning two or more Source
+        Systems or including a DW model column. The columns are stored as ``based_on``. Once
+        the DW model exists its formula SQL is kept when it fits the DW Schema
         (``validate_formula``), linked to the DW columns it reads (no lineage edges until it
         is accepted); SQL that does not fit leaves it words only (``without_sql``). Create-only: a
         suggestion whose name matches a KPI of the same scope in any review state (rejected
@@ -573,33 +588,28 @@ class KpiService:
                     )
                 )
             }
-            tables = source_table_names(db, source_system_id) if source_system_id else {}
+            sources = source_column_data(db, workspace_id, source_system_id)
             model = _dw_model(read_schema(db, workspace_id)) if source_system_id is None else None
-            everywhere = (
-                workspace_source_table_names(db, workspace_id) if source_system_id is None else {}
-            )
-            dw_tables = _dw_table_names(model)
+            dw_columns = _dw_column_names(model)
             created: list[KpiRecord] = []
             links: dict[uuid.UUID, list[uuid.UUID]] = {}
             skipped: list[str] = []
             dropped: list[str] = []
+            why_dropped: dict[str, str] = {}
             without_sql: list[str] = []
             for suggestion in suggestions:
                 name = _clean(
                     redact_text(suggestion.name), "name", "name", NAME_MAX_LENGTH, required=True
                 )
-                based_on: list[str] | None
-                if source_system_id is not None:
-                    wanted = [t.strip().lower() for t in suggestion.based_on if t.strip()]
-                    based_on = (
-                        list(dict.fromkeys(tables[t] for t in wanted))
-                        if wanted and all(t in tables for t in wanted)
-                        else None
-                    )
-                else:
-                    based_on = _cross_system(suggestion.based_on, everywhere, dw_tables)
-                if based_on is None:
+                based_on = _computable(
+                    suggestion.based_on,
+                    sources,
+                    dw_columns,
+                    cross_system=source_system_id is None,
+                )
+                if isinstance(based_on, str):
                     dropped.append(name)
+                    why_dropped[name] = based_on
                     continue
                 if _name_key(name) in taken:
                     skipped.append(name)
@@ -680,6 +690,7 @@ class KpiService:
                 created=_views(db, workspace_id, created),
                 skipped=skipped,
                 dropped=dropped,
+                why_dropped=why_dropped,
                 without_sql=without_sql,
             )
 

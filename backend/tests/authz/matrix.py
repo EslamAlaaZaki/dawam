@@ -619,6 +619,16 @@ def dw_model_table(roles: RoleClients) -> str:
     return f"core.{listed[0]['name']}"
 
 
+def dw_model_column(roles: RoleClients) -> str:
+    """That fact's measure as ``core.table.column``, for a cross-system AI KPI suggestion's
+    formula to read."""
+    column = dw_column_id(roles)
+    path = f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse/tables/{dw_table_id(roles)}"
+    found = roles.client("owner").get(path).json()
+    name = next(c["name"] for c in found["columns"] if c["id"] == column)
+    return f"core.{found['name']}.{name}"
+
+
 def dw_column_id(roles: RoleClients) -> str:
     """A measure of that fact."""
     table = dw_table_id(roles)
@@ -927,7 +937,7 @@ def suggested_kpi(roles: RoleClients) -> None:
     clock = state.services.clock
     workspaces = WorkspaceService(state.engine, clock=clock)
     roles.client("owner")  # the owner is a member from now on
-    based_on = dw_model_table(roles)  # a Data Warehouse suggestion is cross-system
+    based_on = dw_model_column(roles)  # a Data Warehouse suggestion is cross-system
     KpiService(
         state.engine,
         workspaces=workspaces,

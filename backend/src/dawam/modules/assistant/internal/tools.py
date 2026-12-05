@@ -712,13 +712,15 @@ class _KpiIdea(BaseModel):
     formula_text: str = Field(default="", max_length=4000, description="The formula in words.")
     unit: str = Field(default="", max_length=50)
     aggregation: str = Field(default="", max_length=50)
-    based_on: list[Annotated[str, StringConstraints(max_length=300)]] = Field(
+    based_on: list[Annotated[str, StringConstraints(max_length=400)]] = Field(
         default_factory=list,
-        max_length=20,
-        description="The tables the KPI uses. Under a Source System: schema.table, each one "
-        "of its tables. Under the Data Warehouse: Source System tables as SYSTEM.schema.table "
-        "(the System Code first) and DW model tables as core.table or mart.table, spanning two "
-        "or more Source Systems or including a DW model table. Otherwise it is dropped.",
+        max_length=30,
+        description="Every column the KPI's formula reads. Under a Source System: "
+        "schema.table.column, each a column of its tables. Under the Data Warehouse: Source "
+        "System columns as SYSTEM.schema.table.column (the System Code first) and DW model "
+        "columns as core.table.column or mart.table.column, spanning two or more Source "
+        "Systems or including a DW model column. A KPI naming a column that is not there, or "
+        "one whose profile found no data, is dropped with the reason.",
     )
     formula_sql: str = Field(
         default="",
@@ -732,19 +734,25 @@ class _KpiIdea(BaseModel):
 KPI_SUGGESTION_RULES = (
     "Suggest only KPIs this scope's own data can measure by itself, never one that needs "
     "another Source System, and never a repeat or rewording of a KPI already listed (in any "
-    "review state: live, suggested, accepted or rejected). Give each the source tables it is "
-    "based on (schema.table, tables of this Source System only): a suggestion based on any "
-    "other table is dropped. Suggesting nothing is a fine outcome when nothing differs."
+    "review state: live, suggested, accepted or rejected). Suggest a KPI only when its data "
+    "is there: read the columns it needs and their profiles first. Give each every column its "
+    "formula reads (schema.table.column, columns of this Source System only): a suggestion "
+    "naming a column that is not there, or one whose profile found no data, is dropped with "
+    "the reason; send corrected versions of the dropped ones (at most 3 times), or leave "
+    "them out. Suggesting nothing is a fine outcome when nothing differs."
 )
 
 CROSS_SYSTEM_KPI_RULES = (
     "Suggest only cross-system KPIs: ones that need two or more Source Systems, or the Data "
     "Warehouse model. Never a single-system KPI (those belong on that system's page) and never "
     "a repeat or rewording of a KPI already listed (in any review state: live, suggested, "
-    "accepted or rejected, under any Source System or the Data Warehouse). Give each the "
-    "tables it is based on: Source System tables as SYSTEM.schema.table (the System Code "
-    "first) and DW model tables as core.table or mart.table. A suggestion whose tables come "
-    "from only one Source System, with no DW model table, is dropped. When the DW model "
+    "accepted or rejected, under any Source System or the Data Warehouse). Suggest a KPI "
+    "only when its data is there: read the columns it needs first. Give each every column "
+    "its formula reads: Source System columns as SYSTEM.schema.table.column (the System Code "
+    "first) and DW model columns as core.table.column or mart.table.column. A suggestion "
+    "naming a column that is not there or holds no data, or whose columns come from only one "
+    "Source System with no DW model column, is dropped with the reason; send corrected "
+    "versions of the dropped ones (at most 3 times), or leave them out. When the DW model "
     "exists, give each its formula_sql: one SELECT against the Core and Mart tables. "
     "Suggesting nothing is a fine outcome when nothing differs."
 )
@@ -3208,17 +3216,16 @@ def _suggest_kpis(ctx: ToolContext, args: _SuggestKpis) -> Any:
             for kpi in result.created
         ],
         "skipped": result.skipped,
-        "dropped": result.dropped,
+        "dropped": [{"name": n, "reason": result.why_dropped.get(n, "")} for n in result.dropped],
         **({"without_sql": result.without_sql} if result.without_sql else {}),
         "note": "Created as suggestions in the KPIs folder's Suggested tab, for an owner or "
         "editor to accept or reject. Names that already exist there (rejected ones included) "
-        "were skipped; existing KPIs are never changed. "
+        "were skipped; existing KPIs are never changed. Dropped ones can't be computed from "
+        "the data, for the reason given: send corrected versions, or leave them out."
         + (
-            "Dropped ones were based on no table, or on a table outside the Source System."
+            ""
             if args.system_id
-            else "Dropped ones were based on an unknown table, or on one Source System's "
-            "tables only. Those without_sql were created words only: their SQL did not fit the "
-            "DW Schema."
+            else " Those without_sql were created words only: their SQL did not fit the DW Schema."
         ),
     }
 
@@ -4119,11 +4126,12 @@ TOOLS: tuple[Tool, ...] = (
         "After reading a Source System's schema, profiles and documents, propose KPIs for that "
         "one scope. Call it first without suggestions to read every KPI already there, in "
         "every review state. They are created as suggestions with your rationale and the "
-        "tables they are based on, waiting in the Suggested tab for an owner or editor to "
+        "columns their formula reads, waiting in the Suggested tab for an owner or editor to "
         "accept or reject; a name that already exists in the same scope (rejected included) "
-        "is skipped, one based on a table outside the Source System is dropped, and existing "
-        "KPIs are never changed. Without a system_id only cross-system KPIs count (two or more "
-        "Source Systems, or the DW model, with formula SQL once it exists). "
+        "is skipped, one the data can't compute (a column not there or holding no data) is "
+        "dropped with the reason, and existing KPIs are never changed. Without a system_id "
+        "only cross-system KPIs count (two or more Source Systems, or the DW model, with "
+        "formula SQL once it exists). "
         "Never put sample values or personal data in the text.",
         _SuggestKpis,
         "write",

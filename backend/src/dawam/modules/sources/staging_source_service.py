@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from .tables import (
+    ColumnProfileRecord,
     ConnectionRecord,
     SnapshotColumnRecord,
     SnapshotIndexRecord,
@@ -306,44 +307,55 @@ def source_column_type(
     return str((definition or {}).get("data_type") or ""), engine
 
 
-def source_table_names(db: Session, system_id: uuid.UUID) -> dict[str, str]:
-    """The present tables and views of a Source System as ``schema.table``, keyed by that
-    name in lower case (to match a name ignoring case); in the caller's session, no
-    permission check."""
-    rows = db.execute(
-        sa.select(SrcDbSchemaRecord.name, SrcTableRecord.name)
-        .join(SrcDbSchemaRecord, SrcDbSchemaRecord.id == SrcTableRecord.db_schema_id)
-        .where(SrcDbSchemaRecord.source_system_id == system_id, SrcTableRecord.status == "present")
-    )
-    return {f"{schema}.{table}".lower(): f"{schema}.{table}" for schema, table in rows}
+@dataclass(frozen=True)
+class SourceColumnData:
+    """A present source column as an AI KPI suggestion names it, and whether it holds data."""
+
+    name: str
+    """The column as a suggestion's ``based_on`` stores it, its table's name first."""
+    system_id: uuid.UUID
+    has_data: bool | None
+    """``False`` when its profile read no rows or only nulls; ``None`` when never profiled."""
 
 
-def workspace_source_table_names(
-    db: Session, workspace_id: uuid.UUID
-) -> dict[str, tuple[str, uuid.UUID]]:
-    """The present tables and views of every present Source System of a Workspace as
-    ``SYSTEM.schema.table`` (its System Code first) with the system's id, keyed by that name
-    in lower case; in the caller's session, no permission check. For checking that a
-    cross-system KPI suggestion is based on tables of two or more systems."""
-    rows = db.execute(
+def source_column_data(
+    db: Session, workspace_id: uuid.UUID, system_id: uuid.UUID | None = None
+) -> dict[str, SourceColumnData]:
+    """The present columns of one Source System as ``schema.table.column`` or, with no
+    ``system_id``, of every present Source System of the Workspace as
+    ``SYSTEM.schema.table.column``, keyed by that name in lower case; in the caller's
+    session, no permission check. For checking that the data can compute an AI KPI
+    suggestion."""
+    query = (
         sa.select(
             SourceSystemRecord.id,
             SourceSystemRecord.code,
             SrcDbSchemaRecord.name,
             SrcTableRecord.name,
+            SrcColumnRecord.name,
+            ColumnProfileRecord.row_count,
+            ColumnProfileRecord.null_pct,
         )
+        .join(SrcTableRecord, SrcTableRecord.id == SrcColumnRecord.table_id)
         .join(SrcDbSchemaRecord, SrcDbSchemaRecord.id == SrcTableRecord.db_schema_id)
         .join(SourceSystemRecord, SourceSystemRecord.id == SrcDbSchemaRecord.source_system_id)
+        .outerjoin(ColumnProfileRecord, ColumnProfileRecord.src_column_id == SrcColumnRecord.id)
         .where(
             SourceSystemRecord.workspace_id == workspace_id,
             SourceSystemRecord.status == "present",
             SrcTableRecord.status == "present",
+            SrcColumnRecord.status == "present",
         )
     )
-    return {
-        f"{code}.{schema}.{table}".lower(): (f"{code}.{schema}.{table}", system_id)
-        for system_id, code, schema, table in rows
-    }
+    if system_id is not None:
+        query = query.where(SourceSystemRecord.id == system_id)
+    out: dict[str, SourceColumnData] = {}
+    for found, code, schema, table, column, rows, null_pct in db.execute(query):
+        shown = f"{schema}.{table}" if system_id is not None else f"{code}.{schema}.{table}"
+        has_data = None if rows is None else bool(rows) and null_pct < 100
+        name = f"{shown}.{column}"
+        out[name.lower()] = SourceColumnData(name, found, has_data)
+    return out
 
 
 def source_column_types(

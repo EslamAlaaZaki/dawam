@@ -110,10 +110,11 @@ class Kpi(BaseModel):
         description="Why the AI suggested the KPI; null unless `origin` is `ai`."
     )
     based_on: list[str] = Field(
-        description="The tables an AI suggestion is based on: under a Source System its tables "
-        "(`schema.table`); under the Data Warehouse tables of two or more Source Systems "
-        "(`SYSTEM.schema.table`) or of the DW model (`core.table`, `mart.table`). Empty for "
-        "other KPIs."
+        description="What an AI suggestion is based on: the columns its formula reads, each "
+        "checked to exist and hold data. Under a Source System its columns "
+        "(`schema.table.column`); under the Data Warehouse columns of two or more Source "
+        "Systems (`SYSTEM.schema.table.column`) or of the DW model (`core.table.column`, "
+        "`mart.table.column`). Suggestions made before #703 list tables. Empty for other KPIs."
     )
     review_state: KpiReviewState = Field(
         description="`live`: added by hand or by a rule; `suggested`: an AI suggestion "

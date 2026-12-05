@@ -92,9 +92,10 @@ Public interface. Other modules import only what is re-exported here:
   and ``assign_placeholders`` (the stable ``placeholder_no`` of non-Latin names).
   ``source_column_labels`` (in the caller's session, no permission check) names a
   Workspace's source columns ``SYSTEM.schema.table.column`` for the lineage graph.
-  ``source_table_names`` (the same) names a Source System's present tables ``schema.table``,
-  for checking the tables an AI KPI suggestion is based on; ``workspace_source_table_names``
-  names every present Source System's tables ``SYSTEM.schema.table``, for a cross-system one.
+  ``source_column_data`` (the same) names a Source System's present columns
+  ``schema.table.column`` (every present system's ``SYSTEM.schema.table.column`` without
+  one), with whether their profile found data, for checking the columns an AI KPI
+  suggestion's formula reads (#703).
   ``source_table_indexes`` (the same) lists source tables' indexes in their latest Snapshot,
   a hint for the indexes DW generation suggests.
 - ``SourceSystemService.delete`` soft-deletes a Source System (owners only); for the
@@ -211,16 +212,16 @@ from .source_query_service import (
     shown_cell,
 )
 from .staging_source_service import (
+    SourceColumnData,
     StagingColumn,
     StagingSourceService,
     StagingSystem,
     StagingTable,
+    source_column_data,
     source_column_labels,
     source_column_type,
     source_column_types,
     source_table_indexes,
-    source_table_names,
-    workspace_source_table_names,
 )
 from .summary_service import SourceSummary, SourceSummaryService
 from .system_code_change import SourceSystemCodeHandler
@@ -274,6 +275,7 @@ __all__ = [
     "SnapshotContent",
     "SnapshotService",
     "SnapshotSummary",
+    "SourceColumnData",
     "SourceEnhancementHandler",
     "SourceQueryResult",
     "SourceQueryService",
@@ -307,13 +309,12 @@ __all__ = [
     "purge_source_system",
     "router",
     "shown_cell",
+    "source_column_data",
     "source_column_labels",
     "source_column_type",
     "source_column_types",
     "source_system_contents",
     "source_system_names",
     "source_table_indexes",
-    "source_table_names",
     "untraceable_views",
-    "workspace_source_table_names",
 ]
