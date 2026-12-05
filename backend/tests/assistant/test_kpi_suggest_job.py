@@ -239,11 +239,11 @@ def test_a_dropped_suggestion_corrected_in_a_fix_round_is_not_counted_dropped(
     assert kpis(roles, system)[0]["based_on"] == [COLUMN]
 
 
-def test_fix_rounds_stop_after_three(roles, model, fake_llm: FakeAdapter):
+def test_fix_rounds_stop_after_two(roles, model, fake_llm: FakeAdapter):
     system = scoped_system(roles)
     wrong = idea("Accounts", f"{TABLE}.balance")
     fake_llm.script(
-        *(Reply(tool_calls=(tool("suggest_kpis", suggestions=[wrong]),)) for _ in range(5)),
+        *(Reply(tool_calls=(tool("suggest_kpis", suggestions=[wrong]),)) for _ in range(4)),
         Reply(text="Done."),
     )
 
@@ -251,7 +251,7 @@ def test_fix_rounds_stop_after_three(roles, model, fake_llm: FakeAdapter):
 
     assert (job["created"], job["dropped"]) == (0, 1)
     answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
-    assert sum('"dropped"' in a for a in answers) == 4  # the first answer and 3 fix rounds
+    assert sum('"dropped"' in a for a in answers) == 3  # the first answer and 2 fix rounds
     assert '"finished"' in answers[-1]
 
 

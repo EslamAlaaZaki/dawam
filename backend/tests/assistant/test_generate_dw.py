@@ -513,7 +513,7 @@ def test_a_skipped_action_goes_back_to_the_model_which_fixes_it(staged, model, f
 
     assert job["status"] == "succeeded"
     first, second = results(fake_llm)[1:]
-    assert '"skipped"' in first and "Fix round 1 of 3" in first
+    assert '"skipped"' in first and "Fix round 1 of 2" in first
     assert "grain" in first and "additivity" in first
     assert '"skipped"' not in second and "Done" in second
     assert len(suggested(staged)) == 3

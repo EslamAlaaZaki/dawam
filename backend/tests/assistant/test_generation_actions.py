@@ -1,27 +1,35 @@
 """Change-only DW generation (#702): the model answers with actions on objects named by their
 current name; DAWAM skips the invalid ones (and what depends on them) with a reason, drops
-those that change nothing, and gives the model at most 3 fix rounds."""
+those that change nothing, and gives the model at most 2 fix rounds."""
 
 from __future__ import annotations
 
+import json
+from datetime import timedelta
 from typing import Any
 
 from dawam.modules.assistant.dw_generation import _design
+from dawam.modules.assistant.internal.agent import ToolCallRecord, call_line
+from dawam.modules.llm import Reply
 from dawam.modules.warehouse import ActionPlan, DesignAction, SkippedActionService
 from dawam.modules.warehouse.generation import _Planner
 from dawam.modules.warehouse.generation_actions import DEPENDS, JOINT, MALFORMED, MANAGED
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
+from tests.assistant.test_chat import tool
 from tests.assistant.test_generate_dw import (
     accept,
     accept_all,
+    as_actions,
     customer,
+    dw,
     generate_first,
     generation,
     rename,
     results,
     run,
     sales,
+    status,
     suggested,
     tables,
     update,
@@ -334,22 +342,22 @@ def bad(n: int) -> dict[str, Any]:
     return column(f"core.dim_nobody_{n}.c")
 
 
-def test_fix_rounds_stop_after_three(staged, model, fake_llm):
-    job = run(staged, fake_llm, [bad(0)], [bad(1)], [bad(2)], [bad(3)], [bad(4)])
+def test_fix_rounds_stop_after_two(staged, model, fake_llm):
+    job = run(staged, fake_llm, [bad(0)], [bad(1)], [bad(2)], [bad(3)])
 
     assert job["status"] == "succeeded"
-    assert job["outcome"] == "0 suggestions, 1 skipped after 3 fix rounds."
+    assert job["outcome"] == "0 suggestions, 1 skipped after 2 fix rounds."
     told = results(fake_llm)[1:]
-    assert all(f"Fix round {n} of 3" in told[n - 1] for n in (1, 2, 3))
-    assert "Done" in told[3] and '"finished"' in told[4]
-    assert skips(staged) == ["add_column core.dim_nobody_3.c"]
+    assert all(f"Fix round {n} of 2" in told[n - 1] for n in (1, 2))
+    assert "Done" in told[2] and '"finished"' in told[3]
+    assert skips(staged) == ["add_column core.dim_nobody_2.c"]
 
 
 def test_fix_rounds_stop_early_when_a_round_skips_the_same(staged, model, fake_llm):
     run(staged, fake_llm, [customer(), bad(0)], [bad(0)], [bad(1)])
 
     told = results(fake_llm)[1:]
-    assert "Fix round 1 of 3" in told[0] and "Done" in told[1] and '"finished"' in told[2]
+    assert "Fix round 1 of 2" in told[0] and "Done" in told[1] and '"finished"' in told[2]
     assert skips(staged) == ["add_column core.dim_nobody_0.c"]
 
 
@@ -388,7 +396,7 @@ def test_a_fix_round_may_correct_a_skipped_change(staged, model, fake_llm):
     )
 
     told = results(fake_llm)
-    assert "Fix round 1 of 3" in told[1] and '"ignored"' not in told[2]
+    assert "Fix round 1 of 2" in told[1] and '"ignored"' not in told[2]
 
 
 def test_an_empty_fix_round_withdraws_the_skipped_actions(staged, model, fake_llm):
@@ -608,3 +616,43 @@ def test_a_planner_that_never_works_still_keeps_the_removals(staged, model, fake
 
     assert reasons(planned, 2) == [MALFORMED, None]
     assert items(planned) == ["delete core.fact_sales"]
+
+
+def test_an_empty_first_answer_does_not_close_the_run(staged, model, fake_llm):
+    """A model that first answers "no changes" (say, after its answer was refused) and then
+    sends its actions still gets them suggested: the later answer is the first one."""
+    job = run(staged, fake_llm, [], [customer()])
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    told = results(fake_llm)
+    assert "No changes collected" in told[1] and '"finished"' not in told[2]
+
+
+def test_actions_sent_as_a_json_string_are_read(staged, model, fake_llm):
+    fake_llm.script(
+        Reply(tool_calls=(tool("generate_dw_schema", "r"),)),
+        Reply(
+            tool_calls=(
+                tool("generate_dw_schema", "g0", actions=json.dumps(as_actions([customer()]))),
+            )
+        ),
+        Reply(tool_calls=(tool("generate_dw_schema", "g1", actions="[not json"),)),
+        Reply(text="Generated the model."),
+    )
+    staged.app.state.services.clock.advance(timedelta(seconds=1))
+    assert staged.client("editor").post(f"{dw(staged)}/generation/core").status_code == 202
+
+    job = status(staged)["job"]
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    assert "Invalid arguments for `generate_dw_schema`: actions" in results(fake_llm)[2]
+
+
+def test_a_job_log_line_says_why_a_call_failed():
+    def record(status: str, content: str | None) -> ToolCallRecord:
+        return ToolCallRecord("c1", "generate_dw_schema", {}, status, 1, content=content)  # type: ignore[arg-type]
+
+    assert call_line(record("ok", "{}")) == "generate_dw_schema ok"
+    failed = record("error", '<data source="tool:x">\nInvalid  arguments:\n actions</data>')
+    assert call_line(failed) == "generate_dw_schema error: Invalid arguments: actions"
+    long = call_line(record("error", "x" * 500))
+    assert long.endswith("…") and len(long) == len("generate_dw_schema error: ") + 300

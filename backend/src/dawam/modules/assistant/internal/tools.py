@@ -746,7 +746,7 @@ KPI_SUGGESTION_RULES = (
     "is there: read the columns it needs and their profiles first. Give each every column its "
     "formula reads (schema.table.column, columns of this Source System only): a suggestion "
     "naming a column that is not there, or one whose profile found no data, is dropped with "
-    "the reason; send corrected versions of the dropped ones (at most 3 times), or leave "
+    "the reason; send corrected versions of the dropped ones (at most twice), or leave "
     "them out. Suggesting nothing is a fine outcome when nothing differs. " + _KPI_DATA_RULES
 )
 
@@ -761,7 +761,7 @@ CROSS_SYSTEM_KPI_RULES = (
     "core.table.column or mart.table.column. A suggestion "
     "naming a column that is not there or holds no data, or whose columns come from only one "
     "Source System with no DW model column, is dropped with the reason; send corrected "
-    "versions of the dropped ones (at most 3 times), or leave them out. When the DW model "
+    "versions of the dropped ones (at most twice), or leave them out. When the DW model "
     "exists, give each its formula_sql: one SELECT against the Core and Mart tables. "
     "Suggesting nothing is a fine outcome when nothing differs. " + _KPI_DATA_RULES
 )

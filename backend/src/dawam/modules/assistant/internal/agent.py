@@ -410,6 +410,22 @@ class ToolCallRecord:
     can send it again; ``None`` for a call that produced no model-visible result."""
 
 
+_DATA_TAG = re.compile(r"</?data(?:\s[^>]*)?>")
+CALL_REASON_CHARS = 300
+
+
+def call_line(call: ToolCallRecord) -> str:
+    """A job log's line for a tool call: its name and status and, when it did not succeed,
+    what it answered the model (on one line, cut short), so the log says why."""
+    line = f"{call.name} {call.status}"
+    if call.status == "ok" or not call.content:
+        return line
+    why = " ".join(_DATA_TAG.sub(" ", call.content).split())
+    if len(why) > CALL_REASON_CHARS:
+        why = why[: CALL_REASON_CHARS - 1] + "…"
+    return f"{line}: {why}"
+
+
 @dataclass(frozen=True)
 class Text:
     text: str

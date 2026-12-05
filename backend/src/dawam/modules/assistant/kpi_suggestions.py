@@ -43,7 +43,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
+from .internal.agent import Finished, ToolFinished, ToolOutcome, call_line, run_agent
 from .internal.prompt import SYSTEM_PROMPT, quote_data, today_line
 from .internal.tools import (
     CROSS_SYSTEM_KPI_RULES,
@@ -74,7 +74,7 @@ DW_LOOKUPS = frozenset(
 )
 """At Data Warehouse scope: a summary of each Source System (no profiles), any system."""
 SUGGEST = "suggest_kpis"
-MAX_FIX_ROUNDS = 3
+MAX_FIX_ROUNDS = 2
 """Calls of ``suggest_kpis`` after the first that may correct dropped suggestions."""
 DW_SCOPE = "data_warehouse"
 """The ``scope`` param of a Data Warehouse (cross-system) job."""
@@ -88,7 +88,7 @@ only, and suggest_kpis documents KPIs under it.
 - Read what you need (tables, columns, profiles, relationships, documents), then call \
 suggest_kpis once with your suggestions, each with a short rationale and every column its \
 formula reads. Suggest a KPI only when those columns exist and hold data.
-- If some are dropped, send corrected versions of those only (at most 3 times), or leave \
+- If some are dropped, send corrected versions of those only (at most twice), or leave \
 them out.
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
 - Finish with one short sentence.\
@@ -106,7 +106,7 @@ relationships within and between them (get_relationships; shared keys such as a 
 - Then call suggest_kpis once with your suggestions, each with a short rationale and every \
 column its formula reads (and formula_sql when the task shows a DW model). Suggest a KPI only \
 when those columns exist and hold data.
-- If some are dropped, send corrected versions of those only (at most 3 times), or leave \
+- If some are dropped, send corrected versions of those only (at most twice), or leave \
 them out.
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
 - Finish with one short sentence.\
@@ -375,7 +375,7 @@ class KpiSuggestionJobs:
             ):
                 if isinstance(event, ToolFinished):
                     calls += 1
-                    ctx.log(f"{event.call.name} {event.call.status}")
+                    ctx.log(call_line(event.call))
                     ctx.progress(min(95, calls * 100 // self._cap))
                 elif isinstance(event, Finished):
                     finished = event

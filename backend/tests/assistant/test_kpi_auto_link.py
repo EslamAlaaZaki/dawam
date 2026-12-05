@@ -175,7 +175,7 @@ def test_each_dropped_answer_is_skipped_with_its_reason_and_a_bad_column_skips_t
     assert job(roles)["status"] == "succeeded"
     assert len(fake_llm.calls) == 2
     fix = fake_llm.calls[1].messages[-1].content or ""
-    assert "Fix round 1 of 3" in fix and "Not a valid KPI id" not in fix
+    assert "Fix round 1 of 2" in fix and "Not a valid KPI id" not in fix
     assert sorted(skipped(roles)) == sorted(
         [
             ("kpi-1", "Not a valid KPI id."),
@@ -190,18 +190,18 @@ def test_each_dropped_answer_is_skipped_with_its_reason_and_a_bad_column_skips_t
     assert waiting(roles) == {}
 
 
-def test_fix_rounds_send_back_the_skipped_kpis_and_stop_after_three(
+def test_fix_rounds_send_back_the_skipped_kpis_and_stop_after_two(
     roles, model, warehouse, fake_llm: FakeAdapter
 ):
     total = created(roles, name="Total loans")
     mix = created(roles, name="Loan mix")
     fake_llm.script(Reply(text="not json"))  # unreadable: the whole batch is skipped
-    for _ in range(3):  # Total loans: another missing column each round; Loan mix left out
+    for _ in range(2):  # Total loans: another missing column each round; Loan mix left out
         answer(fake_llm, {"kpi_id": total["id"], "columns": [str(uuid.uuid4())]})
 
     start(roles)
 
-    assert len(fake_llm.calls) == 4
+    assert len(fake_llm.calls) == 3
     first_fix = fake_llm.calls[1].messages[-1].content or ""
     assert "The AI's reply was not readable." in first_fix and "Loan mix" in first_fix
     assert "Loan mix" not in (fake_llm.calls[2].messages[-1].content or "")  # withdrawn

@@ -1,5 +1,5 @@
 """The mapping job's skips (#702): the branch is the unit of a skip, so an invalid branch is
-skipped whole with its dependents and the rest is kept; up to 3 fix rounds per table send back
+skipped whole with its dependents and the rest is kept; up to 2 fix rounds per table send back
 only the skipped ones; what stays skipped is stored for the Layer's Skipped list. Waiting
 suggestions are re-checked on read (Out of date), and a change over a member's edit says so."""
 
@@ -173,7 +173,7 @@ def test_a_fix_round_sends_only_the_skipped_branch_and_keeps_the_rest(staged, mo
 
     first = send(t, draft)
 
-    assert "Depends on a skipped action: branch Web" in first and "fix round 1 of 3" in first
+    assert "Depends on a skipped action: branch Web" in first and "fix round 1 of 2" in first
     fixed = {"table": "dim_customer", "branches": [customer_draft("Web")["branches"][0]]}
     send(t, fixed)  # the rule waiting on Web comes back with it
     [table] = t.planned.values()
@@ -182,7 +182,7 @@ def test_a_fix_round_sends_only_the_skipped_branch_and_keeps_the_rest(staged, mo
     assert '"finished"' in send(t, customer_draft())  # a finished table is final
 
 
-def test_fix_rounds_stop_on_the_same_skips_and_after_three(staged, model, fake_llm):
+def test_fix_rounds_stop_on_the_same_skips_and_after_two(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     same = tools(staged)
     send(same, bad_city())
@@ -190,11 +190,11 @@ def test_fix_rounds_stop_on_the_same_skips_and_after_three(staged, model, fake_l
     assert '"finished"' in send(same, bad_city())
 
     capped = tools(staged)
-    for n in range(4):  # the answer and three fix rounds, each skipping something new
+    for n in range(3):  # the answer and two fix rounds, each skipping something new
         send(capped, bad_city(f"{CUSTOMERS}.missing_{n}"))
     assert '"finished"' in send(capped, bad_city())
     [skip] = capped.skips  # the last round's skip stays
-    assert "missing_3" in skip.reason
+    assert "missing_2" in skip.reason
 
 
 def test_an_empty_fix_answer_withdraws_the_skipped_branches(staged, model, fake_llm):
@@ -298,7 +298,7 @@ def test_drafting_a_table_twice_uses_no_fix_round(staged, model, fake_llm):
     answer = send(t, customer_draft(), customer_draft())
 
     assert "Drafted twice in one answer" in answer and t.planned == {}
-    for n in range(4):  # still the answer and three fix rounds
+    for n in range(3):  # still the answer and two fix rounds
         assert '"finished"' not in send(t, bad_city(f"{CUSTOMERS}.missing_{n}"))
     assert '"finished"' in send(t, bad_city())
 

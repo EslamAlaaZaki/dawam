@@ -23,7 +23,9 @@ a time: a second start is refused (409
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import json
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -63,7 +65,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
+from .internal.agent import Finished, ToolFinished, ToolOutcome, call_line, run_agent
 from .internal.prompt import SYSTEM_PROMPT, today_line
 from .internal.tools import (
     GENERATION_NOTE,
@@ -84,7 +86,7 @@ LOOKUPS = frozenset(
     {"search_workspace", "get_object", "get_relationships", "search_documents", "list_kpis"}
 )
 
-MAX_FIX_ROUNDS = 3
+MAX_FIX_ROUNDS = 2
 
 JOB_PROMPT = """\
 
@@ -103,7 +105,7 @@ the rules need. Never reword a description, rename for style, or restate what is
 right: a model that looks good gets `actions: []`.
 - DAWAM keeps the valid actions and skips the invalid ones, with everything that depends on \
 them. If it lists skipped actions, send corrected versions of those only (the kept ones stay \
-kept), at most 3 times; a fix round may add what they need, but its updates, renames and \
+kept), at most twice; a fix round may add what they need, but its updates, renames and \
 removals of other objects are ignored. Leave out an action you can't fix: it is withdrawn \
 (an empty list withdraws them all).
 - `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
@@ -394,7 +396,7 @@ def uncovered_text(kpis: Sequence[str]) -> str:
 def outcome_text(made: int, skipped: int, uncovered: Sequence[str], rounds: int = 0) -> str:
     """The run's status line: what it suggested and skipped (after how many fix
     ``rounds``), ending with the KPIs the design still can't compute: "12 suggestions, 2
-    skipped after 3 fix rounds. 1 KPI not covered: …"."""
+    skipped after 2 fix rounds. 1 KPI not covered: …"."""
     if not made and not skipped:
         text = "No changes suggested"
     else:
@@ -476,6 +478,10 @@ class ScopedDwTools:
             return self._tools.execute(name, arguments)  # as the member, authorised again
         if name != GENERATE:
             return ToolOutcome(f"There is no tool called `{name}`.", "error")
+        actions = arguments.get("actions")
+        if isinstance(actions, str):  # some models send the list as a JSON string
+            with contextlib.suppress(ValueError):  # unreadable: the check below names it
+                arguments = {**arguments, "actions": json.loads(actions)}
         try:
             args = _JobGenerate.model_validate(arguments)
         except ValidationError as exc:
@@ -596,6 +602,10 @@ class ScopedDwTools:
         # withdraws them all, and ends the rounds.
         same = {(*_shown(r), w) for r, w in skipped} == {(*_shown(r), w) for r, w in self._skipped}
         self.done = not skipped or (fix > 0 and same) or fix >= MAX_FIX_ROUNDS
+        nothing = fix == 0 and not actions and not self._kept
+        if nothing:  # "no changes" stands, but a later answer is still the first one
+            self._rounds = 0
+            self.done = False
         self._skipped = skipped
         plan = result.plan
         self.plan = plan
@@ -633,7 +643,12 @@ class ScopedDwTools:
                 for n in plan.notes
                 if n.code == "kpi_not_covered"
             ]
-        if self.done:
+        if nothing:
+            out["note"] = (
+                "No changes collected. Finish with one short sentence if none are needed; "
+                "otherwise send the actions."
+            )
+        elif self.done:
             out["note"] = (
                 "Done: the kept actions become suggestions the member accepts or rejects"
                 + ("; the skipped ones stay skipped" if skipped else "")
@@ -828,7 +843,7 @@ class DwGenerationJobs:
             ):
                 if isinstance(event, ToolFinished):
                     calls += 1
-                    ctx.log(f"{event.call.name} {event.call.status}")
+                    ctx.log(call_line(event.call))
                     if event.call.name == GENERATE and tools.last_result:
                         ctx.log(f"{GENERATE}: {tools.last_result}")
                         tools.last_result = ""

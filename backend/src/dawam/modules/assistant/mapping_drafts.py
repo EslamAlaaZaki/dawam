@@ -60,14 +60,14 @@ from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
 from .dw_generation import outcome_text
-from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
+from .internal.agent import Finished, ToolFinished, ToolOutcome, call_line, run_agent
 from .internal.prompt import SYSTEM_PROMPT, today_line
 from .internal.tools import ToolRegistry, _drop_titles, _json
 
 MAPPING_DRAFT_JOB = "mapping_draft"
 LAYER_LABELS = {"core": "Core", "mart": "Mart"}
 MAX_TOOL_CALLS = 60
-MAX_FIX_ROUNDS = 3
+MAX_FIX_ROUNDS = 2
 DRAFTED_TWICE = "Drafted twice in one answer; send it once."
 NO_NAME = "(no table name)"
 STOP_POLL_SECONDS = 1.0
@@ -758,7 +758,7 @@ class MappingDraftJobs:
             ):
                 if isinstance(event, ToolFinished):
                     calls += 1
-                    ctx.log(f"{event.call.name} {event.call.status}")
+                    ctx.log(call_line(event.call))
                     if event.call.name == DRAFT and tools.last_result:
                         ctx.log(f"{DRAFT}: {tools.last_result}")
                         tools.last_result = ""

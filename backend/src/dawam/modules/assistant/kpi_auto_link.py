@@ -57,7 +57,7 @@ KPI_AUTO_LINK_JOB = "kpi_auto_link"
 BATCH = 20
 """KPIs per model call."""
 ACTIVE = ("queued", "running", "paused")
-MAX_FIX_ROUNDS = 3
+MAX_FIX_ROUNDS = 2
 """Rounds per batch that send the skipped KPIs back to the model."""
 SKIP_ACTION = "link_kpi"
 UNREADABLE = "The AI's reply was not readable."
