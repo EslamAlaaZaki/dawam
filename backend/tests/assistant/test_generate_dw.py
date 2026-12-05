@@ -1,5 +1,5 @@
 """AI generation of the Core and Mart Layers (spec §6.9, stories 88, 98, 98a): Generate Core
-layer, Generate Mart layer and Regenerate this table start a ``dw_generate`` job, which the
+layer and Generate Mart layer start a ``dw_generate`` job, which the
 Assistant's ``generate_dw_schema`` starts too; its design lands as suggestions in Model >
 Suggested, one row per change, which the member accepts or rejects. No Change Set is made. The
 model is the scripted fake provider, so handles, possible duplicates, user overrides and abort

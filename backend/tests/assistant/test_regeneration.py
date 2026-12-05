@@ -198,7 +198,7 @@ def test_what_propagation_changes_never_offers_a_regeneration(
 # -- a manual mapping edit -----------------------------------------------------------------
 
 
-def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_only_that_table(
+def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_its_layer(
     app, services, staged, model, fake_llm
 ):
     fact = generate_first(staged, fake_llm)["core.fact_sales"]

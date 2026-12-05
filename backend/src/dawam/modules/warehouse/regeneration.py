@@ -146,10 +146,11 @@ def _offer_message(reasons: Iterable[str]) -> str:
 
 
 def _table_message(table: DwTableRecord) -> str:
+    layer = table.layer.title()
     return (
         f"Your mapping edit changed the inputs of {table.layer}.{table.name}. Open it on "
-        f"{table.layer.title()} > Model and press Generate {table.layer} layer: you accept or "
-        "reject each suggestion."
+        f"{layer} > Model and press Generate {layer} layer: you accept or reject each "
+        "suggestion."
     )
 
 

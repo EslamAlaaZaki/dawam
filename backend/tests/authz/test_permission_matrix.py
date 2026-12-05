@@ -2079,13 +2079,6 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=False),
     ),
     Row(
-        "POST",
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate",
-        "Edit KPIs, DW Schema, mappings (regenerate one table with the AI)",
-        workspace(admin=False, owner=True, editor=True, viewer=False),
-        setup=agent_model,
-    ),
-    Row(
         "GET",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions",
         "Edit KPIs, DW Schema, mappings (a Layer's DW suggestions)",
