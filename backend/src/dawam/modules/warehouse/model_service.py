@@ -841,27 +841,39 @@ class ModelService:
                     "Other tables have foreign keys to this one. Remove those first.",
                     {"referencing_columns": referencing},
                 )
-            now = self._clock()
-            removed = StructuralChange(
-                "dw_table", table.id, "removed", layer=table.layer, table_name=table.name
-            )
-            # Lineage no longer shows it: edges into and out of its columns go.
-            purge_edges_touching(db, [table.id, *(c.id for c in self._columns(db, table.id))])
-            record_audit(
-                db,
-                workspace_id=workspace_id,
-                actor_id=user.id,
-                entity_type="dw_table",
-                entity_id=table.id,
-                old={"status": table.status},
-                new={"status": DELETED},
-                at=now,
-            )
-            self._activity(db, user, workspace_id, "dw_table.deleted", table)
-            table.status = DELETED
-            table.version += 1
-            table.updated_at = now
+            removed = self._soft_delete_table(db, user, workspace_id, table, self._clock())
         notify_structural_change(self._on_structural_change, user, workspace_id, [removed])
+
+    def _soft_delete_table(
+        self,
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        table: DwTableRecord,
+        now: datetime,
+    ) -> StructuralChange:
+        """Mark a table ``deleted`` (the caller checked nothing references it): it goes to
+        the Deleted list with its columns."""
+        removed = StructuralChange(
+            "dw_table", table.id, "removed", layer=table.layer, table_name=table.name
+        )
+        # Lineage no longer shows it: edges into and out of its columns go.
+        purge_edges_touching(db, [table.id, *(c.id for c in self._columns(db, table.id))])
+        record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type="dw_table",
+            entity_id=table.id,
+            old={"status": table.status},
+            new={"status": DELETED},
+            at=now,
+        )
+        self._activity(db, user, workspace_id, "dw_table.deleted", table)
+        table.status = DELETED
+        table.version += 1
+        table.updated_at = now
+        return removed
 
     # --- columns ---------------------------------------------------------------------
 
@@ -1004,38 +1016,51 @@ class ModelService:
             column = self._column(db, table, column_id)
             if column.is_system:
                 raise _system_column()
-            before_table = _table_snapshot(table)
-            now = self._clock()
-            record_audit(
-                db,
-                workspace_id=workspace_id,
-                actor_id=user.id,
-                entity_type="dw_column",
-                entity_id=column.id,
-                old=_column_snapshot(column),
-                new=None,
-                at=now,
-            )
-            self._activity(db, user, workspace_id, "dw_column.deleted", column, table=table)
-            name = column.name
-            removed = StructuralChange(
-                "dw_column",
-                column.id,
-                "removed",
-                layer=table.layer,
-                table_name=table.name,
-                column_name=name,
-            )
-            purge_edges_reading(db, [column.id])
-            delete_indexes_using(db, [column.id])  # every index that uses it goes with it
-            db.delete(column)
-            db.flush()
-            self._rename_default(table, name, None)
-            for ordinal, remaining in enumerate(self._columns(db, table.id), start=1):
-                remaining.ordinal = ordinal
-            self._sync_scd2(db, user, workspace_id, table, now)
-            self._finish_table_edit(db, user, workspace_id, table, before_table, now)
+            removed = self._delete_column(db, user, workspace_id, table, column, self._clock())
         notify_structural_change(self._on_structural_change, user, workspace_id, [removed])
+
+    def _delete_column(
+        self,
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        table: DwTableRecord,
+        column: DwColumnRecord,
+        now: datetime,
+    ) -> StructuralChange:
+        """Delete a column (not a housekeeping one: the caller checked), with every index
+        that uses it; its mapping and KPI links go with it."""
+        before_table = _table_snapshot(table)
+        record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type="dw_column",
+            entity_id=column.id,
+            old=_column_snapshot(column),
+            new=None,
+            at=now,
+        )
+        self._activity(db, user, workspace_id, "dw_column.deleted", column, table=table)
+        name = column.name
+        removed = StructuralChange(
+            "dw_column",
+            column.id,
+            "removed",
+            layer=table.layer,
+            table_name=table.name,
+            column_name=name,
+        )
+        purge_edges_reading(db, [column.id])
+        delete_indexes_using(db, [column.id])  # every index that uses it goes with it
+        db.delete(column)
+        db.flush()
+        self._rename_default(table, name, None)
+        for ordinal, remaining in enumerate(self._columns(db, table.id), start=1):
+            remaining.ordinal = ordinal
+        self._sync_scd2(db, user, workspace_id, table, now)
+        self._finish_table_edit(db, user, workspace_id, table, before_table, now)
+        return removed
 
     # --- indexes ---------------------------------------------------------------------
 

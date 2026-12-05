@@ -45,6 +45,7 @@ from .generation import (
 )
 from .indexes import INDEX
 from .model_service import MODEL_LAYERS
+from .removals import cascade
 from .tables import DELETED, DataWarehouseRecord, DwColumnRecord, DwTableRecord
 
 ACTIONS = (
@@ -635,6 +636,10 @@ class _Actions:
                 out.append(GeneratedTable(table.layer, table.name, table.kind, columns=kept))
         return out
 
+    def _also(self, object_type: str, object_id: uuid.UUID, table_id: uuid.UUID) -> list[str]:
+        found = cascade(self._db, self._warehouse, object_type, object_id, table_id)
+        return found.also_removes() if found is not None else []
+
     def _removals(self, active: Sequence[int]) -> list[ProposedItem]:
         out: list[ProposedItem] = []
         for i in active:
@@ -651,7 +656,11 @@ class _Actions:
                         operation="delete",
                         object_id=table.id,
                         label=where,
-                        payload={"reason": a.reason, PROVENANCE: GENERATION},
+                        payload={
+                            "reason": a.reason,
+                            "also_removes": self._also(TABLE, table.id, table.id),
+                            PROVENANCE: GENERATION,
+                        },
                     )
                 )
             elif a.action == "remove_column":
@@ -666,6 +675,7 @@ class _Actions:
                         payload={
                             "table_id": str(table.id),
                             "reason": a.reason,
+                            "also_removes": self._also(COLUMN, column.id, table.id),
                             PROVENANCE: GENERATION,
                         },
                     )

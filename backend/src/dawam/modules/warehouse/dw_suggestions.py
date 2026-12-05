@@ -6,10 +6,12 @@ the plan to ``DwSuggestionService.replace``: one ``dw_suggestions`` row per chan
 planner's items make, replacing the Layer's pending rows (or only that table's). A row is a
 table to create (with its columns and indexes; a Core fact's foreign-key lookups are part of
 it), the built-in date dimension, a column or an index to add to an existing table (an index
-needs the new columns it uses), or one changed field of an existing table or column, a
-``conflict`` when the user edited that field. DAWAM's own additions are never rows:
-the audit columns, keys, SCD2 housekeeping columns and foreign-key names come with the row
-they belong to, and ``is_conformed`` is recomputed after every accept.
+needs the new columns it uses), the changed fields of an existing table or column (a rename
+included: one row per object), a ``conflict`` when the user edited them, or a ``remove`` of a
+table, column or index, which lists what accepting it removes with it (``removals``).
+DAWAM's own additions are never rows: the audit columns, keys, SCD2 housekeeping columns
+and foreign-key names come with the row they belong to, and ``is_conformed`` is recomputed
+after every accept.
 
 Owners and editors accept or reject each row. A row that needs another pending row (a
 foreign key to a suggested dimension) cannot be accepted before it (409
@@ -39,6 +41,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from . import removals
 from .ddl import index_name
 from .generation import (
     AUDIT_COLUMNS,
@@ -400,6 +403,9 @@ class DwSuggestionService:
             )
             if pending:
                 raise _blocked([_qualified(p) for p in pending])
+            if row.kind == "remove":
+                self._remove(db, user, workspace_id, warehouse, row, at)
+                return
             handler: DwTableHandler | DwColumnHandler | DwIndexHandler = (
                 DwTableHandler()
                 if row.object_type == TABLE
@@ -463,6 +469,31 @@ class DwSuggestionService:
                     "following an accepted suggestion failed",
                     extra={"suggestion_id": str(suggestion_id)},
                 )
+
+    @staticmethod
+    def _remove(
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        warehouse: DataWarehouseRecord,
+        row: DwSuggestionRecord,
+        at: datetime,
+    ) -> None:
+        """Accept a removal: the object and what goes with it, as the model is now (a part a
+        member already removed or changed is no longer in it). 409 ``suggestion_stale`` once
+        the object itself is gone."""
+        assert row.object_id is not None
+        found = removals.cascade(db, warehouse, row.object_type, row.object_id, row.table_id)
+        if found is None:
+            raise ApiError(
+                409,
+                "suggestion_stale",
+                "It is no longer in the model: reject this suggestion, or generate again.",
+            )
+        removals.apply(db, editing_rules(lambda: at), user, workspace_id, found, at)
+        _recompute_conformed(db, warehouse)
+        db.delete(row)
+        db.flush()
 
     def reject(
         self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
