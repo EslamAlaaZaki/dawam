@@ -47,6 +47,7 @@ import {
   NeedsTip,
 } from "./mappingTips";
 import { EmptyState, monoClasses } from "./parts";
+import { Overwrites, SkippedSection } from "./SuggestedParts";
 
 type Kind = MappingSuggestion["kind"];
 export type MappingSuggestedFilter = "all" | Kind;
@@ -56,16 +57,23 @@ const plural = (n: number, one: string, many: string) =>
 
 const LAYERS: Record<ModelLayer, string> = { core: "Core", mart: "Mart" };
 
-const TYPES: Record<
-  Kind,
-  [string, "success" | "neutral" | "warning" | "info"]
-> = {
+type TypeVariant = "success" | "neutral" | "warning" | "info";
+
+const TYPES: Record<Kind, [string, TypeVariant]> = {
   branch: ["New branch", "success"],
   mapping: ["New mapping", "success"],
   rule: ["Table rule", "info"],
   change: ["Change", "neutral"],
-  conflict: ["Conflict", "warning"],
 };
+
+/** The Change cell's badge: the row's kind, or Out of date. */
+function typeOf(s: MappingSuggestion): [string, TypeVariant] {
+  if (s.out_of_date) {
+    return ["Out of date", "warning"];
+  }
+  // A row stored before #702 as a conflict reads as a change.
+  return TYPES[s.kind] ?? TYPES.change;
+}
 
 const FILTERS: [MappingSuggestedFilter, string][] = [
   ["all", "All"],
@@ -73,7 +81,6 @@ const FILTERS: [MappingSuggestedFilter, string][] = [
   ["mapping", "New mappings"],
   ["rule", "Table rules"],
   ["change", "Changes"],
-  ["conflict", "Conflicts"],
 ];
 
 const KINDS: Record<string, string> = {
@@ -211,6 +218,15 @@ export function MappingSuggestedTab({
   const reject = useRejectMappingSuggestion(workspaceId);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<MappingSuggestion | null>(null);
+  const skipped = (
+    <SkippedSection
+      workspaceId={workspaceId}
+      layer={layer}
+      source="mapping"
+      run={lastRun}
+      canDismiss={canDecide}
+    />
+  );
 
   if (suggestions.isPending) {
     return <Loading label="Loading suggestions…" className="p-0" />;
@@ -223,11 +239,14 @@ export function MappingSuggestedTab({
   const all = suggestions.data ?? [];
   if (all.length === 0) {
     return (
-      <EmptyState icon={<Check />} title="No suggestions waiting">
-        {lastRun
-          ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
-          : `Press Draft ${LAYERS[layer]} mappings. The AI's mappings land here, one row per change, for you to accept or reject.`}
-      </EmptyState>
+      <div className="flex flex-col gap-3">
+        {skipped}
+        <EmptyState icon={<Check />} title="No suggestions waiting">
+          {lastRun
+            ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
+            : `Press Draft ${LAYERS[layer]} mappings. The AI's mappings land here, one row per change, for you to accept or reject.`}
+        </EmptyState>
+      </div>
     );
   }
   const byId = new Map(all.map((s) => [s.id, s]));
@@ -274,6 +293,7 @@ export function MappingSuggestedTab({
 
   return (
     <div className="flex flex-col gap-3">
+      {skipped}
       <p className="m-0 text-sm text-muted-foreground">
         From the{" "}
         {lastTable && (
@@ -353,7 +373,8 @@ export function MappingSuggestedTab({
                       .map((d) => byId.get(d))
                       .filter((d): d is MappingSuggestion => d !== undefined);
                     const isOpen = open.has(s.id);
-                    const [typeLabel, typeVariant] = TYPES[s.kind];
+                    const [typeLabel, typeVariant] = typeOf(s);
+                    const stale = Boolean(s.out_of_date);
                     const acceptButton = (
                       <Button
                         type="button"
@@ -407,7 +428,11 @@ export function MappingSuggestedTab({
                           className={cn(
                             gridCols,
                             "min-h-11 cursor-pointer border-b border-muted px-5 py-1.5 text-sm",
-                            isOpen ? "bg-primary-subtle" : "hover:bg-muted",
+                            isOpen
+                              ? "bg-primary-subtle"
+                              : stale
+                                ? "bg-surface hover:bg-muted"
+                                : "hover:bg-muted",
                           )}
                         >
                           <span
@@ -428,15 +453,27 @@ export function MappingSuggestedTab({
                             className="flex min-w-0 flex-wrap items-center gap-1.5"
                           >
                             <ObjectCell s={s} />
+                            {s.overwrites && <Overwrites text={s.overwrites} />}
                           </span>
                           <span
                             role="cell"
                             className="flex min-w-0 flex-wrap items-center gap-1.5"
                           >
-                            <WhatChanges s={s} />
+                            {stale ? (
+                              <span className="flex flex-col gap-1">
+                                <span className="flex flex-wrap items-center gap-1.5">
+                                  Was: <WhatChanges s={s} />
+                                </span>
+                                <span className="text-xs text-subtle-foreground">
+                                  {s.out_of_date} Reject it, or redraft the table.
+                                </span>
+                              </span>
+                            ) : (
+                              <WhatChanges s={s} />
+                            )}
                           </span>
                           <span role="cell" className="min-w-0">
-                            {blocked.length > 0 ? (
+                            {blocked.length > 0 && !stale ? (
                               blocked.map((b, i) => (
                                 <span key={b.id}>
                                   {i > 0 && ", "}
@@ -454,7 +491,7 @@ export function MappingSuggestedTab({
                             data-decision
                             className="flex justify-end gap-1.5"
                           >
-                            {blocked.length > 0 ? (
+                            {stale ? null : blocked.length > 0 ? (
                               <Tooltip>
                                 <TooltipTrigger asChild>
                                   {acceptButton}
@@ -473,7 +510,7 @@ export function MappingSuggestedTab({
                             <Button
                               type="button"
                               size="sm"
-                              variant="ghost"
+                              variant={stale ? "secondary" : "ghost"}
                               disabled={!canDecide || reject.isPending}
                               onClick={() => onReject(s)}
                             >
@@ -514,7 +551,7 @@ export function MappingSuggestedTab({
             <ul className="m-0 list-disc ps-5 text-sm">
               {dependents(rejecting).map((d) => (
                 <li key={d.id}>
-                  {TYPES[d.kind][0]} of{" "}
+                  {typeOf(d)[0]} of{" "}
                   <span className={monoClasses}>
                     {d.layer}.{d.table_name}
                   </span>
@@ -621,11 +658,7 @@ function WhatChanges({ s }: { s: MappingSuggestion }) {
     );
   }
   if (isRule(s)) {
-    return (
-      <span>
-        {s.kind === "conflict" ? "You edited the rule" : "Rule rewritten"}
-      </span>
-    );
+    return <span>{s.overwrites ? "You edited the rule" : "Rule rewritten"}</span>;
   }
   const next = s.mapping;
   if (!next) {
@@ -635,15 +668,6 @@ function WhatChanges({ s }: { s: MappingSuggestion }) {
     return (
       <>
         <MappingTypeBadge type={next.mapping_type} />
-        <span className={cn(monoClasses, "break-all")}>{fromOf(next)}</span>
-      </>
-    );
-  }
-  if (s.kind === "conflict") {
-    return (
-      <>
-        <Badge variant="outline">you edited this</Badge>
-        <span className="text-subtle-foreground">AI:</span>
         <span className={cn(monoClasses, "break-all")}>{fromOf(next)}</span>
       </>
     );
@@ -848,7 +872,8 @@ function Detail({ s }: { s: MappingSuggestion }) {
   if (!next) {
     return null;
   }
-  const conflict = s.kind === "conflict";
+  const conflict = Boolean(s.overwrites);
+  const byHand = s.overwrites === "Made by hand";
   return (
     <>
       <div className="grid max-w-225 grid-cols-[minmax(0,1fr)_1.75rem_minmax(0,1fr)] items-stretch gap-2.5">
@@ -859,7 +884,9 @@ function Detail({ s }: { s: MappingSuggestion }) {
           )}
         >
           <span className="text-xs font-medium text-subtle-foreground">
-            {conflict ? "Yours · edited by hand" : "Now · written by the AI"}
+            {conflict
+              ? `Yours · ${byHand ? "made by hand" : "edited by you"}`
+              : "Now · written by the AI"}
           </span>
           <Value s={s} value={now} />
         </div>
@@ -877,9 +904,11 @@ function Detail({ s }: { s: MappingSuggestion }) {
         </div>
       </div>
       <span className="text-xs text-subtle-foreground">
-        {conflict
-          ? "Accept replaces your edit with the AI's. Reject keeps yours; a later run may suggest it again."
-          : "Nobody edited this since the AI wrote it, so the run suggests a change instead of a conflict."}
+        {s.out_of_date
+          ? `${s.out_of_date} Reject it, or redraft the table.`
+          : conflict
+            ? `${s.overwrites}. Accept replaces your value with the AI's. Reject keeps yours; a later run may suggest it again.`
+            : "Nobody edited this since the AI wrote it, so the AI may change it, but only if you accept."}
       </span>
     </>
   );

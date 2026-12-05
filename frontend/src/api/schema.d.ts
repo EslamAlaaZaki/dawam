@@ -1636,7 +1636,7 @@ export interface paths {
          * Accept Mapping Suggestion
          * @description Apply one suggestion as the AI's and remove it (owners and editors). 409
          *     `suggestion_blocked` while a branch it needs waits ("Accept branch x first."); 409
-         *     `suggestion_stale` when what it changes changed since; 422 when a save would refuse it.
+         *     `suggestion_stale` when it is out of date; 422 when a save would refuse it.
          */
         post: operations["acceptMappingSuggestion"];
         delete?: never;
@@ -10152,6 +10152,16 @@ export interface components {
              */
             suggestions: number | null;
             /**
+             * Skipped
+             * @description Branches, rules or tables the run skipped (listed under Skipped); null until it succeeded.
+             */
+            skipped?: number | null;
+            /**
+             * Outcome
+             * @description The status line, e.g. "3 suggestions, 1 skipped."; null until it succeeded.
+             */
+            outcome?: string | null;
+            /**
              * Tables
              * @description A table run's tables, as `layer.name`; null for the whole Layer.
              */
@@ -10276,10 +10286,10 @@ export interface components {
             layer: "core" | "mart";
             /**
              * Kind
-             * @description `branch`: a new branch with its mappings; `mapping`: an unmapped column of an existing branch; `rule`: the integration rule and match keys; `change` / `conflict`: a different value for a mapping or table rule (`conflict`: a member edited it).
+             * @description `branch`: a new branch with its mappings; `mapping`: an unmapped column of an existing branch; `rule`: the integration rule and match keys; `change`: a different value for a mapping or table rule (one over a member's edit says so in `overwrites`).
              * @enum {string}
              */
-            kind: "branch" | "mapping" | "rule" | "change" | "conflict";
+            kind: "branch" | "mapping" | "rule" | "change";
             /** Position */
             position: number;
             /**
@@ -10313,7 +10323,7 @@ export interface components {
             mapping: components["schemas"]["SuggestedMapping"] | null;
             /**
              * Current
-             * @description A change or conflict: the mapping or table rule as it is now.
+             * @description A change: the mapping or table rule as it is now.
              */
             current: {
                 [key: string]: unknown;
@@ -10324,6 +10334,16 @@ export interface components {
             job_id: string | null;
             /** Created At */
             created_at: string | null;
+            /**
+             * Out Of Date
+             * @description Why it no longer applies to the mappings as they are now (re-checked on every read): it can only be rejected, and accepting it is 409 `suggestion_stale`.
+             */
+            out_of_date?: string | null;
+            /**
+             * Overwrites
+             * @description What accepting overwrites, shown as a warning: "You edited the SQL expression after the last run" or "Made by hand". Accepting is still allowed.
+             */
+            overwrites?: string | null;
         };
         /** MappingValidation */
         MappingValidation: {

@@ -226,6 +226,7 @@ interface Options {
   draftJob?: unknown;
   startDraft?: (r: ApiRequest) => Response;
   accept?: (r: ApiRequest) => Response;
+  skipped?: unknown[];
 }
 
 const RUN = "d0000000-0000-4000-8000-000000000001";
@@ -355,6 +356,13 @@ function backend(options: Options = {}) {
         return json({ job: options.draftJob ?? null, blocked: null });
       case `POST ${DW}/mapping-drafts/core`:
         return options.startDraft?.(r);
+      case `GET ${DW}/skipped-actions`:
+        return json({
+          items: r.query.source === "mapping" ? (options.skipped ?? []) : [],
+        });
+      case `POST ${DW}/skipped-actions/dismiss`:
+        options.skipped = [];
+        return new Response(null, { status: 204 });
       case `GET ${DW}/mapping-suggestions`:
         return json({ items: options.suggestions ?? [] });
       case `POST ${DW}/mapping-suggestions/${NEW_BRANCH}/accept`:
@@ -849,5 +857,128 @@ describe("mapping drafts on the Mappings page", () => {
 
     const from = await screen.findByText("FROM", { selector: "strong" });
     expect(from).toHaveClass("text-primary");
+  });
+});
+
+const CHANGE = "e0000000-0000-4000-8000-000000000003";
+const STALE = "e0000000-0000-4000-8000-000000000004";
+const MAPPED = {
+  mapping_type: "direct",
+  rule_text: "",
+  sql_expression: "c.email",
+  lookup: null,
+};
+
+describe("the Mappings Suggested tab after a run with skips", () => {
+  it("lists Skipped (N) collapsed at the top, and dismisses it for everyone", async () => {
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        suggestions: SUGGESTIONS,
+        skipped: [
+          {
+            action: "branch",
+            target: "core.dim_customer: Web",
+            reason: "city: stg_web.no_column is not a column.",
+            created_at: "2026-01-05T09:02:00Z",
+          },
+        ],
+      }),
+      core("&tab=suggested"),
+    );
+
+    const section = await screen.findByRole("region", { name: "Skipped" });
+    const toggle = within(section).getByRole("button", { name: /Skipped \(1\)/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(section).queryByText("core.dim_customer: Web")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(within(section).getByText("core.dim_customer: Web")).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: /Accept/ })).not.toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Dismiss skipped" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Skipped" })).not.toBeInTheDocument(),
+    );
+    expect(
+      requests.some(
+        (r) => r.path === `${DW}/skipped-actions/dismiss` && r.query.source === "mapping",
+      ),
+    ).toBe(true);
+  });
+
+  it("marks a change over a member's edit with ⚠ and has no Conflict type or filter", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        suggestions: [
+          suggestion(CHANGE, "change", {
+            branch_name: "Shop",
+            column_name: "email",
+            mapping: { ...MAPPED, sql_expression: "LOWER(c.email)", mapping_type: "derived" },
+            current: MAPPED,
+            overwrites: "You edited the SQL expression after the last run",
+          }),
+        ],
+      }),
+      core("&tab=suggested"),
+    );
+
+    const table = await screen.findByRole("table", { name: "Suggested mappings" });
+    const row = within(table)
+      .getAllByRole("row")
+      .find((r) => r.textContent?.includes("email"))!;
+    expect(row).toHaveTextContent("Change");
+    expect(screen.queryByRole("button", { name: /Conflicts/ })).not.toBeInTheDocument();
+    const warning = within(row).getByRole("button", {
+      name: "You edited the SQL expression after the last run. Accepting overwrites it.",
+    });
+    fireEvent.focus(warning);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You edited the SQL expression after the last run",
+    );
+    expect(within(row).getByRole("button", { name: "Accept" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+
+  it("shows an Out of date row's reason with only Reject", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        suggestions: [
+          suggestion(STALE, "mapping", {
+            branch_name: "Shop",
+            column_name: "email",
+            mapping: MAPPED,
+            out_of_date: "The branch Shop was removed since.",
+          }),
+        ],
+      }),
+      core("&tab=suggested"),
+    );
+
+    const table = await screen.findByRole("table", { name: "Suggested mappings" });
+    const row = within(table)
+      .getAllByRole("row")
+      .find((r) => r.textContent?.includes("email"))!;
+    expect(row).toHaveTextContent("Out of date");
+    expect(row).toHaveTextContent("The branch Shop was removed since.");
+    expect(within(row).queryByRole("button", { name: /Accept/ })).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  });
+
+  it("shows the last run's outcome in the status bar", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        draftJob: draftJob({ outcome: "2 suggestions, 1 skipped.", skipped: 1 }),
+      }),
+      core(),
+    );
+
+    const strip = await screen.findByRole("status", { name: "Last run" });
+    expect(strip).toHaveTextContent("2 suggestions, 1 skipped.");
+    expect(strip).toHaveTextContent("See Skipped in Suggested.");
   });
 });

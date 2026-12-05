@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Route,
   Table2,
+  X,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useState, type ReactNode } from "react";
@@ -196,6 +197,7 @@ export function LayerMappingsPanel({
 
   // When a run seen running here ends, its suggestions and the coverage are fetched again.
   const [watched, setWatched] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<string | null>(null);
   if (job && running && watched !== job.job_id) {
     setWatched(job.job_id);
   }
@@ -471,6 +473,29 @@ export function LayerMappingsPanel({
       )}
       {running && job && (
         <RunningStrip job={job} layerName={copy.name} />
+      )}
+      {!running && job?.status === "succeeded" && job.outcome && hidden !== job.job_id && (
+        <div
+          role="status"
+          aria-label="Last run"
+          className="flex items-center gap-2.5 rounded-pill border border-border bg-surface-raised px-4 py-2.5 text-sm"
+        >
+          <Badge variant="success">Drafted</Badge>
+          <span className="min-w-0 flex-1">
+            {job.outcome}
+            {(job.suggestions ?? 0) > 0 && " Nothing changes until you accept them."}
+            {(job.skipped ?? 0) > 0 && " See Skipped in Suggested."}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Hide the run's outcome"
+            onClick={() => setHidden(job.job_id)}
+          >
+            <X aria-hidden />
+          </Button>
+        </div>
       )}
       {list.length > 0 && (
         <div className="flex flex-wrap items-end gap-3 border-b border-border">

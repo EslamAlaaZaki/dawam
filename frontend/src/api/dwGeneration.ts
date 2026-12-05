@@ -94,9 +94,11 @@ export function useDwSuggestions(workspaceId: string, layer: ModelLayer, enabled
 }
 
 export type SkippedAction = components["schemas"]["SkippedActionOut"];
+/** The run whose skips are listed: a DW generation or a mapping job of the Layer. */
+export type SkipSource = "dw_generation" | "mapping";
 
-const skippedKey = (workspaceId: string, layer: ModelLayer) =>
-  ["workspace", workspaceId, "skipped-actions", "dw_generation", layer] as const;
+const skippedKey = (workspaceId: string, layer: ModelLayer, source: SkipSource) =>
+  ["workspace", workspaceId, "skipped-actions", source, layer] as const;
 
 /** What the Layer's latest run skipped; empty once a member dismissed it (owners and
  * editors). `run` is the latest run's id or end, so a new run refetches it. */
@@ -105,10 +107,11 @@ export function useSkippedActions(
   layer: ModelLayer,
   run: string | null,
   enabled = true,
+  source: SkipSource = "dw_generation",
 ) {
   const client = useApiClient();
   return useQuery({
-    queryKey: [...skippedKey(workspaceId, layer), run],
+    queryKey: [...skippedKey(workspaceId, layer, source), run],
     enabled,
     queryFn: async (): Promise<SkippedAction[]> => {
       const { data, error, response } = await client.GET(
@@ -116,7 +119,7 @@ export function useSkippedActions(
         {
           params: {
             path: { workspace_id: workspaceId },
-            query: { source: "dw_generation", layer },
+            query: { source, layer },
           },
         },
       );
@@ -129,10 +132,14 @@ export function useSkippedActions(
 }
 
 /** Hide the Layer's Skipped list for every member, until a later run skips something. */
-export function useDismissSkippedActions(workspaceId: string, layer: ModelLayer) {
+export function useDismissSkippedActions(
+  workspaceId: string,
+  layer: ModelLayer,
+  source: SkipSource = "dw_generation",
+) {
   const client = useApiClient();
   const queryClient = useQueryClient();
-  const key = skippedKey(workspaceId, layer);
+  const key = skippedKey(workspaceId, layer, source);
   return useMutation({
     mutationFn: async () => {
       const { error, response } = await client.POST(
@@ -140,7 +147,7 @@ export function useDismissSkippedActions(workspaceId: string, layer: ModelLayer)
         {
           params: {
             path: { workspace_id: workspaceId },
-            query: { source: "dw_generation", layer },
+            query: { source, layer },
           },
         },
       );
