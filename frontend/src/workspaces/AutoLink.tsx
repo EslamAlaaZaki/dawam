@@ -1,7 +1,7 @@
 // Auto-link (spec §6.13): the button that starts the AI job for every KPI without links or for
 // one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
 // or reject. Nothing changes until a suggestion is accepted.
-import { Loader2, Trash2, Wand, X } from "lucide-react";
+import { Loader2, Trash2, TriangleAlert, Wand, X } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -11,6 +11,8 @@ import {
   useAcceptAllLinkSuggestions,
   useAcceptLinkSuggestion,
   useAutoLinkJob,
+  useAutoLinkSkipped,
+  useDismissAutoLinkSkipped,
   useLinkSuggestions,
   useRejectLinkSuggestion,
   useStartAutoLink,
@@ -18,6 +20,7 @@ import {
   type LinkSuggestion,
 } from "../api/kpiAutoLink";
 import type { SourceSystem } from "../api/systems";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
 import {
@@ -34,15 +37,27 @@ import {
   TooltipTrigger,
 } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
-import { NO_MODEL_TIP, REASON_LABELS, ReasonBadge, ReasonText } from "./KpiLinksPanel";
+import {
+  NO_MODEL_TIP,
+  REASON_LABELS,
+  ReasonBadge,
+  ReasonText,
+} from "./KpiLinksPanel";
 import { Message, StatusBar } from "./KpiSuggestJob";
-import { EmptyState, TableCard, linkButtonClasses, monoClasses } from "./parts";
+import {
+  EmptyState,
+  ErrorText,
+  TableCard,
+  linkButtonClasses,
+  monoClasses,
+} from "./parts";
 
 export const AUTO_LINK_TIP =
   "Starts an AI job that reads the KPI's words and the model, and suggests links. Nothing changes until you accept.";
 export const BUSY_TIP = "Another Auto-link job is running. One runs at a time.";
-export const STALE_MESSAGE =
-  "The model changed since this was suggested. Run Auto-link again.";
+/** Why an out of date suggestion can only be rejected. */
+export const outOfDateText = (suggestion: LinkSuggestion) =>
+  `${suggestion.out_of_date ?? ""} Reject it, or run Auto-link again.`;
 
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
@@ -248,7 +263,8 @@ export function AutoLinkStatusBar({
   }
   const linked = job.linked ?? 0;
   const cannot = job.cannot_compute ?? 0;
-  const dropped = job.dropped ?? 0;
+  const skipped = job.skipped ?? 0;
+  const unchanged = job.unchanged ?? 0;
   const mine = auto.waiting.get(job.kpi_id ?? "");
   const reasonLabel = mine?.cannot_compute_reason
     ? REASON_LABELS[mine.cannot_compute_reason].toLowerCase()
@@ -259,13 +275,19 @@ export function AutoLinkStatusBar({
         ? `${name}: links suggested`
         : cannot > 0
           ? `${name}: can't be computed from the model (${reasonLabel})`
-          : `${name}: no valid links to suggest`
-      : `${plural(linked, "KPI can be linked", "KPIs can be linked")}, ${cannot} can't be computed from the model`;
+          : skipped > 0
+            ? `${name}: skipped`
+            : `${name}: no valid links to suggest`
+      : `${linked} linked, ${cannot} can't be computed, ${skipped} skipped`;
+  const notes = [
+    skipped > 0 && "Skipped in Link suggestions lists why.",
+    unchanged > 0 &&
+      `${plural(unchanged, "KPI already links", "KPIs already link")} as suggested.`,
+  ].filter(Boolean);
   return (
     <StatusBar tone="done">
       <Message title={`${summary}. Nothing changes until you accept.`}>
-        {dropped > 0 &&
-          `${plural(dropped, "suggestion was", "suggestions were")} dropped: not valid links.`}
+        {notes.length > 0 && notes.join(" ")}
       </Message>
       <Button
         type="button"
@@ -302,7 +324,9 @@ export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
   if (suggestion.current_columns.length > 0) {
     return (
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-foreground">Change links</span>
+        <span className="text-xs font-medium text-foreground">
+          Change links
+        </span>
         <ColumnList columns={suggestion.current_columns} />
         <span aria-hidden className="text-subtle-foreground">
           →
@@ -333,7 +357,7 @@ function SuggestedText({ suggestion }: { suggestion: LinkSuggestion }) {
 }
 
 /**
- * Accept, Edit and Reject for one suggestion (a stale one can only be rejected). Given
+ * Accept, Edit and Reject for one suggestion (an out of date one only Reject). Given
  * `onDelete`, a KPI the model can't compute also offers to delete it.
  */
 export function SuggestionActions({
@@ -350,43 +374,44 @@ export function SuggestionActions({
   const accept = useAcceptLinkSuggestion(workspaceId);
   const reject = useRejectLinkSuggestion(workspaceId);
   const busy = accept.isPending || reject.isPending;
+  const stale = Boolean(suggestion.out_of_date);
   return (
     <span
       className="inline-flex gap-1"
       onClick={(event) => event.stopPropagation()}
     >
+      {!stale && (
+        <>
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={busy}
+            onClick={() =>
+              accept.mutate(suggestion, {
+                onSuccess: () =>
+                  toast.success(`${suggestion.kpi_name}: suggestion accepted.`),
+                onError: (error) =>
+                  toast.error(
+                    error instanceof ApiError &&
+                      error.code === "version_conflict"
+                      ? "This KPI changed since the suggestion was made. Reload and try again."
+                      : error.message,
+                  ),
+              })
+            }
+          >
+            Accept
+          </Button>
+          <Button type="button" size="sm" disabled={busy} onClick={onEdit}>
+            Edit
+          </Button>
+        </>
+      )}
       <Button
         type="button"
         size="sm"
-        variant="primary"
-        disabled={busy || suggestion.stale}
-        onClick={() =>
-          accept.mutate(suggestion, {
-            onSuccess: () =>
-              toast.success(`${suggestion.kpi_name}: suggestion accepted.`),
-            onError: (error) =>
-              toast.error(
-                error instanceof ApiError && error.code === "version_conflict"
-                  ? "This KPI changed since the suggestion was made. Reload and try again."
-                  : error.message,
-              ),
-          })
-        }
-      >
-        Accept
-      </Button>
-      <Button
-        type="button"
-        size="sm"
-        disabled={busy || suggestion.stale}
-        onClick={onEdit}
-      >
-        Edit
-      </Button>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
+        variant={stale ? "secondary" : "ghost"}
         disabled={busy}
         onClick={() =>
           reject.mutate(suggestion.kpi_id, {
@@ -433,8 +458,10 @@ export function SuggestionBlock({
         Auto-link suggests
       </span>
       <SuggestionText suggestion={suggestion} />
-      {suggestion.stale && (
-        <span className="text-xs text-warning-strong">{STALE_MESSAGE}</span>
+      {suggestion.out_of_date && (
+        <span className="text-xs text-warning-strong">
+          {outOfDateText(suggestion)}
+        </span>
       )}
       <SuggestionActions
         workspaceId={workspaceId}
@@ -464,16 +491,28 @@ export function LinkSuggestionsTab({
   onDelete?: (kpiId: string) => void;
 }) {
   const acceptAll = useAcceptAllLinkSuggestions(workspaceId);
+  // The tab shows only for members who edit KPIs, so the Skipped list is theirs to read.
+  const job = useAutoLinkJob(workspaceId, true).data ?? null;
+  const skipped = (
+    <SkippedSection
+      workspaceId={workspaceId}
+      run={job ? `${job.job_id}:${job.finished_at ?? ""}` : null}
+    />
+  );
   if (suggestions.length === 0) {
     return (
-      <EmptyState title="No link suggestions">
-        Start Auto-link KPIs to have the AI suggest links for the KPIs that have
-        none.
-      </EmptyState>
+      <>
+        {skipped}
+        <EmptyState title="No link suggestions">
+          Start Auto-link KPIs to have the AI suggest links for the KPIs that
+          have none.
+        </EmptyState>
+      </>
     );
   }
   return (
     <>
+      {skipped}
       <div className="flex flex-wrap items-center gap-3">
         <p className="m-0 min-w-0 flex-1 text-sm text-muted-foreground">
           {plural(suggestions.length, "suggestion", "suggestions")} from
@@ -515,6 +554,11 @@ export function LinkSuggestionsTab({
               <TableRow key={s.kpi_id}>
                 <TableCell className="align-top whitespace-normal">
                   <span className="font-medium">{s.kpi_name}</span>
+                  {s.out_of_date && (
+                    <Badge variant="warning" className="ms-2">
+                      Out of date
+                    </Badge>
+                  )}
                   <p className="m-0 mt-0.5 text-xs text-muted-foreground">
                     {systems.find((x) => x.id === s.source_system_id)?.name ??
                       "Data Warehouse"}
@@ -522,9 +566,9 @@ export function LinkSuggestionsTab({
                 </TableCell>
                 <TableCell className="align-top whitespace-normal">
                   <SuggestionText suggestion={s} />
-                  {s.stale && (
-                    <p className="m-0 mt-1 text-xs text-warning-strong">
-                      {STALE_MESSAGE}
+                  {s.out_of_date && (
+                    <p className="m-0 mt-1 text-xs text-subtle-foreground">
+                      {outOfDateText(s)}
                     </p>
                   )}
                 </TableCell>
@@ -544,5 +588,86 @@ export function LinkSuggestionsTab({
         </Table>
       </TableCard>
     </>
+  );
+}
+
+/**
+ * Skipped (N): the KPIs the latest Auto-link run could not suggest for, with the reasons,
+ * collapsed at the top of the tab. Nothing to accept; the X hides it for every member until a
+ * later run skips something.
+ */
+function SkippedSection({
+  workspaceId,
+  run,
+}: {
+  workspaceId: string;
+  run: string | null;
+}) {
+  const skipped = useAutoLinkSkipped(workspaceId, run, true);
+  const dismiss = useDismissAutoLinkSkipped(workspaceId);
+  const [open, setOpen] = useState(false);
+  const items = skipped.data ?? [];
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <section
+      aria-label="Skipped"
+      className="rounded-pill border border-warning bg-warning-subtle text-sm"
+    >
+      <div className="flex items-center gap-2.5 px-3.5 py-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
+        >
+          <TriangleAlert
+            aria-hidden
+            className="size-4 shrink-0 text-warning-strong"
+          />
+          <span className="font-semibold">Skipped ({items.length})</span>
+          <span className="text-muted-foreground">
+            The AI answered these KPIs, but the answers failed DAWAM&apos;s
+            checks. Nothing to accept.
+          </span>
+          <span className="ms-auto text-xs text-muted-foreground">
+            {open ? "Hide" : "Show"}
+          </span>
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Dismiss skipped"
+          title="Hide this list for everyone"
+          disabled={dismiss.isPending}
+          onClick={() => dismiss.mutate()}
+        >
+          <X aria-hidden />
+        </Button>
+      </div>
+      {open && (
+        <ul className="m-0 flex list-none flex-col border-t border-warning p-0">
+          {items.map((item, i) => (
+            <li
+              key={i}
+              className={cn(
+                "grid grid-cols-12 items-start gap-3 px-3.5 py-3 text-sm",
+                i > 0 && "border-t border-warning",
+              )}
+            >
+              <span className={cn(monoClasses, "col-span-4 break-all")}>
+                {item.target}
+              </span>
+              <span className="col-span-8 text-muted-foreground">
+                {item.reason}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dismiss.isError && <ErrorText>{dismiss.error.message}</ErrorText>}
+    </section>
   );
 }

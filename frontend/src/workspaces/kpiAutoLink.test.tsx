@@ -81,6 +81,7 @@ const SUGGESTION = (kpi: typeof TOTAL, extra: object = {}) => ({
   staging_tables: [],
   current_columns: [],
   stale: false,
+  out_of_date: null,
   created_at: "2026-12-04T10:00:00Z",
   ...extra,
 });
@@ -92,7 +93,8 @@ const JOB = (extra: object = {}) => ({
   kpi_id: null,
   linked: 1,
   cannot_compute: 1,
-  dropped: 0,
+  skipped: 0,
+  unchanged: 0,
   created_at: "2026-12-04T10:00:00Z",
   finished_at: "2026-12-04T10:01:00Z",
   ...extra,
@@ -104,6 +106,7 @@ type State = {
   empty?: boolean;
   systems?: object[];
   kpis?: object[];
+  skipped?: object[];
 };
 
 function backend(state: State, requests: ApiRequest[] = []) {
@@ -157,12 +160,17 @@ function backend(state: State, requests: ApiRequest[] = []) {
         return json({ job: state.job });
       case `GET ${API}/kpi-link-suggestions`:
         return json({ items: state.suggestions });
+      case `GET ${API}/data-warehouse/skipped-actions`:
+        return json({ items: state.skipped ?? [] });
+      case `POST ${API}/data-warehouse/skipped-actions/dismiss`:
+        state.skipped = [];
+        return new Response(null, { status: 204 });
       case `POST ${API}/kpi-auto-link`:
         state.job = JOB({
           status: "running",
           linked: null,
           cannot_compute: null,
-          dropped: null,
+          skipped: null,
           ...(r.body && (r.body as { kpi_id?: string }).kpi_id
             ? { scope: "kpi", kpi_id: (r.body as { kpi_id: string }).kpi_id }
             : {}),
@@ -261,7 +269,7 @@ describe("Auto-link on the KPIs page", () => {
 
     expect(
       await screen.findByText(
-        "1 KPI can be linked, 1 can't be computed from the model. Nothing changes until you accept.",
+        "1 linked, 1 can't be computed, 0 skipped. Nothing changes until you accept.",
       ),
     ).toBeInTheDocument();
     fireEvent.click(
@@ -338,21 +346,35 @@ describe("Auto-link on the KPIs page", () => {
       backend(
         {
           job: null,
-          systems: [{ id: SYS, workspace_id: WORKSPACE_ID, name: "Core Banking", code: "cbs" }],
+          systems: [
+            {
+              id: SYS,
+              workspace_id: WORKSPACE_ID,
+              name: "Core Banking",
+              code: "cbs",
+            },
+          ],
           kpis: [mine],
-          suggestions: [SUGGESTION(mine, { source_system_id: SYS }), SUGGESTION(MIX)],
+          suggestions: [
+            SUGGESTION(mine, { source_system_id: SYS }),
+            SUGGESTION(MIX),
+          ],
         },
         requests,
       ),
       `/workspaces/${WORKSPACE_ID}?folder=systems/${SYS}/kpis&tab=link-suggestions`,
     );
 
-    const list = await screen.findByRole("table", { name: "Link suggestions list" });
+    const list = await screen.findByRole("table", {
+      name: "Link suggestions list",
+    });
     expect(within(list).getByText("Total deposits")).toBeInTheDocument();
     expect(within(list).queryByText("Loan mix")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
     await waitFor(() =>
-      expect(posts(requests, "kpi-link-suggestions/accept-all")[0]?.query).toEqual({
+      expect(
+        posts(requests, "kpi-link-suggestions/accept-all")[0]?.query,
+      ).toEqual({
         source_system_id: SYS,
       }),
     );
@@ -362,28 +384,111 @@ describe("Auto-link on the KPIs page", () => {
     renderApp(
       backend({
         job: null,
-        suggestions: [SUGGESTION(MIX, { columns: [], cannot_compute_note: "write-offs" })],
+        suggestions: [
+          SUGGESTION(MIX, { columns: [], cannot_compute_note: "write-offs" }),
+        ],
       }),
       `${PAGE}&tab=link-suggestions`,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete Loan mix" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete Loan mix" }),
+    );
     expect(await screen.findByText("Delete Loan mix?")).toBeInTheDocument();
   });
 
-  it("shows a stale suggestion with Accept disabled", async () => {
+  it("shows an out of date suggestion with its reason and only Reject", async () => {
     renderApp(
-      backend({ job: null, suggestions: [SUGGESTION(TOTAL, { stale: true })] }),
+      backend({
+        job: null,
+        suggestions: [
+          SUGGESTION(TOTAL, {
+            stale: true,
+            out_of_date: "Column fact_deposit.amount was deleted.",
+          }),
+        ],
+      }),
       `${PAGE}&tab=link-suggestions`,
     );
 
     expect(
       await screen.findByText(
-        "The model changed since this was suggested. Run Auto-link again.",
+        "Column fact_deposit.amount was deleted. Reject it, or run Auto-link again.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.getByText("Out of date")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("reports the skipped KPIs and the unchanged ones", async () => {
+    renderApp(
+      backend({
+        job: JOB({ linked: 2, cannot_compute: 0, skipped: 3, unchanged: 1 }),
+        suggestions: [],
+      }),
+      PAGE,
+    );
+
+    expect(
+      await screen.findByText(
+        "2 linked, 0 can't be computed, 3 skipped. Nothing changes until you accept.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Skipped in Link suggestions lists why. 1 KPI already links as suggested.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("lists the skipped KPIs collapsed, and the X dismisses them for everyone", async () => {
+    const requests: ApiRequest[] = [];
+    renderApp(
+      backend(
+        {
+          job: JOB(),
+          suggestions: [],
+          skipped: [
+            {
+              action: "link_kpi",
+              target: "Loan mix",
+              reason: "The answer has neither columns nor a note.",
+              created_at: "2026-12-04T10:01:00Z",
+            },
+          ],
+        },
+        requests,
+      ),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    const section = await screen.findByRole("region", { name: "Skipped" });
+    expect(within(section).getByText("Skipped (1)")).toBeInTheDocument();
+    expect(within(section).queryByText("Loan mix")).toBeNull();
+    fireEvent.click(
+      within(section).getByRole("button", { name: /Skipped \(1\)/ }),
+    );
+    expect(within(section).getByText("Loan mix")).toBeInTheDocument();
+    expect(
+      within(section).getByText("The answer has neither columns nor a note."),
+    ).toBeInTheDocument();
+    const read = requests.find(
+      (r) => r.path === `${API}/data-warehouse/skipped-actions`,
+    )!;
+    expect(read.query).toEqual({ source: "auto_link", layer: "kpi" });
+
+    fireEvent.click(
+      within(section).getByRole("button", { name: "Dismiss skipped" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Skipped" })).toBeNull(),
+    );
+    expect(
+      posts(requests, "data-warehouse/skipped-actions/dismiss"),
+    ).toHaveLength(1);
   });
 
   it("lets a KPI with a stale suggestion start Auto-link again", async () => {
@@ -394,7 +499,9 @@ describe("Auto-link on the KPIs page", () => {
 
     const row = (await screen.findByText("Total deposits")).closest("tr")!;
 
-    expect(within(row).getByRole("button", { name: "Auto-link" })).toBeEnabled();
+    expect(
+      within(row).getByRole("button", { name: "Auto-link" }),
+    ).toBeEnabled();
     expect(
       within(row).queryByRole("button", { name: "Suggestion waiting" }),
     ).toBeNull();
@@ -406,7 +513,9 @@ describe("Auto-link on the KPIs page", () => {
         job: null,
         suggestions: [
           SUGGESTION(TOTAL, {
-            current_columns: [{ ...COLUMN, layer: "core", column_name: "old_amount" }],
+            current_columns: [
+              { ...COLUMN, layer: "core", column_name: "old_amount" },
+            ],
           }),
         ],
       }),
@@ -414,7 +523,9 @@ describe("Auto-link on the KPIs page", () => {
     );
 
     expect(await screen.findByText("Change links")).toBeInTheDocument();
-    expect(screen.getByText("core.fact_deposit.old_amount")).toBeInTheDocument();
+    expect(
+      screen.getByText("core.fact_deposit.old_amount"),
+    ).toBeInTheDocument();
     expect(screen.getByText("mart.fact_deposit.amount")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
   });

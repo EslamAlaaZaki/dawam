@@ -1,6 +1,11 @@
 // Auto-link: the AI suggests what KPIs link to, as a background job, and its suggestions wait
 // for a decision in the Link suggestions tab (spec §6.13).
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -8,6 +13,7 @@ import type { components } from "./schema";
 
 export type AutoLinkJob = components["schemas"]["AutoLinkJob"];
 export type LinkSuggestion = components["schemas"]["LinkSuggestion"];
+export type SkippedLink = components["schemas"]["SkippedActionOut"];
 
 const ACTIVE: ReadonlySet<AutoLinkJob["status"]> = new Set([
   "queued",
@@ -29,6 +35,9 @@ const jobKey = (workspaceId: string) =>
   [...kpisKey(workspaceId), "auto-link"] as const;
 const suggestionsKey = (workspaceId: string) =>
   [...kpisKey(workspaceId), "link-suggestions"] as const;
+const skippedKey = (workspaceId: string) =>
+  ["workspace", workspaceId, "skipped-actions", "auto_link", "kpi"] as const;
+const SKIPPED_SCOPE = { source: "auto_link", layer: "kpi" } as const;
 
 /** The Workspace's newest Auto-link job (owners and editors); refreshed while it runs. */
 export function useAutoLinkJob(workspaceId: string, enabled: boolean) {
@@ -81,7 +90,7 @@ export function useStartAutoLink(workspaceId: string) {
   });
 }
 
-/** The waiting link suggestions (owners and editors), stale ones flagged. */
+/** The waiting link suggestions (owners and editors), out of date ones with the reason. */
 export function useLinkSuggestions(workspaceId: string, enabled: boolean) {
   const client = useApiClient();
   return useQuery({
@@ -112,7 +121,7 @@ function useAfterDecision(workspaceId: string) {
 }
 
 /** Accept one suggestion: it saves the links or the mark. Fails with `version_conflict` (409)
- * or `stale_suggestion` (409). */
+ * or `suggestion_stale` (409). */
 export function useAcceptLinkSuggestion(workspaceId: string) {
   const client = useApiClient();
   const settled = useAfterDecision(workspaceId);
@@ -137,7 +146,7 @@ export function useAcceptLinkSuggestion(workspaceId: string) {
   });
 }
 
-/** Accept every suggestion that can be, or only one Source System's; stale ones stay. */
+/** Accept every suggestion that can be, or only one Source System's; out of date ones stay. */
 export function useAcceptAllLinkSuggestions(workspaceId: string) {
   const client = useApiClient();
   const settled = useAfterDecision(workspaceId);
@@ -161,7 +170,7 @@ export function useAcceptAllLinkSuggestions(workspaceId: string) {
   });
 }
 
-/** Reject one suggestion (a stale one too). */
+/** Reject one suggestion (an out of date one too). */
 export function useRejectLinkSuggestion(workspaceId: string) {
   const client = useApiClient();
   const settled = useAfterDecision(workspaceId);
@@ -176,5 +185,55 @@ export function useRejectLinkSuggestion(workspaceId: string) {
       }
     },
     onSuccess: settled,
+  });
+}
+
+/** What the latest Auto-link run skipped, with the reasons; empty once a member dismissed it
+ * (members who edit KPIs). `run` is the latest job's id and end, so a new run refetches it. */
+export function useAutoLinkSkipped(
+  workspaceId: string,
+  run: string | null,
+  enabled: boolean,
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...skippedKey(workspaceId), run],
+    enabled,
+    placeholderData: keepPreviousData, // no flicker when a new run refetches it
+    queryFn: async (): Promise<SkippedLink[]> => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        {
+          params: { path: { workspace_id: workspaceId }, query: SKIPPED_SCOPE },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** Hide the Auto-link Skipped list for every member, until a later run skips something. */
+export function useDismissAutoLinkSkipped(workspaceId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  const key = skippedKey(workspaceId);
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        {
+          params: { path: { workspace_id: workspaceId }, query: SKIPPED_SCOPE },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+    },
+    onSuccess: () =>
+      queryClient.setQueriesData<SkippedLink[]>({ queryKey: key }, []),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
   });
 }
