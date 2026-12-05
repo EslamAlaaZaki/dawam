@@ -86,20 +86,15 @@ class SuggestedRemoval(BaseModel):
         description="What accepting removes with it: columns, indexes, foreign keys in other "
         "tables, mappings and KPI links."
     )
-    needs_role: Literal["owner"] | None = Field(
-        default=None,
-        description="The role accepting it needs, when more than an editor's: removing a "
-        "table needs an owner, as deleting one by hand does (the UI shows Needs owner).",
-    )
 
 
 class DwSuggestionOut(BaseModel):
     id: uuid.UUID
     layer: ModelLayer = Field(description="The Layer whose run suggested it.")
-    kind: Literal["table", "date", "column", "index", "change", "conflict", "remove"] = Field(
+    kind: Literal["table", "date", "column", "index", "change", "remove"] = Field(
         description="`index`: an index of an existing table; `change`: changed fields of a "
-        "table or column, a rename included; `conflict`: a change to a field the member "
-        "edited; `remove`: a table, column or index to remove."
+        "table or column, a rename included (fields a member edited too, see `overwrites`); "
+        "`remove`: a table, column or index to remove."
     )
     position: int
     table_id: uuid.UUID
@@ -118,6 +113,16 @@ class DwSuggestionOut(BaseModel):
     removal: SuggestedRemoval | None = Field(default=None, description="A removal.")
     job_id: uuid.UUID | None
     created_at: datetime | None
+    out_of_date: str | None = Field(
+        default=None,
+        description="Why it no longer applies to the model as it is now (re-checked on every "
+        "read): it can only be rejected, and accepting it is 409 `suggestion_stale`.",
+    )
+    overwrites: str | None = Field(
+        default=None,
+        description='What accepting overwrites, shown as a warning: "You edited the name after '
+        'the last run" or "Made by hand". Accepting is still allowed.',
+    )
 
 
 class DwSuggestionList(BaseModel):
@@ -152,7 +157,7 @@ def accept_suggestion(
 ) -> None:
     """Apply one suggestion as the generator's and remove it (owners and editors). 409
     `suggestion_blocked` while a suggestion it needs is pending ("Accept core.dim_x first.");
-    409 `suggestion_stale` when what it changes changed since; 422 when the model refuses
+    409 `suggestion_stale` when it is out of date; 422 when the model refuses
     it."""
     suggestions.accept(user, workspace_id, suggestion_id)
 

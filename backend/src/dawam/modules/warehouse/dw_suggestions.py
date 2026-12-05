@@ -7,8 +7,13 @@ planner's items make, replacing the Layer's pending rows (or only that table's).
 table to create (with its columns and indexes; a Core fact's foreign-key lookups are part of
 it), the built-in date dimension, a column or an index to add to an existing table (an index
 needs the new columns it uses), the changed fields of an existing table or column (a rename
-included: one row per object), a ``conflict`` when the user edited them, or a ``remove`` of a
-table, column or index, which lists what accepting it removes with it (``removals``).
+included: one row per object, fields a member edited too), or a ``remove`` of a table, column
+or index, which lists what accepting it removes with it (``removals``).
+
+Rows are re-checked against the model each time they are read (``_Now``): one that no longer
+applies is ``out_of_date`` with the reason, and accepting it is 409 ``suggestion_stale``; one
+that would overwrite a member's edit, or an object made by hand, says so (``overwrites``) and
+may still be accepted.
 DAWAM's own additions are never rows: the audit columns, keys, SCD2 housekeeping columns
 and foreign-key names come with the row they belong to, and ``is_conformed`` is recomputed
 after every accept.
@@ -58,6 +63,7 @@ from .indexes import INDEX
 from .model_service import (
     _HOUSEKEEPING,
     MODEL_LAYERS,
+    _plain,
     _rules,
     audit_columns,
     editing_rules,
@@ -69,6 +75,8 @@ from .tables import (
     DELETED,
     DataWarehouseRecord,
     DwColumnRecord,
+    DwIndexColumnRecord,
+    DwIndexRecord,
     DwSuggestionRecord,
     DwTableRecord,
 )
@@ -101,11 +109,16 @@ class DwSuggestion:
     index: dict[str, Any] | None = None
     """A new index of an existing table: ``{name, columns, why}``."""
     changes: list[dict[str, Any]] = field(default_factory=list)
-    """A change or conflict: ``{field, current, suggested}`` per field."""
+    """A change: ``{field, current, suggested}`` per field."""
     removal: dict[str, Any] | None = None
     """A removal: ``{reason, also_removes}``, what accepting it removes with it."""
     job_id: uuid.UUID | None = None
     created_at: datetime | None = None
+    out_of_date: str | None = None
+    """Why it no longer applies to the model as it is now; it can only be rejected."""
+    overwrites: str | None = None
+    """What accepting overwrites: ``You edited the name after the last run`` or ``Made by
+    hand``."""
 
 
 @dataclass(frozen=True)
@@ -179,6 +192,7 @@ def suggestion_rows(
     rows: list[DwSuggestionRecord] = []
     by_key: dict[str, list[DwSuggestionRecord]] = {}
     needs: list[tuple[DwSuggestionRecord, Sequence[str]]] = []
+    changed: dict[tuple[str, uuid.UUID | None], DwSuggestionRecord] = {}
     items = [i for i in plan.items if not (i.key.startswith("a:") or i.key.endswith(":unconform"))]
     tables, columns = _existing_names(db, items)
     date_name = generated_table_name(_rules(warehouse), "date")
@@ -273,9 +287,21 @@ def suggestion_rows(
             table_id, name, column_name = columns[item.object_id]
         base = dict(item.base_values or {})
         for group in _split_fields(item.payload):
+            merged = changed.get((item.object_type, item.object_id))
+            if merged is not None:
+                # The fields a member overrode come as their own item: one row per object.
+                merged.payload = {**merged.payload, **{f: item.payload[f] for f in group}}
+                merged.base_values = {
+                    **(merged.base_values or {}),
+                    **{f: base.get(f) for f in group},
+                }
+                by_key.setdefault(item.key, []).append(merged)
+                if "references_table_id" in group:
+                    needs.append((merged, item.depends_on))
+                continue
             row = add(
                 item,
-                kind="conflict" if item.is_conflict else "change",
+                kind="change",
                 table_id=table_id,
                 table_name=name,
                 column_name=column_name,
@@ -285,6 +311,7 @@ def suggestion_rows(
                 },
                 base_values={f: base.get(f) for f in group},
             )
+            changed[(item.object_type, item.object_id)] = row
             if "references_table_id" in group:
                 needs.append((row, item.depends_on))
     for row, keys in needs:
@@ -384,7 +411,7 @@ class DwSuggestionService:
                     .order_by(DwSuggestionRecord.position, DwSuggestionRecord.id)
                 )
             )
-            return _Views(db, warehouse, rows).all()
+            return _Views(db, warehouse, rows, _Now(db, warehouse, rows)).all()
 
     # -- deciding -------------------------------------------------------------------
 
@@ -408,6 +435,7 @@ class DwSuggestionService:
             )
             if pending:
                 raise _blocked([_qualified(p) for p in pending])
+            _refuse_out_of_date(db, warehouse, row)
             handler: DwTableHandler | DwColumnHandler | DwIndexHandler = (
                 DwTableHandler()
                 if row.object_type == TABLE
@@ -477,8 +505,8 @@ class DwSuggestionService:
     ) -> bool:
         """Accept a removal: the object and what goes with it, as the model is now (a part a
         member already removed or changed is no longer in it), announced as a manual delete
-        is. Checked in this order: 409 ``suggestion_blocked`` while a suggestion it needs is
-        pending; 403 when removing a table and not an owner (as deleting one by hand); 409
+        is. Owners and editors may accept any removal, a table's included. Checked in this
+        order: 409 ``suggestion_blocked`` while a suggestion it needs is pending; 409
         ``suggestion_stale`` once the object itself is gone. False: not a removal."""
         with Session(self._engine) as db, db.begin():
             warehouse, row = self._row(db, workspace_id, suggestion_id)
@@ -495,8 +523,7 @@ class DwSuggestionService:
             )
             if pending:
                 raise _blocked([_qualified(p) for p in pending])
-            if row.object_type == TABLE:
-                self._workspaces.authorize(user, Action.DELETE_OBJECTS, workspace_id)
+            _refuse_out_of_date(db, warehouse, row)
             found = removals.cascade(db, warehouse, row.object_type, row.object_id, row.table_id)
             if found is None:
                 raise ApiError(
@@ -559,6 +586,232 @@ class DwSuggestionService:
         if row is None:
             raise _not_found()
         return warehouse, row
+
+
+def _refuse_out_of_date(
+    db: Session, warehouse: DataWarehouseRecord, row: DwSuggestionRecord
+) -> None:
+    """409 ``suggestion_stale`` when the row no longer applies, as the tab shows it."""
+    pending = list(
+        db.scalars(
+            sa.select(DwSuggestionRecord).where(
+                DwSuggestionRecord.data_warehouse_id == warehouse.id,
+                DwSuggestionRecord.layer == row.layer,
+            )
+        )
+    )
+    reason = _Now(db, warehouse, pending).out_of_date(row)
+    if reason is not None:
+        raise ApiError(
+            409, "suggestion_stale", f"{reason} Reject this suggestion, or generate again."
+        )
+
+
+_FIELD_WORDS = {
+    "data_type": "type",
+    "is_nullable": "nullable flag",
+    "is_aggregate": "aggregate flag",
+    "references_table_id": "reference",
+    "scd_type": "SCD type",
+    "scd_type_override": "SCD type override",
+}
+
+
+def _you_edited(fields: Sequence[str]) -> str:
+    words = [_FIELD_WORDS.get(f, f.replace("_", " ")) for f in fields]
+    listed = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+    return f"You edited the {listed} after the last run"
+
+
+class _Now:
+    """The Core and Mart model as it is now, read once (four queries) for a request's rows:
+    what Out of date and the ⚠ of a hand edit are checked against. ``pending`` are the
+    Layer's waiting rows: a name one of them renames or removes is free, and a table one of
+    them creates may be referenced."""
+
+    def __init__(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        pending: Sequence[DwSuggestionRecord],
+    ) -> None:
+        self.tables: dict[uuid.UUID, DwTableRecord] = {
+            t.id: t
+            for t in db.scalars(
+                sa.select(DwTableRecord).where(
+                    DwTableRecord.data_warehouse_id == warehouse.id,
+                    DwTableRecord.layer.in_(MODEL_LAYERS),
+                )
+            )
+        }
+        self.columns: dict[uuid.UUID, DwColumnRecord] = {}
+        self.indexes: dict[uuid.UUID, DwIndexRecord] = {}
+        self.index_columns: dict[uuid.UUID, list[uuid.UUID]] = {}
+        if self.tables:
+            ids = list(self.tables)
+            for c in db.scalars(sa.select(DwColumnRecord).where(DwColumnRecord.table_id.in_(ids))):
+                self.columns[c.id] = c
+            for i in db.scalars(sa.select(DwIndexRecord).where(DwIndexRecord.table_id.in_(ids))):
+                self.indexes[i.id] = i
+                self.index_columns[i.id] = []
+        if self.indexes:
+            for index_id, column_id in db.execute(
+                sa.select(DwIndexColumnRecord.index_id, DwIndexColumnRecord.column_id)
+                .where(DwIndexColumnRecord.index_id.in_(list(self.indexes)))
+                .order_by(DwIndexColumnRecord.index_id, DwIndexColumnRecord.position)
+            ):
+                self.index_columns[index_id].append(column_id)
+        self._freed = {
+            r.object_id
+            for r in pending
+            if r.kind == "remove" or (r.kind in ("change", "conflict") and "name" in r.payload)
+        }
+        self._new = {r.table_id for r in pending if r.kind in ("table", "date")}
+
+    def live(self, table_id: uuid.UUID) -> DwTableRecord | None:
+        table = self.tables.get(table_id)
+        return table if table is not None and table.status != DELETED else None
+
+    def _table_gone(self, table_id: uuid.UUID) -> str | None:
+        table = self.tables.get(table_id)
+        if table is None:
+            return "The table is no longer in the model."
+        if table.status == DELETED:
+            return f"The table {table.layer}.{table.name} was deleted."
+        return None
+
+    def _taken(
+        self, name: Any, *, layer: str, table_id: uuid.UUID | None, own: uuid.UUID | None
+    ) -> str | None:
+        """Another live table of the Layer (``table_id`` None) or column of the table holds
+        the name, and no waiting row renames or removes it."""
+        wanted = str(name).lower()
+        holders: list[DwTableRecord | DwColumnRecord] = (
+            [t for t in self.tables.values() if t.layer == layer and t.status != DELETED]
+            if table_id is None
+            else [c for c in self.columns.values() if c.table_id == table_id]
+        )
+        for holder in holders:
+            if holder.id != own and holder.id not in self._freed and holder.name.lower() == wanted:
+                return f"The name {name} is now taken."
+        return None
+
+    def _reference_gone(self, specs: Sequence[Mapping[str, Any]]) -> str | None:
+        for spec in specs:
+            value = spec.get("references_table_id")
+            if not value:
+                continue
+            target = uuid.UUID(str(value))
+            if self.live(target) is None and target not in self._new:
+                return "The table it references is no longer in the model."
+        return None
+
+    def out_of_date(self, row: DwSuggestionRecord) -> str | None:
+        """Why the row no longer applies, or None."""
+        payload = row.payload
+        layer = _object_layer(row)
+        if row.kind == "date":
+            if any(
+                t.kind == "generated" and t.layer == layer and t.status != DELETED
+                for t in self.tables.values()
+            ):
+                return "The date dimension is already in the model."
+            return None
+        if row.kind == "table":
+            return self._taken(
+                payload["name"], layer=layer, table_id=None, own=None
+            ) or self._reference_gone(payload.get("columns") or [])
+        if row.kind == "column":
+            return (
+                self._table_gone(row.table_id)
+                or self._taken(payload["name"], layer=layer, table_id=row.table_id, own=None)
+                or self._reference_gone([payload])
+            )
+        if row.kind == "index":
+            gone = self._table_gone(row.table_id)
+            if gone:
+                return gone
+            refs = payload.get("columns") or []
+            ids = [uuid.UUID(str(c["id"])) for c in refs if c.get("id")]
+            for i in ids:
+                column = self.columns.get(i)
+                if column is None or column.table_id != row.table_id:
+                    return "A column it uses is no longer in the model."
+            if len(ids) == len(refs) and any(
+                index.table_id == row.table_id and self.index_columns.get(index.id) == ids
+                for index in self.indexes.values()
+            ):
+                return "The table already has this index."
+            return None
+        if row.kind == "remove":
+            if row.object_type == TABLE:
+                return self._table_gone(row.table_id)
+            gone = self._table_gone(row.table_id)
+            if gone:
+                return gone
+            if row.object_type == COLUMN and row.object_id not in self.columns:
+                return "The column is no longer in the model."
+            if row.object_type == INDEX and row.object_id not in self.indexes:
+                return "The index is no longer in the model."
+            return None
+        return self._changed(row)
+
+    def _changed(self, row: DwSuggestionRecord) -> str | None:
+        """A change (a rename included) whose object is gone, changed since, or whose new
+        name is now taken."""
+        what = "table" if row.object_type == TABLE else "column"
+        gone = self._table_gone(row.table_id)
+        if gone:
+            return gone
+        record: DwTableRecord | DwColumnRecord | None = (
+            self.tables.get(row.table_id)
+            if row.object_type == TABLE
+            else self.columns.get(row.object_id)  # type: ignore[arg-type]
+        )
+        if record is None:
+            return f"The {what} is no longer in the model."
+        base = row.base_values or {}
+        if "name" in base and record.name != base["name"]:
+            if record.name == row.payload.get("name"):
+                return f"It is already named {record.name}."
+            return f"You changed this {what} after the run (renamed it to {record.name})."
+        if any(_plain(getattr(record, f, None)) != v for f, v in base.items()):
+            return f"You changed this {what} after the run."
+        if "name" in row.payload:
+            taken = self._taken(
+                row.payload["name"],
+                layer=row.layer,
+                table_id=None if row.object_type == TABLE else row.table_id,
+                own=record.id,
+            )
+            if taken:
+                return taken
+        if "references_table_id" in row.payload:
+            return self._reference_gone([row.payload])
+        return None
+
+    def overwrites(self, row: DwSuggestionRecord) -> str | None:
+        """What accepting overwrites, as generation tells a conflict (``_split``): every
+        field of an object made by hand, or a field a member edited."""
+        record: DwTableRecord | DwColumnRecord | DwIndexRecord | None
+        if row.kind == "remove" and row.object_type == INDEX:
+            record = self.indexes.get(row.object_id)  # type: ignore[arg-type]
+        elif row.kind in ("change", "conflict", "remove"):
+            record = (
+                self.tables.get(row.table_id)
+                if row.object_type == TABLE
+                else self.columns.get(row.object_id)  # type: ignore[arg-type]
+            )
+        else:
+            return None
+        if record is None:
+            return None
+        if record.generation_key is None:
+            return "Made by hand"
+        edited = list(record.edited_fields or [])
+        if row.kind != "remove":
+            edited = [f for f in row.payload if f not in DERIVED and f in edited]
+        return _you_edited(edited) if edited else None
 
 
 def _object_layer(row: DwSuggestionRecord) -> str:
@@ -661,43 +914,26 @@ class _Views:
     """Rows as the Suggested tab shows them: ids resolved to table names."""
 
     def __init__(
-        self, db: Session, warehouse: DataWarehouseRecord, rows: Sequence[DwSuggestionRecord]
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        rows: Sequence[DwSuggestionRecord],
+        now: _Now,
     ) -> None:
         self._rows = rows
         self._warehouse = warehouse
+        self._now = now
         self._names: dict[str, str] = {}
         self._kinds: dict[uuid.UUID, str] = {}
         self._tables: dict[uuid.UUID, str] = {}
         self._platform = warehouse.target_platform
-        for t in db.scalars(
-            sa.select(DwTableRecord).where(
-                DwTableRecord.data_warehouse_id == warehouse.id,
-                DwTableRecord.layer.in_(MODEL_LAYERS),
-                DwTableRecord.status != DELETED,
-            )
-        ):
+        for t in now.tables.values():
+            if t.status == DELETED:
+                continue
             self._names[str(t.id)] = f"{t.layer}.{t.name}"
             self._kinds[t.id] = t.kind
             self._tables[t.id] = t.name
-        wanted = {
-            uuid.UUID(c["id"])
-            for r in rows
-            if r.kind == "index"
-            for c in r.payload.get("columns") or []
-            if c.get("id")
-        }
-        self._columns: dict[str, str] = (
-            {
-                str(i): n
-                for i, n in db.execute(
-                    sa.select(DwColumnRecord.id, DwColumnRecord.name).where(
-                        DwColumnRecord.id.in_(wanted)
-                    )
-                )
-            }
-            if wanted
-            else {}
-        )
+        self._columns: dict[str, str] = {str(i): c.name for i, c in now.columns.items()}
         for r in rows:
             if r.kind in ("table", "date"):
                 self._names.setdefault(str(r.table_id), _qualified(r))
@@ -796,7 +1032,6 @@ class _Views:
             removal = {
                 "reason": str(payload.get("reason") or ""),
                 "also_removes": list(payload.get("also_removes") or []),
-                "needs_role": "owner" if row.object_type == TABLE else None,
             }
             if row.object_type == INDEX:
                 index = self._index(
@@ -825,10 +1060,11 @@ class _Views:
                 if name == "references_table_id":
                     current, suggested = self._name(current), self._name(suggested)
                 changes.append({"field": name, "current": current, "suggested": suggested})
+        out_of_date = self._now.out_of_date(row)
         return DwSuggestion(
             id=row.id,
             layer=row.layer,
-            kind=row.kind,
+            kind="change" if row.kind == "conflict" else row.kind,  # one stored before #702
             position=row.position,
             table_id=row.table_id,
             object_layer=_object_layer(row),
@@ -844,4 +1080,6 @@ class _Views:
             removal=removal,
             job_id=row.job_id,
             created_at=row.created_at,
+            out_of_date=out_of_date,
+            overwrites=None if out_of_date else self._now.overwrites(row),
         )

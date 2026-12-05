@@ -5266,7 +5266,7 @@
           "data-warehouse-model"
         ],
         "summary": "Accept Suggestion",
-        "description": "Apply one suggestion as the generator's and remove it (owners and editors). 409\n`suggestion_blocked` while a suggestion it needs is pending (\"Accept core.dim_x first.\");\n409 `suggestion_stale` when what it changes changed since; 422 when the model refuses\nit.",
+        "description": "Apply one suggestion as the generator's and remove it (owners and editors). 409\n`suggestion_blocked` while a suggestion it needs is pending (\"Accept core.dim_x first.\");\n409 `suggestion_stale` when it is out of date; 422 when the model refuses\nit.",
         "operationId": "acceptDwSuggestion",
         "parameters": [
           {
@@ -25366,11 +25366,10 @@
               "column",
               "index",
               "change",
-              "conflict",
               "remove"
             ],
             "title": "Kind",
-            "description": "`index`: an index of an existing table; `change`: changed fields of a table or column, a rename included; `conflict`: a change to a field the member edited; `remove`: a table, column or index to remove."
+            "description": "`index`: an index of an existing table; `change`: changed fields of a table or column, a rename included (fields a member edited too, see `overwrites`); `remove`: a table, column or index to remove."
           },
           "position": {
             "type": "integer",
@@ -25494,6 +25493,30 @@
               }
             ],
             "title": "Created At"
+          },
+          "out_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Out Of Date",
+            "description": "Why it no longer applies to the model as it is now (re-checked on every read): it can only be rejected, and accepting it is 409 `suggestion_stale`."
+          },
+          "overwrites": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overwrites",
+            "description": "What accepting overwrites, shown as a warning: \"You edited the name after the last run\" or \"Made by hand\". Accepting is still allowed."
           }
         },
         "type": "object",
@@ -38400,19 +38423,6 @@
             "type": "array",
             "title": "Also Removes",
             "description": "What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links."
-          },
-          "needs_role": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "owner"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Needs Role",
-            "description": "The role accepting it needs, when more than an editor's: removing a table needs an owner, as deleting one by hand does (the UI shows Needs owner)."
           }
         },
         "type": "object",

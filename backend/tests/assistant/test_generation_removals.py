@@ -162,18 +162,13 @@ def test_removing_a_column_removes_the_indexes_that_use_it(staged, model, fake_l
     assert tables(staged)["core.dim_customer"]["indexes"] == []
 
 
-def test_removing_a_table_needs_an_owner_as_deleting_one_by_hand_does(staged, model, fake_llm):
-    model_tables = generate_first(staged, fake_llm)
-    by_hand = staged.client("editor").delete(
-        f"{dw(staged)}/tables/{model_tables['core.fact_sales']['id']}"
-    )
+def test_an_editor_may_accept_removing_a_table(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
     run(staged, fake_llm, [remove("core.fact_sales")])
     [row] = suggested(staged)
 
-    assert row["removal"]["needs_role"] == "owner"
-    refused = accept(staged, row["id"], by_hand.status_code)
-    assert refused.json()["error"]["code"] == by_hand.json()["error"]["code"]
-    accept(staged, row["id"], role="owner")
+    assert "needs_role" not in row["removal"]
+    accept(staged, row["id"], role="editor")
     assert "core.fact_sales" not in tables(staged)
 
 
@@ -218,7 +213,7 @@ def test_a_removal_that_needs_a_pending_suggestion_is_blocked_first(staged, mode
     assert blocked.json()["error"]["code"] == "suggestion_blocked"
 
 
-def test_a_removal_whose_table_is_gone_is_refused_to_an_editor_then_stale(staged, model, fake_llm):
+def test_a_removal_whose_table_is_gone_is_out_of_date(staged, model, fake_llm):
     model_tables = generate_first(staged, fake_llm)
     run(staged, fake_llm, [remove("core.fact_sales")])
     [row] = suggested(staged)
@@ -227,6 +222,7 @@ def test_a_removal_whose_table_is_gone_is_refused_to_an_editor_then_stale(staged
     )
     assert gone.status_code == 204, gone.text
 
-    assert accept(staged, row["id"], 403).status_code == 403
-    stale = accept(staged, row["id"], 409, role="owner")
+    [row] = suggested(staged)
+    assert row["out_of_date"] == "The table core.fact_sales was deleted."
+    stale = accept(staged, row["id"], 409, role="editor")
     assert stale.json()["error"]["code"] == "suggestion_stale"

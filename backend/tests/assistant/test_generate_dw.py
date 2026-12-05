@@ -623,7 +623,7 @@ def test_two_new_columns_with_one_name_are_a_problem(staged, model, fake_llm):
     assert has_problem(found, "core.dim_customer.region", "Two new columns are named region")
 
 
-def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
+def test_a_change_to_a_field_the_user_edited_is_one_row_with_a_warning(staged, model, fake_llm):
     dim = generate_first(staged, fake_llm)["core.dim_customer"]
     response = staged.client("editor").patch(
         f"{dw(staged)}/tables/{dim['id']}",
@@ -633,24 +633,15 @@ def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
     assert provenance(staged, dim["id"])["edited_fields"] == ["description"]
     assert tables(staged)["core.dim_customer"]["edited_fields"] == ["description"]
 
-    # The AI changes its mind: the override is a conflict; another field is a change.
+    # The AI changes its mind: the override and another field are one row, with a warning.
     run(staged, fake_llm, [update("core.dim_customer", description="A buyer.", scd_type=1)])
-    rows = suggested(staged)
-    [plain] = [r for r in rows if r["kind"] == "change"]
-    [conflict] = [r for r in rows if r["kind"] == "conflict"]
-    assert [c["field"] for c in plain["changes"]] == ["scd_type"]
-    assert conflict["changes"] == [
-        {
-            "field": "description",
-            "current": "Customers, as the business sees them.",
-            "suggested": "A buyer.",
-        }
-    ]
+    [row] = suggested(staged)
+    assert row["kind"] == "change" and row["out_of_date"] is None
+    assert sorted(c["field"] for c in row["changes"]) == ["description", "scd_type"]
+    assert row["overwrites"] == "You edited the description after the last run"
 
-    accept(staged, plain["id"])  # not the conflict
-    assert tables(staged)["core.dim_customer"]["description"] == (
-        "Customers, as the business sees them."
-    )
+    accept(staged, row["id"])  # it overwrites
+    assert tables(staged)["core.dim_customer"]["description"] == "A buyer."
 
 
 def test_an_update_that_blanks_a_description_suggests_nothing(staged, model, fake_llm):
@@ -687,7 +678,7 @@ def test_an_accepted_conflict_takes_the_ai_value_and_ends_the_override(staged, m
 
     run(staged, fake_llm, [update("core.dim_customer", description="A buyer.")])
     [conflict] = suggested(staged)
-    assert conflict["kind"] == "conflict"
+    assert conflict["kind"] == "change" and conflict["overwrites"]
     accept(staged, conflict["id"])
 
     assert tables(staged)["core.dim_customer"]["description"] == "A buyer."
@@ -703,6 +694,7 @@ def test_a_suggestion_whose_field_changed_since_is_stale(staged, model, fake_llm
     )
 
     [row] = suggested(staged)
+    assert row["out_of_date"] == "You changed this table after the run."
     assert accept(staged, row["id"], 409).json()["error"]["code"] == "suggestion_stale"
 
 

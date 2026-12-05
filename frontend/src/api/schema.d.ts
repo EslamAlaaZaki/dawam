@@ -1531,7 +1531,7 @@ export interface paths {
          * Accept Suggestion
          * @description Apply one suggestion as the generator's and remove it (owners and editors). 409
          *     `suggestion_blocked` while a suggestion it needs is pending ("Accept core.dim_x first.");
-         *     409 `suggestion_stale` when what it changes changed since; 422 when the model refuses
+         *     409 `suggestion_stale` when it is out of date; 422 when the model refuses
          *     it.
          */
         post: operations["acceptDwSuggestion"];
@@ -7752,10 +7752,10 @@ export interface components {
             layer: "core" | "mart";
             /**
              * Kind
-             * @description `index`: an index of an existing table; `change`: changed fields of a table or column, a rename included; `conflict`: a change to a field the member edited; `remove`: a table, column or index to remove.
+             * @description `index`: an index of an existing table; `change`: changed fields of a table or column, a rename included (fields a member edited too, see `overwrites`); `remove`: a table, column or index to remove.
              * @enum {string}
              */
-            kind: "table" | "date" | "column" | "index" | "change" | "conflict" | "remove";
+            kind: "table" | "date" | "column" | "index" | "change" | "remove";
             /** Position */
             position: number;
             /**
@@ -7796,6 +7796,16 @@ export interface components {
             job_id: string | null;
             /** Created At */
             created_at: string | null;
+            /**
+             * Out Of Date
+             * @description Why it no longer applies to the model as it is now (re-checked on every read): it can only be rejected, and accepting it is 409 `suggestion_stale`.
+             */
+            out_of_date?: string | null;
+            /**
+             * Overwrites
+             * @description What accepting overwrites, shown as a warning: "You edited the name after the last run" or "Made by hand". Accepting is still allowed.
+             */
+            overwrites?: string | null;
         };
         /** DwTable */
         DwTable: {
@@ -13577,11 +13587,6 @@ export interface components {
              * @description What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links.
              */
             also_removes: string[];
-            /**
-             * Needs Role
-             * @description The role accepting it needs, when more than an editor's: removing a table needs an owner, as deleting one by hand does (the UI shows Needs owner).
-             */
-            needs_role?: "owner" | null;
         };
         /** SuggestedRule */
         SuggestedRule: {
