@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from dawam.modules.warehouse.skipped_actions import SkippedAction, SkippedActionService
 from dawam.modules.workspaces import WorkspaceService
 from tests.roles import RoleClients
@@ -126,3 +128,8 @@ def test_a_viewer_can_neither_read_nor_dismiss_auto_link_skips(roles: RoleClient
 
     assert viewer.get(url(roles, source="auto_link", layer="kpi")).status_code == 403
     assert dismiss(roles, "viewer", source="auto_link", layer="kpi").status_code == 403
+
+
+def test_an_unknown_source_is_a_value_error(roles: RoleClients):
+    with pytest.raises(ValueError, match="nowhere/core"):
+        service(roles).replace(roles.workspace_id, "nowhere", "core", [])  # type: ignore[arg-type]

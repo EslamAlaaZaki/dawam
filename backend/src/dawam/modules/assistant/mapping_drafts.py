@@ -792,15 +792,16 @@ class MappingDraftJobs:
         for skip in skips:
             ctx.log(f"Skipped {skip.action} {skip.target}: {skip.reason}"[:500])
         if self._skips is not None:  # a run that skips nothing clears the list
-            kept: list[SkippedAction] = []
             if only:  # a table run leaves the other tables' skips as they are
                 mine = {t.lower() for t in names}
-                kept = [
-                    k
-                    for k in self._skips.list(user, workspace_id, "mapping", layer)
-                    if k.target.partition(":")[0].strip().lower() not in mine
+                others = [
+                    n
+                    for _, n in self._drafts.resolve(user, workspace_id, layer=layer)
+                    if n.lower() not in mine
                 ]
-            self._skips.replace(workspace_id, "mapping", layer, [*kept, *skips])  # type: ignore[arg-type]
+                self._skips.replace_tables(workspace_id, "mapping", layer, others, skips)  # type: ignore[arg-type]
+            else:
+                self._skips.replace(workspace_id, "mapping", layer, skips)  # type: ignore[arg-type]
         outcome = outcome_text(len(ids), len(skips), [])
         ctx.log(f"Done: {outcome}")
         ctx.set_result(

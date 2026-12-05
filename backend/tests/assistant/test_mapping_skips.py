@@ -345,6 +345,20 @@ def test_a_one_table_run_keeps_the_other_tables_skips(staged, model, fake_llm):
     assert [t for _, t, _ in skipped(staged)] == ["core.fact_sales: Shop"]
 
 
+def test_a_one_table_run_replaces_the_skips_about_no_table_of_the_layer(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    ghost = {**customer_draft(), "table": "ghost"}
+    sales = sales_draft()
+    sales["branches"][0]["columns"][2]["sql_expression"] = f"{ORDERS}.no_amount"
+    run(staged, fake_llm, [customer_draft(), sales, ghost])
+    assert {t for _, t, _ in skipped(staged)} == {"ghost", "core.fact_sales: Shop"}
+
+    run(staged, fake_llm, [customer_draft(), ghost], tables=["dim_customer"])
+    run(staged, fake_llm, [customer_draft()], tables=["dim_customer"])
+
+    assert [t for _, t, _ in skipped(staged)] == ["core.fact_sales: Shop"]
+
+
 def edited_change(roles, fake_llm, core) -> dict[str, Any]:
     """A waiting change to dim_customer.city, which a member edited by hand."""
     run(roles, fake_llm, [customer_draft()])

@@ -3,7 +3,8 @@
 A DW generation job, a mapping job and KPI Auto-link each hand ``SkippedActionService.replace``
 the actions they chose not to do, with the reason. The list is the latest run's only: a new
 run replaces it, and a run that skips nothing clears it; a run for some objects only (Auto-link
-on one KPI) replaces just theirs, by id, with ``replace_objects``. ``dismiss`` hides the list
+on one KPI) replaces just theirs, by id, with ``replace_objects``, and a mapping run of some
+tables keeps the other tables' with ``replace_tables``. ``dismiss`` hides the list
 for every member until a later run skips something again. Writes to one scope take a
 transaction-scoped advisory lock, so two runs or a run and a dismiss never interleave.
 """
@@ -11,7 +12,7 @@ transaction-scoped advisory lock, so two runs or a run and a dismiss never inter
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -105,6 +106,34 @@ class SkippedActionService:
             )
             self._add(db, workspace_id, source, layer, skips, 0 if last is None else last + 1)
 
+    def replace_tables(
+        self,
+        workspace_id: uuid.UUID,
+        source: SkipSource,
+        layer: SkipLayer,
+        keep: Collection[str],
+        skips: Sequence[SkippedAction],
+    ) -> None:
+        """A run of some tables: keep the rows about the tables in ``keep`` (a target's
+        table is what comes before its ``:``), replace every other row with ``skips``.
+        A row about no table of ``keep``, such as one about a name the model made up, goes.
+        Rows already dismissed go: the others stay as they were."""
+        _check_scope(source, layer, ValueError)
+        record = SkippedActionRecord
+        table = sa.func.lower(sa.func.btrim(sa.func.split_part(record.target, ":", 1)))
+        kept = sorted({t.strip().lower() for t in keep})
+        with Session(self._engine) as db, db.begin():
+            _lock(db, workspace_id, source, layer)
+            db.execute(
+                _scope(sa.delete(record), workspace_id, source, layer).where(
+                    sa.or_(table.not_in(kept), record.dismissed_at.is_not(None))
+                )
+            )
+            last = db.scalar(
+                _scope(sa.select(sa.func.max(record.position)), workspace_id, source, layer)
+            )
+            self._add(db, workspace_id, source, layer, skips, 0 if last is None else last + 1)
+
     def _add(
         self,
         db: Session,
@@ -171,11 +200,12 @@ class SkippedActionService:
 
 
 def _check_scope(source: str, layer: str, error: type[Exception] | None = None) -> None:
-    """A job's unknown scope is a bug (``ValueError``); a request's is 422."""
+    """A job's unknown scope, or an unknown source, is a bug (``ValueError``); a request's
+    Layer the source doesn't skip in is 422."""
     if layer in LAYERS_OF.get(source, ()):
         return
-    if error is not None:
-        raise error(f"Unknown skipped-actions scope {source}/{layer}.")
+    if error is not None or source not in LAYERS_OF:
+        raise (error or ValueError)(f"Unknown skipped-actions scope {source}/{layer}.")
     raise ApiError(
         422,
         "invalid_skipped_scope",
