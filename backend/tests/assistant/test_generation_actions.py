@@ -8,10 +8,13 @@ from typing import Any
 
 from dawam.modules.assistant.dw_generation import _design
 from dawam.modules.warehouse import ActionPlan, DesignAction, SkippedActionService
-from dawam.modules.warehouse.generation_actions import DEPENDS, MANAGED
+from dawam.modules.warehouse.generation import _Planner
+from dawam.modules.warehouse.generation_actions import DEPENDS, MALFORMED, MANAGED
 from dawam.modules.workspaces import WorkspaceService
+from dawam.platform.errors import ApiError
 from tests.assistant.test_generate_dw import (
     accept,
+    accept_all,
     customer,
     generate_first,
     generation,
@@ -356,3 +359,125 @@ def test_skips_are_stored_with_the_kpis_not_covered_and_a_clean_run_clears_them(
 
     run(staged, fake_llm, [customer()])
     assert skips(staged) == []
+
+
+# -- review fixes -------------------------------------------------------------------------------
+
+
+def test_a_null_field_is_left_out_and_never_fails_the_job(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    nulls = {"data_type": None, "role": None, "is_nullable": None, "description": "Town."}
+    assert _design(update("core.dim_customer.city", **nulls)).fields == {"description": "Town."}
+    assert "type" in str(_design(update("core.dim_customer.city", data_type={"length": 5})))
+
+    job = run(staged, fake_llm, [update("core.dim_customer.city", **nulls)])
+
+    assert job["status"] == "succeeded", job["error"]
+    [row] = suggested(staged)
+    assert [c["field"] for c in row["changes"]] == ["description"]
+
+
+def test_an_action_the_planner_cannot_read_is_skipped_alone(staged, model, fake_llm, monkeypatch):
+    generate_first(staged, fake_llm)
+    original = _Planner.plan
+
+    def plan_or_crash(self, specs):
+        if any(s.name == "dim_boom" for s in specs):
+            raise TypeError("unreadable")
+        return original(self, specs)
+
+    monkeypatch.setattr(_Planner, "plan", plan_or_crash)
+
+    planned = plan(
+        staged, table("core.dim_boom", **dimension()), column("core.dim_customer.segment")
+    )
+
+    assert reasons(planned, 2) == [MALFORMED, None]
+    assert "create core.dim_customer.segment" in items(planned)
+
+
+def test_index_and_foreign_key_changes_contradict_a_removal_or_go_with_it(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    run(staged, fake_llm, [index("core.dim_customer", "city")])
+    accept_all(staged)
+
+    planned = plan(
+        staged,
+        remove("core.dim_customer.city"),
+        index("core.dim_customer", "name", "city"),
+        index("core.dim_customer", "city", action="remove_index"),
+        remove("core.dim_date"),  # managed: skipped, never a removal
+        update("core.fact_sales.order_date_date_key", description="x"),
+    )
+
+    found = reasons(planned, 5)
+    assert found[0] is None and "removes" in str(found[1]) and found[2] is None
+    assert 2 in planned.dropped  # the column's removal takes its index
+    assert found[3] == MANAGED and found[4] is None
+
+
+def test_a_change_to_a_foreign_key_to_a_removed_table_contradicts_it(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        remove("core.dim_customer"),
+        update("core.fact_sales.dim_customer_key", description="The buyer."),
+    )
+
+    found = reasons(planned, 2)
+    assert "foreign key to core.dim_customer" in str(found[1]) and found[0] == found[1]
+
+
+def test_a_foreign_keys_removal_goes_with_its_tables_removal(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(staged, remove("core.dim_customer"), remove("core.fact_sales.dim_customer_key"))
+
+    assert planned.skipped == {} and planned.dropped == {1}
+
+
+def test_removals_of_a_skipped_table_removal_depend_on_it(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        remove("core.fact_sales"),
+        update("core.fact_sales", description="x"),  # contradicts the removal
+        remove("core.fact_sales.amount"),
+        table(
+            "core.fact_sales", **{k: v for k, v in sales().items() if k not in ("layer", "name")}
+        ),
+    )
+
+    found = reasons(planned, 4)
+    assert "send one of them" in str(found[0]) and "send one of them" in str(found[1])
+    assert found[2] == DEPENDS and found[3] == DEPENDS
+
+
+def test_a_problem_skips_only_the_action_it_names(staged, model, fake_llm, monkeypatch):
+    generate_first(staged, fake_llm)
+    original = _Planner.plan
+    calls = []
+
+    def first_fails(self, specs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ApiError(
+                422,
+                "invalid_generation",
+                "Problems.",
+                {"problems": ["core.dim_customer.segment_code: Too long."]},
+            )
+        return original(self, specs)
+
+    monkeypatch.setattr(_Planner, "plan", first_fails)
+
+    planned = plan(
+        staged,
+        column("core.dim_customer.segment"),
+        column("core.dim_customer.region"),
+        update("core.dim_customer", scd_type=1),
+    )
+
+    assert reasons(planned, 3) == ["Too long.", None, None]

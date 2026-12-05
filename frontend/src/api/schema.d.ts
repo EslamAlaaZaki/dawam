@@ -13577,6 +13577,11 @@ export interface components {
              * @description What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links.
              */
             also_removes: string[];
+            /**
+             * Needs Role
+             * @description The role accepting it needs, when more than an editor's: removing a table needs an owner, as deleting one by hand does (the UI shows Needs owner).
+             */
+            needs_role?: "owner" | null;
         };
         /** SuggestedRule */
         SuggestedRule: {

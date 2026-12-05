@@ -64,6 +64,7 @@ from .model_service import (
     generated_table_name,
     key_name,
 )
+from .propagation import StructuralChangeHook, notify_structural_change
 from .tables import (
     DELETED,
     DataWarehouseRecord,
@@ -303,6 +304,7 @@ class DwSuggestionService:
         workspaces: WorkspaceService,
         clock: Clock,
         on_applied: ChangeSetAppliedHook | None = None,
+        on_structural_change: StructuralChangeHook | None = None,
     ) -> None:
         """``on_applied`` hears of what an accept applied, as of an applied Change Set, so a
         rename propagates as it always has."""
@@ -310,6 +312,7 @@ class DwSuggestionService:
         self._workspaces = workspaces
         self._clock = clock
         self._on_applied = on_applied
+        self._on_structural_change = on_structural_change
 
     def _warehouse(self, db: Session, workspace_id: uuid.UUID) -> DataWarehouseRecord | None:
         return db.scalars(
@@ -391,6 +394,8 @@ class DwSuggestionService:
         ``suggestion_stale`` when a field it changes changed since; 404 ``not_found``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         at = self._clock()
+        if self._accept_removal(user, workspace_id, suggestion_id, at):
+            return
         with Session(self._engine) as db, db.begin():
             warehouse, row = self._row(db, workspace_id, suggestion_id)
             pending = list(
@@ -403,9 +408,6 @@ class DwSuggestionService:
             )
             if pending:
                 raise _blocked([_qualified(p) for p in pending])
-            if row.kind == "remove":
-                self._remove(db, user, workspace_id, warehouse, row, at)
-                return
             handler: DwTableHandler | DwColumnHandler | DwIndexHandler = (
                 DwTableHandler()
                 if row.object_type == TABLE
@@ -470,30 +472,33 @@ class DwSuggestionService:
                     extra={"suggestion_id": str(suggestion_id)},
                 )
 
-    @staticmethod
-    def _remove(
-        db: Session,
-        user: User,
-        workspace_id: uuid.UUID,
-        warehouse: DataWarehouseRecord,
-        row: DwSuggestionRecord,
-        at: datetime,
-    ) -> None:
+    def _accept_removal(
+        self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID, at: datetime
+    ) -> bool:
         """Accept a removal: the object and what goes with it, as the model is now (a part a
-        member already removed or changed is no longer in it). 409 ``suggestion_stale`` once
-        the object itself is gone."""
-        assert row.object_id is not None
-        found = removals.cascade(db, warehouse, row.object_type, row.object_id, row.table_id)
-        if found is None:
-            raise ApiError(
-                409,
-                "suggestion_stale",
-                "It is no longer in the model: reject this suggestion, or generate again.",
-            )
-        removals.apply(db, editing_rules(lambda: at), user, workspace_id, found, at)
-        _recompute_conformed(db, warehouse)
-        db.delete(row)
-        db.flush()
+        member already removed or changed is no longer in it), announced as a manual delete
+        is. Removing a table needs what deleting one by hand needs (an owner). 409
+        ``suggestion_stale`` once the object itself is gone. False: not a removal."""
+        with Session(self._engine) as db, db.begin():
+            warehouse, row = self._row(db, workspace_id, suggestion_id)
+            if row.kind != "remove":
+                return False
+            assert row.object_id is not None
+            if row.object_type == TABLE:
+                self._workspaces.authorize(user, Action.DELETE_OBJECTS, workspace_id)
+            found = removals.cascade(db, warehouse, row.object_type, row.object_id, row.table_id)
+            if found is None:
+                raise ApiError(
+                    409,
+                    "suggestion_stale",
+                    "It is no longer in the model: reject this suggestion, or generate again.",
+                )
+            changes = removals.apply(db, editing_rules(lambda: at), user, workspace_id, found, at)
+            _recompute_conformed(db, warehouse)
+            db.delete(row)
+            db.flush()
+        notify_structural_change(self._on_structural_change, user, workspace_id, changes)
+        return True
 
     def reject(
         self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
@@ -780,6 +785,7 @@ class _Views:
             removal = {
                 "reason": str(payload.get("reason") or ""),
                 "also_removes": list(payload.get("also_removes") or []),
+                "needs_role": "owner" if row.object_type == TABLE else None,
             }
             if row.object_type == INDEX:
                 index = self._index(

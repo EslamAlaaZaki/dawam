@@ -1,25 +1,23 @@
 """AI generation of the Core and Mart Layers (spec §6.9 "AI generation", "Generation
 provenance", "Regeneration"; story 88).
 
-A DW generation job (one per Layer, or one table) reads what the generator needs with
-``GenerationService.inputs`` (the staging tables, the existing Core and Mart objects, each
-behind a short opaque handle, the date dimension and what users deleted) and turns the
-model's answer into planned items with ``plan``; ``dw_suggestions`` stores them as
-suggestions, one row per change, which an owner or editor accepts or rejects in Model >
-Suggested. The model never sees an id or a ``generation_key``: it names existing objects by
-handle, and DAWAM maps handles back, so an AI rename stays a rename. An item with an unknown
-or missing handle becomes a create, flagged "possible duplicate of X" when an existing table
-has its name or nearly its columns (or, for a column, its table already has one of that
-name). DAWAM issues a ``generation_key`` to every table and column the generator creates and
-stores the last generated value of each field (``generated``); a field the user overrode
-(``edited_fields``) is changed only by a conflict item the user accepts. Nothing remembers a
-generated object a user deleted: a later run may propose it again. Every fact can rely on a date
-dimension: when there is none, the plan creates the built-in one. A regeneration may be
-limited to one existing table (``table``, story 98a): the model then reads what that table's
-mapping reads and describes only that table. A Layer run (``layer``) describes and changes
-that Layer only; a Mart run reads the Core Layer as it is. Only an accepted suggestion
-applies as the generator's (``GENERATOR``); an item of any Change Set, e.g. from
-``propose_check_fix``, is a user edit.
+A DW generation job (one per Layer) reads what the generator needs with
+``GenerationService.inputs`` (the staging tables, the existing Core and Mart objects by name,
+the date dimension) and hands the model's change-only answer to ``plan_actions``
+(``generation_actions``, #702): each action names an existing object by its current name, and
+whatever the answer leaves out stays as it is. ``plan_actions`` turns the valid actions into
+the specs ``_Planner`` reads, each existing object behind a short opaque handle the planner
+keeps to itself (the model never sees one), so a rename stays a rename; ``dw_suggestions``
+stores the planned items as suggestions, one row per object, which an owner or editor accepts
+or rejects in Model > Suggested. A new table that has an existing table's name or nearly its
+columns is flagged "possible duplicate of X". DAWAM issues a ``generation_key`` to every table
+and column the generator creates and stores the last generated value of each field
+(``generated``); a field the user overrode (``edited_fields``) is changed only by a conflict
+item the user accepts. Nothing remembers a generated object a user deleted: a later run may
+propose it again. Every fact can rely on a date dimension: when there is none, the plan
+creates the built-in one. A Layer run changes that Layer only; a Mart run reads the Core Layer
+as it is. Only an accepted suggestion applies as the generator's (``GENERATOR``); an item of
+any Change Set, e.g. from ``propose_check_fix``, is a user edit.
 
 A plan that is collected always applies (#617): planning checks the rules the handlers
 enforce, then dry-runs the items through the handlers in a savepoint it always rolls back.
@@ -30,8 +28,8 @@ reference the dimension); the model never sends them.
 Indexes (PostgreSQL, SQL Server and Oracle only; elsewhere any the model sends are dropped
 with a note): a new table's create carries its indexes; for an existing table each index it
 lacks (the same columns in the same order) is its own ``dw_index`` item, which needs the
-new-column items it uses. A run never suggests removing or changing an index, and never one
-a user deleted. DAWAM names every index.
+new-column items it uses; only a ``remove_index`` action removes one. DAWAM names every
+index.
 
 ``DwTableHandler``, ``DwColumnHandler`` and ``DwIndexHandler`` apply ``dw_table``,
 ``dw_column`` and ``dw_index`` changes (Core and Mart creates and updates; an index is only

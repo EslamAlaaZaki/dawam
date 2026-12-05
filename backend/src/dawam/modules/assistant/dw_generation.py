@@ -242,6 +242,9 @@ def _format(exc: ValidationError) -> str:
 def _column(spec: _ColumnSpec, name: str | None) -> GeneratedColumn | str:
     if not name or spec.data_type is None or spec.role is None:
         return "A new column gives its name, data_type and role."
+    bad = _bad_type(spec.data_type)
+    if bad:
+        return bad
     return GeneratedColumn(
         name=name,
         data_type=spec.data_type,
@@ -257,8 +260,42 @@ def _column(spec: _ColumnSpec, name: str | None) -> GeneratedColumn | str:
     )
 
 
+_NOT_NULL = frozenset(
+    {"name", "data_type", "role", "is_nullable", "kind", "is_aggregate", "columns", "indexes"}
+    | {"lookup"}
+)
+"""Fields an action may leave out but not set to null: a null one is left out."""
+
+
+def _given(spec: BaseModel) -> dict[str, Any]:
+    """The fields the model gave, a null where null means nothing left out, and a null
+    description as an empty one."""
+    out = {
+        k: v
+        for k, v in spec.model_dump(exclude_unset=True).items()
+        if v is not None or k not in _NOT_NULL
+    }
+    if "description" in out and out["description"] is None:
+        out["description"] = ""
+    return out
+
+
+def _bad_type(data_type: Any) -> str | None:
+    if data_type is not None and not isinstance(data_type.get("type"), str):
+        return 'A data_type gives its `type`, e.g. {"type": "string", "length": 50}.'
+    return None
+
+
 def _design(raw: Any) -> DesignAction | str:
-    """The model's action as DAWAM checks it, or why its format is wrong."""
+    """The model's action as DAWAM checks it, or why its format is wrong. Nothing in one
+    action stops the others: whatever can't be read is a format problem of its own."""
+    try:
+        return _designed(raw)
+    except Exception as exc:  # a field DAWAM could not read
+        return f"Malformed: {type(exc).__name__}."
+
+
+def _designed(raw: Any) -> DesignAction | str:
     try:
         a = _Action.model_validate(raw)
     except ValidationError as exc:
@@ -299,14 +336,17 @@ def _design(raw: Any) -> DesignAction | str:
         return DesignAction(a.action, a.target, column=column)
     fields: dict[str, Any] = {}
     if a.action == "update_table" and a.table is not None:
-        fields = a.table.model_dump(exclude_unset=True)
+        fields = _given(a.table)
         if fields.keys() & {"kind", "columns", "indexes"}:
             return (
                 "update_table changes the table's own fields; a table keeps its kind, and its "
                 "columns and indexes have their own actions."
             )
     if a.action == "update_column" and a.column is not None:
-        fields = a.column.model_dump(exclude_unset=True)
+        fields = _given(a.column)
+        bad = _bad_type(fields.get("data_type"))
+        if bad:
+            return bad
         if "name" in fields:
             return "Rename a column with rename_column."
         if "lookup" in fields:

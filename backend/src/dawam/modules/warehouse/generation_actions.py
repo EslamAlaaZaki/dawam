@@ -64,6 +64,7 @@ COLUMN_ACTIONS = frozenset({"add_column", "update_column", "rename_column", "rem
 INDEX_ACTIONS = frozenset({"add_index", "remove_index"})
 REMOVALS = frozenset({"remove_table", "remove_column", "remove_index"})
 DEPENDS = "Depends on a skipped action."
+MALFORMED = "Malformed: DAWAM could not read this action; check each field's type and values."
 MANAGED = (
     "DAWAM manages this object (the date dimension, keys, SCD and audit columns); leave it out."
 )
@@ -152,7 +153,12 @@ class _Actions:
         self._new_names: dict[str, str] = {}
         """The new name a rename of the answer gives (``layer.table[.column]``) -> the
         object's current name: the answer names objects by their current name only."""
-        self._removing: set[str] = set()
+        self._removing: dict[str, int] = {}
+        """``layer.table`` of each ``remove_table`` of the answer -> that action."""
+        self._reuses: dict[int, int] = {}
+        """An ``add_table`` that takes the name of a table the answer removes -> the removal."""
+        self._covered: dict[int, int] = {}
+        """A removal another removal of the answer takes with it -> that removal."""
         self._live = {(t.layer, t.name.lower()): t for t in model.tables}
 
     def _skip(self, i: int, reason: str) -> None:
@@ -175,7 +181,7 @@ class _Actions:
                 self._adds.setdefault(key, i)
         for i in twice:
             self._skip(i, f"Two add_table actions name {self._actions[i].target}: send one.")
-        for a in self._actions:
+        for i, a in enumerate(self._actions):
             if a.action == "rename_table" and a.new_name and a.target.count(".") == 1:
                 layer = a.target.split(".")[0]
                 self._new_names[f"{layer}.{a.new_name}".lower()] = a.target
@@ -183,7 +189,7 @@ class _Actions:
                 table = a.target.rpartition(".")[0]
                 self._new_names[f"{table}.{a.new_name}".lower()] = a.target
             elif a.action == "remove_table":
-                self._removing.add(a.target.lower())
+                self._removing.setdefault(a.target.lower(), i)
         for i, a in enumerate(self._actions):
             reason = self._check(i, a)
             if reason:
@@ -191,6 +197,7 @@ class _Actions:
         self._link()
         self._contradictions()
         self._spread()
+        self._settle()
 
     def _check(self, i: int, a: DesignAction) -> str | None:
         parts = a.target.split(".")
@@ -213,10 +220,8 @@ class _Actions:
         table = self._live.get(key)
         if a.action == "add_table":
             if table is not None and a.target.lower() in self._removing:
-                return (
-                    f"This answer removes {a.target}, and a removed table keeps its name in "
-                    "the Deleted list until it is purged: choose another name."
-                )
+                self._reuses[i] = self._removing[a.target.lower()]
+                return None  # settled once the removal is (``_settle``)
             if table is not None:
                 return (
                     f"{a.target} already exists: change it with update_table, add_column or "
@@ -354,20 +359,57 @@ class _Actions:
         live = self._active()
         removed_tables = {self._table[i].id: i for i in live if acts[i].action == "remove_table"}
         removed_columns = {self._column[i].id: i for i in live if acts[i].action == "remove_column"}
+        # The foreign keys other tables have to a table the answer removes: its removal
+        # removes them too (with the indexes that use them).
+        fk_of: dict[uuid.UUID, int] = {}
+        for table_id, j in removed_tables.items():
+            for owner in self._model.tables:
+                for c in self._model.columns[owner.id]:
+                    if c.references_table_id == table_id and owner.id != table_id:
+                        fk_of[c.id] = j
         clash: dict[int, str] = {}
         for i in live:
             a = acts[i]
             table = self._table.get(i)
-            if a.action != "remove_table" and table is not None and table.id in removed_tables:
+            if a.action in ("remove_table", "add_table"):
+                pass
+            elif table is not None and table.id in removed_tables:
+                j = removed_tables[table.id]
                 if a.action in ("remove_column", "remove_index"):
-                    self.dropped.add(i)  # the table's removal takes it
+                    self._covered[i] = j  # the table's removal takes it
                     continue
                 why = f"Removes {table.layer}.{table.name} and changes it too: send one of them."
-                clash[i] = clash[removed_tables[table.id]] = why
+                clash[i] = clash[j] = why
             column = self._column.get(i)
-            if a.action != "remove_column" and column is not None and column.id in removed_columns:
+            if column is not None and column.id in fk_of and i not in clash:
+                j = fk_of[column.id]
+                if a.action == "remove_column":
+                    self._covered[i] = j
+                else:
+                    clash[i] = clash[j] = (
+                        f"Changes {a.target}, a foreign key to {acts[j].target}, which this "
+                        "answer removes with it: send one of them."
+                    )
+            elif (
+                a.action != "remove_column" and column is not None and column.id in removed_columns
+            ):
                 why = f"Removes {a.target} and changes it too: send one of them."
                 clash[i] = clash[removed_columns[column.id]] = why
+            if a.action in INDEX_ACTIONS and table is not None and i not in clash:
+                own = {c.name.lower(): c.id for c in self._model.columns[table.id]}
+                ids = [own.get(c.lower()) for c in a.columns]
+                gone = [
+                    removed_columns[c] if c in removed_columns else fk_of[c]
+                    for c in ids
+                    if c is not None and (c in removed_columns or c in fk_of)
+                ]
+                if gone and a.action == "remove_index":
+                    self._covered[i] = gone[0]  # the column's removal takes it
+                elif gone:
+                    clash[i] = (
+                        f"Indexes a column this answer removes ({acts[gone[0]].target}): "
+                        "send one of them."
+                    )
             for ref in self._refs(a):
                 target = self._existing(ref)
                 if target is not None and target.id in removed_tables:
@@ -417,6 +459,29 @@ class _Actions:
         for i, why in clash.items():
             self._skip(i, why)
 
+    def _settle(self) -> None:
+        """Once the answer's removals are final: what a kept removal takes with it is
+        dropped, and so is nothing else; what relied on a skipped one depends on it."""
+        for i, j in self._covered.items():
+            if i in self.skipped or i in self.dropped:
+                continue
+            if j in self.skipped:
+                self._skip(i, DEPENDS)
+            else:
+                self.dropped.add(i)
+        for i, j in self._reuses.items():
+            if i in self.skipped:
+                continue
+            if j in self.skipped:
+                self._skip(i, DEPENDS)
+            else:
+                self._skip(
+                    i,
+                    f"This answer removes {self._actions[i].target}, and a removed table keeps "
+                    "its name in the Deleted list until it is purged: choose another name.",
+                )
+        self._spread()
+
     def _spread(self) -> None:
         """Everything that needs a skipped action is skipped too."""
         grew = True
@@ -448,6 +513,13 @@ class _Actions:
                         self._skip(i, " ".join(problems)[:500])
                 self._spread()
                 continue
+            except Exception:
+                # Something in an action DAWAM could not read: find it, skip it, go on.
+                self._db.rollback()
+                if not self._isolate(model, active):
+                    raise
+                self._spread()
+                continue
             planner.cover(self._cover(model, specs, active), kpis)
             items = [*plan.items, *self._removals(active)]
             return ActionPlan(
@@ -456,27 +528,90 @@ class _Actions:
                 frozenset(self.dropped),
             )
 
+    def _isolate(self, model: _Model, active: Sequence[int]) -> bool:
+        """Plan each action alone (with what it needs) and skip those the planner cannot
+        read at all; whether one was found."""
+        found = False
+        for i in active:
+            if self._actions[i].action in REMOVALS:
+                continue
+            needs = {i}
+            grew = True
+            while grew:
+                more = {d for n in needs for d in self._deps[n]} - needs
+                grew = bool(more)
+                needs |= more
+            specs, _, _ = self._specs(model, sorted(needs & set(active)))
+            try:
+                _Planner(self._db, model, layer=self._layer).plan(specs)
+            except ApiError:
+                pass
+            except Exception:
+                self._db.rollback()
+                self._skip(i, MALFORMED)
+                found = True
+        return found
+
     def _blame(
         self, problems: Sequence[str], exact: Mapping[int, set[str]], tables: Mapping[int, set[str]]
     ) -> bool:
-        """Skip the actions each problem names (by the object it is about): the action on
-        that very object, else the table's own actions, else any action on the table."""
+        """Skip the action(s) each problem comes from (``_culprits``)."""
         reasons: dict[int, list[str]] = {}
         for problem in problems:
             where, _, message = problem.partition(": ")
-            where = where.lower()
-            hits = [i for i in exact if where in exact[i]]
-            if not hits:
-                table = ".".join(where.split(" index (")[0].split(".")[:2])
-                around = [i for i in tables if table in tables[i]]
-                hits = [i for i in around if exact[i] == tables[i]] or around
-            for i in hits:
+            for i in self._culprits(where.lower(), message, exact, tables):
                 reasons.setdefault(i, []).append(message or problem)
         for i, found in reasons.items():
             # One that needs another skipped here is skipped for that, by ``_spread``.
             if not self._deps[i] & set(reasons):
                 self._skip(i, " ".join(dict.fromkeys(found))[:500])
         return bool(reasons)
+
+    def _culprits(
+        self,
+        where: str,
+        message: str,
+        exact: Mapping[int, set[str]],
+        tables: Mapping[int, set[str]],
+    ) -> list[int]:
+        """The actions a problem is about: the one on that very object; else, on its table,
+        those of its kind (a column's, an index's, the table's own) whose names the problem
+        gives; else those of its kind; only then every action on the table."""
+        hits = [i for i in exact if where in exact[i]]
+        if hits:
+            return hits
+        table, index, _ = where.partition(" index (")
+        parts = table.split(".")
+        table = ".".join(parts[:2])
+        around = [i for i in tables if table in tables[i]]
+        acts = self._actions
+        if index:
+            kind = [i for i in around if acts[i].action in INDEX_ACTIONS]
+        elif len(parts) > 2:
+            kind = [
+                i
+                for i in around
+                if acts[i].action in COLUMN_ACTIONS or acts[i].action == "add_table"
+            ]
+        else:
+            kind = [i for i in around if exact[i] == tables[i]]
+        text = f"{where} {message}".lower()
+        named = [i for i in kind if any(name in text for name in self._names(i))]
+        if len(named) == 1 or (named and len(named) < len(kind)):
+            return named
+        if len(kind) == 1:
+            return kind
+        return kind or around
+
+    def _names(self, i: int) -> set[str]:
+        """The names an action gives: its column's, its new name, its index's columns, the
+        table its foreign key references."""
+        a = self._actions[i]
+        out = {a.target.rsplit(".", 1)[-1].lower(), str(a.new_name or "").lower()}
+        out |= {c.lower() for c in a.columns}
+        for ref in self._refs(a):
+            out.add(ref.rsplit(".", 1)[-1].lower())
+        return out - {""}
 
     def _specs(
         self, model: _Model, active: Sequence[int]

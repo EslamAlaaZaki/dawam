@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from dawam.modules.warehouse import StructuralChange
 from tests.assistant.test_generate_dw import (
     accept,
     accept_all,
@@ -75,7 +76,7 @@ def test_removing_a_table_removes_its_foreign_keys_mappings_and_kpi_links_in_bot
     assert "Mapping of core.fact_sales.dim_customer_key" not in also  # goes with its column
     assert "KPI link Customers by city → core.dim_customer.city" in also
 
-    accept(staged, row["id"])
+    accept(staged, row["id"], role="owner")
 
     after = tables(staged)
     assert "core.dim_customer" not in after
@@ -124,7 +125,7 @@ def test_a_removal_whose_cascade_was_changed_by_hand_applies_what_is_left(staged
     )
     assert renamed.status_code == 200, renamed.text
 
-    accept(staged, row["id"])
+    accept(staged, row["id"], role="owner")
 
     after = tables(staged)
     assert "core.dim_customer" not in after
@@ -156,3 +157,37 @@ def test_removing_a_column_removes_the_indexes_that_use_it(staged, model, fake_l
     assert row["removal"]["also_removes"] == ["Index ix_dim_customer_name_city"]
     accept(staged, row["id"])
     assert tables(staged)["core.dim_customer"]["indexes"] == []
+
+
+def test_removing_a_table_needs_an_owner_as_deleting_one_by_hand_does(staged, model, fake_llm):
+    model_tables = generate_first(staged, fake_llm)
+    by_hand = staged.client("editor").delete(
+        f"{dw(staged)}/tables/{model_tables['core.fact_sales']['id']}"
+    )
+    run(staged, fake_llm, [remove("core.fact_sales")])
+    [row] = suggested(staged)
+
+    assert row["removal"]["needs_role"] == "owner"
+    refused = accept(staged, row["id"], by_hand.status_code)
+    assert refused.json()["error"]["code"] == by_hand.json()["error"]["code"]
+    accept(staged, row["id"], role="owner")
+    assert "core.fact_sales" not in tables(staged)
+
+
+def test_accepting_a_removal_announces_it_as_a_manual_delete_does(
+    staged, model, fake_llm, monkeypatch
+):
+    generate_first(staged, fake_llm)
+    heard: list[StructuralChange] = []
+    monkeypatch.setattr(
+        staged.app.state,
+        "on_structural_change",
+        lambda user, workspace_id, changes: heard.extend(changes),
+        raising=False,
+    )
+    run(staged, fake_llm, [remove("core.dim_customer.city")])
+    [row] = suggested(staged)
+
+    accept(staged, row["id"])
+
+    assert [(c.kind, c.column_name) for c in heard] == [("removed", "city")]

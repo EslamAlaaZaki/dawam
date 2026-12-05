@@ -38400,6 +38400,19 @@
             "type": "array",
             "title": "Also Removes",
             "description": "What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links."
+          },
+          "needs_role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "owner"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Role",
+            "description": "The role accepting it needs, when more than an editor's: removing a table needs an owner, as deleting one by hand does (the UI shows Needs owner)."
           }
         },
         "type": "object",

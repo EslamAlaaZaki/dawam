@@ -33,6 +33,7 @@ def dw_suggestion_service(request: Request) -> DwSuggestionService:
         workspaces=WorkspaceService(state.engine, clock=clock),
         clock=clock,
         on_applied=getattr(state, "on_change_set_applied", None),
+        on_structural_change=getattr(state, "on_structural_change", None),
     )
 
 
@@ -84,6 +85,11 @@ class SuggestedRemoval(BaseModel):
     also_removes: list[str] = Field(
         description="What accepting removes with it: columns, indexes, foreign keys in other "
         "tables, mappings and KPI links."
+    )
+    needs_role: Literal["owner"] | None = Field(
+        default=None,
+        description="The role accepting it needs, when more than an editor's: removing a "
+        "table needs an owner, as deleting one by hand does (the UI shows Needs owner).",
     )
 
 
