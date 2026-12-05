@@ -76,6 +76,8 @@ def test_an_editor_documents_a_kpi_under_a_source_system(roles: RoleClients, clo
         "based_on": [],
         "not_computable": False,
         "not_computable_note": None,
+        "not_computable_reason": None,
+        "not_computable_tables": [],
         "link_status": "not_linked",
         "review_state": "live",
         "decision": "added",

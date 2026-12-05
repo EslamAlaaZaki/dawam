@@ -327,6 +327,7 @@ def test_a_suggested_or_rejected_kpi_cannot_be_marked_not_computable(roles, app)
                 "dw_column_ids": [],
                 "not_computable": True,
                 "not_computable_note": "No data",
+                "not_computable_reason": "not_in_sources",
             },
         )
         assert response.status_code == 409 and error_code(response) == "invalid_review_state"

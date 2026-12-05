@@ -71,7 +71,7 @@ function typeOf(s: MappingSuggestion): [string, TypeVariant] {
   if (s.out_of_date) {
     return ["Out of date", "warning"];
   }
-  // A row stored before #702 as a conflict reads as a change.
+  // A row stored as a conflict, before that type was removed, reads as a change.
   return TYPES[s.kind] ?? TYPES.change;
 }
 

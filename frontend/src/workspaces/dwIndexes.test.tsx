@@ -411,7 +411,7 @@ describe("index suggestions", () => {
 
     const grid = await screen.findByRole("table", { name: "Suggested changes" });
     const row = within(grid).getByRole("row", { name: /ix_fact_sales_channel_date_key/ });
-    expect(row).toHaveTextContent("New index");
+    expect(row).toHaveTextContent("Add");
     expect(row).toHaveTextContent("On (channel, date_key) · The channel KPI filters on it.");
     expect(within(row).getAllByText("channel").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /Indexes/ })).toHaveTextContent("1");
@@ -446,7 +446,7 @@ describe("index suggestions", () => {
     renderApp(backend({ suggestions: [table] }), `${PATH}&tab=suggested`);
 
     const grid = await screen.findByRole("table", { name: "Suggested changes" });
-    const row = within(grid).getByRole("row", { name: /New table/ });
+    const row = within(grid).getByRole("row", { name: /^Add.*fact_visits/ });
     expect(row).toHaveTextContent("1 index");
     fireEvent.click(row);
     expect(await within(grid).findByText("ix_fact_visits_date_key")).toBeInTheDocument();
