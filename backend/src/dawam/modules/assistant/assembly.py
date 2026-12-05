@@ -226,6 +226,7 @@ def build_assistant_service(
                 drafts=MappingDraftService(engine, workspaces=workspaces),
                 suggestions=MappingSuggestionService(engine, workspaces=workspaces, clock=clock),
                 users=users,
+                skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
             ),
             kpi_auto_link_jobs=KpiAutoLinkJobs(
                 engine,

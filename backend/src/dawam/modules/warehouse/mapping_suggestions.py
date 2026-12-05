@@ -10,11 +10,15 @@ the tables a run drafted). A row is
 - ``mapping``: a column that is unmapped in an existing branch;
 - ``rule``: the integration rule and match keys of a table fed by two or more branches (it
   needs the waiting branches it combines);
-- ``change``: a different value for a mapping or table rule the AI wrote and nobody edited;
-- ``conflict``: the same for one a member wrote or edited by hand (``edited_fields``).
+- ``change``: a different value for a mapping or table rule (one a member wrote or edited by
+  hand says so in ``overwrites``; rows stored before #702 as ``conflict`` read as changes).
+
+Rows are re-checked each time they are read (``_Checks``): one that no longer applies (a
+table, branch or column removed or renamed since, a mapping or rule changed since, an input
+the SQL reads gone) is ``out_of_date`` with the reason and can only be rejected.
 
 Owners and editors accept or reject each row. Accepting checks what the row needs (409
-``suggestion_blocked``), that what it changes is as it was (409 ``suggestion_stale``) and
+``suggestion_blocked``), that it is not out of date (409 ``suggestion_stale``) and
 everything a save checks, then applies it as the AI's: the values are stored as ``generated``
 and their fields are no longer edited, so a later run may suggest a change to them. Rejecting
 deletes the row and every row that needs it: nothing is remembered. No Change Set is made.
@@ -39,6 +43,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .lineage_sql import ParsedExpression
 from .mapping_draft import MappingDraftPlan, PlannedTable
 from .mapping_service import MappingService, is_system_column
 from .model_service import MODEL_LAYERS
@@ -90,6 +95,11 @@ class MappingSuggestion:
     """A table rule (new or changed): the AI's ``{integration_rule, match_keys}``."""
     job_id: uuid.UUID | None = None
     created_at: datetime | None = None
+    out_of_date: str | None = None
+    """Why it no longer applies to the mappings as they are now; it can only be rejected."""
+    overwrites: str | None = None
+    """What accepting overwrites: ``You edited the SQL expression after the last run`` or
+    ``Made by hand``."""
 
 
 @dataclass(frozen=True)
@@ -103,12 +113,8 @@ def _not_found() -> ApiError:
     return ApiError(404, "not_found", "Suggestion not found.")
 
 
-def _stale(table: str) -> ApiError:
-    return ApiError(
-        409,
-        "suggestion_stale",
-        f"The mappings changed since this was suggested: reject it, or redraft {table}.",
-    )
+def _stale(table: str, reason: str = "The mappings changed since this was suggested.") -> ApiError:
+    return ApiError(409, "suggestion_stale", f"{reason} Reject it, or redraft {table}.")
 
 
 def _snapshot(record: ColumnMappingRecord | None) -> dict[str, Any] | None:
@@ -121,11 +127,6 @@ def _rule_of(mapping: TableMappingRecord | None) -> dict[str, Any]:
     if mapping is None:
         return {"integration_rule": None, "match_keys": []}
     return {"integration_rule": mapping.integration_rule, "match_keys": list(mapping.match_keys)}
-
-
-def _is_conflict(record: ColumnMappingRecord | TableMappingRecord, fields: Sequence[str]) -> bool:
-    """A member wrote it (nothing generated) or edited one of these fields since the AI."""
-    return record.generated is None or bool(set(fields) & set(record.edited_fields or []))
 
 
 def _branches(db: Session, table_id: uuid.UUID) -> list[MappingBranchRecord]:
@@ -202,7 +203,7 @@ def suggestion_rows(
                 differ = [f for f in COMPARED if getattr(current, f) != wanted[f]]
                 if not differ:
                     continue
-                kind = "conflict" if _is_conflict(current, differ) else "change"
+                kind = "change"  # one over a member's edit says so when read (``overwrites``)
             add(
                 kind,
                 branch_name=record.name,
@@ -219,8 +220,7 @@ def suggestion_rows(
             ):
                 kind = "rule"
             else:
-                differ = [f for f in RULE_FIELDS if current_rule[f] != planned.rule[f]]
-                kind = "conflict" if _is_conflict(mapping, differ) else "change"
+                kind = "change"
             row = add(
                 kind,
                 branch_name=None,
@@ -337,7 +337,7 @@ class MappingSuggestionService:
                     .order_by(MappingSuggestionRecord.position, MappingSuggestionRecord.id)
                 )
             )
-            return _Views(db, rows).all()
+            return _Views(db, rows, _Checks(db, warehouse, self._mappings)).all()
 
     # -- deciding -------------------------------------------------------------------
 
@@ -378,6 +378,9 @@ class MappingSuggestionService:
             ).first()
             if table is None:
                 raise _stale(row.table_name)
+            reason = _Checks(db, warehouse, self._mappings).out_of_date(row)
+            if reason is not None:
+                raise _stale(table.name, reason)
             apply = _Apply(self._mappings, db, warehouse, table, user, at)
             if row.kind == "branch":
                 change = apply.branch(row)
@@ -622,11 +625,163 @@ class _Apply:
         return record
 
 
+_FIELD_WORDS = {
+    "mapping_type": "mapping type",
+    "sql_expression": "SQL expression",
+    "lookup": "lookup",
+    "integration_rule": "integration rule",
+    "match_keys": "match keys",
+}
+
+
+def _you_edited(fields: Sequence[str]) -> str:
+    words = [_FIELD_WORDS.get(f, f.replace("_", " ")) for f in fields]
+    listed = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+    return f"You edited the {listed} after the last run"
+
+
+class _Checks:
+    """A waiting row against the mappings as they are now: whether it still applies, and
+    whether accepting it overwrites a member's work. Read-only; checked as a save checks."""
+
+    def __init__(
+        self, db: Session, warehouse: DataWarehouseRecord, helpers: MappingService
+    ) -> None:
+        self._db = db
+        self._warehouse = warehouse
+        self._helpers = helpers
+
+    def _column(
+        self, table: DwTableRecord, column_id: str, name: str | None
+    ) -> tuple[DwColumnRecord | None, str | None]:
+        column = self._db.get(DwColumnRecord, uuid.UUID(column_id))
+        if column is None or column.table_id != table.id or column.status == DELETED:
+            return None, f"The column {name} was removed since."
+        if name is not None and column.name != name:
+            return None, f"The column {name} was renamed to {column.name} since."
+        return column, None
+
+    def _derives(
+        self, table: DwTableRecord, column: DwColumnRecord, entry: Mapping[str, Any]
+    ) -> str | None:
+        try:
+            self._helpers.derive_mapping(self._db, self._warehouse, table, column, entry)
+        except ApiError as exc:
+            return f"{column.name}: {exc.message}"
+        return None
+
+    def out_of_date(self, row: MappingSuggestionRecord) -> str | None:
+        """Why the row no longer applies, or None."""
+        try:
+            return self._out_of_date(row)
+        except ApiError as exc:
+            return exc.message
+        except (KeyError, TypeError, ValueError):  # a payload DAWAM can no longer read
+            return "It can no longer be read."
+
+    def _out_of_date(self, row: MappingSuggestionRecord) -> str | None:
+        db = self._db
+        table = db.get(DwTableRecord, row.table_id)
+        if (
+            table is None
+            or table.data_warehouse_id != self._warehouse.id
+            or table.layer not in MODEL_LAYERS
+        ):
+            return "The table is no longer in the model."
+        if table.status == DELETED:
+            return f"The table {table.layer}.{table.name} was deleted."
+        if table.name != row.table_name:
+            return f"The table {row.table_name} was renamed to {table.name} since."
+        payload = row.payload
+        if row.kind == "branch":
+            spec = payload["branch"]
+            if any(b.name.lower() == str(spec["name"]).lower() for b in _branches(db, table.id)):
+                return f"A branch called {spec['name']} was added since."
+            try:
+                _, parts = self._helpers.checked_branch(db, self._warehouse, table, spec)
+                self._helpers._resolve(
+                    db,
+                    self._warehouse,
+                    table,
+                    ParsedExpression(value=(), uses=parts.refs, is_column=False),
+                )
+            except ApiError as exc:
+                return f"Branch {spec['name']}: {exc.message}"
+            for entry in payload["columns"]:
+                column, why = self._column(table, entry["column_id"], entry["column_name"])
+                why = why or (column and self._derives(table, column, entry))
+                if why:
+                    return why
+            return None
+        mapping = _table_mapping(db, table.id)
+        if row.column_name is None:  # the table rule
+            if _rule_of(mapping) != row.base_values:
+                return "The table rule changed since."
+            try:
+                self._helpers.checked_match_keys(db, table, list(payload["match_keys"]))
+            except ApiError as exc:
+                return f"Match keys: {exc.message}"
+            return None
+        branch = next(
+            (b for b in _branches(db, table.id) if str(b.id) == payload["branch_id"]), None
+        )
+        if branch is None:
+            return f"The branch {row.branch_name} was removed since."
+        if branch.name != row.branch_name:
+            return f"The branch {row.branch_name} was renamed to {branch.name} since."
+        column, why = self._column(table, payload["column_id"], row.column_name)
+        if column is None:
+            return why
+        record = db.scalars(
+            sa.select(ColumnMappingRecord).where(
+                ColumnMappingRecord.dw_column_id == column.id,
+                ColumnMappingRecord.branch_id == branch.id,
+            )
+        ).first()
+        if _snapshot(record) != row.base_values:
+            return (
+                f"{column.name} was mapped since."
+                if row.kind == "mapping"
+                else f"The mapping of {column.name} changed since."
+            )
+        return self._derives(table, column, payload["mapping"])
+
+    def overwrites(self, row: MappingSuggestionRecord) -> str | None:
+        """What accepting a change overwrites: a member's edit, or a value made by hand."""
+        if row.kind not in ("change", "conflict"):
+            return None
+        db = self._db
+        if row.column_name is None:
+            record: ColumnMappingRecord | TableMappingRecord | None = _table_mapping(
+                db, row.table_id
+            )
+            now = _rule_of(record if isinstance(record, TableMappingRecord) else None)
+            differ = [f for f in RULE_FIELDS if now[f] != row.payload.get(f)]
+        else:
+            record = db.scalars(
+                sa.select(ColumnMappingRecord).where(
+                    ColumnMappingRecord.branch_id == uuid.UUID(row.payload["branch_id"]),
+                    ColumnMappingRecord.dw_column_id == uuid.UUID(row.payload["column_id"]),
+                )
+            ).first()
+            wanted = row.payload["mapping"]
+            differ = [f for f in COMPARED if record and getattr(record, f) != wanted.get(f)]
+        if record is None:
+            return None
+        if record.generated is None:
+            return "Made by hand"
+        edited = [f for f in differ if f in (record.edited_fields or [])]
+        return _you_edited(edited) if edited else None
+
+
 class _Views:
     """Rows as the Suggested tab shows them: a new branch with every mappable column of its
-    table, a change with the value now."""
+    table, a change with the value now, each checked against the mappings as they are."""
 
-    def __init__(self, db: Session, rows: Sequence[MappingSuggestionRecord]) -> None:
+    def __init__(
+        self, db: Session, rows: Sequence[MappingSuggestionRecord], checks: _Checks
+    ) -> None:
+        self._checks = checks
         self._rows = rows
         self._pending = {str(r.id) for r in rows}
         table_ids = {r.table_id for r in rows}
@@ -699,10 +854,11 @@ class _Views:
                 current = self._current.get(
                     (payload["branch_id"], payload["column_id"]), row.base_values
                 )
+        out_of_date = self._checks.out_of_date(row)
         return MappingSuggestion(
             id=row.id,
             layer=row.layer,
-            kind=row.kind,
+            kind="change" if row.kind == "conflict" else row.kind,  # one stored before #702
             position=row.position,
             table_id=row.table_id,
             table_name=row.table_name,
@@ -717,4 +873,6 @@ class _Views:
             rule=rule,
             job_id=row.job_id,
             created_at=row.created_at,
+            out_of_date=out_of_date,
+            overwrites=None if out_of_date else self._checks.overwrites(row),
         )

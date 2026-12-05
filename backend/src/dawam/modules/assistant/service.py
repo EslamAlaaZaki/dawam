@@ -468,6 +468,9 @@ class AssistantService:
                 self._engine, workspaces=self._workspaces, clock=self._clock
             ),
             users=self._users,
+            skips=SkippedActionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
             tools=self._tools,
             timer=self._timer,
         )

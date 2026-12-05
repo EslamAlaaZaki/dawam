@@ -78,11 +78,11 @@ class SuggestedRule(BaseModel):
 class MappingSuggestionOut(BaseModel):
     id: uuid.UUID
     layer: ModelLayer
-    kind: Literal["branch", "mapping", "rule", "change", "conflict"] = Field(
+    kind: Literal["branch", "mapping", "rule", "change"] = Field(
         description="`branch`: a new branch with its mappings; `mapping`: an unmapped column "
-        "of an existing branch; `rule`: the integration rule and match keys; `change` / "
-        "`conflict`: a different value for a mapping or table rule (`conflict`: a member "
-        "edited it)."
+        "of an existing branch; `rule`: the integration rule and match keys; `change`: a "
+        "different value for a mapping or table rule (one over a member's edit says so in "
+        "`overwrites`)."
     )
     position: int
     table_id: uuid.UUID
@@ -97,11 +97,21 @@ class MappingSuggestionOut(BaseModel):
     branch: SuggestedBranch | None
     mapping: SuggestedMapping | None = Field(description="The AI's mapping of the column.")
     current: dict[str, Any] | None = Field(
-        description="A change or conflict: the mapping or table rule as it is now."
+        description="A change: the mapping or table rule as it is now."
     )
     rule: SuggestedRule | None = Field(description="The AI's table rule.")
     job_id: uuid.UUID | None
     created_at: datetime | None
+    out_of_date: str | None = Field(
+        default=None,
+        description="Why it no longer applies to the mappings as they are now (re-checked on "
+        "every read): it can only be rejected, and accepting it is 409 `suggestion_stale`.",
+    )
+    overwrites: str | None = Field(
+        default=None,
+        description='What accepting overwrites, shown as a warning: "You edited the SQL '
+        'expression after the last run" or "Made by hand". Accepting is still allowed.',
+    )
 
 
 class MappingSuggestionList(BaseModel):
@@ -138,7 +148,7 @@ def accept_mapping_suggestion(
 ) -> None:
     """Apply one suggestion as the AI's and remove it (owners and editors). 409
     `suggestion_blocked` while a branch it needs waits ("Accept branch x first."); 409
-    `suggestion_stale` when what it changes changed since; 422 when a save would refuse it."""
+    `suggestion_stale` when it is out of date; 422 when a save would refuse it."""
     suggestions.accept(user, workspace_id, suggestion_id)
 
 

@@ -8,12 +8,18 @@ column mappings (and lookups) and, for a table fed by two or more branches, the 
 rule and match keys. The model names tables and columns; DAWAM maps them back to ids. Every
 branch, mapping and match key is checked exactly as a save checks it (the SQL parses, every
 input is a column of the Layer below, a lookup names the dimension's natural-key inputs).
-Nothing is stored here: ``MappingSuggestionService.replace`` turns the plan into suggestions.
+
+The branch is the unit of a skip (#702): a branch that fails any check, one bad column
+included, is skipped whole with the reason, and so is what depends on it (the table's rule).
+A table that can't be drafted is skipped. The answer is never refused as a whole. Nothing is
+stored here: ``MappingSuggestionService.replace`` turns the plan into suggestions.
 """
 
 from __future__ import annotations
 
+import logging
 import uuid
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +34,7 @@ from dawam.platform.errors import ApiError
 from .lineage_sql import ParsedExpression
 from .mapping_service import SOURCE_LAYER, MappingService, is_system_column
 from .model_service import MODEL_LAYERS
+from .skipped_actions import SkippedAction
 from .tables import (
     MAPPING_TEXT_MAX_LENGTH,
     ColumnMappingRecord,
@@ -37,6 +44,8 @@ from .tables import (
     MappingBranchRecord,
     TableMappingRecord,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_INPUT_TABLES = 10
 """Target tables whose inputs are read at once; a bigger request is read in turns."""
@@ -79,6 +88,10 @@ class DraftTable:
     """How the table's branches combine, in plain language (two or more branches only)."""
     match_keys: Sequence[str] = ()
     """The columns that identify one row across the branches."""
+    unreadable: Sequence[tuple[str, str]] = ()
+    """Branches the model sent that could not be read: ``(name, why)``; they are skipped."""
+    rule_unreadable: str | None = None
+    """Why the table rule the model sent could not be read; it is skipped."""
 
 
 @dataclass(frozen=True)
@@ -107,12 +120,19 @@ class PlannedTable:
     branches: list[PlannedBranch]
     rule: dict[str, Any] | None = None
     """``{integration_rule, match_keys}`` for a table fed by two or more branches."""
+    skipped: tuple[SkippedAction, ...] = ()
+    """What of its draft was skipped: branches, the rule, or the table itself."""
 
 
 @dataclass(frozen=True)
 class MappingDraftPlan:
     tables: list[PlannedTable]
     notes: list[DraftNote] = field(default_factory=list)
+    skipped: list[SkippedAction] = field(default_factory=list)
+    """Drafts of tables that could not be drafted at all (unknown, DAWAM's, drafted twice)."""
+
+    def all_skipped(self) -> list[SkippedAction]:
+        return [*self.skipped, *(s for t in self.tables for s in t.skipped)]
 
 
 def _invalid(message: str, problems: Sequence[str] = ()) -> ApiError:
@@ -339,54 +359,149 @@ class MappingDraftService:
     def plan(
         self, user: User, workspace_id: uuid.UUID, drafts: Sequence[DraftTable]
     ) -> MappingDraftPlan:
-        """Check the model's ``drafts`` (owners and editors). Nothing is changed. 422
-        ``invalid_mapping_draft`` lists every problem found."""
+        """Check the model's ``drafts`` (owners and editors). Nothing is changed, and nothing
+        is refused as a whole: each branch is checked on its own and an invalid one is skipped
+        whole with the reason (``PlannedTable.skipped``), with the table rule that depends on
+        it. A table that can't be drafted (no Core or Mart table, DAWAM's, drafted twice in
+        one answer) is skipped in ``MappingDraftPlan.skipped``. A table sent with no branch
+        means no changes when it is fully mapped already; otherwise it is skipped."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
-        problems: list[str] = []
         notes: list[DraftNote] = []
         planned: list[PlannedTable] = []
+        skipped: list[SkippedAction] = []
         with Session(self._engine) as db:
             warehouse = self._helpers._warehouse(db, workspace_id)
+            targets: list[tuple[DraftTable, DwTableRecord]] = []
             for draft in drafts:
                 try:
-                    table = self._target(db, warehouse, draft.table)
+                    targets.append((draft, self._target(db, warehouse, draft.table)))
                 except ApiError as exc:
-                    problems.append(exc.message)
-                    continue
-                if any(p.table_id == table.id for p in planned):
-                    problems.append(f"{draft.table!r} is drafted twice.")
-                    continue
-                existing = {
-                    b.name.lower(): b
-                    for b in db.scalars(
-                        sa.select(MappingBranchRecord)
-                        .join(
-                            TableMappingRecord,
-                            TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
+                    skipped.append(SkippedAction("table", str(draft.table)[:400], exc.message))
+            twice = Counter(t.id for _, t in targets)
+            seen: set[uuid.UUID] = set()
+            for draft, table in targets:
+                where = f"{table.layer}.{table.name}"
+                if twice[table.id] > 1:
+                    if table.id not in seen:
+                        seen.add(table.id)
+                        skipped.append(
+                            SkippedAction(
+                                "table", where, "Drafted twice in one answer; send it once."
+                            )
                         )
-                        .where(TableMappingRecord.dw_table_id == table.id)
-                    )
-                }
-                names: set[str] = set()
-                branches: list[PlannedBranch] = []
-                for branch in draft.branches:
-                    key = branch.name.strip().lower()
-                    if key in names:
-                        problems.append(f"{table.name}: two branches are called {branch.name!r}.")
-                        continue
-                    names.add(key)
-                    found = self._branch(
-                        db, warehouse, table, branch, existing.get(key), problems, notes
-                    )
-                    if found is not None:
-                        branches.append(found)
-                rule = self._rule(db, table, draft, existing, branches, problems, notes)
-                planned.append(PlannedTable(table.id, table.layer, table.name, branches, rule))
-        if problems:
-            raise _invalid(
-                f"{len(problems)} problem(s) in the draft; nothing was collected.", problems
+                    continue
+                try:
+                    planned.append(self._table_plan(db, warehouse, table, draft, notes))
+                except Exception:  # never fail the answer on what DAWAM could not read
+                    logger.exception("checking a mapping draft failed", extra={"table": where})
+                    db.rollback()
+                    skipped.append(SkippedAction("table", where, "DAWAM could not check it."))
+        return MappingDraftPlan(planned, notes, skipped)
+
+    def _table_plan(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        table: DwTableRecord,
+        draft: DraftTable,
+        notes: list[DraftNote],
+    ) -> PlannedTable:
+        """One table's draft: its valid branches and rule, and what was skipped."""
+        where = f"{table.layer}.{table.name}"
+        existing = {
+            b.name.lower(): b
+            for b in db.scalars(
+                sa.select(MappingBranchRecord)
+                .join(
+                    TableMappingRecord,
+                    TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
+                )
+                .where(TableMappingRecord.dw_table_id == table.id)
+                .order_by(MappingBranchRecord.ordinal)
             )
-        return MappingDraftPlan(planned, notes)
+        }
+        has_rule = bool((draft.integration_rule or "").strip() or draft.match_keys)
+        empty = not (draft.branches or draft.unreadable or has_rule or draft.rule_unreadable)
+        if empty:
+            unfinished = self._unfinished(db, table, existing)
+            if unfinished:  # an empty answer means no changes only for a mapped table
+                skip = SkippedAction("table", where, unfinished)
+                return PlannedTable(table.id, table.layer, table.name, [], None, (skip,))
+            return PlannedTable(table.id, table.layer, table.name, [])
+        skips: list[SkippedAction] = []
+        names = Counter(
+            [b.name.strip().lower() for b in draft.branches]
+            + [n.strip().lower() for n, _ in draft.unreadable]
+        )
+        branches: list[PlannedBranch] = []
+        for branch in draft.branches:
+            key = branch.name.strip().lower()
+            target = f"{where}: {branch.name}"
+            if names[key] > 1:
+                skips.append(
+                    SkippedAction("branch", target, f"Two branches are called {branch.name!r}.")
+                )
+                continue
+            problems: list[str] = []
+            own: list[DraftNote] = []
+            try:
+                found = self._branch(db, warehouse, table, branch, existing.get(key), problems, own)
+            except ApiError as exc:
+                found, problems = None, [exc.message]
+            if problems or found is None:
+                why = "; ".join(
+                    p.removeprefix(f"{where}: {branch.name}").lstrip(".: ") or p for p in problems
+                )
+                skips.append(SkippedAction("branch", target, why or "It could not be checked."))
+                continue
+            notes.extend(own)  # a skipped branch's notes are not the model's to act on
+            branches.append(found)
+        for name, why in draft.unreadable:
+            skips.append(SkippedAction("branch", f"{where}: {name}", why))
+        rule = None
+        if draft.rule_unreadable is not None:
+            skips.append(SkippedAction("rule", where, draft.rule_unreadable))
+        elif has_rule and skips:
+            first = skips[0].target.partition(": ")[2] or skips[0].target
+            skips.append(
+                SkippedAction("rule", where, f"Depends on a skipped action: branch {first}.")
+            )
+        else:
+            problems = []
+            rule = self._rule(db, table, draft, existing, branches, problems, notes)
+            if problems:
+                skips.append(
+                    SkippedAction(
+                        "rule", where, "; ".join(p.removeprefix(f"{where}: ") for p in problems)
+                    )
+                )
+        return PlannedTable(table.id, table.layer, table.name, branches, rule, tuple(skips))
+
+    def _unfinished(
+        self, db: Session, table: DwTableRecord, existing: Mapping[str, MappingBranchRecord]
+    ) -> str | None:
+        """Why the table is not fully mapped yet, or None."""
+        if not existing:
+            return "The table has no branch yet: draft one."
+        own = {
+            c.id: c.name for c in self._helpers._columns(db, table.id) if not is_system_column(c)
+        }
+        for branch in existing.values():
+            mapped = set(
+                db.scalars(
+                    sa.select(ColumnMappingRecord.dw_column_id).where(
+                        ColumnMappingRecord.branch_id == branch.id,
+                        ColumnMappingRecord.mapping_type != "unmapped",
+                    )
+                )
+            )
+            left = sorted(n for i, n in own.items() if i not in mapped)
+            if left:
+                return (
+                    f"Branch {branch.name} leaves {', '.join(left)} unmapped: send it with "
+                    "them, or not_in_branch."
+                )
+        return None
 
     def _rule(
         self,
