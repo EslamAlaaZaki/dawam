@@ -1,7 +1,7 @@
 // Auto-link (spec §6.13): the button that starts the AI job for every KPI without links or for
 // one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
 // or reject. Nothing changes until a suggestion is accepted.
-import { Loader2, Trash2, TriangleAlert, Wand, X } from "lucide-react";
+import { Loader2, Trash2, Wand, X } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -44,13 +44,8 @@ import {
   ReasonText,
 } from "./KpiLinksPanel";
 import { Message, StatusBar } from "./KpiSuggestJob";
-import {
-  EmptyState,
-  ErrorText,
-  TableCard,
-  linkButtonClasses,
-  monoClasses,
-} from "./parts";
+import { EmptyState, TableCard, linkButtonClasses, monoClasses } from "./parts";
+import { SkippedSection } from "./SuggestedParts";
 
 export const AUTO_LINK_TIP =
   "Starts an AI job that reads the KPI's words and the model, and suggests links. Nothing changes until you accept.";
@@ -494,7 +489,7 @@ export function LinkSuggestionsTab({
   // The tab shows only for members who edit KPIs, so the Skipped list is theirs to read.
   const job = useAutoLinkJob(workspaceId, true).data ?? null;
   const skipped = (
-    <SkippedSection
+    <AutoLinkSkipped
       workspaceId={workspaceId}
       run={job ? `${job.job_id}:${job.finished_at ?? ""}` : null}
     />
@@ -591,12 +586,8 @@ export function LinkSuggestionsTab({
   );
 }
 
-/**
- * Skipped (N): the KPIs the latest Auto-link run could not suggest for, with the reasons,
- * collapsed at the top of the tab. Nothing to accept; the X hides it for every member until a
- * later run skips something.
- */
-function SkippedSection({
+/** The Link suggestions tab's Skipped section: what the latest Auto-link run skipped. */
+function AutoLinkSkipped({
   workspaceId,
   run,
 }: {
@@ -605,69 +596,15 @@ function SkippedSection({
 }) {
   const skipped = useAutoLinkSkipped(workspaceId, run, true);
   const dismiss = useDismissAutoLinkSkipped(workspaceId);
-  const [open, setOpen] = useState(false);
-  const items = skipped.data ?? [];
-  if (items.length === 0) {
-    return null;
-  }
   return (
-    <section
-      aria-label="Skipped"
-      className="rounded-pill border border-warning bg-warning-subtle text-sm"
-    >
-      <div className="flex items-center gap-2.5 px-3.5 py-3">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
-        >
-          <TriangleAlert
-            aria-hidden
-            className="size-4 shrink-0 text-warning-strong"
-          />
-          <span className="font-semibold">Skipped ({items.length})</span>
-          <span className="text-muted-foreground">
-            The AI answered these KPIs, but the answers failed DAWAM&apos;s
-            checks. Nothing to accept.
-          </span>
-          <span className="ms-auto text-xs text-muted-foreground">
-            {open ? "Hide" : "Show"}
-          </span>
-        </button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Dismiss skipped"
-          title="Hide this list for everyone"
-          disabled={dismiss.isPending}
-          onClick={() => dismiss.mutate()}
-        >
-          <X aria-hidden />
-        </Button>
-      </div>
-      {open && (
-        <ul className="m-0 flex list-none flex-col border-t border-warning p-0">
-          {items.map((item, i) => (
-            <li
-              key={i}
-              className={cn(
-                "grid grid-cols-12 items-start gap-3 px-3.5 py-3 text-sm",
-                i > 0 && "border-t border-warning",
-              )}
-            >
-              <span className={cn(monoClasses, "col-span-4 break-all")}>
-                {item.target}
-              </span>
-              <span className="col-span-8 text-muted-foreground">
-                {item.reason}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {dismiss.isError && <ErrorText>{dismiss.error.message}</ErrorText>}
-    </section>
+    <SkippedSection
+      items={skipped.data ?? []}
+      intro="The AI answered these KPIs, but the answers failed DAWAM's checks. Nothing to accept."
+      showAction={false}
+      canDismiss
+      dismissing={dismiss.isPending}
+      dismissError={dismiss.error}
+      onDismiss={() => dismiss.mutate()}
+    />
   );
 }

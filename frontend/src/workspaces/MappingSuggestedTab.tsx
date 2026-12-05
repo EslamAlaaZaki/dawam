@@ -47,7 +47,7 @@ import {
   NeedsTip,
 } from "./mappingTips";
 import { EmptyState, monoClasses } from "./parts";
-import { Overwrites, SkippedSection } from "./SuggestedParts";
+import { LayerSkippedSection, Overwrites } from "./SuggestedParts";
 
 type Kind = MappingSuggestion["kind"];
 export type MappingSuggestedFilter = "all" | Kind;
@@ -219,7 +219,7 @@ export function MappingSuggestedTab({
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<MappingSuggestion | null>(null);
   const skipped = (
-    <SkippedSection
+    <LayerSkippedSection
       workspaceId={workspaceId}
       layer={layer}
       source="mapping"
@@ -465,7 +465,8 @@ export function MappingSuggestedTab({
                                   Was: <WhatChanges s={s} />
                                 </span>
                                 <span className="text-xs text-subtle-foreground">
-                                  {s.out_of_date} Reject it, or redraft the table.
+                                  {s.out_of_date} Reject it, or redraft the
+                                  table.
                                 </span>
                               </span>
                             ) : (
@@ -658,7 +659,9 @@ function WhatChanges({ s }: { s: MappingSuggestion }) {
     );
   }
   if (isRule(s)) {
-    return <span>{s.overwrites ? "You edited the rule" : "Rule rewritten"}</span>;
+    return (
+      <span>{s.overwrites ? "You edited the rule" : "Rule rewritten"}</span>
+    );
   }
   const next = s.mapping;
   if (!next) {
@@ -742,7 +745,8 @@ function Value({
 }
 
 /** The clause keywords of a branch's SQL, set off in the primary colour as in the prototype. */
-const SQL_KEYWORDS = /\b(LEFT JOIN|INNER JOIN|JOIN|FROM|ON|WHERE|GROUP BY|HAVING)\b/g;
+const SQL_KEYWORDS =
+  /\b(LEFT JOIN|INNER JOIN|JOIN|FROM|ON|WHERE|GROUP BY|HAVING)\b/g;
 
 function SqlText({ text }: { text: string }) {
   return (
