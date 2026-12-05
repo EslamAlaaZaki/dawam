@@ -537,7 +537,7 @@ describe("the KPIs folders", () => {
     );
     expect(
       within(panel).getByText(
-        "Not yet. The AI proposes it once the Data Warehouse exists.",
+        "Not set. Owners and editors can add it in Edit KPI.",
       ),
     ).toBeInTheDocument();
     expect(

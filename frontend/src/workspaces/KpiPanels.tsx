@@ -1251,8 +1251,7 @@ function KpiDetails({
                     </code>
                   ) : (
                     <span className="text-muted-foreground">
-                      Not yet. The AI proposes it once the Data Warehouse
-                      exists.
+                      Not set. Owners and editors can add it in Edit KPI.
                     </span>
                   )}
                 </DetailSection>
