@@ -4,19 +4,29 @@ provider."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import KPI_AUTO_LINK_JOB
+from dawam.modules.assistant.kpi_auto_link import _read
+from dawam.modules.assistant.kpi_job_api import _auto_link_out
 from dawam.modules.jobs import JobService, QueuedJobRunner
-from dawam.modules.kpis.tables import KpiRecord
+from dawam.modules.kpis.tables import KpiLinkSuggestionRecord, KpiRecord
 from dawam.modules.llm import FakeAdapter, Reply
-from dawam.modules.warehouse.tables import DataWarehouseRecord, DwColumnRecord, DwTableRecord
+from dawam.modules.warehouse import column_layers
+from dawam.modules.warehouse.tables import (
+    DataWarehouseRecord,
+    DwColumnRecord,
+    DwTableRecord,
+    LineageEdgeRecord,
+)
 from tests.assistant import test_chat
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.kpis import test_kpi_links
@@ -499,3 +509,113 @@ def test_the_old_link_tools_are_gone_and_the_new_one_starts_the_job(
     assert job["status"] == "succeeded"
     offered = {t.name for call in fake_llm.calls for t in call.tools}
     assert "propose_kpi_links" not in offered and "get_kpi_link_candidates" not in offered
+
+
+def test_a_column_check_links_refuses_is_skipped_with_its_message_and_goes_out_of_date(
+    roles, model, warehouse, fake_llm: FakeAdapter, app
+):
+    total = created(roles, name="Total loans")
+    mix = created(roles, name="Loan mix")
+    amount = warehouse["amount"]["id"]
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount]})
+    start(roles)
+    assert waiting(roles)["Total loans"]["out_of_date"] is None
+    with Session(app.state.engine) as db, db.begin():  # a Mart column now reads Core's amount
+        db.add(
+            LineageEdgeRecord(
+                kind="value",
+                from_type="dw_column",
+                from_id=uuid.UUID(amount),
+                to_type="dw_column",
+                to_id=uuid.UUID(warehouse["amount_m"]["id"]),
+            )
+        )
+    rule = (
+        "Link the highest Layer that holds the measure: fact_loan.amount (use mart_loan.amount_m)."
+    )
+
+    assert waiting(roles)["Total loans"]["out_of_date"] == rule
+    for _ in range(2):
+        answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount]})
+    assert start(roles, {"kpi_id": mix["id"]}).status_code == 202
+    assert skipped(roles) == [("Loan mix", rule)]
+
+
+def test_the_skipped_list_reads_the_kpis_current_name(
+    roles, model, warehouse, fake_llm: FakeAdapter
+):
+    mix = created(roles, name="Loan mix")
+    for _ in range(2):
+        answer(fake_llm, {"kpi_id": mix["id"]})
+    start(roles)
+
+    renamed = roles.client("editor").patch(
+        f"{kpis_path(roles)}/{mix['id']}", json={"version": mix["version"], "name": "Loan split"}
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert skipped(roles) == [("Loan split", "The answer has neither columns nor a note.")]
+
+
+def test_the_migration_names_the_columns_of_older_suggestions(
+    roles, model, warehouse, fake_llm: FakeAdapter, app
+):
+    total = created(roles, name="Total loans")
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]})
+    start(roles)
+    migration = importlib.import_module(
+        "dawam.migrations.versions.20261211_e7a3c9d1b524_kpi_link_suggestion_column_names"
+    )
+    with Session(app.state.engine) as db, db.begin():
+        db.execute(sa.update(KpiLinkSuggestionRecord).values(column_names={}))
+        db.execute(sa.text(migration.BACKFILL))
+
+    with Session(app.state.engine) as db:
+        row = db.get(KpiLinkSuggestionRecord, uuid.UUID(total["id"]))
+        assert row is not None
+        assert row.column_names == {warehouse["amount"]["id"]: "fact_loan.amount"}
+
+
+def test_column_layers_tells_a_staging_column_from_a_missing_one(roles, model, warehouse, app):
+    staging = uuid.UUID(staging_table(app, roles, "stg_loans"))
+    core = uuid.UUID(warehouse["amount"]["id"])
+
+    with Session(app.state.engine) as db:
+        found = column_layers(db, roles.workspace_id, [staging, core, uuid.uuid4()])
+
+    assert found == {staging: "staging", core: "core"}
+
+
+def test_a_fix_round_ignores_a_kpi_it_did_not_ask_about_and_skips_one_answered_twice():
+    asked, other = uuid.uuid4(), uuid.uuid4()
+    names = {asked: "Total loans", other: "Loan mix"}
+
+    kept, skips = _read(
+        [
+            {"kpi_id": str(other), "cannot_compute": "Needs data"},
+            {"kpi_id": str(asked), "cannot_compute": "Needs data"},
+            {"kpi_id": str(asked), "columns": [str(uuid.uuid4())]},
+            {"kpi_id": str(asked), "cannot_compute": "Once more"},
+        ],
+        names,
+        {asked},
+    )
+
+    assert kept == []
+    assert [(s.kpi_id, s.reason) for s in skips] == [(asked, "The AI answered this KPI twice.")]
+
+
+def test_an_older_job_reads_its_dropped_count_as_skipped():
+    def job(result: dict[str, int]) -> Any:
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            status="succeeded",
+            error=None,
+            result=result,
+            params={},
+            created_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+        )
+
+    assert _auto_link_out(job({"linked": 1, "dropped": 2})).skipped == 2
+    assert _auto_link_out(job({"skipped": 3, "dropped": 2})).skipped == 3

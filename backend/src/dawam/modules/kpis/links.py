@@ -145,17 +145,21 @@ def check_links(
             "A KPI links to Core or Mart columns of the Data Warehouse.",
             {"missing": [str(i) for i in ids if i not in {c.id for c in found}]},
         )
-    higher = mart_columns_reading(db, [c.id for c in found if c.layer == "core"])
-    if higher:
-        named = ", ".join(
-            f"{c.table_name}.{c.name} (use {higher[c.id]})" for c in found if c.id in higher
-        )
-        raise ApiError(
-            422,
-            "invalid_kpi_link",
-            f"Link the highest Layer that holds the measure: {named}.",
-        )
+    problem = higher_layer_problem(
+        found, mart_columns_reading(db, [c.id for c in found if c.layer == "core"])
+    )
+    if problem is not None:
+        raise ApiError(422, "invalid_kpi_link", problem)
     return found
+
+
+def higher_layer_problem(found: Sequence[SchemaColumn], higher: dict[uuid.UUID, str]) -> str | None:
+    """Why linking ``found`` breaks the highest-Layer rule, given the Mart column that reads
+    each Core column (``mart_columns_reading``); ``None`` when it doesn't."""
+    named = ", ".join(
+        f"{c.table_name}.{c.name} (use {higher[c.id]})" for c in found if c.id in higher
+    )
+    return f"Link the highest Layer that holds the measure: {named}." if named else None
 
 
 def link_ids(db: Session, kpi_id: uuid.UUID) -> list[uuid.UUID]:

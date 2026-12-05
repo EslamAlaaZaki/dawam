@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from dawam.modules.warehouse.skipped_actions import SkippedAction, SkippedActionService
 from dawam.modules.workspaces import WorkspaceService
 from tests.roles import RoleClients
@@ -18,12 +20,16 @@ def url(roles: RoleClients, source="dw_generation", layer="core") -> str:
     )
 
 
-def store(roles: RoleClients, skips, source="dw_generation", layer="core") -> None:
+def service(roles: RoleClients) -> SkippedActionService:
     state = roles.app.state
     clock = state.services.clock
-    SkippedActionService(
+    return SkippedActionService(
         state.engine, workspaces=WorkspaceService(state.engine, clock=clock), clock=clock
-    ).replace(roles.workspace_id, source, layer, skips)
+    )
+
+
+def store(roles: RoleClients, skips, source="dw_generation", layer="core") -> None:
+    service(roles).replace(roles.workspace_id, source, layer, skips)
 
 
 def targets(roles: RoleClients, **scope) -> list[str]:
@@ -64,3 +70,59 @@ def test_a_run_with_no_skips_clears_the_list(roles: RoleClients):
     store(roles, [], source="auto_link", layer="kpi")
 
     assert targets(roles, source="auto_link", layer="kpi") == []
+
+
+def link(kpi_id: uuid.UUID | None, name: str, reason: str = "No column") -> SkippedAction:
+    return SkippedAction("link_kpi", name, reason, object_id=kpi_id)
+
+
+def test_replace_objects_keeps_the_other_rows_after_them_and_drops_dismissed_ones(
+    roles: RoleClients,
+):
+    first, second, third = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    scope = {"source": "auto_link", "layer": "kpi"}
+    store(roles, [link(first, "Total"), link(second, "Mix"), link(None, "kpi-1")], **scope)
+
+    # A rename keeps the row matched by id; the loose row is matched by its target.
+    service(roles).replace_objects(
+        roles.workspace_id,
+        "auto_link",
+        "kpi",
+        [first],
+        [link(first, "Total renamed", "Again"), link(None, "kpi-1", "Again")],
+    )
+
+    items = roles.client("editor").get(url(roles, **scope)).json()["items"]
+    assert [(i["target"], i["reason"]) for i in items] == [
+        ("Mix", "No column"),
+        ("Total renamed", "Again"),
+        ("kpi-1", "Again"),
+    ]
+    assert dismiss(roles, **scope).status_code == 204
+    service(roles).replace_objects(roles.workspace_id, "auto_link", "kpi", [third], [])
+    store(roles, [], **scope)  # nothing dismissed comes back
+    assert targets(roles, **scope) == []
+
+
+def test_two_kpis_with_one_name_are_two_rows(roles: RoleClients):
+    first, second = uuid.uuid4(), uuid.uuid4()
+    store(roles, [link(first, "Total"), link(second, "Total")], source="auto_link", layer="kpi")
+
+    service(roles).replace_objects(roles.workspace_id, "auto_link", "kpi", [first], [])
+
+    assert targets(roles, source="auto_link", layer="kpi") == ["Total"]
+
+
+def test_a_source_reads_only_its_own_layers(roles: RoleClients):
+    for source, layer in (("auto_link", "core"), ("mapping", "kpi"), ("dw_generation", "kpi")):
+        refused = roles.client("editor").get(url(roles, source=source, layer=layer))
+        assert refused.status_code == 422, (source, layer)
+        assert refused.json()["error"]["code"] == "invalid_skipped_scope"
+        assert dismiss(roles, source=source, layer=layer).status_code == 422
+
+
+def test_a_viewer_can_neither_read_nor_dismiss_auto_link_skips(roles: RoleClients):
+    viewer = roles.client("viewer")
+
+    assert viewer.get(url(roles, source="auto_link", layer="kpi")).status_code == 403
+    assert dismiss(roles, "viewer", source="auto_link", layer="kpi").status_code == 403

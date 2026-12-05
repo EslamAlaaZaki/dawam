@@ -37,8 +37,13 @@ SkippedActionServiceDep = Annotated[SkippedActionService, Depends(skipped_action
 
 
 class SkippedActionOut(BaseModel):
-    action: str = Field(description="What was skipped, e.g. `add_table` or `update_column`.")
-    target: str = Field(description="The object it targets, e.g. `core.dim_customer.email`.")
+    action: str = Field(
+        description="What was skipped, e.g. `add_table`, `update_column` or `link_kpi`."
+    )
+    target: str = Field(
+        description="The object it targets, e.g. `core.dim_customer.email`; for Auto-link the "
+        "KPI's current name."
+    )
     reason: str
     created_at: datetime | None
 
@@ -59,8 +64,9 @@ def list_skipped_actions(
     user: CurrentUser,
     skips: SkippedActionServiceDep,
 ) -> SkippedActionList:
-    """The latest run's skipped actions, empty once dismissed (owners and editors).
-    `layer` is `kpi` for `auto_link`, `core` or `mart` otherwise."""
+    """The latest run's skipped actions, empty once dismissed. A DW generation's or a mapping
+    job's (`layer` `core` or `mart`) for members who edit the DW Schema; Auto-link's (`layer`
+    `kpi`) for members who edit KPIs. 422 `invalid_skipped_scope` for another pairing."""
     return SkippedActionList(items=[_out(s) for s in skips.list(user, workspace_id, source, layer)])
 
 
@@ -72,5 +78,6 @@ def dismiss_skipped_actions(
     user: CurrentUser,
     skips: SkippedActionServiceDep,
 ) -> None:
-    """Hide the list for everyone until a later run skips something (owners and editors)."""
+    """Hide the list for everyone until a later run skips something. The same members and
+    pairings as reading it; 422 `invalid_skipped_scope` otherwise."""
     skips.dismiss(user, workspace_id, source, layer)

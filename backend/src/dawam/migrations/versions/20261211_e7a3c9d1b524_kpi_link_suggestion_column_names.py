@@ -17,6 +17,20 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+BACKFILL = """
+UPDATE kpi_link_suggestions AS s SET column_names = n.names
+FROM (
+    SELECT s2.kpi_id, jsonb_object_agg(c.id::text, t.name || '.' || c.name) AS names
+    FROM kpi_link_suggestions AS s2
+    CROSS JOIN LATERAL jsonb_array_elements_text(s2.columns) AS e(id)
+    JOIN dw_columns AS c ON c.id::text = e.id
+    JOIN dw_tables AS t ON t.id = c.table_id
+    GROUP BY s2.kpi_id
+) AS n
+WHERE s.kpi_id = n.kpi_id
+"""
+
+
 def upgrade() -> None:
     op.add_column(
         "kpi_link_suggestions",
@@ -27,6 +41,9 @@ def upgrade() -> None:
             nullable=False,
         ),
     )
+    # Waiting suggestions take today's names of their columns that still exist, so a later
+    # rename makes them out of date too.
+    op.execute(BACKFILL)
 
 
 def downgrade() -> None:

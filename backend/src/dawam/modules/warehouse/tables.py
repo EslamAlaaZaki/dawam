@@ -517,6 +517,10 @@ class SkippedActionRecord(Base):
     branch or a KPI link."""
     target: Mapped[str] = mapped_column(sa.Text)
     """The object it targets, as the person reads it, e.g. ``core.dim_customer.email``."""
+    object_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
+    """The id of the object it is about, when it has one (Auto-link: the KPI). A run for
+    some objects only replaces their rows by it, and the list reads the KPI's current
+    name."""
     reason: Mapped[str] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     dismissed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

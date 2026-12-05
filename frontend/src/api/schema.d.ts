@@ -1571,8 +1571,9 @@ export interface paths {
         };
         /**
          * List Skipped Actions
-         * @description The latest run's skipped actions, empty once dismissed (owners and editors).
-         *     `layer` is `kpi` for `auto_link`, `core` or `mart` otherwise.
+         * @description The latest run's skipped actions, empty once dismissed. A DW generation's or a mapping
+         *     job's (`layer` `core` or `mart`) for members who edit the DW Schema; Auto-link's (`layer`
+         *     `kpi`) for members who edit KPIs. 422 `invalid_skipped_scope` for another pairing.
          */
         get: operations["listSkippedActions"];
         put?: never;
@@ -1594,7 +1595,8 @@ export interface paths {
         put?: never;
         /**
          * Dismiss Skipped Actions
-         * @description Hide the list for everyone until a later run skips something (owners and editors).
+         * @description Hide the list for everyone until a later run skips something. The same members and
+         *     pairings as reading it; 422 `invalid_skipped_scope` otherwise.
          */
         post: operations["dismissSkippedActions"];
         delete?: never;
@@ -12333,12 +12335,12 @@ export interface components {
         SkippedActionOut: {
             /**
              * Action
-             * @description What was skipped, e.g. `add_table` or `update_column`.
+             * @description What was skipped, e.g. `add_table`, `update_column` or `link_kpi`.
              */
             action: string;
             /**
              * Target
-             * @description The object it targets, e.g. `core.dim_customer.email`.
+             * @description The object it targets, e.g. `core.dim_customer.email`; for Auto-link the KPI's current name.
              */
             target: string;
             /** Reason */

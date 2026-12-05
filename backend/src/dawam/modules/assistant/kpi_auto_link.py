@@ -19,7 +19,7 @@ reply left out, or a reply that isn't readable. The skipped KPIs go back to the 
 their reasons, for at most ``MAX_FIX_ROUNDS`` rounds per batch; it stops early when nothing is
 skipped or a round skips the same again. A KPI left out of a fix round is withdrawn. What is
 still skipped becomes the Link suggestions tab's Skipped list (``SkippedActionService``): a
-run for all KPIs replaces the list, a run for one KPI only that KPI's rows.
+run for all KPIs replaces the list, a run for one KPI only that KPI's rows (by its id).
 """
 
 from __future__ import annotations
@@ -357,12 +357,12 @@ class KpiAutoLinkJobs:
                 task = _fix_task(asked, skips, schema, found.staging, fix + 1)
             skipped += skips
         skipped = list(dict.fromkeys(skipped))  # an unknown id sent again in a fix round
-        rows = [SkippedAction(SKIP_ACTION, s.target, s.reason) for s in skipped]
+        rows = [SkippedAction(SKIP_ACTION, s.target, s.reason, object_id=s.kpi_id) for s in skipped]
         if kpi_id is None:
             self._skips.replace(workspace_id, "auto_link", "kpi", rows)
         else:
-            self._skips.replace_targets(
-                workspace_id, "auto_link", "kpi", [k.name for k in found.kpis], rows
+            self._skips.replace_objects(
+                workspace_id, "auto_link", "kpi", [k.id for k in found.kpis], rows
             )
         ctx.log(f"Done: {linked} linked, {cannot} can't be computed, {len(skipped)} skipped.")
         ctx.set_result(

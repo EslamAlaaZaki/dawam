@@ -2370,6 +2370,34 @@ def test_the_kpi_review_tabs_follow_the_matrix(role: Role, roles: RoleClients):
     assert outcome_of(response.status_code) == KPI_REVIEW.expect[role], response.text[:300]
 
 
+AUTO_LINK_SKIPPED = [
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        "Edit KPIs (Auto-link's skipped KPIs)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "auto_link", "layer": "kpi"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        "Edit KPIs (dismiss Auto-link's skipped KPIs)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "auto_link", "layer": "kpi"},
+    ),
+]
+"""The Link suggestions tab's Skipped list: the same endpoints as the DW tabs' (one row each in
+``ROWS``), for Auto-link's scope, which ``kpi.edit`` guards."""
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize("row", AUTO_LINK_SKIPPED, ids=lambda row: row.matrix)
+def test_auto_link_skipped_follows_the_matrix(row: Row, role: Role, roles: RoleClients):
+    response = send(row, role, roles)
+
+    assert outcome_of(response.status_code) == row.expect[role], response.text[:300]
+
+
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("row", ROWS, ids=str)
 def test_each_role_gets_what_the_matrix_says(row: Row, role: Role, roles: RoleClients):

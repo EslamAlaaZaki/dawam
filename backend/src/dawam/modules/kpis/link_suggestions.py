@@ -15,6 +15,7 @@ reason, and can only be rejected (accepting it is 409 ``suggestion_stale``).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -28,6 +29,7 @@ from dawam.modules.warehouse import (
     SchemaColumn,
     column_layers,
     describe_columns,
+    mart_columns_reading,
     read_schema,
     read_staging_tables,
 )
@@ -36,7 +38,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .links import check_links, described_many, link_ids, schema_version
+from .links import check_links, described_many, higher_layer_problem, link_ids, schema_version
 from .service import Kpi, KpiLink, KpiService, _link_view, _view
 from .tables import (
     CATALOG_STATES,
@@ -135,23 +137,44 @@ def _name(column: SchemaColumn) -> str:
     return f"{column.table_name}.{column.name}"
 
 
-def _out_of_date(db: Session, row: KpiLinkSuggestionRecord, kpi: KpiRecord | None) -> str | None:
-    """Why a waiting suggestion no longer applies, or ``None``: the list and accept share it."""
+@dataclass(frozen=True)
+class _Columns:
+    """The Core and Mart columns some suggestions link, read once (two queries) so every
+    suggestion is checked in memory."""
+
+    found: dict[uuid.UUID, SchemaColumn]
+    higher: dict[uuid.UUID, str]
+    """The Mart column that reads each Core one (``mart_columns_reading``)."""
+
+    @classmethod
+    def read(
+        cls, db: Session, workspace_id: uuid.UUID, rows: Sequence[KpiLinkSuggestionRecord]
+    ) -> _Columns:
+        ids = {uuid.UUID(c) for row in rows for c in row.columns}
+        found = {c.id: c for c in describe_columns(db, workspace_id, ids)}
+        core = [c.id for c in found.values() if c.layer == "core"]
+        return cls(found, mart_columns_reading(db, core) if core else {})
+
+
+def _out_of_date(
+    row: KpiLinkSuggestionRecord, kpi: KpiRecord | None, columns: _Columns
+) -> str | None:
+    """Why a waiting suggestion no longer applies, or ``None``: the list and accept share it.
+    Its KPI left the KPIs tab, or a column it links is gone from Core and Mart, was renamed,
+    or breaks the highest-Layer rule (as ``check_links`` would refuse it)."""
     if kpi is None or kpi.review_state not in CATALOG_STATES:
         return NOT_IN_TAB
-    ids = [uuid.UUID(c) for c in row.columns]
-    if not ids:
-        return None
-    found = {c.id: c for c in describe_columns(db, row.workspace_id, ids)}
     names = row.column_names or {}
-    for i in ids:
+    linked: list[SchemaColumn] = []
+    for i in map(uuid.UUID, row.columns):
         was = names.get(str(i))
-        if i not in found:
+        column = columns.found.get(i)
+        if column is None:
             return f"Column {was or i} was deleted or is no longer in Core or Mart."
-        if was is not None and _name(found[i]) != was:
-            return f"Column {was} was renamed to {_name(found[i])}."
-    _, problem = _column_problem(db, row.workspace_id, ids)
-    return problem
+        if was is not None and _name(column) != was:
+            return f"Column {was} was renamed to {_name(column)}."
+        linked.append(column)
+    return higher_layer_problem(linked, columns.higher)
 
 
 class KpiLinkSuggestionService:
@@ -294,8 +317,8 @@ class KpiLinkSuggestionService:
                 .where(KpiLinkSuggestionRecord.workspace_id == workspace_id)
                 .order_by(sa.func.lower(KpiRecord.name), KpiRecord.id)
             ).all()
-            ids = {uuid.UUID(c) for s, _ in rows for c in s.columns}
-            described = {c.id: c for c in describe_columns(db, workspace_id, ids)}
+            checked = _Columns.read(db, workspace_id, [s for s, _ in rows])
+            described = checked.found
             current_links = described_many(db, workspace_id, [k.id for _, k in rows])
             result = []
             for suggestion, kpi in rows:
@@ -315,7 +338,7 @@ class KpiLinkSuggestionService:
                         suggestion.cannot_compute_reason,
                         list(suggestion.staging_tables or []),
                         [_link_view(c) for c in current_links.get(kpi.id, [])],
-                        _out_of_date(db, suggestion, kpi),
+                        _out_of_date(suggestion, kpi, checked),
                         suggestion.created_at,
                     )
                 )
@@ -333,7 +356,9 @@ class KpiLinkSuggestionService:
             row = db.get(KpiLinkSuggestionRecord, kpi_id)
             if row is None or row.workspace_id != workspace_id:
                 raise _no_suggestion()
-            stale = _out_of_date(db, row, db.get(KpiRecord, kpi_id))
+            stale = _out_of_date(
+                row, db.get(KpiRecord, kpi_id), _Columns.read(db, workspace_id, [row])
+            )
             if stale is not None:
                 raise ApiError(
                     409,
@@ -369,6 +394,9 @@ class KpiLinkSuggestionService:
         accepted = skipped = 0
         for suggestion in self.waiting(user, workspace_id):
             if source_system_id is not None and suggestion.source_system_id != source_system_id:
+                continue
+            if suggestion.out_of_date is not None:  # checked by the read already
+                skipped += 1
                 continue
             try:
                 self.accept(user, workspace_id, suggestion.kpi_id, version=suggestion.version)

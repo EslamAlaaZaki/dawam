@@ -5389,7 +5389,7 @@
           "data-warehouse-model"
         ],
         "summary": "List Skipped Actions",
-        "description": "The latest run's skipped actions, empty once dismissed (owners and editors).\n`layer` is `kpi` for `auto_link`, `core` or `mart` otherwise.",
+        "description": "The latest run's skipped actions, empty once dismissed. A DW generation's or a mapping\njob's (`layer` `core` or `mart`) for members who edit the DW Schema; Auto-link's (`layer`\n`kpi`) for members who edit KPIs. 422 `invalid_skipped_scope` for another pairing.",
         "operationId": "listSkippedActions",
         "parameters": [
           {
@@ -5472,7 +5472,7 @@
           "data-warehouse-model"
         ],
         "summary": "Dismiss Skipped Actions",
-        "description": "Hide the list for everyone until a later run skips something (owners and editors).",
+        "description": "Hide the list for everyone until a later run skips something. The same members and\npairings as reading it; 422 `invalid_skipped_scope` otherwise.",
         "operationId": "dismissSkippedActions",
         "parameters": [
           {
@@ -35665,12 +35665,12 @@
           "action": {
             "type": "string",
             "title": "Action",
-            "description": "What was skipped, e.g. `add_table` or `update_column`."
+            "description": "What was skipped, e.g. `add_table`, `update_column` or `link_kpi`."
           },
           "target": {
             "type": "string",
             "title": "Target",
-            "description": "The object it targets, e.g. `core.dim_customer.email`."
+            "description": "The object it targets, e.g. `core.dim_customer.email`; for Auto-link the KPI's current name."
           },
           "reason": {
             "type": "string",

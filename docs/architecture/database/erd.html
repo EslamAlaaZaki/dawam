@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "e7a3c9d1b524"
+  "f2b6d8a4c917"
  ],
  "modules": [
   {
@@ -16621,6 +16621,21 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "dismissed_at",
      "app_default": null,
      "description": "Set when a member dismissed the list; it then stays hidden for everyone.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "object_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "object_id",
+     "app_default": null,
+     "description": "The id of the object it is about, when it has one (Auto-link: the KPI). A run for\nsome objects only replaces their rows by it, and the list reads the KPI's current\nname.",
      "pk": false,
      "fk": []
     }
