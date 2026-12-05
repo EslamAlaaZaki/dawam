@@ -22659,7 +22659,7 @@
           "edited": {
             "type": "boolean",
             "title": "Edited",
-            "description": "A member changed it by hand since the AI wrote it: a later mapping draft suggests a change to it only as a conflict.",
+            "description": "A member changed it by hand since the AI wrote it: a later mapping draft's change to it is marked ⚠ and overwrites the edit only if accepted.",
             "default": false
           }
         },
@@ -24990,7 +24990,7 @@
             },
             "type": "array",
             "title": "Edited Fields",
-            "description": "The fields a member overrode; a later generation suggests a change to one only as a conflict."
+            "description": "The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted."
           },
           "lookup": {
             "anyOf": [
@@ -25679,7 +25679,7 @@
             },
             "type": "array",
             "title": "Edited Fields",
-            "description": "The fields a member overrode; a later generation suggests a change to one only as a conflict."
+            "description": "The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted."
           },
           "source_tables": {
             "items": {

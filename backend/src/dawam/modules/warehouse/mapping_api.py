@@ -103,8 +103,8 @@ class ColumnMapping(BaseModel):
     version: int = Field(description="0 until first saved.")
     edited: bool = Field(
         False,
-        description="A member changed it by hand since the AI wrote it: a later mapping draft "
-        "suggests a change to it only as a conflict.",
+        description="A member changed it by hand since the AI wrote it: a later mapping draft's "
+        "change to it is marked ⚠ and overwrites the edit only if accepted.",
     )
 
 

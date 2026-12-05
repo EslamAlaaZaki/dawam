@@ -6544,7 +6544,7 @@ export interface components {
             version: number;
             /**
              * Edited
-             * @description A member changed it by hand since the AI wrote it: a later mapping draft suggests a change to it only as a conflict.
+             * @description A member changed it by hand since the AI wrote it: a later mapping draft's change to it is marked ⚠ and overwrites the edit only if accepted.
              * @default false
              */
             edited: boolean;
@@ -7592,7 +7592,7 @@ export interface components {
             pii_note?: string | null;
             /**
              * Edited Fields
-             * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
+             * @description The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted.
              */
             edited_fields?: string[];
             /** @description A Core fact foreign key's lookup, read-only here: edited in Core > Mappings. */
@@ -7872,7 +7872,7 @@ export interface components {
             status: "present" | "source_removed";
             /**
              * Edited Fields
-             * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
+             * @description The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted.
              */
             edited_fields?: string[];
             /**

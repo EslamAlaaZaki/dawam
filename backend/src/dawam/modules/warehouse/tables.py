@@ -284,7 +284,7 @@ class TableMappingRecord(Base):
     )
     """The fields of the table rule a member changed by hand since the AI last wrote it, of
     ``integration_rule``, ``match_keys``:
-    a later mapping draft suggests a change to one only as a conflict."""
+    a later mapping draft's change to one is marked ⚠ and overwrites it only if accepted."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What an accepted mapping suggestion last wrote to the table rule; ``None``: a member made
     it."""
@@ -315,7 +315,7 @@ class MappingBranchRecord(Base):
     )
     """The fields of the branch a member changed by hand since the AI last wrote it, of
     ``driving_input``, ``joins``, ``filters``, ``group_by``, ``having``:
-    a later mapping draft suggests a change to one only as a conflict."""
+    a later mapping draft's change to one is marked ⚠ and overwrites it only if accepted."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What an accepted mapping suggestion last wrote to the branch; ``None``: a member made
     it."""
@@ -368,7 +368,7 @@ class ColumnMappingRecord(Base):
     )
     """The fields of the mapping a member changed by hand since the AI last wrote it, of
     ``mapping_type``, ``sql_expression``, ``lookup``, ``rule_text``:
-    a later mapping draft suggests a change to one only as a conflict."""
+    a later mapping draft's change to one is marked ⚠ and overwrites it only if accepted."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What an accepted mapping suggestion last wrote to the mapping; ``None``: a member made
     it."""
