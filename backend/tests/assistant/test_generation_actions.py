@@ -644,7 +644,22 @@ def test_actions_sent_as_a_json_string_are_read(staged, model, fake_llm):
 
     job = status(staged)["job"]
     assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
-    assert "Invalid arguments for `generate_dw_schema`: actions" in results(fake_llm)[2]
+    assert "`actions` must be a JSON array" in results(fake_llm)[2]
+    assert "starting '[not json'" in results(fake_llm)[2]
+
+
+def test_actions_wrapped_in_an_object_or_sent_alone_are_read():
+    from dawam.modules.assistant.dw_generation import _actions_of
+
+    one = {"action": "add_table", "target": "core.dim_a"}
+    assert _actions_of({}) is None
+    assert _actions_of({"actions": [one]}) == [one]
+    assert _actions_of({"actions": {"actions": [one]}}) == [one]
+    assert _actions_of({"actions": one}) == [one]
+    assert _actions_of({"actions": json.dumps({"actions": [one]})}) == [one]
+    fenced = "```json\n" + json.dumps([one]) + "\n```"
+    assert _actions_of({"actions": fenced}) == [one]
+    assert _actions_of(one) == [one]
 
 
 def test_a_job_log_line_says_why_a_call_failed():
@@ -654,5 +669,5 @@ def test_a_job_log_line_says_why_a_call_failed():
     assert call_line(record("ok", "{}")) == "generate_dw_schema ok"
     failed = record("error", '<data source="tool:x">\nInvalid  arguments:\n actions</data>')
     assert call_line(failed) == "generate_dw_schema error: Invalid arguments: actions"
-    long = call_line(record("error", "x" * 500))
-    assert long.endswith("…") and len(long) == len("generate_dw_schema error: ") + 300
+    long = call_line(record("error", "x" * 600))
+    assert long.endswith("…") and len(long) == len("generate_dw_schema error: ") + 500

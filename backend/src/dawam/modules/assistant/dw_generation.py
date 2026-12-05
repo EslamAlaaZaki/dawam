@@ -23,7 +23,6 @@ a time: a second start is refused (409
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import json
 import time
@@ -237,6 +236,44 @@ def _spec() -> ToolSpec:
         "Nothing is applied: the member reviews each change.",
         schema,
     )
+
+
+def _actions_of(arguments: dict[str, Any]) -> Any:
+    """The answer's actions however the model wrapped them: a list, the list as a JSON
+    string, an object holding `actions`, or one action alone (also at the top level).
+    ``None`` for a call that reads the inputs."""
+    if "actions" in arguments:
+        return _as_list(arguments["actions"])
+    if "action" in arguments:  # one action sent as the arguments themselves
+        return [dict(arguments)]
+    return None
+
+
+def _as_list(value: Any, depth: int = 0) -> Any:
+    if depth > 2:
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("```"):
+            text = text.strip("`").removeprefix("json").strip()
+        try:
+            return _as_list(json.loads(text, strict=False), depth + 1)
+        except ValueError:
+            return value
+    if isinstance(value, dict):
+        if "actions" in value:
+            return _as_list(value["actions"], depth + 1)
+        if "action" in value:
+            return [value]
+    return value
+
+
+def _preview(value: Any) -> str:
+    """What the model sent, short: its kind and its start."""
+    kind = {str: "a string", dict: "an object"}.get(type(value), type(value).__name__)
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = " ".join(text.split())
+    return f"{kind} ({len(text)} characters) starting {text[:150]!r}"
 
 
 def _format(exc: ValidationError) -> str:
@@ -470,7 +507,7 @@ class ScopedDwTools:
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
         if name == GENERATE:
-            return arguments.get("actions") is None
+            return _actions_of(arguments) is None
         return name in LOOKUPS
 
     def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
@@ -478,10 +515,22 @@ class ScopedDwTools:
             return self._tools.execute(name, arguments)  # as the member, authorised again
         if name != GENERATE:
             return ToolOutcome(f"There is no tool called `{name}`.", "error")
-        actions = arguments.get("actions")
-        if isinstance(actions, str):  # some models send the list as a JSON string
-            with contextlib.suppress(ValueError):  # unreadable: the check below names it
-                arguments = {**arguments, "actions": json.loads(actions)}
+        actions = _actions_of(arguments)
+        others = sorted(k for k in arguments if k not in ("actions", "action"))
+        if actions is None and others:
+            return ToolOutcome(
+                f"Invalid arguments for `{name}`: it takes only `actions`, not "
+                + ", ".join(f"`{k}`" for k in others)
+                + ". Leave all out to read the inputs.",
+                "error",
+            )
+        if actions is not None and not isinstance(actions, list):
+            return ToolOutcome(
+                f"Invalid arguments for `{name}`: `actions` must be a JSON array of action "
+                f'objects, like [{{"action": "add_table", ...}}]; got {_preview(actions)}',
+                "error",
+            )
+        arguments = {"actions": actions}
         try:
             args = _JobGenerate.model_validate(arguments)
         except ValidationError as exc:

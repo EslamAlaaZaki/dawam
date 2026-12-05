@@ -411,7 +411,7 @@ class ToolCallRecord:
 
 
 _DATA_TAG = re.compile(r"</?data(?:\s[^>]*)?>")
-CALL_REASON_CHARS = 300
+CALL_REASON_CHARS = 500
 
 
 def call_line(call: ToolCallRecord) -> str:
