@@ -30,16 +30,25 @@ function names(items: { name: string }[]): string {
 
 /**
  * The deleted list (spec §7 "Soft deletes"): soft-deleted Source Systems and DW tables, for
- * owners, who review what the permanent delete takes with it before confirming it.
+ * every member (an editor may soft-delete a table). Only owners review what the permanent
+ * delete takes with it and confirm it.
  */
 export function DeletedObjectsPanel({ workspace }: { workspace: Workspace }) {
-  if (!allows(workspace, "objects.delete")) {
-    return null;
-  }
-  return <DeletedList workspace={workspace} />;
+  return (
+    <DeletedList
+      workspace={workspace}
+      canPurge={allows(workspace, "objects.delete")}
+    />
+  );
 }
 
-function DeletedList({ workspace }: { workspace: Workspace }) {
+function DeletedList({
+  workspace,
+  canPurge,
+}: {
+  workspace: Workspace;
+  canPurge: boolean;
+}) {
   const deleted = useDeletedObjects(workspace.id);
   const [selected, setSelected] = useState<Selected>(null);
 
@@ -64,8 +73,9 @@ function DeletedList({ workspace }: { workspace: Workspace }) {
         Deleted
       </h3>
       <Hint>
-        These are hidden from the model and the score until you delete them
-        permanently.
+        {canPurge
+          ? "These are hidden from the model and the score until you delete them permanently."
+          : "These are hidden from the model and the score until an owner deletes them permanently."}
       </Hint>
       <ul className="flex flex-col gap-2">
         {systems.map((s) => (
@@ -74,13 +84,15 @@ function DeletedList({ workspace }: { workspace: Workspace }) {
             className="flex flex-wrap items-center gap-x-2 gap-y-1"
           >
             Source System {s.name} ({s.code}){" "}
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setSelected({ kind: "system", id: s.id })}
-            >
-              Review {s.name}
-            </Button>
+            {canPurge && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setSelected({ kind: "system", id: s.id })}
+              >
+                Review {s.name}
+              </Button>
+            )}
           </li>
         ))}
         {tables.map((t) => (
@@ -89,13 +101,15 @@ function DeletedList({ workspace }: { workspace: Workspace }) {
             className="flex flex-wrap items-center gap-x-2 gap-y-1"
           >
             Table {t.layer}.{t.name}{" "}
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setSelected({ kind: "table", id: t.id })}
-            >
-              Review {t.name}
-            </Button>
+            {canPurge && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setSelected({ kind: "table", id: t.id })}
+              >
+                Review {t.name}
+              </Button>
+            )}
           </li>
         ))}
       </ul>

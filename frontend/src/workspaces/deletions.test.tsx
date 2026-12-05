@@ -144,12 +144,12 @@ describe("the deleted list", () => {
     );
   });
 
-  it("is not offered to an editor", async () => {
-    const requests = renderApp(backend("editor"), PATH);
+  it("shows an editor the list, without the permanent delete", async () => {
+    renderApp(backend("editor"), PATH);
 
-    expect(await screen.findByRole("heading", { name: "Retail DW" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Deleted" })).not.toBeInTheDocument();
-    expect(requests.some((r) => r.path === `${API}/deleted`)).toBe(false);
+    expect(await screen.findByRole("heading", { name: "Deleted" })).toBeInTheDocument();
+    expect(screen.getByText(/until an owner deletes them permanently/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review CRM" })).not.toBeInTheDocument();
   });
 });
 
