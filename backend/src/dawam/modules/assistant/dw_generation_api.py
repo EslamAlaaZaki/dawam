@@ -35,6 +35,15 @@ class DwGenerationJob(BaseModel):
     suggestions: int | None = Field(
         description="Suggestions the run left in Model > Suggested; null until it succeeded."
     )
+    skipped: int | None = Field(
+        default=None,
+        description="Actions the run skipped (listed under Skipped); null until it succeeded.",
+    )
+    outcome: str | None = Field(
+        default=None,
+        description='The status line, e.g. "3 suggestions, 1 skipped. 2 KPIs not covered: '
+        'A, B"; null until it succeeded.',
+    )
     created_by: uuid.UUID | None
     created_at: datetime
     finished_at: datetime | None
@@ -57,6 +66,8 @@ def _out(job: Job) -> DwGenerationJob:
         status=job.status,  # type: ignore[arg-type]  # the jobs table's CHECK values
         error=job.error,
         suggestions=made if isinstance(made, int) and job.status == "succeeded" else None,
+        skipped=result.get("skipped") if job.status == "succeeded" else None,
+        outcome=result.get("outcome") if job.status == "succeeded" else None,
         created_by=job.created_by,
         created_at=job.created_at,
         finished_at=job.finished_at,

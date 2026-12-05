@@ -7649,6 +7649,16 @@ export interface components {
              * @description Suggestions the run left in Model > Suggested; null until it succeeded.
              */
             suggestions: number | null;
+            /**
+             * Skipped
+             * @description Actions the run skipped (listed under Skipped); null until it succeeded.
+             */
+            skipped?: number | null;
+            /**
+             * Outcome
+             * @description The status line, e.g. "3 suggestions, 1 skipped. 2 KPIs not covered: A, B"; null until it succeeded.
+             */
+            outcome?: string | null;
             /** Created By */
             created_by: string | null;
             /**
@@ -7742,10 +7752,10 @@ export interface components {
             layer: "core" | "mart";
             /**
              * Kind
-             * @description `index`: an index of an existing table; `conflict`: a change to a field the member edited.
+             * @description `index`: an index of an existing table; `change`: changed fields of a table or column, a rename included; `conflict`: a change to a field the member edited; `remove`: a table, column or index to remove.
              * @enum {string}
              */
-            kind: "table" | "date" | "column" | "index" | "change" | "conflict";
+            kind: "table" | "date" | "column" | "index" | "change" | "conflict" | "remove";
             /** Position */
             position: number;
             /**
@@ -7780,6 +7790,8 @@ export interface components {
             index?: components["schemas"]["SuggestedIndex"] | null;
             /** Changes */
             changes: components["schemas"]["SuggestedChange"][];
+            /** @description A removal. */
+            removal?: components["schemas"]["SuggestedRemoval"] | null;
             /** Job Id */
             job_id: string | null;
             /** Created At */
@@ -13552,6 +13564,19 @@ export interface components {
             lookup: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** SuggestedRemoval */
+        SuggestedRemoval: {
+            /**
+             * Reason
+             * @description Why the AI removes it.
+             */
+            reason: string;
+            /**
+             * Also Removes
+             * @description What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links.
+             */
+            also_removes: string[];
         };
         /** SuggestedRule */
         SuggestedRule: {

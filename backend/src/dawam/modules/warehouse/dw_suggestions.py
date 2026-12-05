@@ -71,10 +71,6 @@ from .tables import (
 
 logger = logging.getLogger(__name__)
 
-LINKED_COLUMN_FIELDS = frozenset(
-    {"role", "additivity", "references_table_id", "role_name", "scd_type_override"}
-)
-"""Column fields one suggestion changes together: they are checked together on apply."""
 DERIVED = frozenset({"is_conformed", PROVENANCE, AUDIT_COLUMNS})
 """What DAWAM derives or adds: never a suggested change of its own."""
 
@@ -102,6 +98,8 @@ class DwSuggestion:
     """A new index of an existing table: ``{name, columns, why}``."""
     changes: list[dict[str, Any]] = field(default_factory=list)
     """A change or conflict: ``{field, current, suggested}`` per field."""
+    removal: dict[str, Any] | None = None
+    """A removal: ``{reason, also_removes}``, what accepting it removes with it."""
     job_id: uuid.UUID | None = None
     created_at: datetime | None = None
 
@@ -125,14 +123,10 @@ def _not_found() -> ApiError:
     return ApiError(404, "not_found", "Suggestion not found.")
 
 
-def _split_fields(object_type: str, fields: Mapping[str, Any]) -> list[list[str]]:
-    """One suggestion per changed field; a column's role fields go together."""
+def _split_fields(fields: Mapping[str, Any]) -> list[list[str]]:
+    """One suggestion per object: a rename and the fields it changes are one row (#702)."""
     names = [f for f in fields if f not in DERIVED]
-    if object_type == COLUMN:
-        linked = [f for f in names if f in LINKED_COLUMN_FIELDS]
-        rest = [[f] for f in names if f not in LINKED_COLUMN_FIELDS]
-        return ([linked] if linked else []) + rest
-    return [[f] for f in names]
+    return [names] if names else []
 
 
 def _existing_names(
@@ -143,7 +137,7 @@ def _existing_names(
     table_ids = {
         uuid.UUID(str(i.payload["table_id"]))
         for i in items
-        if i.object_type in (COLUMN, INDEX) and i.operation == "create"
+        if i.object_type in (COLUMN, INDEX) and i.operation in ("create", "delete")
     } | {i.object_id for i in items if i.object_type == TABLE and i.object_id is not None}
     column_ids = {i.object_id for i in items if i.object_type == COLUMN and i.object_id is not None}
     tables: dict[uuid.UUID, str] = {}
@@ -203,6 +197,25 @@ def suggestion_rows(
         return row
 
     for item in items:
+        if item.operation == "delete":
+            if item.object_type == TABLE:
+                table_id, column_name = item.object_id, None
+            else:
+                table_id = uuid.UUID(str(item.payload["table_id"]))
+                column = columns.get(item.object_id) if item.object_type == COLUMN else None
+                column_name = column[2] if column else None
+            if table_id not in tables:
+                continue
+            add(
+                item,
+                kind="remove",
+                table_id=table_id,
+                table_name=tables[table_id],
+                column_name=column_name,
+                payload=dict(item.payload),
+                base_values=None,
+            )
+            continue
         if item.operation == "create" and item.object_type == TABLE:
             builtin = item.payload.get("builtin") is not None
             row = add(
@@ -255,7 +268,7 @@ def suggestion_rows(
                 continue
             table_id, name, column_name = columns[item.object_id]
         base = dict(item.base_values or {})
-        for group in _split_fields(item.object_type, item.payload):
+        for group in _split_fields(item.payload):
             row = add(
                 item,
                 kind="conflict" if item.is_conflict else "change",
@@ -698,6 +711,7 @@ class _Views:
         column: dict[str, Any] | None = None
         index: dict[str, Any] | None = None
         changes: list[dict[str, Any]] = []
+        removal: dict[str, Any] | None = None
         exists = row.table_id in self._kinds
         table_kind = self._kinds.get(row.table_id, "dimension")
         if row.kind == "date":
@@ -731,6 +745,17 @@ class _Views:
                     for i in payload.get("indexes") or []
                 ],
             }
+        elif row.kind == "remove":
+            removal = {
+                "reason": str(payload.get("reason") or ""),
+                "also_removes": list(payload.get("also_removes") or []),
+            }
+            if row.object_type == INDEX:
+                index = self._index(
+                    self._tables.get(row.table_id, row.table_name),
+                    list(payload.get("columns") or []),
+                    "",
+                )
         elif row.kind == "column":
             column = self._column(payload)
         elif row.kind == "index":
@@ -768,6 +793,7 @@ class _Views:
             column=column,
             index=index,
             changes=changes,
+            removal=removal,
             job_id=row.job_id,
             created_at=row.created_at,
         )

@@ -523,7 +523,7 @@ class SkippedActionRecord(Base):
     """Set when a member dismissed the list; it then stays hidden for everyone."""
 
 
-SUGGESTION_KINDS = ("table", "date", "column", "index", "change", "conflict")
+SUGGESTION_KINDS = ("table", "date", "column", "index", "change", "conflict", "remove")
 SUGGESTION_LAYERS = ("core", "mart")
 
 
@@ -539,7 +539,7 @@ class DwSuggestionRecord(Base):
     __table_args__ = (
         sa.CheckConstraint(f"layer IN ({_in(SUGGESTION_LAYERS)})", name="layer"),
         sa.CheckConstraint(f"kind IN ({_in(SUGGESTION_KINDS)})", name="kind"),
-        sa.CheckConstraint("operation IN ('create', 'update')", name="operation"),
+        sa.CheckConstraint("operation IN ('create', 'update', 'delete')", name="operation"),
         sa.Index("ix_dw_suggestions_layer", "data_warehouse_id", "layer"),
     )
 
@@ -551,7 +551,8 @@ class DwSuggestionRecord(Base):
     kind: Mapped[str] = mapped_column(sa.String(16))
     """``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index
     of an existing table), ``change`` or ``conflict`` (a change to a field the user
-    edited)."""
+    edited; a rename and its changes are one row), or ``remove`` (a table, a column or an
+    index to remove, with its reason)."""
     position: Mapped[int] = mapped_column()
     """The order the run proposed it in: dimensions before the facts that need them."""
     table_id: Mapped[uuid.UUID] = mapped_column(index=True)

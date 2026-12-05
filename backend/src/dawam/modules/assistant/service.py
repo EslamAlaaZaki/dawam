@@ -36,7 +36,11 @@ from dawam.modules.llm import (
     WorkspaceAiService,
     in_ai_call_context,
 )
-from dawam.modules.warehouse import DwSuggestionService, MappingSuggestionService
+from dawam.modules.warehouse import (
+    DwSuggestionService,
+    MappingSuggestionService,
+    SkippedActionService,
+)
 from dawam.modules.workspaces import Action, WorkspaceScope, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -441,6 +445,9 @@ class AssistantService:
             users=self._users,
             link_suggestions=KpiLinkSuggestionService(
                 self._engine, workspaces=self._workspaces, kpis=services.kpis, clock=self._clock
+            ),
+            skips=SkippedActionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
             ),
             tools=self._tools,
             timer=self._timer,

@@ -42,6 +42,7 @@ from dawam.modules.warehouse import (
     MappingSuggestionService,
     ModelService,
     ScoreService,
+    SkippedActionService,
     StagingMappingsService,
     ValidationService,
 )
@@ -214,6 +215,7 @@ def build_assistant_service(
                 link_suggestions=KpiLinkSuggestionService(
                     engine, workspaces=workspaces, kpis=kpis, clock=clock
                 ),
+                skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
             ),
             mapping_draft_jobs=MappingDraftJobs(
                 engine,

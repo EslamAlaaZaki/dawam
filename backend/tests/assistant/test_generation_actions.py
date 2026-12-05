@@ -1,0 +1,358 @@
+"""Change-only DW generation (#702): the model answers with actions on objects named by their
+current name; DAWAM skips the invalid ones (and what depends on them) with a reason, drops
+those that change nothing, and gives the model at most 3 fix rounds."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from dawam.modules.assistant.dw_generation import _design
+from dawam.modules.warehouse import ActionPlan, DesignAction, SkippedActionService
+from dawam.modules.warehouse.generation_actions import DEPENDS, MANAGED
+from dawam.modules.workspaces import WorkspaceService
+from tests.assistant.test_generate_dw import (
+    accept,
+    customer,
+    generate_first,
+    generation,
+    rename,
+    results,
+    run,
+    sales,
+    suggested,
+    tables,
+    update,
+)
+from tests.assistant.test_generate_dw import staged as staged  # a fixture
+from tests.assistant.test_jobs import model as model  # a fixture
+from tests.kpis.test_kpis import created
+from tests.roles import RoleClients
+
+TEXT = {"type": "string", "length": 50}
+
+
+def plan(roles: RoleClients, *raw: dict[str, Any], layer: str = "core") -> ActionPlan:
+    """Planning as the job does it, for well-formed actions."""
+    designs = [_design(a) for a in raw]
+    assert all(isinstance(d, DesignAction) for d in designs), designs
+    return generation(roles).plan_actions(
+        roles.user("editor"), roles.workspace_id, designs, layer=layer
+    )
+
+
+def reasons(planned: ActionPlan, count: int) -> list[str | None]:
+    return [planned.skipped.get(i) for i in range(count)]
+
+
+def table(target: str, **spec: Any) -> dict[str, Any]:
+    return {"action": "add_table", "target": target, "table": spec}
+
+
+def column(target: str, **spec: Any) -> dict[str, Any]:
+    return {
+        "action": "add_column",
+        "target": target,
+        "column": {"data_type": TEXT, "role": "attribute", **spec},
+    }
+
+
+def index(target: str, *columns: str, action: str = "add_index") -> dict[str, Any]:
+    return {"action": action, "target": target, "columns": list(columns)}
+
+
+def remove(target: str, reason: str = "Not needed.") -> dict[str, Any]:
+    action = "remove_column" if target.count(".") == 2 else "remove_table"
+    return {"action": action, "target": target, "reason": reason}
+
+
+def dimension(**extra: Any) -> dict[str, Any]:
+    nk = {"name": "region_code", "data_type": TEXT, "role": "nk"}
+    return {"kind": "dimension", "scd_type": 1, "columns": [nk], **extra}
+
+
+def skips(roles: RoleClients, layer: str = "core") -> list[str]:
+    state = roles.app.state
+    clock = state.services.clock
+    service = SkippedActionService(
+        state.engine, workspaces=WorkspaceService(state.engine, clock=clock), clock=clock
+    )
+    found = service.list(roles.user("editor"), roles.workspace_id, "dw_generation", layer)
+    return [f"{s.action} {s.target}" for s in found]
+
+
+def items(planned: ActionPlan) -> list[str]:
+    return [f"{i.operation} {i.label}" for i in planned.plan.items if not i.key.startswith("a:")]
+
+
+# -- each action on its own ------------------------------------------------------------------
+
+
+def test_a_malformed_action_is_skipped_with_what_is_wrong():
+    assert _design({"action": "drop_table", "target": "core.x"}).startswith("Malformed")
+    assert "data_type" in str(_design({"action": "add_column", "target": "core.t.c", "column": {}}))
+    rename_by_update = {"action": "update_column", "target": "core.t.c", "column": {"name": "d"}}
+    assert "rename_column" in str(_design(rename_by_update))
+
+
+def test_a_target_that_is_missing_deleted_or_of_another_layer_is_skipped(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fact = tables(staged)["core.fact_sales"]
+    staged.client("owner").delete(
+        f"/api/v1/workspaces/{staged.workspace_id}/data-warehouse/tables/{fact['id']}"
+    )
+
+    planned = plan(
+        staged,
+        update("core.dim_nobody", description="x"),
+        update("core.fact_sales", description="x"),
+        update("core.dim_customer.nothing", description="x"),
+        update("mart.fact_x", description="x"),
+        update("dim_customer", description="x"),
+    )
+
+    found = reasons(planned, 5)
+    assert found[0] == "There is no table core.dim_nobody."
+    assert found[1] == "core.fact_sales is deleted."
+    assert found[2] == "dim_customer has no column nothing."
+    assert found[3] == "This run changes the Core Layer only."
+    assert "layer.table" in str(found[4])
+
+
+def test_core_actions_in_a_mart_run_are_skipped(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(staged, update("core.dim_customer", description="x"), layer="mart")
+
+    assert planned.skipped == {0: "This run changes the Mart Layer only."}
+
+
+def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        table("core.region", **dimension()),  # no dim_ prefix
+        table(
+            "core.dim_region",
+            **dimension(
+                columns=[{"name": "dw_created_ts", "data_type": TEXT, "role": "attribute"}]
+            ),
+        ),
+        table("core.dim_customer", **dimension()),  # exists
+        rename("core.fact_sales", "dim_customer"),  # another table's name
+        column("core.dim_customer.segment"),  # fine
+    )
+
+    found = reasons(planned, 5)
+    assert "naming rules" in str(found[0])
+    assert "DAWAM adds a column named dw_created_ts" in str(found[1])  # reserved
+    assert "already exists" in str(found[2])
+    assert "has that name" in str(found[3])
+    assert found[4] is None
+    assert "create core.dim_customer.segment" in items(planned)
+
+
+def test_a_design_rule_skips_only_the_action_that_breaks_it(staged, model, fake_llm):
+    fact = {**sales(), "grain": None}
+    del fact["layer"], fact["name"]
+
+    planned = plan(
+        staged,
+        table("core.dim_customer", **{**customer(), "layer": None}),
+        table("core.fact_sales", **fact),
+    )
+
+    assert reasons(planned, 2) == [None, "A fact states its grain and fact type."]
+    assert any(i.endswith("core.dim_customer") for i in items(planned))
+
+
+def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fk = {"role": "fk", "references": "core.region", "data_type": {"type": "bigint"}}
+
+    planned = plan(
+        staged,
+        table("core.region", **dimension()),  # breaks the naming rules
+        column("core.region.region_name"),
+        index("core.region", "region_name"),
+        column("core.fact_sales.region_key", **fk),
+        column("core.dim_customer.segment"),
+    )
+
+    found = reasons(planned, 5)
+    assert "naming rules" in str(found[0])
+    assert found[1:4] == [DEPENDS, DEPENDS, DEPENDS]
+    assert found[4] is None
+
+
+def test_an_action_that_changes_nothing_is_dropped_without_a_word(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        update("core.dim_customer", description="One row per customer version."),
+        index("core.dim_customer", "city"),
+        index("core.dim_customer", "city"),
+        remove("core.fact_sales"),
+        remove("core.fact_sales.amount"),
+    )
+
+    assert planned.skipped == {}
+    assert 2 in planned.dropped and 4 in planned.dropped
+    found = items(planned)
+    assert len(found) == 2, found  # no change for the update, one index, one removal
+    assert found[0].startswith("create core.dim_customer (index") and found[1] == (
+        "delete core.fact_sales"
+    )
+
+
+def test_objects_dawam_manages_are_never_touched(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        update("core.dim_customer.dim_customer_key", description="x"),
+        update("core.dim_customer.scd_valid_from", description="x"),
+        update("core.dim_customer.dw_created_ts", description="x"),
+        update("core.dim_date", description="x"),
+    )
+
+    assert reasons(planned, 4) == [MANAGED] * 4
+
+
+def test_contradictions_in_one_answer_are_skipped(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        remove("core.fact_sales"),
+        update("core.fact_sales", description="x"),
+        rename("core.dim_customer", "dim_client"),
+        rename("core.dim_customer", "dim_buyer"),
+        update("core.dim_customer.city", description="a"),
+        update("core.dim_customer.city", description="b"),
+        remove("core.dim_customer.name"),
+        update("core.dim_customer.name", description="c"),
+    )
+
+    found = reasons(planned, 8)
+    assert all(found), found
+    assert "send one of them" in str(found[0]) and "send one of them" in str(found[1])
+    assert "twice" in str(found[2]) and "twice" in str(found[3])
+    assert "two values for description" in str(found[4])
+    assert "send one of them" in str(found[6]) and "send one of them" in str(found[7])
+
+
+def test_a_later_action_names_a_renamed_object_by_its_current_name(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fk = {"role": "fk", "references": "core.dim_client", "data_type": {"type": "bigint"}}
+
+    planned = plan(
+        staged,
+        rename("core.dim_customer", "dim_client"),
+        update("core.dim_customer", description="Buyers."),  # the current name: kept
+        update("core.dim_client", description="Buyers."),  # the new name: skipped
+        rename("core.dim_customer.city", "town"),
+        index("core.dim_customer", "town"),  # the new name: skipped
+        column("core.fact_sales.buyer_key", role_name="buyer", **fk),  # the new name: skipped
+    )
+
+    found = reasons(planned, 6)
+    assert found[:2] == [None, None] and found[3] is None
+    for i in (2, 4, 5):
+        assert "current name" in str(found[i]), found[i]
+
+
+def test_a_removed_tables_name_is_not_free_in_the_same_answer(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(staged, remove("core.fact_sales"), table("core.fact_sales", **sales()))
+
+    assert planned.skipped.keys() == {1}
+    assert "Deleted list until it is purged" in planned.skipped[1]
+
+
+# -- the job: rows, rounds, skips --------------------------------------------------------------
+
+
+def test_a_rename_and_an_update_of_one_object_are_one_row(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    run(
+        staged,
+        fake_llm,
+        [rename("core.dim_customer", "dim_client"), update("core.dim_customer", scd_type=1)],
+    )
+
+    [row] = suggested(staged)
+    assert row["kind"] == "change"
+    assert {c["field"] for c in row["changes"]} == {"name", "scd_type"}
+    accept(staged, row["id"])
+    assert tables(staged)["core.dim_client"]["scd_type"] == 1
+
+
+def bad(n: int) -> dict[str, Any]:
+    return update(f"core.dim_nobody_{n}", description="x")
+
+
+def test_fix_rounds_stop_after_three(staged, model, fake_llm):
+    job = run(staged, fake_llm, [bad(0)], [bad(1)], [bad(2)], [bad(3)], [bad(4)])
+
+    assert job["status"] == "succeeded"
+    told = results(fake_llm)[1:]
+    assert all(f"Fix round {n} of 3" in told[n - 1] for n in (1, 2, 3))
+    assert "Done" in told[3] and '"finished"' in told[4]
+    assert skips(staged) == ["update_table core.dim_nobody_3"]
+
+
+def test_fix_rounds_stop_early_when_a_round_skips_the_same(staged, model, fake_llm):
+    run(staged, fake_llm, [customer(), bad(0)], [bad(0)], [bad(1)])
+
+    told = results(fake_llm)[1:]
+    assert "Fix round 1 of 3" in told[0] and "Done" in told[1] and '"finished"' in told[2]
+    assert skips(staged) == ["update_table core.dim_nobody_0"]
+
+
+def test_an_empty_fix_round_withdraws_the_skipped_actions(staged, model, fake_llm):
+    job = run(staged, fake_llm, [customer(), bad(0)], [])
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    assert "Done" in results(fake_llm)[2]
+    assert skips(staged) == []
+
+
+def test_a_malformed_action_in_a_fix_round_is_skipped(staged, model, fake_llm):
+    job = run(staged, fake_llm, [customer(), bad(0)], [{"action": "add_table", "target": 3}])
+
+    assert job["status"] == "succeeded" and job["skipped"] == 1
+    assert "Malformed" in results(fake_llm)[2]
+
+
+def test_an_empty_first_answer_means_no_changes(staged, model, fake_llm):
+    run(staged, fake_llm, [customer(), bad(0)], [])
+    assert suggested(staged)
+    created(staged, name="Complaint resolution time", definition="days to resolve complaints")
+
+    job = run(staged, fake_llm, [])
+
+    assert job["status"] == "succeeded"
+    assert job["outcome"] == ("No changes suggested. 1 KPI not covered: Complaint resolution time")
+    assert suggested(staged) == [] and skips(staged) == []
+
+
+def test_skips_are_stored_with_the_kpis_not_covered_and_a_clean_run_clears_them(
+    staged, model, fake_llm
+):
+    created(staged, name="Complaint resolution time", definition="days to resolve complaints")
+
+    job = run(staged, fake_llm, [customer(), sales(), bad(0)], [bad(0)])
+
+    assert job["outcome"] == (
+        "3 suggestions, 1 skipped. 1 KPI not covered: Complaint resolution time"
+    )
+    first = results(fake_llm)[1]
+    assert '"kpis_not_covered"' in first and "Complaint resolution time" in first
+    assert skips(staged) == ["update_table core.dim_nobody_0"]
+
+    run(staged, fake_llm, [customer()])
+    assert skips(staged) == []

@@ -22,11 +22,19 @@ from typing import Any
 
 import pytest
 
-from dawam.modules.assistant.dw_generation import CORE_TASK, JOB_PROMPT, _JobGenerate, _spec
+from dawam.modules.assistant.dw_generation import (
+    CORE_TASK,
+    JOB_PROMPT,
+    _design,
+    _JobGenerate,
+    _spec,
+)
 from dawam.modules.assistant.internal.agent import Finished, ToolOutcome, run_agent
 from dawam.modules.assistant.internal.prompt import SYSTEM_PROMPT
 from dawam.modules.assistant.internal.tools import GENERATION_NOTE
 from dawam.modules.llm import AdapterConfig, Capabilities, Gateway, Message, adapter_for
+from dawam.modules.llm.internal.e2e import adds
+from dawam.modules.warehouse import DesignAction
 from tests.assistant.evals.dw_generation_eval import cases, score
 
 PASS_MARK = 0.6
@@ -44,9 +52,11 @@ def by_name(name: str) -> dict[str, Any]:
 def test_a_reference_is_a_valid_answer_and_scores_full_marks(name: str):
     case = by_name(name)
 
-    answer = _JobGenerate.model_validate({"tables": case["reference"]})
+    answer = _JobGenerate.model_validate({"actions": adds(case["reference"])})
 
-    assert answer.tables and len(answer.tables) == len(case["reference"])
+    designed = [_design(a) for a in answer.actions or []]
+    assert all(isinstance(d, DesignAction) for d in designed), designed
+    assert len(designed) == len(case["reference"])
     assert score(case["reference"], case["reference"]).overall == 1.0
 
 
@@ -97,9 +107,17 @@ class StandIn:
             args = _JobGenerate.model_validate(arguments)
         except Exception as exc:
             return ToolOutcome(f"Invalid arguments: {exc}", "error")
-        if args.tables is None:
+        if args.actions is None:
             return ToolOutcome(json.dumps({**self._case["inputs"], "note": GENERATION_NOTE}), "ok")
-        self.answer = [t.model_dump() for t in args.tables]
+        self.answer = [
+            {
+                **(a.get("table") or {}),
+                "layer": str(a.get("target", "")).partition(".")[0],
+                "name": str(a.get("target", "")).partition(".")[2],
+            }
+            for a in args.actions
+            if isinstance(a, dict) and a.get("action") == "add_table"
+        ]
         return ToolOutcome(json.dumps({"status": "collected"}), "ok")
 
 

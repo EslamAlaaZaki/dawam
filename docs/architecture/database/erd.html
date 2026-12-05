@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "c1d5a7e3f428"
+  "d4e8b2f6a173"
  ],
  "modules": [
   {
@@ -7178,13 +7178,14 @@ a.tlink:hover { text-decoration: underline; }
        "column",
        "index",
        "change",
-       "conflict"
+       "conflict",
+       "remove"
       ]
      },
      "in_orm": true,
      "attribute": "kind",
      "app_default": null,
-     "description": "``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index\nof an existing table), ``change`` or ``conflict`` (a change to a field the user\nedited).",
+     "description": "``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index\nof an existing table), ``change`` or ``conflict`` (a change to a field the user\nedited; a rename and its changes are one row), or ``remove`` (a table, a column or an\nindex to remove, with its reason).",
      "pk": false,
      "fk": []
     },
@@ -7274,7 +7275,8 @@ a.tlink:hover { text-decoration: underline; }
       "source": "CHECK ck_dw_suggestions_operation",
       "values": [
        "create",
-       "update"
+       "update",
+       "delete"
       ]
      },
      "in_orm": true,
@@ -7399,7 +7401,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "kind"
      ],
-     "definition": "CHECK (((kind)::text = ANY ((ARRAY['table'::character varying, 'date'::character varying, 'column'::character varying, 'index'::character varying, 'change'::character varying, 'conflict'::character varying])::text[])))"
+     "definition": "CHECK (((kind)::text = ANY ((ARRAY['table'::character varying, 'date'::character varying, 'column'::character varying, 'index'::character varying, 'change'::character varying, 'conflict'::character varying, 'remove'::character varying])::text[])))"
     },
     {
      "name": "ck_dw_suggestions_layer",
@@ -7415,7 +7417,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "operation"
      ],
-     "definition": "CHECK (((operation)::text = ANY ((ARRAY['create'::character varying, 'update'::character varying])::text[])))"
+     "definition": "CHECK (((operation)::text = ANY ((ARRAY['create'::character varying, 'update'::character varying, 'delete'::character varying])::text[])))"
     },
     {
      "name": "fk_dw_suggestions_data_warehouse_id_data_warehouses",

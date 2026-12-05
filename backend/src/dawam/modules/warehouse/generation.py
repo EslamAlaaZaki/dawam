@@ -47,7 +47,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -96,6 +96,9 @@ from .tables import (
     DwIndexRecord,
     DwTableRecord,
 )
+
+if TYPE_CHECKING:
+    from .generation_actions import ActionPlan, DesignAction
 
 TABLE = "dw_table"
 COLUMN = "dw_column"
@@ -493,16 +496,15 @@ class GenerationService:
                     if layer != "core" or t.layer == "core"
                 ],
                 "date_dimension": {
-                    "handle": model.handle_of[date.id] if date else DATE_HANDLE,
-                    "name": date.name if date else generated_table_name(rules, "date"),
+                    "name": f"core.{date.name}" if date else DATE_HANDLE,
                     "exists": date is not None,
                 },
             }
 
     @staticmethod
     def _existing(model: _Model, table: DwTableRecord) -> dict[str, Any]:
+        names = {t.id: f"{t.layer}.{t.name}" for t in model.tables}
         out: dict[str, Any] = {
-            "handle": model.handle_of[table.id],
             "layer": table.layer,
             "name": table.name,
             "kind": table.kind,
@@ -526,12 +528,11 @@ class GenerationService:
             {
                 k: v
                 for k, v in {
-                    "handle": model.handle_of[c.id],
                     "name": c.name,
                     "type": _type(c.data_type),
                     "role": c.role,
                     "additivity": c.additivity,
-                    "references": model.handle_of.get(c.references_table_id)
+                    "references": names.get(c.references_table_id, "date")
                     if c.references_table_id
                     else None,
                     "role_name": c.role_name,
@@ -548,7 +549,7 @@ class GenerationService:
             if not c.is_system
         ]
         if has_indexes(model.warehouse.target_platform):
-            refs = {c.id: model.handle_of.get(c.id, c.name) for c in model.columns[table.id]}
+            refs = {c.id: c.name for c in model.columns[table.id]}
             out["indexes"] = [
                 {"columns": [refs[i] for i in ids if i in refs]}
                 for _, ids in model.indexes.get(table.id, [])
@@ -593,6 +594,25 @@ class GenerationService:
             if layer is not None:
                 planner.cover(tables, kpis)  # adds to plan.notes
             return replace(plan, layer=layer)
+
+    def plan_actions(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        actions: Sequence[DesignAction],
+        *,
+        layer: str,
+        kpis: Sequence[KpiHint] = (),
+    ) -> ActionPlan:
+        """A Layer run's change-only answer (owners and editors): the plan of its valid
+        actions, and the skipped ones with their reasons (``generation_actions``). Nothing is
+        changed."""
+        from .generation_actions import plan_actions
+
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = self._warehouse(db, workspace_id)
+            return plan_actions(db, warehouse, actions, layer=layer, kpis=kpis)
 
 
 @dataclass

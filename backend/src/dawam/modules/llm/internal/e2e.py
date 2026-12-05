@@ -115,6 +115,18 @@ def core_model(customers: str, orders: str) -> list[dict[str, Any]]:
     ]
 
 
+def adds(tables: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tables as the generator's ``add_table`` actions."""
+    return [
+        {
+            "action": "add_table",
+            "target": f"{t['layer']}.{t['name']}",
+            "table": {k: v for k, v in t.items() if k not in ("layer", "name", "is_conformed")},
+        }
+        for t in tables
+    ]
+
+
 class E2eAdapter(FakeAdapter):
     def __init__(self) -> None:
         # A realistic window: the real tool schemas count against the prompt budget.
@@ -152,7 +164,7 @@ class E2eAdapter(FakeAdapter):
             last = next(m for m in reversed(messages) if m.role == "user")
         if last.role == "user":
             text = (last.content or "").lower()
-            if "without `tables`" in text:  # the job: read the inputs first
+            if "without `actions`" in text:  # the job: read the inputs first
                 return Reply(tool_calls=(ToolCall("read", TOOL, {}),))
             if "generate" in text:  # the chat: hand over to the job
                 return Reply(tool_calls=(ToolCall("start", TOOL, {}),))
@@ -161,6 +173,6 @@ class E2eAdapter(FakeAdapter):
             names = _staging_names(last.content)
             if len(names) == 2:
                 tables = core_model(names["customers"], names["orders"])
-                return Reply(tool_calls=(ToolCall("write", TOOL, {"tables": tables}),))
+                return Reply(tool_calls=(ToolCall("write", TOOL, {"actions": adds(tables)}),))
             return Reply(text="Done.")
         return None

@@ -19,15 +19,18 @@ from dawam.modules.assistant import DW_GENERATE_JOB
 from dawam.modules.assistant.internal.tools import _generated_table, _GenTable
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import LlmError, Reply
+from dawam.modules.llm.internal.e2e import adds
 from dawam.modules.warehouse import GenerationService, KpiHint
 from dawam.modules.warehouse.generation import (
     GENERATOR,
     DwColumnHandler,
     DwTableHandler,
     GenerationPlan,
+    _load,
     _Planner,
 )
 from dawam.modules.warehouse.score_trigger import ScoreScheduler
+from dawam.modules.warehouse.tables import DataWarehouseRecord
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
 from tests.assistant.test_chat import ask, conversation, tool
@@ -142,14 +145,19 @@ def sales(**overrides: Any) -> dict[str, Any]:
     return table | overrides
 
 
+def as_actions(answer: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """An answer as actions: a table (it has a ``layer``) is its ``add_table``."""
+    return [adds([a])[0] if "layer" in a else a for a in answer]
+
+
 def script(fake_llm, *answers: list[dict[str, Any]]) -> None:
     """A generation job whose model reads the inputs, then answers each of ``answers`` in
-    turn (a later one after the tool reported problems)."""
+    turn (a later one is a fix round), as actions."""
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),
         *(
-            Reply(tool_calls=(tool("generate_dw_schema", f"g{n}", tables=tables),))
-            for n, tables in enumerate(answers)
+            Reply(tool_calls=(tool("generate_dw_schema", f"g{n}", actions=as_actions(a)),))
+            for n, a in enumerate(answers)
         ),
         Reply(text="Generated the model."),
     )
@@ -237,12 +245,52 @@ def provenance(roles: RoleClients, table_id: str) -> dict[str, Any]:
     return {"generation_key": row[0], "generated": row[1], "edited_fields": row[2]}
 
 
+def handles(roles: RoleClients) -> dict[str, str]:
+    """The planner's handle of each Core and Mart table and column (``core.t``,
+    ``core.t.c``); the model never sees them."""
+    with Session(roles.app.state.engine) as db:
+        warehouse = db.scalars(
+            sa.select(DataWarehouseRecord).where(
+                DataWarehouseRecord.workspace_id == roles.workspace_id
+            )
+        ).one()
+        model = _load(db, warehouse)
+        out = {f"{t.layer}.{t.name}": model.handle_of[t.id] for t in model.tables}
+        for t in model.tables:
+            for c in model.columns[t.id]:
+                if c.id in model.handle_of:
+                    out[f"{t.layer}.{t.name}.{c.name}"] = model.handle_of[c.id]
+        return out
+
+
+def existing(roles: RoleClients, **kwargs: Any) -> list[dict[str, Any]]:
+    """The inputs' existing tables with the planner's handles, for planning tests."""
+    found = handles(roles)
+    out = []
+    for t in inputs(roles, **kwargs)["existing"]:
+        name = f"{t['layer']}.{t['name']}"
+        columns = [{**c, "handle": found[f"{name}.{c['name']}"]} for c in t.get("columns", [])]
+        out.append({**t, "handle": found[name], "columns": columns})
+    return out
+
+
+def rename(target: str, new_name: str) -> dict[str, Any]:
+    action = "rename_column" if target.count(".") == 2 else "rename_table"
+    return {"action": action, "target": target, "new_name": new_name}
+
+
+def update(target: str, **fields: Any) -> dict[str, Any]:
+    if target.count(".") == 2:
+        return {"action": "update_column", "target": target, "column": fields}
+    return {"action": "update_table", "target": target, "table": fields}
+
+
 def again(roles: RoleClients, of: str = "dim_customer", **overrides: Any) -> dict[str, Any]:
-    """``customer()`` as a regeneration gives it: the table and its columns by handle."""
-    existing = next(t for t in inputs(roles)["existing"] if t["name"] == of)
-    handles = {c["name"]: c["handle"] for c in existing["columns"]}
-    table = customer(handle=existing["handle"])
-    table["columns"] = [{**c, "handle": handles[c["name"]]} for c in table["columns"]]
+    """``customer()`` as the planner reads a regeneration: the table and its columns by
+    handle."""
+    found = handles(roles)
+    table = customer(handle=found[f"core.{of}"])
+    table["columns"] = [{**c, "handle": found[f"core.{of}.{c['name']}"]} for c in table["columns"]]
     return table | overrides
 
 
@@ -291,7 +339,7 @@ def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema"),)),  # the chat
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),  # the job reads the inputs
-        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer(), sales()]),)),
+        Reply(tool_calls=(tool("generate_dw_schema", "g", actions=adds([customer(), sales()])),)),
         Reply(text="Generated."),  # the job's summary
         Reply(text="Generation started."),  # the chat's answer
     )
@@ -457,24 +505,24 @@ def test_a_viewer_cannot_accept_or_reject(staged, model, fake_llm):
     assert response.status_code == 403
 
 
-def test_a_problem_is_reported_to_the_model_which_fixes_it(staged, model, fake_llm):
+def test_a_skipped_action_goes_back_to_the_model_which_fixes_it(staged, model, fake_llm):
     bad = sales(grain=None)
     bad["columns"][3] = {**bad["columns"][3], "additivity": None}
 
-    job = run(staged, fake_llm, [customer(), bad], [customer(), sales()])
+    job = run(staged, fake_llm, [customer(), bad], [sales()])
 
     assert job["status"] == "succeeded"
     first, second = results(fake_llm)[1:]
-    assert '"not_collected"' in first
+    assert '"skipped"' in first and "Fix round 1 of 3" in first
     assert "grain" in first and "additivity" in first
-    assert '"collected"' in second
+    assert '"skipped"' not in second and "Done" in second
     assert len(suggested(staged)) == 3
 
 
 def test_a_job_that_fails_after_a_valid_design_keeps_it(staged, model, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),
-        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer(), sales()]),)),
+        Reply(tool_calls=(tool("generate_dw_schema", "g", actions=adds([customer(), sales()])),)),
         LlmError("bad_request", "The model returned nothing."),
     )
     staged.app.state.services.clock.advance(timedelta(seconds=1))
@@ -502,7 +550,7 @@ def test_an_ai_rename_through_its_handle_stays_a_rename(staged, model, fake_llm)
     before = generate_first(staged, fake_llm)["core.dim_customer"]
     key = provenance(staged, before["id"])["generation_key"]
 
-    run(staged, fake_llm, [again(staged, name="dim_client")])
+    run(staged, fake_llm, [rename("core.dim_customer", "dim_client")])
 
     [row] = suggested(staged)
     assert row["kind"] == "change" and row["table_id"] == before["id"]
@@ -525,7 +573,7 @@ def test_a_new_table_named_like_a_rename_target_is_a_problem(staged, model, fake
 
 def test_a_new_table_may_take_the_name_a_rename_frees(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    old = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    old = next(t for t in existing(staged) if t["name"] == "fact_sales")
     renamed = {**sales(), "name": "fact_orders", "handle": old["handle"]}
     renamed["columns"] = []  # its columns stay as they are
 
@@ -537,7 +585,7 @@ def test_a_new_table_may_take_the_name_a_rename_frees(staged, model, fake_llm):
 
 def test_a_renamed_table_may_reference_a_table_created_in_the_same_plan(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    old = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    old = next(t for t in existing(staged) if t["name"] == "fact_sales")
     shop = {**sales()["columns"][0], "name": "shopper_key", "references": "dim_shopper"}
     renamed = {**sales(), "name": "fact_orders", "handle": old["handle"], "columns": [shop]}
 
@@ -585,12 +633,8 @@ def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
     assert provenance(staged, dim["id"])["edited_fields"] == ["description"]
     assert tables(staged)["core.dim_customer"]["edited_fields"] == ["description"]
 
-    # The AI repeats what it said before: the user's value stands, nothing is suggested.
-    run(staged, fake_llm, [again(staged)])
-    assert suggested(staged) == []
-
     # The AI changes its mind: the override is a conflict; another field is a change.
-    run(staged, fake_llm, [again(staged, description="A buyer.", scd_type=1)])
+    run(staged, fake_llm, [update("core.dim_customer", description="A buyer.", scd_type=1)])
     rows = suggested(staged)
     [plain] = [r for r in rows if r["kind"] == "change"]
     [conflict] = [r for r in rows if r["kind"] == "conflict"]
@@ -609,7 +653,7 @@ def test_conflicts_are_only_the_fields_the_user_edited(staged, model, fake_llm):
     )
 
 
-def test_a_rerun_that_leaves_out_descriptions_never_suggests_blanking_them(staged, model, fake_llm):
+def test_an_update_that_blanks_a_description_suggests_nothing(staged, model, fake_llm):
     described = customer()
     described["columns"] = [
         {**c, "description": "As the customer gave it.", "semantic_type": "city"}
@@ -627,8 +671,8 @@ def test_a_rerun_that_leaves_out_descriptions_never_suggests_blanking_them(stage
     assert city["description"] == "As the customer gave it."
     assert city["semantic_type"] == "city"
 
-    # A rerun of the same design without the descriptions suggests nothing.
-    run(staged, fake_llm, [again(staged, description=""), as_is(staged, "fact_sales")])
+    # An update that leaves a description blank never blanks it.
+    run(staged, fake_llm, [update("core.dim_customer", description="")])
     assert suggested(staged) == []
     columns = {c["name"]: c for c in tables(staged)["core.dim_customer"]["columns"]}
     assert columns["city"]["description"] == "As the customer gave it."
@@ -641,7 +685,7 @@ def test_an_accepted_conflict_takes_the_ai_value_and_ends_the_override(staged, m
         f"{dw(staged)}/tables/{dim['id']}", json={"version": dim["version"], "description": "Mine"}
     )
 
-    run(staged, fake_llm, [again(staged, description="A buyer.")])
+    run(staged, fake_llm, [update("core.dim_customer", description="A buyer.")])
     [conflict] = suggested(staged)
     assert conflict["kind"] == "conflict"
     accept(staged, conflict["id"])
@@ -653,7 +697,7 @@ def test_an_accepted_conflict_takes_the_ai_value_and_ends_the_override(staged, m
 
 def test_a_suggestion_whose_field_changed_since_is_stale(staged, model, fake_llm):
     dim = generate_first(staged, fake_llm)["core.dim_customer"]
-    run(staged, fake_llm, [again(staged, description="A buyer.")])
+    run(staged, fake_llm, [update("core.dim_customer", description="A buyer.")])
     staged.client("editor").patch(
         f"{dw(staged)}/tables/{dim['id']}", json={"version": dim["version"], "description": "Mine"}
     )
@@ -682,9 +726,9 @@ def test_a_table_named_like_one_another_entry_holds_by_handle_is_a_problem(stage
 
 def test_a_column_sent_without_a_handle_is_the_column_of_that_name(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
+    dim = next(t for t in existing(staged) if t["name"] == "dim_customer")
 
-    planned = plan(staged, [customer(handle=existing["handle"])])
+    planned = plan(staged, [customer(handle=dim["handle"])])
 
     assert not any(i.operation == "create" and i.object_type == "dw_column" for i in planned.items)
     assert not any(str(i.payload.get("name", "")).endswith("_2") for i in planned.items)
@@ -719,20 +763,13 @@ def test_kpis_no_fact_measures_come_back_as_notes_not_problems(staged, model, fa
 
 def test_a_new_column_of_an_existing_table_is_one_suggestion(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    read = inputs(staged)
-    dim = next(t for t in read["existing"] if t["name"] == "dim_customer")
-    columns = [
-        {"handle": c["handle"], "name": c["name"], "data_type": c["type"], "role": c["role"]}
-        for c in dim["columns"]
-        if c["role"] != "sk"
-    ]
-    segment = {
-        "name": "segment",
-        "data_type": {"type": "string", "length": 20},
-        "role": "attribute",
-    }
+    segment = {"data_type": {"type": "string", "length": 20}, "role": "attribute"}
 
-    run(staged, fake_llm, [customer(handle=dim["handle"], columns=[*columns, segment])])
+    run(
+        staged,
+        fake_llm,
+        [{"action": "add_column", "target": "core.dim_customer.segment", "column": segment}],
+    )
 
     [row] = suggested(staged)
     assert row["kind"] == "column" and row["column_name"] == "segment"
@@ -913,11 +950,12 @@ def test_a_rerun_suggests_the_keys_type_for_a_mismatched_core_foreign_key(staged
             {"t": fact["id"]},
         )
 
-    run(staged, fake_llm, [again(staged), as_is(staged, "fact_sales")])
+    change = {"action": "update_column", "target": "core.fact_sales.dim_customer_key"}
+    run(staged, fake_llm, [{**change, "column": {"description": "The buyer."}}])
 
     [row] = [r for r in suggested(staged) if r["kind"] == "change"]
     assert row["column_name"] == "dim_customer_key"
-    assert [c["field"] for c in row["changes"]] == ["data_type"]
+    assert {c["field"] for c in row["changes"]} == {"data_type", "description"}
     accept(staged, row["id"])
     assert fk_types(staged, "core.fact_sales")["dim_customer_key"] == "bigint"
 
@@ -1040,7 +1078,7 @@ def test_two_foreign_keys_to_one_dimension_need_role_names(staged):
 def as_is(roles: RoleClients, of: str, **overrides: Any) -> dict[str, Any]:
     """An existing table as a regeneration describes it unchanged: by handle, with its
     columns by handle (DAWAM's own left out)."""
-    table = next(t for t in inputs(roles)["existing"] if t["name"] == of)
+    table = next(t for t in existing(roles) if t["name"] == of)
     spec = {
         k: v
         for k, v in {
@@ -1355,7 +1393,7 @@ def test_a_new_foreign_key_to_a_dimension_the_table_already_references_is_a_prob
     staged, model, fake_llm
 ):
     generate_first(staged, fake_llm)
-    fact = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    fact = next(t for t in existing(staged) if t["name"] == "fact_sales")
     home = {**sales()["columns"][0], "name": "home_customer_key", "role_name": "home"}
 
     found = problems(staged, [{**sales(), "handle": fact["handle"], "columns": [home]}])
@@ -1367,7 +1405,7 @@ def test_a_new_foreign_key_to_a_dimension_the_table_already_references_is_a_prob
 
 def test_role_playing_foreign_keys_with_two_roles_are_allowed(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    fact = next(t for t in inputs(staged)["existing"] if t["name"] == "fact_sales")
+    fact = next(t for t in existing(staged) if t["name"] == "fact_sales")
     ship = {**sales()["columns"][1], "name": "ship_date_key", "role_name": "ship_date"}
 
     planned = plan(staged, [{**sales(), "handle": fact["handle"], "columns": [ship]}])
@@ -1424,7 +1462,7 @@ def test_an_existing_hand_made_design_regenerates_and_gains_dawams_audit_columns
         role="fk",
         references_table_id=dim["id"],
     )
-    read = {t["name"]: t for t in inputs(staged)["existing"]}
+    read = {t["name"]: t for t in existing(staged)}
     # The member's own audit column is theirs, not one DAWAM added.
     assert "dw_created_ts" not in read["dim_customer"]["dawam_columns"]
     as_is = [

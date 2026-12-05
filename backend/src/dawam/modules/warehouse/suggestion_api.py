@@ -79,12 +79,21 @@ class SuggestedChange(BaseModel):
     suggested: Any = Field(description="The AI's value.")
 
 
+class SuggestedRemoval(BaseModel):
+    reason: str = Field(description="Why the AI removes it.")
+    also_removes: list[str] = Field(
+        description="What accepting removes with it: columns, indexes, foreign keys in other "
+        "tables, mappings and KPI links."
+    )
+
+
 class DwSuggestionOut(BaseModel):
     id: uuid.UUID
     layer: ModelLayer = Field(description="The Layer whose run suggested it.")
-    kind: Literal["table", "date", "column", "index", "change", "conflict"] = Field(
-        description="`index`: an index of an existing table; `conflict`: a change to a field "
-        "the member edited."
+    kind: Literal["table", "date", "column", "index", "change", "conflict", "remove"] = Field(
+        description="`index`: an index of an existing table; `change`: changed fields of a "
+        "table or column, a rename included; `conflict`: a change to a field the member "
+        "edited; `remove`: a table, column or index to remove."
     )
     position: int
     table_id: uuid.UUID
@@ -100,6 +109,7 @@ class DwSuggestionOut(BaseModel):
     column: SuggestedColumn | None
     index: SuggestedIndex | None = Field(default=None, description="A new index.")
     changes: list[SuggestedChange]
+    removal: SuggestedRemoval | None = Field(default=None, description="A removal.")
     job_id: uuid.UUID | None
     created_at: datetime | None
 

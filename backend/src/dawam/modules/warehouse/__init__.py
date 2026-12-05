@@ -199,6 +199,8 @@ from .generation import (
     GenerationService,
     KpiHint,
 )
+from .generation_actions import ACTIONS as GENERATION_ACTIONS
+from .generation_actions import ActionPlan, DesignAction
 from .lineage_graph import LineageEdge, LineageNode, lineage_edges, lineage_nodes
 from .lineage_sql import DIALECTS as SQL_DIALECTS
 from .lineage_sql import Renames, rename_in_sql, sql_reads
@@ -277,6 +279,7 @@ from .score_trigger import touch as touch_score
 from .score_trigger import uninstall as uninstall_score_recalculation
 from .scoring import DesignKpi
 from .service import DataWarehouse, DataWarehouseService, DateDimension, LayerSchemas, NamingRules
+from .skipped_actions import SkippedAction, SkippedActionService
 from .sql_transpile import Transpiled
 from .sql_transpile import transpile as transpile_sql
 from .staging_mappings import StagingMappingsService
@@ -285,12 +288,14 @@ from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
+    "GENERATION_ACTIONS",
     "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_KEY",
     "PLATFORM_PROFILES",
     "RENAMED_ENTITY_TYPES",
     "SQL_DIALECTS",
     "TARGET_PLATFORMS",
+    "ActionPlan",
     "AiEvaluation",
     "BrokenBranch",
     "ColumnMappingHandler",
@@ -303,6 +308,7 @@ __all__ = [
     "DdlService",
     "DdlServiceDep",
     "DeletedDwTable",
+    "DesignAction",
     "DesignKpi",
     "DraftBranch",
     "DraftColumn",
@@ -373,6 +379,8 @@ __all__ = [
     "ScoreService",
     "SheetFormat",
     "SheetLayer",
+    "SkippedAction",
+    "SkippedActionService",
     "StagingColumnHandler",
     "StagingDeletion",
     "StagingFlag",

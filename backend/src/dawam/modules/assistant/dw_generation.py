@@ -4,11 +4,15 @@
 An owner or editor presses **Generate Core layer** on Core > Model, or **Generate Mart layer**
 on Mart > Model (``start``). The Assistant's ``generate_dw_schema`` starts the
 same jobs, with the same checks. A ``dw_generate`` job (``run`` is its handler) runs the agent
-loop as that member: the model reads the inputs with ``generate_dw_schema`` (no ``tables``),
-looks up what helps, then sends the whole Layer's model in ``tables``;
-``GenerationService.plan`` checks it and the model fixes what it reports. When the job ends,
+loop as that member: the model reads the inputs with ``generate_dw_schema`` (no ``actions``),
+looks up what helps, then sends only the changes, as ``actions`` naming objects by their
+current name (#702). ``GenerationService.plan_actions`` keeps the valid ones and skips the
+invalid ones with their dependents; the model gets at most ``MAX_FIX_ROUNDS`` fix rounds, each
+with only the skipped actions (the first also lists the KPIs not covered). When the job ends,
 the plan is stored as suggestions (``DwSuggestionService.replace``) for the member to accept or
-reject in Model > Suggested. Nothing in the model changes until then; no Change Set is made.
+reject in Model > Suggested, and what stayed skipped as the Layer's skipped actions
+(``SkippedActionService.replace``). Nothing in the model changes until then; no Change Set is
+made. A job that fails after an answer keeps its valid actions.
 
 A Core run writes Core suggestions only (and the built-in date dimension when a fact needs it
 and there is none). A Mart run writes Mart suggestions only, reads the Core Layer as it is
@@ -24,7 +28,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from pydantic import BaseModel, Field, ValidationError
@@ -42,10 +46,17 @@ from dawam.modules.jobs import (
 from dawam.modules.kpis import KpiLinkSuggestionService, KpiService
 from dawam.modules.llm import Message, RoleService, ToolSpec, WorkspaceAiService
 from dawam.modules.warehouse import (
+    GENERATION_ACTIONS,
+    DesignAction,
     DwSuggestionService,
+    GeneratedColumn,
+    GeneratedIndex,
+    GeneratedTable,
     GenerationPlan,
     GenerationService,
     KpiHint,
+    SkippedAction,
+    SkippedActionService,
     has_indexes,
 )
 from dawam.modules.workspaces import Action, WorkspaceService
@@ -59,8 +70,8 @@ from .internal.tools import (
     INDEX_NOTE,
     ToolRegistry,
     _drop_titles,
-    _generated_table,
-    _GenTable,
+    _GenIndex,
+    _GenLookup,
     _json,
 )
 
@@ -73,61 +84,270 @@ LOOKUPS = frozenset(
     {"search_workspace", "get_object", "get_relationships", "search_documents", "list_kpis"}
 )
 
+MAX_FIX_ROUNDS = 3
+
 JOB_PROMPT = """\
 
 
 Background job, DW generation:
-- You design one Layer of the Data Warehouse, named in the task.
-- First call generate_dw_schema without `tables` to read the inputs. Look up source tables, \
+- You change one Layer of the Data Warehouse, named in the task.
+- First call generate_dw_schema without `actions` to read the inputs. Look up source tables, \
 relationships or documents with your other tools where that helps.
-- Then call generate_dw_schema once with the whole design in `tables`. If it lists problems, \
-fix them and call it again with the whole design.
-- If the result's `notes` list KPIs your design can't compute, add the facts they need from \
-Staging, or say in one line why the data isn't there. Notes do not block: do not loop on them.
+- Then call generate_dw_schema once with `actions`: only the changes, never an unchanged \
+object; when nothing needs to change, send an empty list (`actions: []`). Whatever you \
+leave out stays as it is. Name every existing object by its current name \
+(core.dim_customer, core.dim_customer.city), even one another action of the answer renames; \
+name a table or column you add by its own name.
+- DAWAM keeps the valid actions and skips the invalid ones, with everything that depends on \
+them. If it lists skipped actions, send corrected versions of those only (the kept ones stay \
+kept), at most 3 times. Leave out an action you can't fix: it is withdrawn (an empty list \
+withdraws them all).
 - `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
-checks): cover them.
-- Your design is not applied: the member accepts or rejects each change it makes.
+checks): cover them. KPIs listed as not covered are information: add the facts they need from \
+Staging, or leave them.
+- Nothing is applied: the member accepts or rejects each change.
 - Finish with one short sentence.\
 """
 
-READ_FIRST = " First call generate_dw_schema without `tables` to read the inputs."
+READ_FIRST = " First call generate_dw_schema without `actions` to read the inputs."
 CORE_TASK = (
     "Generate the Data Warehouse's Core Layer: Kimball facts and dimensions from the staging "
-    "tables, the Source Schemas, the KPIs and the documents. Send every Core table you want, "
-    "existing ones by their handle; describe no Mart table." + READ_FIRST
+    "tables, the Source Schemas, the KPIs and the documents. Send only the changes to the "
+    "Core Layer, as actions; change no Mart table." + READ_FIRST
 )
 MART_TASK = (
     "Generate the Data Warehouse's Mart Layer: facts and aggregates for the KPIs, built on "
     "the Core Layer as it is (read it in `existing`; you cannot change it). A Mart table "
-    "references Mart dimensions or Core dimensions; never copy a Core dimension. Send every "
-    "Mart table you want, existing ones by their handle; describe no Core table." + READ_FIRST
+    "references Mart dimensions or Core dimensions; never copy a Core dimension. Send only "
+    "the changes to the Mart Layer, as actions; change no Core table." + READ_FIRST
 )
+
+_Role = Literal["sk", "nk", "fk", "measure", "attribute", "degenerate_dimension", "audit"]
+
+
+class _ColumnSpec(BaseModel):
+    """A column to add (name, data_type and role at least), or the fields of one to change."""
+
+    name: str | None = Field(
+        default=None, max_length=128, description="add_table only: the column's name."
+    )
+    data_type: dict[str, Any] | None = Field(
+        default=None, description="`{type, length?, precision?, scale?}`; see the note."
+    )
+    role: _Role | None = None
+    is_nullable: bool | None = None
+    additivity: Literal["additive", "semi_additive", "non_additive"] | None = Field(
+        default=None, description="Required for a measure."
+    )
+    scd_type_override: Literal[0, 1, 2] | None = None
+    references: str | None = Field(
+        default=None,
+        max_length=300,
+        description="A foreign key's dimension: its current name (core.dim_customer), the "
+        "name of a table this answer adds, or `date`.",
+    )
+    role_name: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=4000)
+    semantic_type: str | None = Field(default=None, max_length=64)
+    lookup: _GenLookup | None = Field(default=None, description="A new Core fact FK's lookup.")
+
+
+class _TableSpec(BaseModel):
+    """A table to add (kind and columns at least), or the fields of one to change."""
+
+    kind: Literal["fact", "dimension", "bridge"] | None = Field(
+        default=None, description="add_table only."
+    )
+    description: str | None = Field(default=None, max_length=4000)
+    grain: str | None = Field(default=None, max_length=1000)
+    fact_type: (
+        Literal["transactional", "periodic_snapshot", "accumulating_snapshot", "factless"] | None
+    ) = None
+    is_aggregate: bool | None = None
+    scd_type: Literal[0, 1, 2] | None = None
+    columns: list[_ColumnSpec] | None = Field(
+        default=None, max_length=300, description="add_table only."
+    )
+    indexes: list[_GenIndex] | None = Field(
+        default=None, max_length=30, description="add_table only; DAWAM names them."
+    )
+
+
+class _Action(BaseModel):
+    action: Literal[GENERATION_ACTIONS]  # type: ignore[valid-type]
+    target: str = Field(
+        min_length=1,
+        max_length=400,
+        description="The object by its current name: core.dim_customer, or "
+        "core.dim_customer.city for a column. add_table and add_column: the new name. An "
+        "index action: its table.",
+    )
+    new_name: str | None = Field(
+        default=None, max_length=128, description="A rename: the new name, without its Layer."
+    )
+    table: _TableSpec | None = Field(
+        default=None, description="add_table: the table; update_table: only what changes."
+    )
+    column: _ColumnSpec | None = Field(
+        default=None, description="add_column: the column; update_column: only what changes."
+    )
+    columns: list[str] | None = Field(
+        default=None,
+        max_length=16,
+        description="An index action: the index's columns, in order.",
+    )
+    why: str = Field(default="", max_length=300, description="add_index: why it helps.")
+    reason: str = Field(
+        default="", max_length=1000, description="remove_table, remove_column: why."
+    )
 
 
 class _JobGenerate(BaseModel):
-    tables: list[_GenTable] | None = Field(
+    actions: list[Any] | None = Field(
         default=None,
         max_length=300,
-        description="Leave out to read the inputs. Then the whole design of this run.",
+        description="Leave out to read the inputs. Then only the changes, as actions.",
     )
 
 
-def _problem_line(problems: Sequence[Any]) -> str:
-    """The job log's line for a design that was not collected."""
-    first = "; ".join(str(p) for p in problems[:2])[:300]
-    return f"not collected: {len(problems)} problems: {first}"
+class _JobGenerateSpec(BaseModel):
+    actions: list[_Action] | None = Field(
+        default=None,
+        max_length=300,
+        description="Leave out to read the inputs. Then only the changes, as actions.",
+    )
 
 
 def _spec() -> ToolSpec:
-    schema = _JobGenerate.model_json_schema()
+    schema = _JobGenerateSpec.model_json_schema()
     _drop_titles(schema)
     return ToolSpec(
         GENERATE,
-        "Read the inputs of this run (leave out `tables`), then send its whole design in "
-        "`tables`: DAWAM checks it and lists any problem to fix. Nothing is applied: the "
-        "member reviews each change.",
+        "Read the inputs of this run (leave out `actions`), then send only its changes in "
+        "`actions`: DAWAM keeps the valid ones and lists any it skipped, with the reason. "
+        "Nothing is applied: the member reviews each change.",
         schema,
     )
+
+
+def _format(exc: ValidationError) -> str:
+    return (
+        "Malformed: "
+        + "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'action'}: {e['msg']}" for e in exc.errors()
+        )[:300]
+    )
+
+
+def _column(spec: _ColumnSpec, name: str | None) -> GeneratedColumn | str:
+    if not name or spec.data_type is None or spec.role is None:
+        return "A new column gives its name, data_type and role."
+    return GeneratedColumn(
+        name=name,
+        data_type=spec.data_type,
+        role=spec.role,
+        is_nullable=True if spec.is_nullable is None else spec.is_nullable,
+        additivity=spec.additivity,
+        scd_type_override=spec.scd_type_override,
+        references=spec.references,
+        role_name=spec.role_name,
+        description=spec.description or "",
+        semantic_type=spec.semantic_type,
+        lookup=spec.lookup.model_dump() if spec.lookup else None,
+    )
+
+
+def _design(raw: Any) -> DesignAction | str:
+    """The model's action as DAWAM checks it, or why its format is wrong."""
+    try:
+        a = _Action.model_validate(raw)
+    except ValidationError as exc:
+        return _format(exc)
+    layer, _, rest = a.target.partition(".")
+    if a.action == "add_table":
+        t = a.table
+        if t is None or t.kind is None:
+            return "add_table gives `table` with its kind and columns."
+        columns = []
+        for c in t.columns or []:
+            column = _column(c, c.name)
+            if isinstance(column, str):
+                return column
+            columns.append(column)
+        return DesignAction(
+            a.action,
+            a.target,
+            table=GeneratedTable(
+                layer=layer.lower(),
+                name=rest,
+                kind=t.kind,
+                description=t.description or "",
+                grain=t.grain,
+                fact_type=t.fact_type,
+                is_aggregate=bool(t.is_aggregate),
+                scd_type=t.scd_type,
+                columns=columns,
+                indexes=[GeneratedIndex(i.columns, i.why) for i in t.indexes or []],
+            ),
+        )
+    if a.action == "add_column":
+        if a.column is None:
+            return "add_column gives `column`: its data_type and role."
+        column = _column(a.column, a.target.rpartition(".")[2])
+        if isinstance(column, str):
+            return column
+        return DesignAction(a.action, a.target, column=column)
+    fields: dict[str, Any] = {}
+    if a.action == "update_table" and a.table is not None:
+        fields = a.table.model_dump(exclude_unset=True)
+        if fields.keys() & {"kind", "columns", "indexes"}:
+            return (
+                "update_table changes the table's own fields; a table keeps its kind, and its "
+                "columns and indexes have their own actions."
+            )
+    if a.action == "update_column" and a.column is not None:
+        fields = a.column.model_dump(exclude_unset=True)
+        if "name" in fields:
+            return "Rename a column with rename_column."
+        if "lookup" in fields:
+            return "A lookup is drafted only for a new column; change its mapping instead."
+    return DesignAction(
+        a.action,
+        a.target,
+        new_name=a.new_name,
+        fields=fields,
+        columns=list(a.columns or []),
+        why=a.why,
+        reason=a.reason,
+    )
+
+
+def _shown(raw: Any) -> tuple[str, str]:
+    """An action's ``(action, target)`` as the skipped list shows it, even a malformed one."""
+    if isinstance(raw, Mapping):
+        return str(raw.get("action") or "unknown")[:64], str(raw.get("target") or "")[:400]
+    return "unknown", ""
+
+
+def uncovered_text(kpis: Sequence[str]) -> str:
+    """``N KPIs not covered: …``, or nothing when the design covers every KPI."""
+    if not kpis:
+        return ""
+    noun = "KPI" if len(kpis) == 1 else "KPIs"
+    return f"{len(kpis)} {noun} not covered: {', '.join(kpis)}"
+
+
+def outcome_text(made: int, skipped: int, uncovered: Sequence[str]) -> str:
+    """The run's status line: what it suggested and skipped, ending with the KPIs the
+    design still can't compute."""
+    if not made and not skipped:
+        text = "No changes suggested"
+    else:
+        text = f"{made} {'suggestion' if made == 1 else 'suggestions'}"
+    if skipped:
+        text += f", {skipped} skipped"
+    gaps = uncovered_text(uncovered)
+    return f"{text}. {gaps}" if gaps else f"{text}."
 
 
 @dataclass(frozen=True)
@@ -149,8 +369,10 @@ def _unavailable(reason: str) -> ApiError:
 
 class ScopedDwTools:
     """A job's bound tools narrowed to the lookups and this run's ``generate_dw_schema``,
-    whose Layer the job pins. The last plan the model sent without problems is
-    kept."""
+    whose Layer the job pins. The valid actions of every round are kept, and planned
+    together; the skipped ones go back to the model for at most ``MAX_FIX_ROUNDS`` fix
+    rounds (each sends only them), fewer when a round skips nothing or the same as the last.
+    """
 
     def __init__(
         self,
@@ -171,14 +393,20 @@ class ScopedDwTools:
         self._workspace_id = workspace_id
         self._layer = layer
         self.plan: GenerationPlan | None = None
-        self.last_result = ""  # the job log's line for the last design the model sent
+        self.skips: list[SkippedAction] = []
+        self.uncovered: list[str] = []  # the KPIs the design still can't compute
+        self.last_result = ""  # the job log's line for the last answer the model sent
+        self._kept: list[Any] = []  # the valid actions so far, as the model sent them
+        self._skipped: list[tuple[Any, str]] = []  # the last round's skips and why
+        self._rounds = 0
+        self.done = False
 
     def specs(self) -> Sequence[ToolSpec]:
         return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
         if name == GENERATE:
-            return arguments.get("tables") is None
+            return arguments.get("actions") is None
         return name in LOOKUPS
 
     def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
@@ -238,7 +466,7 @@ class ScopedDwTools:
 
     def _generate(self, args: _JobGenerate) -> dict[str, Any]:
         layer = self._layer
-        if args.tables is None:
+        if args.actions is None:
             inputs = self._generation.inputs(self._user, self._workspace_id, layer=layer)
             kpis = self._kpis.list(self._user, self._workspace_id, limit=100)
             inputs["kpis"] = [
@@ -256,39 +484,90 @@ class ScopedDwTools:
                 INDEX_NOTE if has_indexes(str(inputs["platform"])) else ""
             )
             return inputs
-        try:
-            plan = self._generation.plan(
-                self._user,
-                self._workspace_id,
-                [_generated_table(t) for t in args.tables],
-                layer=layer,
-                kpis=[
-                    KpiHint(k.name, f"{k.formula_text or ''} {k.definition or ''}")
-                    for k in self._kpis.list(self._user, self._workspace_id, limit=100).items
-                ],
-            )
-        except ApiError as exc:
-            if exc.code != "invalid_generation":
-                raise
-            problems = (exc.details or {}).get("problems", [])
-            self.last_result = _problem_line(problems)
+        if self.done:
             return {
-                "status": "not_collected",
-                "problems": problems,
-                "note": f"{exc.message} Nothing was collected; call again with the whole design.",
+                "status": "finished",
+                "note": "This run's answer is complete. Finish with one short sentence.",
             }
-        self.plan = plan
-        self.last_result = f"collected ({len(plan.items)} changes)"
-        return {
-            "status": "collected",
-            "changes": len(plan.items),
-            "conflicts": plan.conflicts,
-            "notes": [
-                {"code": n.code, "object": n.object, "message": n.message} for n in plan.notes
+        return self._write(list(args.actions))
+
+    def _write(self, actions: list[Any]) -> dict[str, Any]:
+        """One round: the new actions with the kept ones, checked and planned together."""
+        fix = self._rounds  # 0: the first answer
+        self._rounds += 1
+        new = [a for a in actions if a not in self._kept]  # a kept action sent again
+        batch = [*self._kept, *new]
+        skipped: list[tuple[Any, str]] = []
+        designs: list[DesignAction] = []
+        where: list[int] = []
+        for n, raw in enumerate(batch):
+            design = _design(raw)
+            if isinstance(design, str):
+                skipped.append((raw, design))
+            else:
+                designs.append(design)
+                where.append(n)
+        result = self._generation.plan_actions(
+            self._user,
+            self._workspace_id,
+            designs,
+            layer=self._layer,
+            kpis=[
+                KpiHint(k.name, f"{k.formula_text or ''} {k.definition or ''}")
+                for k in self._kpis.list(self._user, self._workspace_id, limit=100).items
             ],
-            "note": "When the job ends these become suggestions the member accepts or rejects; "
-            "nothing has changed. Calling again replaces them.",
+        )
+        skipped += [(batch[where[k]], why) for k, why in sorted(result.skipped.items())]
+        self._kept = [
+            batch[where[k]]
+            for k in range(len(designs))
+            if k not in result.skipped and k not in result.dropped
+        ]
+        # A skipped action the model does not send again is withdrawn: an empty fix round
+        # withdraws them all, and ends the rounds.
+        same = {(*_shown(r), w) for r, w in skipped} == {(*_shown(r), w) for r, w in self._skipped}
+        self.done = not skipped or (fix > 0 and same) or fix >= MAX_FIX_ROUNDS
+        self._skipped = skipped
+        plan = result.plan
+        self.plan = plan
+        self.skips = [SkippedAction(*_shown(raw), why) for raw, why in skipped]
+        self.uncovered = [n.object for n in plan.notes if n.code == "kpi_not_covered"]
+        self.last_result = (
+            f"round {fix + 1}: {len(self._kept)} actions kept, {len(skipped)} skipped"
+        )
+        out: dict[str, Any] = {
+            "status": "collected",
+            "kept": len(self._kept),
+            "changes": len(plan.items),
         }
+        if skipped:
+            out["skipped"] = [{"action": raw, "reason": why} for raw, why in skipped]
+        notes = [
+            {"code": n.code, "object": n.object, "message": n.message}
+            for n in plan.notes
+            if n.code != "kpi_not_covered"
+        ]
+        if notes:
+            out["notes"] = notes
+        if fix == 0 and self.uncovered:
+            out["kpis_not_covered"] = [
+                {"kpi": n.object, "message": n.message}
+                for n in plan.notes
+                if n.code == "kpi_not_covered"
+            ]
+        if self.done:
+            out["note"] = (
+                "Done: the kept actions become suggestions the member accepts or rejects"
+                + ("; the skipped ones stay skipped" if skipped else "")
+                + ". Finish with one short sentence."
+            )
+        else:
+            out["note"] = (
+                f"Fix round {fix + 1} of {MAX_FIX_ROUNDS}: send corrected versions of the "
+                "skipped actions only (leave out one you can't fix); the kept actions stay "
+                "kept. KPIs not covered are information only."
+            )
+        return out
 
 
 class DwGenerationJobs:
@@ -308,6 +587,7 @@ class DwGenerationJobs:
         kpis: KpiService,
         users: Callable[[uuid.UUID], User | None],
         link_suggestions: KpiLinkSuggestionService | None = None,
+        skips: SkippedActionService | None = None,
         tools: ToolRegistry | None = None,
         timer: Callable[[], float] = time.monotonic,
         max_tool_calls: int = MAX_TOOL_CALLS,
@@ -322,6 +602,7 @@ class DwGenerationJobs:
         self._suggestions = suggestions
         self._kpis = kpis
         self._link_suggestions = link_suggestions
+        self._skips = skips
         self._users = users
         self._tools = tools
         self._timer = timer
@@ -414,8 +695,10 @@ class DwGenerationJobs:
         made = int((result or {}).get("suggestions", 0))
         where = f"{LAYER_LABELS[layer]} layer"
         noun = "suggestion" if made == 1 else "suggestions"
+        uncovered = str((result or {}).get("uncovered") or "")
         return FinishedNotice(
-            f"{where}: {made} {noun}. Nothing changes until you accept them.",
+            f"{where}: {made} {noun}. Nothing changes until you accept them."
+            + (f" {uncovered}" if uncovered else ""),
             f"dw_{layer}_suggestions",
             uuid.UUID(str(params["workspace_id"])),
         )
@@ -485,11 +768,22 @@ class DwGenerationJobs:
                     redact_text(finished.error_message or "The assistant could not finish.")
                 )
             error = redact_text(finished.error_message or "The assistant could not finish.")
-            ctx.log(
-                f"The AI stopped early ({error}); kept the last design it sent without problems."
-            )
+            ctx.log(f"The AI stopped early ({error}); kept the valid actions it sent.")
         if tools.plan is None:
-            raise RuntimeError("The AI ended without a design that DAWAM could check.")
+            raise RuntimeError("The AI ended without an answer that DAWAM could check.")
         ids = self._suggestions.replace(workspace_id, tools.plan, layer=layer, job_id=ctx.job_id)
-        ctx.log(f"Done: {len(ids)} suggestions.")
-        ctx.set_result({"suggestions": len(ids), "layer": layer})
+        for skip in tools.skips:
+            ctx.log(f"Skipped {skip.action} {skip.target}: {skip.reason}")
+        if self._skips is not None:  # a run that skips nothing clears the list
+            self._skips.replace(workspace_id, "dw_generation", layer, tools.skips)  # type: ignore[arg-type]
+        outcome = outcome_text(len(ids), len(tools.skips), tools.uncovered)
+        ctx.log(f"Done: {outcome}")
+        ctx.set_result(
+            {
+                "suggestions": len(ids),
+                "skipped": len(tools.skips),
+                "layer": layer,
+                "outcome": outcome,
+                "uncovered": uncovered_text(tools.uncovered),
+            }
+        )

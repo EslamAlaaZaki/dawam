@@ -25125,6 +25125,30 @@
             "title": "Suggestions",
             "description": "Suggestions the run left in Model > Suggested; null until it succeeded."
           },
+          "skipped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped",
+            "description": "Actions the run skipped (listed under Skipped); null until it succeeded."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome",
+            "description": "The status line, e.g. \"3 suggestions, 1 skipped. 2 KPIs not covered: A, B\"; null until it succeeded."
+          },
           "created_by": {
             "anyOf": [
               {
@@ -25342,10 +25366,11 @@
               "column",
               "index",
               "change",
-              "conflict"
+              "conflict",
+              "remove"
             ],
             "title": "Kind",
-            "description": "`index`: an index of an existing table; `conflict`: a change to a field the member edited."
+            "description": "`index`: an index of an existing table; `change`: changed fields of a table or column, a rename included; `conflict`: a change to a field the member edited; `remove`: a table, column or index to remove."
           },
           "position": {
             "type": "integer",
@@ -25434,6 +25459,17 @@
             },
             "type": "array",
             "title": "Changes"
+          },
+          "removal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedRemoval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A removal."
           },
           "job_id": {
             "anyOf": [
@@ -38349,6 +38385,29 @@
           "lookup"
         ],
         "title": "SuggestedMapping"
+      },
+      "SuggestedRemoval": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Why the AI removes it."
+          },
+          "also_removes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Also Removes",
+            "description": "What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "also_removes"
+        ],
+        "title": "SuggestedRemoval"
       },
       "SuggestedRule": {
         "properties": {

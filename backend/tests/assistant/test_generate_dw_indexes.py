@@ -17,7 +17,6 @@ from tests.assistant.test_generate_dw import (
     CUSTOMERS,
     accept,
     accept_all,
-    again,
     customer,
     dw,
     generate_first,
@@ -35,6 +34,23 @@ from tests.assistant.test_jobs import model as model  # a fixture
 
 def ix(*columns: str, why: str = "Filtered on.") -> dict[str, Any]:
     return {"columns": list(columns), "why": why}
+
+
+def add_ix(*columns: str, why: str = "Filtered on.") -> dict[str, Any]:
+    """An ``add_index`` on core.dim_customer."""
+    return {
+        "action": "add_index",
+        "target": "core.dim_customer",
+        "columns": list(columns),
+        "why": why,
+    }
+
+
+SEGMENT = {
+    "action": "add_column",
+    "target": "core.dim_customer.segment",
+    "column": {"data_type": {"type": "string", "length": 20}, "role": "attribute"},
+}
 
 
 def indexes(roles, name: str) -> list[dict[str, Any]]:
@@ -89,7 +105,7 @@ def test_a_new_tables_indexes_come_with_it_and_are_applied_as_the_generators(
 def test_an_existing_table_gets_one_suggestion_per_index_it_lacks(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
-    run(staged, fake_llm, [again(staged, indexes=[ix("city"), ix("name", "city", why="KPI")])])
+    run(staged, fake_llm, [add_ix("city"), add_ix("name", "city", why="KPI")])
 
     rows = suggested(staged)
     assert [(r["kind"], r["index"]["name"]) for r in rows] == [
@@ -108,15 +124,8 @@ def test_an_existing_table_gets_one_suggestion_per_index_it_lacks(staged, model,
 
 def test_an_index_on_a_suggested_column_needs_that_column(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    segment = {
-        "name": "segment",
-        "data_type": {"type": "string", "length": 20},
-        "role": "attribute",
-    }
-    table = again(staged)
-    table["columns"].append(segment)
 
-    run(staged, fake_llm, [table | {"indexes": [ix("segment", "city")]}])
+    run(staged, fake_llm, [SEGMENT, add_ix("segment", "city")])
 
     column, index = suggested(staged)
     assert column["kind"] == "column" and index["kind"] == "index"
@@ -129,14 +138,7 @@ def test_an_index_on_a_suggested_column_needs_that_column(staged, model, fake_ll
 
 def test_accepting_the_column_first_lets_its_index_apply(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    segment = {
-        "name": "segment",
-        "data_type": {"type": "string", "length": 20},
-        "role": "attribute",
-    }
-    table = again(staged)
-    table["columns"].append(segment)
-    run(staged, fake_llm, [table | {"indexes": [ix("segment")]}])
+    run(staged, fake_llm, [SEGMENT, add_ix("segment")])
 
     accept_all(staged)
 
@@ -144,22 +146,30 @@ def test_accepting_the_column_first_lets_its_index_apply(staged, model, fake_llm
     assert index["name"] == "ix_dim_customer_segment"
 
 
-def test_a_rerun_never_removes_an_index_and_never_suggests_one_it_has(staged, model, fake_llm):
+def test_an_index_the_table_has_is_never_suggested_and_only_remove_index_removes_one(
+    staged, model, fake_llm
+):
     generate_first(staged, fake_llm)
-    run(staged, fake_llm, [again(staged, indexes=[ix("city")])])
+    run(staged, fake_llm, [add_ix("city")])
     accept_all(staged)
 
-    run(staged, fake_llm, [again(staged, indexes=[ix("city")])])
+    run(staged, fake_llm, [add_ix("city")])
     assert suggested(staged) == []
-    run(staged, fake_llm, [again(staged)])  # left out: no change
-
-    assert suggested(staged) == []
+    run(staged, fake_llm, [update_dim()])  # left out: no change
     assert [i["name"] for i in indexes(staged, "core.dim_customer")] == ["ix_dim_customer_city"]
+
+    run(
+        staged,
+        fake_llm,
+        [{"action": "remove_index", "target": "core.dim_customer", "columns": ["city"]}],
+    )
+    [row] = suggested(staged)
+    assert row["kind"] == "remove" and row["index"]["columns"] == ["city"]
 
 
 def test_an_index_the_user_reordered_is_not_suggested_again(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    run(staged, fake_llm, [again(staged, indexes=[ix("name", "city")])])
+    run(staged, fake_llm, [add_ix("name", "city")])
     accept_all(staged)
     detail = tables(staged)["core.dim_customer"]
     [index] = detail["indexes"]
@@ -170,14 +180,14 @@ def test_an_index_the_user_reordered_is_not_suggested_again(staged, model, fake_
     )
     assert response.status_code == 200, response.text
 
-    run(staged, fake_llm, [again(staged, indexes=[ix("name", "city")])])
+    run(staged, fake_llm, [add_ix("name", "city")])
 
     assert suggested(staged) == []
 
 
 def test_a_generated_index_a_user_deleted_may_be_suggested_again(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    run(staged, fake_llm, [again(staged, indexes=[ix("city")])])
+    run(staged, fake_llm, [add_ix("city")])
     accept_all(staged)
     detail = tables(staged)["core.dim_customer"]
     response = staged.client("editor").delete(
@@ -185,13 +195,17 @@ def test_a_generated_index_a_user_deleted_may_be_suggested_again(staged, model, 
     )
     assert response.status_code == 204, response.text
 
-    run(staged, fake_llm, [again(staged, indexes=[ix("city"), ix("name")])])
+    run(staged, fake_llm, [add_ix("city"), add_ix("name")])
 
     # No tombstones: the deleted index comes back with the new one.
     assert sorted(r["index"]["name"] for r in suggested(staged)) == [
         "ix_dim_customer_city",
         "ix_dim_customer_name",
     ]
+
+
+def update_dim() -> dict[str, Any]:
+    return {"action": "update_table", "target": "core.dim_customer", "table": {"scd_type": 2}}
 
 
 def test_an_index_on_no_column_is_a_problem(staged):
@@ -222,7 +236,7 @@ def test_the_inputs_carry_existing_indexes_and_the_source_indexes_of_staging_tab
     staged, model, fake_llm
 ):
     generate_first(staged, fake_llm)
-    run(staged, fake_llm, [again(staged, indexes=[ix("name", "city")])])
+    run(staged, fake_llm, [add_ix("name", "city")])
     accept_all(staged)
     with staged.app.state.engine.begin() as connection:
         source, system = connection.execute(
@@ -253,8 +267,7 @@ def test_the_inputs_carry_existing_indexes_and_the_source_indexes_of_staging_tab
     read = inputs(staged)
 
     dim = next(t for t in read["existing"] if t["name"] == "dim_customer")
-    handles = {c["name"]: c["handle"] for c in dim["columns"]}
-    assert dim["indexes"] == [{"columns": [handles["name"], handles["city"]]}]
+    assert dim["indexes"] == [{"columns": ["name", "city"]}]  # by name, no handles
     staging = next(t for t in read["staging"] if t["name"] == CUSTOMERS)
     assert staging["source_indexes"] == [{"columns": ["customer_no"], "unique": True}]
 
