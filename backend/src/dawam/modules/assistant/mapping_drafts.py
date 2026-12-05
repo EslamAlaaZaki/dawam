@@ -107,7 +107,7 @@ source tables, relationships or documents with your other tools where that helps
 - Then call draft_mappings with `drafts` for the tables you read. DAWAM keeps the valid \
 branches and skips an invalid one whole (one bad column skips its branch), with the table \
 rule that depends on it. If it lists skipped ones, send each such table again with corrected \
-versions of the skipped branches (and rule) only; the kept ones stay kept. At most 3 times per \
+versions of the skipped branches (and rule) only; the kept ones stay kept. At most twice per \
 table. Leave out what you can't fix: a table sent with `branches: []` then withdraws them.
 - A branch of an existing name that leaves a column unmapped is skipped: map it, or use \
 not_in_branch.
