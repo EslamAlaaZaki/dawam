@@ -86,7 +86,6 @@ from .model_service import (
 )
 from .naming import check_column_name, check_table_name
 from .platforms import max_identifier_length, platform_profile
-from .regeneration import table_inputs
 from .service import NamingRules
 from .staging_naming import stable_hash
 from .tables import (
@@ -192,8 +191,6 @@ class GenerationPlan:
     """``ai`` for a first generation, ``regeneration`` once generated objects exist."""
     items: list[ProposedItem]
     notes: list[GenerationNote] = field(default_factory=list)
-    table_id: uuid.UUID | None = None
-    """Set for a regeneration of only this table (story 98a)."""
     layer: str | None = None
     """Set for a run of one Layer."""
 
@@ -319,36 +316,6 @@ def _load(db: Session, warehouse: DataWarehouseRecord) -> _Model:
     )
 
 
-def _scoped_table(model: _Model, ref: str) -> DwTableRecord:
-    """The Core or Mart table a table-scoped regeneration is limited to: by handle, by
-    ``layer.name`` or by a name only one table has. 422 ``invalid_generation``."""
-    found = model.by_handle.get(ref)
-    if not isinstance(found, DwTableRecord):
-        wanted = ref.strip().lower()
-        matches = [
-            t for t in model.tables if wanted in (t.name.lower(), f"{t.layer}.{t.name}".lower())
-        ]
-        found = matches[0] if len(matches) == 1 else None
-    if found is None or found.kind == "generated":
-        raise _invalid(
-            f"No single Core or Mart fact, dimension or bridge is {ref!r}; give its handle or "
-            "its layer and name."
-        )
-    return found
-
-
-def _mapping_inputs(db: Session, table_id: uuid.UUID) -> list[str]:
-    """What a table's mapping reads now, as ``table.column``: the user's mapping decisions
-    a table-scoped regeneration follows."""
-    ids = table_inputs(db, table_id)
-    rows = db.execute(
-        sa.select(DwTableRecord.name, DwColumnRecord.name)
-        .join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
-        .where(DwColumnRecord.id.in_(ids))
-    )
-    return sorted(f"{t}.{c}" for t, c in rows)
-
-
 def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
@@ -456,41 +423,22 @@ class GenerationService:
 
     # -- reading --------------------------------------------------------------------
 
-    def find_table(
-        self, user: User, workspace_id: uuid.UUID, ref: str
-    ) -> tuple[uuid.UUID, str, str]:
-        """The id, Layer and name of the Core or Mart table a one-table regeneration names:
-        by id, ``layer.name`` or a name only one table has (owners and editors). 404
-        ``not_set_up``; 422 ``invalid_generation``."""
-        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
-        with Session(self._engine) as db:
-            model = _load(db, self._warehouse(db, workspace_id))
-            by_id = {str(t.id): t for t in model.tables}
-            found = by_id.get(ref.strip()) or _scoped_table(model, ref)
-            if found.kind == "generated":
-                raise _invalid(f"DAWAM maintains {found.layer}.{found.name}; it is not generated.")
-            return found.id, found.layer, found.name
-
     def inputs(
         self,
         user: User,
         workspace_id: uuid.UUID,
         *,
-        table: str | None = None,
         layer: str | None = None,
     ) -> dict[str, Any]:
         """What the generator reads (owners and editors): the target platform and naming
         rules, the staging tables, the existing Core and Mart objects behind handles, the
-        date dimension and the generated objects users deleted. With ``table`` (a handle,
-        ``layer.name`` or name), also the one table a regeneration is limited to and what
-        its mapping reads (``regenerate_only``). With ``layer``, a run of that Layer: Core
-        sees the Core tables; Mart sees Mart and, to reference, Core as it is. 404
-        ``not_set_up``; 422 ``invalid_generation`` for an unknown ``table``."""
+        date dimension and the generated objects users deleted. With ``layer``, a run of that
+        Layer: Core sees the Core tables; Mart sees Mart and, to reference, Core as it is.
+        404 ``not_set_up``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db:
             warehouse = self._warehouse(db, workspace_id)
             model = _load(db, warehouse)
-            only = _scoped_table(model, table) if table is not None else None
             staging = db.execute(
                 sa.select(DwTableRecord, DwColumnRecord)
                 .join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
@@ -549,18 +497,6 @@ class GenerationService:
                     "name": date.name if date else generated_table_name(rules, "date"),
                     "exists": date is not None,
                 },
-                **(
-                    {
-                        "regenerate_only": {
-                            "handle": model.handle_of[only.id],
-                            "layer": only.layer,
-                            "name": only.name,
-                            "mapping_inputs": _mapping_inputs(db, only.id),
-                        }
-                    }
-                    if only is not None
-                    else {}
-                ),
             }
 
     @staticmethod
@@ -627,17 +563,15 @@ class GenerationService:
         workspace_id: uuid.UUID,
         tables: Sequence[GeneratedTable],
         *,
-        table: str | None = None,
         layer: str | None = None,
         kpis: Sequence[KpiHint] = (),
     ) -> GenerationPlan:
         """The items that bring the DW Schema to the model's ``tables`` (owners
         and editors). Nothing is changed. 422 ``invalid_generation`` lists every problem the
         model must fix (a fact without a grain, a measure without an additivity, a foreign
-        key to nothing); notes report what DAWAM decided on its own. With ``table`` the
-        regeneration is limited to that one existing table: ``tables`` describes only it,
-        by its handle. With ``layer`` the run changes that Layer only: ``tables`` holds its
-        tables, and the other Layer is left as it is."""
+        key to nothing); notes report what DAWAM decided on its own. With ``layer`` the run
+        changes that Layer only: ``tables`` holds its tables, and the other Layer is left as
+        it is."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         if not tables:
             raise _invalid("Describe at least one table.")
@@ -646,13 +580,7 @@ class GenerationService:
         with Session(self._engine) as db:
             warehouse = self._warehouse(db, workspace_id)
             model = _load(db, warehouse)
-            only = _scoped_table(model, table) if table is not None else None
-            if only is not None and [t.handle for t in tables] != [model.handle_of[only.id]]:
-                raise _invalid(
-                    f"This regeneration is limited to {only.layer}.{only.name}: describe only "
-                    f"that table, with its handle {model.handle_of[only.id]!r}."
-                )
-            if layer is not None and only is None:
+            if layer is not None:
                 wrong = [f"{t.layer}.{t.name}" for t in tables if t.layer != layer]
                 if wrong:
                     raise _invalid(
@@ -660,13 +588,11 @@ class GenerationService:
                         f"{layer} tables.",
                         [f"{w}: not a {layer} table." for w in wrong],
                     )
-            only_id = only.id if only is not None else None
-            planner = _Planner(db, model, scoped=only is not None, layer=layer)
+            planner = _Planner(db, model, layer=layer)
             plan = planner.plan(tables)
-            if layer is not None and only is None:
+            if layer is not None:
                 planner.cover(tables, kpis)  # adds to plan.notes
-            plan = replace(plan, layer=only.layer if only is not None else layer)
-            return replace(plan, table_id=only_id) if only_id is not None else plan
+            return replace(plan, layer=layer)
 
 
 @dataclass
@@ -700,13 +626,9 @@ class _Target:
 
 
 class _Planner:
-    def __init__(
-        self, db: Session, model: _Model, *, scoped: bool = False, layer: str | None = None
-    ) -> None:
+    def __init__(self, db: Session, model: _Model, *, layer: str | None = None) -> None:
         self._db = db
         self._model = model
-        self._scoped = scoped
-        """A regeneration of one table: the other existing tables are left as they are."""
         self._layer = layer
         """A run of one Layer: the other Layer's tables get only what DAWAM derives
         (``is_conformed``), which is recomputed after an accept, never suggested."""
@@ -825,12 +747,11 @@ class _Planner:
             for spec, record in matched:
                 if record is not None and record.layer == layer and record.id not in freeing:
                     items += self._update_table(spec, record, targets)
-            if not self._scoped:
-                for table in model.tables:
-                    if table.layer == layer and table.id not in planned:
-                        items += self._untouched_table(
-                            table, derived_only=self._layer not in (None, layer)
-                        )
+            for table in model.tables:
+                if table.layer == layer and table.id not in planned:
+                    items += self._untouched_table(
+                        table, derived_only=self._layer not in (None, layer)
+                    )
         items = self._unconform_last(self._after_conformed(items))
         if not self._problems:
             self._dry_run(items)
@@ -919,8 +840,8 @@ class _Planner:
             if target.kind != "dimension":
                 continue
             target.derived_conformed = len(refs.get(target.id, ())) >= 2
-            if target.keeps_conformed or (self._scoped and target.id not in in_plan):
-                # A member's flag stands; a one-table regeneration changes no other table.
+            if target.keeps_conformed:
+                # A member's flag stands.
                 assert target.record is not None
                 target.is_conformed = target.record.is_conformed
             else:

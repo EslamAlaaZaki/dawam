@@ -19605,70 +19605,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate": {
-      "post": {
-        "tags": [
-          "data-warehouse-model"
-        ],
-        "summary": "Regenerate Dw Table",
-        "description": "Regenerate one Core or Mart table with the AI, as a background job in its Layer's run\nslot (owners and editors): its suggestions replace only that table's pending ones. As\nstarting a Layer; 422 `invalid_generation` for a table DAWAM maintains.",
-        "operationId": "regenerateDwTable",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "dw_table_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Dw Table Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DwGenerationJob"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}": {
       "get": {
         "tags": [
@@ -24992,7 +24928,7 @@
           "title": {
             "type": "string",
             "title": "Title",
-            "description": "E.g. \"Generate the Core layer\" or \"Regenerate core.dim_x\"."
+            "description": "E.g. \"Generate the Core layer\"."
           },
           "status": {
             "type": "string",
@@ -25029,18 +24965,6 @@
             ],
             "title": "Suggestions",
             "description": "Suggestions the run left in Model > Suggested; null until it succeeded."
-          },
-          "table": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Table",
-            "description": "A one-table run's table, as `layer.name`."
           },
           "created_by": {
             "anyOf": [
@@ -25079,7 +25003,6 @@
           "status",
           "error",
           "suggestions",
-          "table",
           "created_by",
           "created_at",
           "finished_at"

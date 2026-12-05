@@ -327,7 +327,7 @@ class DwSuggestionService:
         job_id: uuid.UUID | None = None,
     ) -> list[uuid.UUID]:
         """Store a run's plan as the Layer's pending suggestions: they replace every
-        pending one of the Layer, or for a one-table run only that table's. The new ids."""
+        pending one of the Layer. The new ids."""
         with Session(self._engine) as db, db.begin():
             warehouse = self._warehouse(db, workspace_id)
             if warehouse is None:
@@ -336,36 +336,12 @@ class DwSuggestionService:
                 DwSuggestionRecord.data_warehouse_id == warehouse.id,
                 DwSuggestionRecord.layer == layer,
             )
-            if plan.table_id is not None:
-                gone = gone.where(DwSuggestionRecord.table_id == plan.table_id)
-            removed = {str(i) for i in db.scalars(gone.returning(DwSuggestionRecord.id))}
-            if plan.table_id is not None and removed:
-                # The Layer's other rows no longer wait on the ones this run replaced.
-                for other in db.scalars(
-                    sa.select(DwSuggestionRecord).where(
-                        DwSuggestionRecord.data_warehouse_id == warehouse.id,
-                        DwSuggestionRecord.layer == layer,
-                    )
-                ):
-                    if removed & set(other.depends_on):
-                        other.depends_on = [d for d in other.depends_on if d not in removed]
-            start = 0
-            if plan.table_id is not None:
-                start = (
-                    db.scalar(
-                        sa.select(sa.func.max(DwSuggestionRecord.position) + 1).where(
-                            DwSuggestionRecord.data_warehouse_id == warehouse.id,
-                            DwSuggestionRecord.layer == layer,
-                        )
-                    )
-                    or 0
-                )
+            db.execute(gone)
             rows = suggestion_rows(
                 db, warehouse, plan, layer=layer, at=self._clock(), job_id=job_id
             )
             for row in rows:
                 row.data_warehouse_id = warehouse.id
-                row.position += start
                 db.add(row)
             return [r.id for r in rows]
 

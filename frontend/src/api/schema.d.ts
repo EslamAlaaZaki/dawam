@@ -5318,28 +5318,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Regenerate Dw Table
-         * @description Regenerate one Core or Mart table with the AI, as a background job in its Layer's run
-         *     slot (owners and editors): its suggestions replace only that table's pending ones. As
-         *     starting a Layer; 422 `invalid_generation` for a table DAWAM maintains.
-         */
-        post: operations["regenerateDwTable"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}": {
         parameters: {
             query?: never;
@@ -7612,7 +7590,7 @@ export interface components {
             job_id: string;
             /**
              * Title
-             * @description E.g. "Generate the Core layer" or "Regenerate core.dim_x".
+             * @description E.g. "Generate the Core layer".
              */
             title: string;
             /**
@@ -7630,11 +7608,6 @@ export interface components {
              * @description Suggestions the run left in Model > Suggested; null until it succeeded.
              */
             suggestions: number | null;
-            /**
-             * Table
-             * @description A one-table run's table, as `layer.name`.
-             */
-            table: string | null;
             /** Created By */
             created_by: string | null;
             /**
@@ -27156,47 +27129,6 @@ export interface operations {
             path: {
                 workspace_id: string;
                 layer: "core" | "mart";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DwGenerationJob"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    regenerateDwTable: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                dw_table_id: string;
             };
             cookie?: never;
         };

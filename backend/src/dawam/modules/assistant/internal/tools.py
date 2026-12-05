@@ -3512,13 +3512,7 @@ class _GenTable(BaseModel):
 class _GenerateDwSchema(BaseModel):
     layer: Literal["core", "mart"] | None = Field(
         default=None,
-        description="The Layer to generate: core first; mart once Core has an accepted fact. "
-        "Leave out with `table`.",
-    )
-    table: str | None = Field(
-        default=None,
-        max_length=300,
-        description="Regenerate only this existing Core or Mart table (`layer.name`).",
+        description="The Layer to generate: core first; mart once Core has an accepted fact.",
     )
 
 
@@ -3538,17 +3532,14 @@ def _generated_table(table: _GenTable) -> GeneratedTable:
 
 def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
     """Starts a DW generation job, the same start as the Generate Core layer and Generate
-    Mart layer buttons (or Regenerate this table); the member accepts or rejects each
+    Mart layer buttons; the member accepts or rejects each
     suggestion in that Layer's Model > Suggested, so no Change Set. A run already going is
     reported, not raised."""
     jobs = ctx.services.dw_generation
     if jobs is None:
         raise ApiError(409, "dw_generation_unavailable", "DW generation is not available here.")
     try:
-        if args.table:
-            job = jobs.regenerate(ctx.user, ctx.workspace_id, args.table)
-        else:
-            job = jobs.start(ctx.user, ctx.workspace_id, args.layer or "core")
+        job = jobs.start(ctx.user, ctx.workspace_id, args.layer or "core")
     except ApiError as exc:
         if exc.code != "dw_generation_running":
             raise
@@ -3564,12 +3555,12 @@ def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
     label = layer.title()
     note = (
         "A background job is generating "
-        + (job.title.removeprefix("Regenerate ") if args.table else f"the {label} Layer")
+        + f"the {label} Layer"
         + f". Nothing has changed yet: the member accepts or rejects each suggestion in "
         f"{label} > Model > Suggested. Tell them it started and where to review; do not wait "
         "for it, poll get_jobs or read its results."
     )
-    if layer == "core" and not args.table:
+    if layer == "core":
         note += (
             " Mart is a separate run on the Core they accept: once they have accepted the "
             "Core facts, they ask you to generate the Mart layer, or press Generate Mart layer."
@@ -4180,7 +4171,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "generate_dw_schema",
         "Start the background job that generates one Layer of the Data Warehouse (the "
-        "Generate Core layer / Generate Mart layer buttons), or regenerates one table. Core "
+        "Generate Core layer / Generate Mart layer buttons). Core "
         "comes first; Mart needs a Core fact the member accepted. Asked for both Layers, start "
         "the Core job only and tell the member to accept Core first, then ask for Mart; never "
         "start both. The member accepts or rejects each suggestion in that Layer's Model > "

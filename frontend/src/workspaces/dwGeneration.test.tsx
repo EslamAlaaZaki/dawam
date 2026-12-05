@@ -286,11 +286,10 @@ describe("the Model page header", () => {
           blocked: null,
           job: {
             job_id: "j1",
-            title: "Regenerate core.dim_customer",
+            title: "Generate the Core layer",
             status: "running",
             error: null,
             suggestions: null,
-            table: "core.dim_customer",
             created_by: ADA.id,
             created_at: new Date().toISOString(),
             finished_at: null,
@@ -300,8 +299,7 @@ describe("the Model page header", () => {
       `${PATH}?folder=dw/core/model`,
     );
 
-    const strip = await screen.findByText(/Regenerating/);
-    expect(strip.closest("[role=status]")).toHaveTextContent("core.dim_customer");
+    const strip = await screen.findByText(/Generating the Core layer/);
     expect(strip.closest("[role=status]")).toHaveTextContent("Started by you");
   });
 
@@ -391,7 +389,7 @@ describe("where a notification leads", () => {
   const note = (ref_type: string, ref_id: string | null = "x") =>
     ({ ref_type, ref_id }) as Notification;
 
-  it("opens a Layer's Suggested tab, or the table to regenerate", () => {
+  it("opens a Layer's Suggested tab, or the table whose mapping changed", () => {
     expect(notificationHref(note("dw_mart_suggestions"), "w")).toBe(
       "/workspaces/w?folder=dw/mart/model&tab=suggested",
     );

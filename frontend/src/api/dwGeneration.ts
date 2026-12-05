@@ -1,5 +1,4 @@
-// DW generation (spec §6.9 "AI generation"): Generate Core layer, Generate Mart layer and
-// Regenerate this table run as background jobs; their output lands in Model > Suggested, where
+// DW generation (spec §6.9 "AI generation"): Generate Core layer and Generate Mart layer run as background jobs; their output lands in Model > Suggested, where
 // owners and editors accept or reject each suggestion. No Change Set.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -48,23 +47,18 @@ export function useDwGeneration(workspaceId: string, layer: ModelLayer, enabled:
   });
 }
 
-/** Start a run of the Layer (`tableId`: of that one table); fails with `dw_generation_running`
+/** Start a run of the Layer; fails with `dw_generation_running`
  * (409) while the Layer runs, or `dw_generation_unavailable` (409). */
 export function useStartDwGeneration(workspaceId: string, layer: ModelLayer) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const key = jobKey(workspaceId, layer);
   return useMutation({
-    mutationFn: async (tableId?: string) => {
-      const { data, error, response } = tableId
-        ? await client.POST(
-            "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate",
-            { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } } },
-          )
-        : await client.POST(
-            "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
-            { params: { path: { workspace_id: workspaceId, layer } } },
-          );
+    mutationFn: async () => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
+        { params: { path: { workspace_id: workspaceId, layer } } },
+      );
       if (error) {
         throw new ApiError(response.status, error.error);
       }

@@ -8,7 +8,6 @@ for the job's turns in order."""
 
 from __future__ import annotations
 
-import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -163,14 +162,13 @@ def status(roles: RoleClients, layer: str = "core") -> dict[str, Any]:
 
 
 def run(
-    roles: RoleClients, fake_llm, *answers: list[dict[str, Any]], layer: str = "core", table=None
+    roles: RoleClients, fake_llm, *answers: list[dict[str, Any]], layer: str = "core"
 ) -> dict[str, Any]:
-    """Press Generate (or Regenerate this table); the job runs inline. Its final state."""
+    """Press Generate; the job runs inline. Its final state."""
     script(fake_llm, *answers)
     # Each run starts later than the last, so "the Layer's newest run" is this one.
     roles.app.state.services.clock.advance(timedelta(seconds=1))
-    path = f"tables/{table}/regenerate" if table else f"generation/{layer}"
-    response = roles.client("editor").post(f"{dw(roles)}/{path}")
+    response = roles.client("editor").post(f"{dw(roles)}/generation/{layer}")
     assert response.status_code == 202, response.text
     return status(roles, layer)["job"]
 
@@ -500,31 +498,6 @@ def test_a_rerun_replaces_every_pending_suggestion_of_the_layer(staged, model, f
     assert not before & {r["id"] for r in after}
 
 
-def test_a_one_table_run_replaces_only_that_tables_suggestions(staged, model, fake_llm):
-    model_tables = generate_first(staged, fake_llm)
-    run(staged, fake_llm, [again(staged, description="A buyer."), customer(name="dim_buyer")])
-    buyer = next(r for r in suggested(staged) if r["table_name"] == "dim_buyer")
-
-    job = run(
-        staged,
-        fake_llm,
-        [again(staged, description="A shopper.")],
-        table=model_tables["core.dim_customer"]["id"],
-    )
-
-    assert job["title"] == "Regenerate core.dim_customer" and job["status"] == "succeeded"
-    rows = suggested(staged)
-    assert buyer["id"] in {r["id"] for r in rows}  # another table's row stays
-    [change] = [r for r in rows if r["table_name"] == "dim_customer"]
-    assert change["changes"] == [
-        {
-            "field": "description",
-            "current": "One row per customer version.",
-            "suggested": "A shopper.",
-        }
-    ]
-
-
 def test_an_ai_rename_through_its_handle_stays_a_rename(staged, model, fake_llm):
     before = generate_first(staged, fake_llm)["core.dim_customer"]
     key = provenance(staged, before["id"])["generation_key"]
@@ -655,8 +628,7 @@ def test_a_rerun_that_leaves_out_descriptions_never_suggests_blanking_them(stage
     assert city["semantic_type"] == "city"
 
     # A rerun of the same design without the descriptions suggests nothing.
-    dim_id = tables(staged)["core.dim_customer"]["id"]
-    run(staged, fake_llm, [again(staged, description="")], table=dim_id)
+    run(staged, fake_llm, [again(staged, description=""), as_is(staged, "fact_sales")])
     assert suggested(staged) == []
     columns = {c["name"]: c for c in tables(staged)["core.dim_customer"]["columns"]}
     assert columns["city"]["description"] == "As the customer gave it."
@@ -1577,19 +1549,7 @@ def test_a_deleted_mart_table_does_not_keep_a_dimension_conformed(staged):
     assert conformed(staged) is False
 
 
-def test_a_one_table_regeneration_keeps_the_stored_flag_of_other_dimensions(staged):
-    apply_plan(staged, plan(staged, [customer(), sales(), mart_sales()]))
-    delete_table(staged, "core.fact_sales")  # derived: no longer conformed; stored: still
-    mart = as_is(staged, "fact_daily_sales", description="Daily sales.")
-
-    planned = plan(staged, [mart], table=mart["handle"])
-
-    assert all(i.label.startswith("mart.fact_daily_sales") for i in planned.items)
-    apply_plan(staged, planned)
-    assert conformed(staged) is True
-
-
-def test_a_one_table_regeneration_lets_mart_reference_a_core_dimension_not_conformed(staged):
+def test_a_mart_run_lets_mart_reference_a_core_dimension_not_conformed(staged):
     from tests.warehouse.test_core_mart_model import column, fact
 
     apply_plan(staged, plan(staged, [customer(), sales()]))
@@ -1608,7 +1568,7 @@ def test_a_one_table_regeneration_lets_mart_reference_a_core_dimension_not_confo
     )
 
     # A Mart table may reference a Core dimension whatever its stored flag.
-    planned = plan(staged, [mart], table=mart["handle"])
+    planned = plan(staged, [mart], layer="mart")
     assert planned.items
 
 
@@ -1617,18 +1577,6 @@ def problems_of(roles: RoleClients, model_tables: list[dict[str, Any]], **kwargs
         plan(roles, model_tables, **kwargs)
     assert caught.value.code == "invalid_generation"
     return caught.value.details["problems"]
-
-
-def test_a_one_table_regeneration_changes_only_that_table(staged):
-    apply_plan(staged, plan(staged, [customer(), sales()]))
-    with staged.app.state.engine.begin() as connection:  # saved before DAWAM added them
-        connection.execute(sa.text("delete from dw_columns where is_system and role = 'audit'"))
-    fact_sales = as_is(staged, "fact_sales")
-
-    planned = plan(staged, [fact_sales], table=fact_sales["handle"])
-
-    fact_id = tables(staged)["core.fact_sales"]["id"]
-    assert [i.key for i in planned.items] == [f"a:{fact_id}"]
 
 
 def test_a_whole_regeneration_recomputes_a_generated_dimensions_flag(staged):
@@ -1705,63 +1653,6 @@ def test_two_starts_at_once_queue_one_run(staged, model):
 
     assert outcomes.count("dw_generation_running") == 1
     assert len([o for o in outcomes if o != "dw_generation_running"]) == 1
-
-
-def test_a_one_table_run_waits_for_its_layers_run(staged, model, fake_llm):
-    dim = generate_first(staged, fake_llm)["core.dim_customer"]
-    jobs = queued_generation(staged)
-    jobs.start(staged.user("editor"), staged.workspace_id, "core")
-
-    with pytest.raises(ApiError) as caught:
-        jobs.regenerate(staged.user("editor"), staged.workspace_id, dim["id"])
-
-    assert caught.value.code == "dw_generation_running"
-
-
-def test_a_one_table_rerun_leaves_no_stale_dependency(staged):
-    from dawam.modules.warehouse import DwSuggestionService
-    from dawam.modules.warehouse.tables import DataWarehouseRecord, DwSuggestionRecord
-
-    engine = staged.app.state.engine
-    regenerated, other = uuid.uuid4(), uuid.uuid4()
-    with Session(engine) as db, db.begin():
-        warehouse = db.scalars(sa.select(DataWarehouseRecord)).one()
-
-        def row(table_id: uuid.UUID, depends: list[str]) -> DwSuggestionRecord:
-            return DwSuggestionRecord(
-                id=uuid.uuid4(),
-                data_warehouse_id=warehouse.id,
-                layer="core",
-                kind="change",
-                position=0,
-                table_id=table_id,
-                table_name="t",
-                object_type="dw_table",
-                operation="update",
-                payload={"description": "x"},
-                depends_on=depends,
-                created_at=datetime.now(UTC),
-            )
-
-        needed = row(regenerated, [])
-        waiting = row(other, [str(needed.id)])
-        waiting_id = str(waiting.id)
-        db.add_all([needed, waiting])
-    state = staged.app.state
-    service = DwSuggestionService(
-        engine,
-        workspaces=WorkspaceService(engine, clock=state.services.clock),
-        clock=state.services.clock,
-    )
-
-    service.replace(
-        staged.workspace_id,
-        GenerationPlan("regeneration", [], table_id=regenerated),
-        layer="core",
-    )
-
-    [left] = suggested(staged)
-    assert left["id"] == waiting_id and left["depends_on"] == []
 
 
 def test_a_core_facts_foreign_key_shows_its_lookup_read_only(staged, model, fake_llm):
@@ -1870,7 +1761,6 @@ def test_kpi_gaps_list_redesign_marks_waiting_suggestions_and_missing_columns():
         user=None,
         workspace_id=None,
         layer="core",
-        table=None,
         link_suggestions=Ns(waiting=lambda *_: [waiting]),
     )
 

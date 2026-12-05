@@ -2,11 +2,10 @@
 "Regeneration"; stories 88, 98, 98a).
 
 An owner or editor presses **Generate Core layer** on Core > Model, or **Generate Mart layer**
-on Mart > Model (``start``); **Regenerate this table** in an open table's menu runs the same
-job for that one table (``regenerate``). The Assistant's ``generate_dw_schema`` starts the
+on Mart > Model (``start``). The Assistant's ``generate_dw_schema`` starts the
 same jobs, with the same checks. A ``dw_generate`` job (``run`` is its handler) runs the agent
 loop as that member: the model reads the inputs with ``generate_dw_schema`` (no ``tables``),
-looks up what helps, then sends the whole Layer's model (or the one table) in ``tables``;
+looks up what helps, then sends the whole Layer's model in ``tables``;
 ``GenerationService.plan`` checks it and the model fixes what it reports. When the job ends,
 the plan is stored as suggestions (``DwSuggestionService.replace``) for the member to accept or
 reject in Model > Suggested. Nothing in the model changes until then; no Change Set is made.
@@ -14,7 +13,7 @@ reject in Model > Suggested. Nothing in the model changes until then; no Change 
 A Core run writes Core suggestions only (and the built-in date dimension when a fact needs it
 and there is none). A Mart run writes Mart suggestions only, reads the Core Layer as it is
 (never pending Core suggestions) and is refused until Core has a fact. One run per Layer at
-a time, a one-table run included: a second start is refused (409
+a time: a second start is refused (409
 ``dw_generation_running``).
 """
 
@@ -78,7 +77,7 @@ JOB_PROMPT = """\
 
 
 Background job, DW generation:
-- You design one Layer of the Data Warehouse (or one table of it), named in the task.
+- You design one Layer of the Data Warehouse, named in the task.
 - First call generate_dw_schema without `tables` to read the inputs. Look up source tables, \
 relationships or documents with your other tools where that helps.
 - Then call generate_dw_schema once with the whole design in `tables`. If it lists problems, \
@@ -102,11 +101,6 @@ MART_TASK = (
     "the Core Layer as it is (read it in `existing`; you cannot change it). A Mart table "
     "references Mart dimensions or Core dimensions; never copy a Core dimension. Send every "
     "Mart table you want, existing ones by their handle; describe no Core table." + READ_FIRST
-)
-TABLE_TASK = (
-    "Regenerate only the Data Warehouse table {table}, following the member's mapping of it "
-    "(`regenerate_only` names it, its handle and what its mapping reads). Send only that "
-    "table, by its handle." + READ_FIRST
 )
 
 
@@ -155,7 +149,7 @@ def _unavailable(reason: str) -> ApiError:
 
 class ScopedDwTools:
     """A job's bound tools narrowed to the lookups and this run's ``generate_dw_schema``,
-    whose Layer and table the job pins. The last plan the model sent without problems is
+    whose Layer the job pins. The last plan the model sent without problems is
     kept."""
 
     def __init__(
@@ -167,7 +161,6 @@ class ScopedDwTools:
         user: User,
         workspace_id: uuid.UUID,
         layer: str,
-        table: str | None,
         link_suggestions: KpiLinkSuggestionService | None = None,
     ) -> None:
         self._tools = tools
@@ -177,7 +170,6 @@ class ScopedDwTools:
         self._user = user
         self._workspace_id = workspace_id
         self._layer = layer
-        self._table = table
         self.plan: GenerationPlan | None = None
         self.last_result = ""  # the job log's line for the last design the model sent
 
@@ -245,11 +237,9 @@ class ScopedDwTools:
         return gaps
 
     def _generate(self, args: _JobGenerate) -> dict[str, Any]:
-        layer = None if self._table else self._layer
+        layer = self._layer
         if args.tables is None:
-            inputs = self._generation.inputs(
-                self._user, self._workspace_id, table=self._table, layer=layer
-            )
+            inputs = self._generation.inputs(self._user, self._workspace_id, layer=layer)
             kpis = self._kpis.list(self._user, self._workspace_id, limit=100)
             inputs["kpis"] = [
                 {
@@ -271,7 +261,6 @@ class ScopedDwTools:
                 self._user,
                 self._workspace_id,
                 [_generated_table(t) for t in args.tables],
-                table=self._table,
                 layer=layer,
                 kpis=[
                     KpiHint(k.name, f"{k.formula_text or ''} {k.definition or ''}")
@@ -368,20 +357,6 @@ class DwGenerationJobs:
         label = LAYER_LABELS[layer]
         return self._submit(user, workspace_id, layer, {}, title=f"Generate the {label} layer")
 
-    def regenerate(self, user: User, workspace_id: uuid.UUID, table: str) -> Job:
-        """Queue a run of one existing Core or Mart table (by id, ``layer.name`` or name).
-        It takes its Layer's run slot. As ``start``; 422 ``invalid_generation`` for a table
-        that is no fact, dimension or bridge."""
-        self._authorize(user, workspace_id)
-        table_id, layer, name = self._generation.find_table(user, workspace_id, table)
-        return self._submit(
-            user,
-            workspace_id,
-            layer,
-            {"table_id": str(table_id), "table": f"{layer}.{name}"},
-            title=f"Regenerate {layer}.{name}",
-        )
-
     def _submit(
         self,
         user: User,
@@ -438,8 +413,6 @@ class DwGenerationJobs:
         layer = str(params["layer"])
         made = int((result or {}).get("suggestions", 0))
         where = f"{LAYER_LABELS[layer]} layer"
-        if params.get("table"):
-            where += f" · {params['table']}"
         noun = "suggestion" if made == 1 else "suggestions"
         return FinishedNotice(
             f"{where}: {made} {noun}. Nothing changes until you accept them.",
@@ -454,7 +427,6 @@ class DwGenerationJobs:
             raise RuntimeError("DW generation needs the assistant's tools.")
         workspace_id = uuid.UUID(str(params["workspace_id"]))
         layer = str(params["layer"])
-        table = params.get("table")
         user = self._users(uuid.UUID(str(params["user_id"])))
         if user is None or not user.is_active:
             raise RuntimeError("The member who started this job can no longer sign in.")
@@ -476,13 +448,10 @@ class DwGenerationJobs:
             user=user,
             workspace_id=workspace_id,
             layer=layer,
-            table=str(table) if table else None,
             link_suggestions=self._link_suggestions,
         )
-        task = (
-            TABLE_TASK.format(table=table) if table else CORE_TASK if layer == "core" else MART_TASK
-        )
-        ctx.log(f"Started: {table or LAYER_LABELS[layer] + ' layer'}.")
+        task = CORE_TASK if layer == "core" else MART_TASK
+        ctx.log(f"Started: {LAYER_LABELS[layer]} layer.")
         finished = Finished("completed", "", [], 0, 0)
         calls = 0
         try:
@@ -523,4 +492,4 @@ class DwGenerationJobs:
             raise RuntimeError("The AI ended without a design that DAWAM could check.")
         ids = self._suggestions.replace(workspace_id, tools.plan, layer=layer, job_id=ctx.job_id)
         ctx.log(f"Done: {len(ids)} suggestions.")
-        ctx.set_result({"suggestions": len(ids), "layer": layer, "table": table})
+        ctx.set_result({"suggestions": len(ids), "layer": layer})

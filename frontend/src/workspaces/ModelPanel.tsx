@@ -258,8 +258,8 @@ export function ModelPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endedId]);
 
-  const startRun = (tableId?: string) => {
-    start.mutate(tableId, {
+  const startRun = () => {
+    start.mutate(undefined, {
       onSuccess: (started) => setWatched(started.job_id),
       onError: (error) =>
         toast.error(
@@ -402,7 +402,7 @@ export function ModelPanel({
         <RunningStrip
           job={job}
           layer={layer}
-          waiting={job.table ? pending.filter((s) => `${s.object_layer}.${s.table_name}` === job.table).length : pending.length}
+          waiting={pending.length}
           byYou={job.created_by === me.data?.id}
         />
       )}
@@ -636,14 +636,12 @@ export function ModelPanel({
             pending.filter((s) => s.kind === "index" && s.table_name === selected.name).length
           }
           platform={targetPlatform}
-          running={running}
           onOpenMappings={onOpenMappings}
           onShowSuggested={(only) => {
             setSuggestedSearch(selected.name);
             setFilter(only ?? "all");
             setTab("suggested");
           }}
-          onRegenerate={() => startRun(selected.id)}
           onDeleted={() => setChosen(null)}
         />
       ) : null}
@@ -667,7 +665,6 @@ export function ModelPanel({
             layer={layer}
             suggestions={suggestions}
             lastRun={lastRun}
-            lastTable={job?.status === "succeeded" ? job.table : null}
             filter={filter}
             search={suggestedSearch}
             canDecide={active}
@@ -816,18 +813,12 @@ function RunningStrip({
       <Loader2 aria-hidden className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin" />
       <div className="min-w-0">
         <div className="font-medium text-foreground">
-          {job.table ? (
-            <>
-              Regenerating <span className={monoClasses}>{job.table}</span>…
-            </>
-          ) : (
-            `Generating the ${LAYER_LABELS[layer]} layer…`
-          )}
+          {`Generating the ${LAYER_LABELS[layer]} layer…`}
         </div>
         <div className="text-muted-foreground">
           {READS[layer]}
           {waiting > 0 &&
-            ` When it ends, its suggestions replace the ${waiting} waiting${job.table ? " for this table" : ""}.`}{" "}
+            ` When it ends, its suggestions replace the ${waiting} waiting.`}{" "}
           Started by {byYou ? "you" : "another member"} · {relativeTime(job.created_at)}.
         </div>
       </div>
@@ -868,7 +859,7 @@ function ResultStrip({
       >
         <div className="min-w-0">
           <div className="font-medium text-foreground">
-            {job.table ? `Regenerating ${job.table} failed` : `Generating the ${LAYER_LABELS[layer]} layer failed`}
+            {`Generating the ${LAYER_LABELS[layer]} layer failed`}
           </div>
           <div className="text-muted-foreground">
             {job.error || "The job ended before it finished."}
@@ -887,12 +878,6 @@ function ResultStrip({
       <Badge variant="success">Generated</Badge>
       <div className="min-w-0">
         {plural(n, "suggestion", "suggestions")}
-        {job.table && (
-          <>
-            {" "}
-            for <span className={monoClasses}>{job.table}</span>
-          </>
-        )}
         : {suggestionSummary(suggestionCounts(made))}. Nothing changes until you accept them.
         {n > 0 && (
           <>
@@ -924,10 +909,8 @@ function TableDetail({
   waiting,
   waitingIndexes,
   platform,
-  running,
   onOpenMappings,
   onShowSuggested,
-  onRegenerate,
   onDeleted,
 }: {
   workspace: Workspace;
@@ -944,11 +927,9 @@ function TableDetail({
   waitingIndexes: number;
   /** The target platform; indexes exist only on PostgreSQL, SQL Server and Oracle. */
   platform: string | undefined;
-  running: boolean;
   onOpenMappings: (tableId: string) => void;
   /** Opens Suggested for this table, showing only its index suggestions with `"index"`. */
   onShowSuggested: (only?: "index") => void;
-  onRegenerate: () => void;
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
@@ -1061,18 +1042,6 @@ function TableDetail({
                   }
                 }}
               >
-                {t.kind !== "generated" && (
-                  <>
-                    <DropdownMenuItem disabled={running} onSelect={onRegenerate}>
-                      <Layers aria-hidden />
-                      Regenerate this table
-                    </DropdownMenuItem>
-                    <p className="ps-8 pe-2 pb-1.5 text-xs leading-4 text-subtle-foreground">
-                      The AI redesigns only this table. Its suggestions replace this table&apos;s
-                      waiting ones.
-                    </p>
-                  </>
-                )}
                 <DropdownMenuItem onSelect={() => openDialog("edit")}>
                   <Pencil aria-hidden />
                   Edit table

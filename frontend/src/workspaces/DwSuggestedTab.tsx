@@ -230,7 +230,6 @@ export function DwSuggestedTab({
   filter,
   search,
   lastRun,
-  lastTable,
   canDecide,
   dateLine = "Built-in; DAWAM fills it. Facts point to it.",
 }: {
@@ -241,8 +240,6 @@ export function DwSuggestedTab({
   search: string;
   /** When the Layer's last run finished, if it succeeded. */
   lastRun: string | null;
-  /** That run's table, for a one-table run. */
-  lastTable: string | null;
   /** False in an archived Workspace: the rows show but cannot be decided. */
   canDecide: boolean;
   /** What the date dimension's row says, from the warehouse's date settings. */
@@ -314,11 +311,6 @@ export function DwSuggestedTab({
     <div className="flex flex-col gap-3">
       <p className="m-0 text-sm text-muted-foreground">
         From the{" "}
-        {lastTable && (
-          <>
-            <span className={monoClasses}>{lastTable}</span>{" "}
-          </>
-        )}
         run at {lastRun ? time(lastRun) : "—"} · {all.length} waiting · accepted rows apply at
         once and stay editable in Model. A new run replaces what is still waiting here.
       </p>
