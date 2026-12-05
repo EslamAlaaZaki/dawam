@@ -256,6 +256,7 @@ export function DwSuggestedTab({
   search,
   lastRun,
   canDecide,
+  editable,
   dateLine = "Built-in; DAWAM fills it. Facts point to it.",
 }: {
   workspaceId: string;
@@ -267,6 +268,8 @@ export function DwSuggestedTab({
   lastRun: string | null;
   /** False in an archived Workspace: the rows show but cannot be decided. */
   canDecide: boolean;
+  /** The member may edit the DW schema: only then is the Skipped list read. */
+  editable: boolean;
   /** What the date dimension's row says, from the warehouse's date settings. */
   dateLine?: string;
 }) {
@@ -275,7 +278,13 @@ export function DwSuggestedTab({
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<DwSuggestion | null>(null);
   const skipped = (
-    <SkippedSection workspaceId={workspaceId} layer={layer} run={lastRun} canDismiss={canDecide} />
+    <SkippedSection
+      workspaceId={workspaceId}
+      layer={layer}
+      run={lastRun}
+      enabled={editable}
+      canDismiss={canDecide}
+    />
   );
 
   if (suggestions.isPending) {
@@ -672,19 +681,21 @@ function Removal({ s }: { s: DwSuggestion }) {
 
 /** The ⚠ after an object's name: what accepting overwrites, on hover. */
 function Overwrites({ text }: { text: string }) {
+  // A removal's text already says what accepting discards.
+  const said = text.includes("removing it") ? `${text}.` : `${text}. Accepting overwrites it.`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={`${text}. Accepting overwrites it.`}
+          aria-label={said}
           className="inline-flex cursor-help text-warning-strong [&_svg]:size-3.5"
         >
           <TriangleAlert aria-hidden />
         </button>
       </TooltipTrigger>
       <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
-        {text}. Accepting overwrites it.
+        {said}
       </TooltipContent>
     </Tooltip>
   );
@@ -699,14 +710,16 @@ function SkippedSection({
   workspaceId,
   layer,
   run,
+  enabled,
   canDismiss,
 }: {
   workspaceId: string;
   layer: ModelLayer;
   run: string | null;
+  enabled: boolean;
   canDismiss: boolean;
 }) {
-  const skipped = useSkippedActions(workspaceId, layer, run);
+  const skipped = useSkippedActions(workspaceId, layer, run, enabled);
   const dismiss = useDismissSkippedActions(workspaceId, layer);
   const [open, setOpen] = useState(false);
   const items = skipped.data ?? [];
@@ -750,15 +763,20 @@ function SkippedSection({
             <li
               key={i}
               className={cn(
-                "grid grid-cols-[7.5rem_16rem_minmax(0,1fr)] items-start gap-3 px-3.5 py-3 text-sm",
+                "grid grid-cols-12 items-start gap-3 px-3.5 py-3 text-sm",
                 i > 0 && "border-t border-warning",
               )}
             >
-              <span className={cn(monoClasses, "justify-self-start rounded-md bg-muted px-1.5")}>
+              <span
+                className={cn(
+                  monoClasses,
+                  "col-span-2 justify-self-start rounded-md bg-muted px-1.5",
+                )}
+              >
                 {item.action}
               </span>
-              <span className={cn(monoClasses, "break-all")}>{item.target}</span>
-              <span className="text-muted-foreground">{item.reason}</span>
+              <span className={cn(monoClasses, "col-span-3 break-all")}>{item.target}</span>
+              <span className="col-span-7 text-muted-foreground">{item.reason}</span>
             </li>
           ))}
         </ul>

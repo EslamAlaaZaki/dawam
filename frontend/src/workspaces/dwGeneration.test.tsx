@@ -580,6 +580,74 @@ describe("the Suggested tab after a change-only run", () => {
     ).toBeInTheDocument();
   });
 
+  it("ends a run with suggestions with the KPIs not covered", async () => {
+    renderApp(
+      backend("editor", {
+        suggestions: [DIM],
+        state: {
+          blocked: null,
+          job: {
+            job_id: "j-kpis",
+            title: "Generate the Core layer",
+            status: "succeeded",
+            error: null,
+            suggestions: 1,
+            skipped: 2,
+            outcome: "1 suggestion, 2 skipped. 1 KPI not covered: Churn",
+            created_by: ADA.id,
+            created_at: "2026-12-02T10:00:00Z",
+            finished_at: "2026-12-02T10:04:00Z",
+          },
+        },
+      }),
+      `${PATH}?folder=dw/core/model`,
+    );
+
+    const strip = await screen.findByText(/1 KPI not covered: Churn/);
+    expect(strip).toHaveTextContent("1 suggestion, 2 skipped.");
+    expect(strip).not.toHaveTextContent("No changes suggested");
+  });
+
+  it("filters Removals, and has no Conflicts filter", async () => {
+    renderApp(backend("editor", { suggestions: [DIM, REMOVE] }), open);
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    const show = screen.getByRole("group", { name: "Show" });
+    expect(within(show).queryByRole("button", { name: /Conflicts/ })).not.toBeInTheDocument();
+    fireEvent.click(within(show).getByRole("button", { name: /Removals/ }));
+    expect(within(table).queryAllByRole("row", { name: /core.dim_branch/ })).toHaveLength(0);
+    expect(within(table).getAllByRole("row", { name: /dim_region/ }).length).toBeGreaterThan(0);
+  });
+
+  it("keeps Skipped after a reject or an accept", async () => {
+    const requests = renderApp(
+      backend("editor", { suggestions: [DIM, REMOVE], skipped: SKIPS }, (r) =>
+        r.method === "POST" && r.path === `${DW}/suggestions/s1/reject`
+          ? json({ removed: ["s1"] })
+          : r.method === "POST" && r.path === `${DW}/suggestions/s4/accept`
+            ? new Response(null, { status: 204 })
+            : undefined,
+      ),
+      open,
+    );
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    await screen.findByRole("region", { name: "Skipped" });
+    const dim = within(table).getAllByRole("row", { name: /dim_branch/ })[1]!;
+    fireEvent.click(within(dim).getByRole("button", { name: "Reject" }));
+    await waitFor(() =>
+      expect(requests.some((r) => r.path === `${DW}/suggestions/s1/reject`)).toBe(true),
+    );
+    expect(screen.getByRole("region", { name: "Skipped" })).toBeInTheDocument();
+
+    const region = within(table).getAllByRole("row", { name: /dim_region/ })[1]!;
+    fireEvent.click(within(region).getByRole("button", { name: "Accept all 4" }));
+    await waitFor(() =>
+      expect(requests.some((r) => r.path === `${DW}/suggestions/s4/accept`)).toBe(true),
+    );
+    expect(screen.getByRole("region", { name: "Skipped" })).toBeInTheDocument();
+  });
+
   it("has no Regenerate this table", async () => {
     renderApp(backend("editor", { suggestions: [CONFLICT] }), `${PATH}?folder=dw/core/model`);
 

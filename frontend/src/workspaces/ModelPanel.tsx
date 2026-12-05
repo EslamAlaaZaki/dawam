@@ -669,6 +669,7 @@ export function ModelPanel({
             filter={filter}
             search={suggestedSearch}
             canDecide={active}
+            editable={editable}
             dateLine={dateLine}
           />
         ) : list.length === 0 ? (
