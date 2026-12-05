@@ -457,8 +457,14 @@ class _Actions:
                 by_object.setdefault(self._column[i].id, []).append(i)
         for ids in added.values():
             if len(ids) > 1 and acts[ids[0]].action == "add_column":
-                for i in ids:
-                    clash[i] = f"Adds {acts[i].target} twice: send one."
+                # The last copy is the one an index of the answer names; the others go
+                # without a word. Copies that differ leave one skipped line, not one each.
+                *extra, last = ids
+                self.dropped |= set(extra)
+                if any(acts[i] != acts[last] for i in extra):
+                    clash[last] = (
+                        f"Adds {acts[last].target} {len(ids)} times, differently: send one."
+                    )
         for ids in by_object.values():
             renames = [i for i in ids if acts[i].action.startswith("rename_")]
             if len({str(acts[i].new_name).lower() for i in renames}) > 1:

@@ -266,6 +266,41 @@ def test_a_later_action_names_a_renamed_object_by_its_current_name(staged, model
         assert "current name" in str(found[i]), found[i]
 
 
+def test_a_column_added_twice_the_same_way_is_one_add(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        column("core.dim_customer.segment"),
+        column("core.dim_customer.segment"),
+        index("core.dim_customer", "segment"),
+    )
+
+    assert planned.skipped == {} and planned.dropped == {0}
+    found = [i for i in items(planned) if "segment" in i]
+    assert found == [
+        "create core.dim_customer.segment",
+        "create core.dim_customer (index ix_dim_customer_segment)",
+    ]
+
+
+def test_a_column_added_twice_differently_is_one_skipped_line(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        column("core.dim_customer.segment"),
+        column("core.dim_customer.segment", description="Another."),
+        index("core.dim_customer", "segment"),
+    )
+
+    assert planned.dropped == {0}
+    assert planned.skipped == {
+        1: "Adds core.dim_customer.segment 2 times, differently: send one.",
+        2: DEPENDS,
+    }
+
+
 def test_a_removed_tables_name_is_not_free_in_the_same_answer(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
@@ -295,7 +330,8 @@ def test_a_rename_and_an_update_of_one_object_are_one_row(staged, model, fake_ll
 
 
 def bad(n: int) -> dict[str, Any]:
-    return update(f"core.dim_nobody_{n}", description="x")
+    """An add a fix round may send (it changes no other object), always skipped."""
+    return column(f"core.dim_nobody_{n}.c")
 
 
 def test_fix_rounds_stop_after_three(staged, model, fake_llm):
@@ -306,7 +342,7 @@ def test_fix_rounds_stop_after_three(staged, model, fake_llm):
     told = results(fake_llm)[1:]
     assert all(f"Fix round {n} of 3" in told[n - 1] for n in (1, 2, 3))
     assert "Done" in told[3] and '"finished"' in told[4]
-    assert skips(staged) == ["update_table core.dim_nobody_3"]
+    assert skips(staged) == ["add_column core.dim_nobody_3.c"]
 
 
 def test_fix_rounds_stop_early_when_a_round_skips_the_same(staged, model, fake_llm):
@@ -314,7 +350,45 @@ def test_fix_rounds_stop_early_when_a_round_skips_the_same(staged, model, fake_l
 
     told = results(fake_llm)[1:]
     assert "Fix round 1 of 3" in told[0] and "Done" in told[1] and '"finished"' in told[2]
-    assert skips(staged) == ["update_table core.dim_nobody_0"]
+    assert skips(staged) == ["add_column core.dim_nobody_0.c"]
+
+
+def test_a_fix_round_ignores_changes_to_objects_that_were_not_skipped(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    job = run(
+        staged,
+        fake_llm,
+        [bad(0)],
+        [
+            update("core.dim_customer", description="Reworded."),
+            rename("core.fact_sales", "fact_orders"),
+            remove("core.dim_customer.city"),
+            column("core.dim_customer.segment"),  # an add: taken
+        ],
+    )
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    [row] = suggested(staged)
+    assert row["kind"] == "column" and row["column_name"] == "segment"
+    told = results(fake_llm)[2]  # the fix round's answer
+    assert '"ignored"' in told and "core.fact_sales" in told
+
+
+def test_a_fix_round_may_correct_a_skipped_change(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fk = {"role": "fk", "references": "core.dim_nobody", "data_type": {"type": "bigint"}}
+    fixed = {**fk, "references": "core.dim_customer"}
+
+    run(
+        staged,
+        fake_llm,
+        [update("core.fact_sales.customer_key", **fk)],
+        [update("core.fact_sales.customer_key", **fixed)],
+    )
+
+    told = results(fake_llm)
+    assert "Fix round 1 of 3" in told[1] and '"ignored"' not in told[2]
 
 
 def test_an_empty_fix_round_withdraws_the_skipped_actions(staged, model, fake_llm):
@@ -356,7 +430,7 @@ def test_skips_are_stored_with_the_kpis_not_covered_and_a_clean_run_clears_them(
     )
     first = results(fake_llm)[1]
     assert '"kpis_not_covered"' in first and "Complaint resolution time" in first
-    assert skips(staged) == ["update_table core.dim_nobody_0"]
+    assert skips(staged) == ["add_column core.dim_nobody_0.c"]
 
     run(staged, fake_llm, [customer()])
     assert skips(staged) == []

@@ -1425,6 +1425,9 @@ def test_a_core_fact_foreign_key_needs_a_lookup_except_to_the_date_dimension(sta
     found = problems(staged, [customer(), fact])
 
     assert has_problem(found, "core.fact_sales.customer_key", "gives a `lookup`"), found
+    # The reason names the dimension, its natural keys and the shape, so a fix round can act.
+    assert has_problem(found, "core.fact_sales.customer_key", "core.dim_customer"), found
+    assert has_problem(found, "core.fact_sales.customer_key", '"nk_inputs"'), found
     assert not any(p.startswith("core.fact_sales.order_date_key") for p in found)
 
 

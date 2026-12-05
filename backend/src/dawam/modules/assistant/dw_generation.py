@@ -98,13 +98,17 @@ object; when nothing needs to change, send an empty list (`actions: []`). Whatev
 leave out stays as it is. Name every existing object by its current name \
 (core.dim_customer, core.dim_customer.city), even one another action of the answer renames; \
 name a table or column you add by its own name.
+- Change an existing object only when it is wrong, or lacks what the sources, the KPIs or \
+the rules need. Never reword a description, rename for style, or restate what is already \
+right: a model that looks good gets `actions: []`.
 - DAWAM keeps the valid actions and skips the invalid ones, with everything that depends on \
 them. If it lists skipped actions, send corrected versions of those only (the kept ones stay \
-kept), at most 3 times. Leave out an action you can't fix: it is withdrawn (an empty list \
-withdraws them all).
+kept), at most 3 times; a fix round may add what they need, but its updates, renames and \
+removals of other objects are ignored. Leave out an action you can't fix: it is withdrawn \
+(an empty list withdraws them all).
 - `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
 checks): cover them. KPIs listed as not covered are information: add the facts they need from \
-Staging, or leave them.
+Staging, or leave them. A KPI is computed from a fact: a dimension alone covers none.
 - Nothing is applied: the member accepts or rejects each change.
 - Finish with one short sentence.\
 """
@@ -135,7 +139,10 @@ class _ColumnSpec(BaseModel):
         default=None, description="`{type, length?, precision?, scale?}`; see the note."
     )
     role: _Role | None = None
-    is_nullable: bool | None = None
+    is_nullable: bool | None = Field(
+        default=None,
+        description="A new column left without it is nullable: false when every row has it.",
+    )
     additivity: Literal["additive", "semi_additive", "non_additive"] | None = Field(
         default=None, description="Required for a measure."
     )
@@ -369,6 +376,13 @@ def _shown(raw: Any) -> tuple[str, str]:
     return "unknown", ""
 
 
+def _changes_other(raw: Any, fixing: set[str]) -> bool:
+    """An update, rename or removal of an object that was not skipped: a fix round's
+    action that corrects nothing."""
+    action, target = _shown(raw)
+    return action.startswith(("update_", "rename_", "remove_")) and target.lower() not in fixing
+
+
 def uncovered_text(kpis: Sequence[str]) -> str:
     """``N KPIs not covered: …``, or nothing when the design covers every KPI."""
     if not kpis:
@@ -544,6 +558,13 @@ class ScopedDwTools:
         fix = self._rounds  # 0: the first answer
         self._rounds += 1
         new = [a for a in actions if a not in self._kept]  # a kept action sent again
+        ignored: list[Any] = []
+        if fix > 0:
+            # A fix round corrects the skipped actions: it may add what they need, but it
+            # changes, renames or removes no object that was not skipped.
+            fixing = {_shown(r)[1].lower() for r, _ in self._skipped}
+            ignored = [a for a in new if _changes_other(a, fixing)]
+            new = [a for a in new if not _changes_other(a, fixing)]
         batch = [*self._kept, *new]
         skipped: list[tuple[Any, str]] = []
         designs: list[DesignAction] = []
@@ -582,6 +603,7 @@ class ScopedDwTools:
         self.uncovered = [n.object for n in plan.notes if n.code == "kpi_not_covered"]
         self.last_result = (
             f"round {fix + 1}: {len(self._kept)} actions kept, {len(skipped)} skipped"
+            + (f", {len(ignored)} ignored" if ignored else "")
         )
         out: dict[str, Any] = {
             "status": "collected",
@@ -590,6 +612,14 @@ class ScopedDwTools:
         }
         if skipped:
             out["skipped"] = [{"action": raw, "reason": why} for raw, why in skipped]
+        if ignored:
+            out["ignored"] = {
+                "actions": [
+                    dict(zip(("action", "target"), _shown(a), strict=True)) for a in ignored
+                ],
+                "reason": "A fix round changes, renames or removes only the skipped objects; "
+                "these were left out.",
+            }
         notes = [
             {"code": n.code, "object": n.object, "message": n.message}
             for n in plan.notes

@@ -613,6 +613,23 @@ class GenerationService:
             return plan_actions(db, warehouse, actions, layer=layer, kpis=kpis)
 
 
+def _lookup_hint(target: _Target) -> str:
+    """What a Core fact's foreign key to ``target`` gives as its lookup, spelled out: the
+    shape, the dimension's natural keys in order, and the as-of date of an SCD2 one."""
+    keys = ", ".join(target.nk_names) or "its natural key"
+    count = len(target.nk_names) or target.nk_count
+    inputs = ", ".join(['"stg_table.column"'] * max(count, 1))
+    as_of = ', "as_of_input": "stg_table.date_column"' if target.scd_type == 2 else ""
+    text = (
+        f"A Core fact's foreign key to {target.name or 'a dimension'} gives a `lookup`, "
+        f'`{{"nk_inputs": [{inputs}]{as_of}}}`: for each natural key of the dimension, in '
+        f"order ({keys}), the staging column of this fact's source that holds it."
+    )
+    if as_of:
+        text += " The dimension is SCD2: as_of_input is the staging date the row is as of."
+    return text + " Leave the foreign key out when the fact's staging has no such column."
+
+
 @dataclass
 class _Target:
     """A table a foreign key may point at: an existing one, or one this plan creates."""
@@ -632,6 +649,10 @@ class _Target:
     record: DwTableRecord | None = None
     derived_conformed: bool = False
     """Two or more tables reference it once the plan is applied."""
+    name: str = ""
+    """Its ``layer.table`` name, for the messages that point at it."""
+    nk_names: tuple[str, ...] = ()
+    """Its natural-key columns, in order: a lookup gives one staging input for each."""
 
     @property
     def keeps_conformed(self) -> bool:
@@ -1167,7 +1188,8 @@ class _Planner:
                 out.setdefault(name.lower(), target)
 
         for index, (spec, record) in enumerate(matched):
-            nk = sum(1 for c in spec.columns if c.role == "nk")
+            nks = tuple(c.name for c in spec.columns if c.role == "nk")
+            nk = len(nks)
             scd = spec.scd_type if spec.kind == "dimension" else None
             if spec.kind == "dimension" and scd is None:
                 scd = 1
@@ -1183,6 +1205,8 @@ class _Planner:
                     key=self._key_of(record),
                     key_type=self._key_type_of(record),
                     record=record,
+                    name=f"{record.layer}.{record.name}",
+                    nk_names=nks,
                 )
                 out[model.handle_of[record.id]] = target
                 add(target, spec.layer, spec.name, record.name)
@@ -1198,6 +1222,8 @@ class _Planner:
                     f"t:{table_id}",
                     key=key_name(name, spec.kind, self._platform),
                     key_type=SURROGATE_KEY_TYPE,
+                    name=f"{spec.layer}.{name}",
+                    nk_names=nks,
                 )
                 add(target, spec.layer, spec.name, name)
             else:
@@ -1206,7 +1232,10 @@ class _Planner:
         for table in model.tables:
             target = self._by_id.get(table.id)
             if target is None:
-                nk = sum(1 for c in model.columns[table.id] if c.role == "nk" and not c.is_system)
+                nks = tuple(
+                    c.name for c in model.columns[table.id] if c.role == "nk" and not c.is_system
+                )
+                nk = len(nks)
                 target = _Target(
                     table.id,
                     table.layer,
@@ -1218,6 +1247,8 @@ class _Planner:
                     key=self._key_of(table),
                     key_type=self._key_type_of(table),
                     record=table,
+                    name=f"{table.layer}.{table.name}",
+                    nk_names=nks,
                 )
                 self._by_id[table.id] = target
             out.setdefault(model.handle_of[table.id], target)
@@ -1367,14 +1398,10 @@ class _Planner:
                 self._problem(where, f"The lookup input {text!r} is no staging column.")
                 return None
         if not nk_inputs or len(nk_inputs) != target.nk_count:
-            self._problem(
-                where,
-                f"The dimension has {target.nk_count} natural-key column(s); the lookup "
-                "gives one staging input for each, in order.",
-            )
+            self._problem(where, _lookup_hint(target))
             return None
         if target.scd_type == 2 and not as_of:
-            self._problem(where, "The dimension is SCD2: give the as_of_input date column.")
+            self._problem(where, _lookup_hint(target))
             return None
         spec: dict[str, Any] = {"nk_inputs": nk_inputs}
         if as_of:
@@ -1443,11 +1470,7 @@ class _Planner:
             and target.kind != "generated"
             and target is not targets.get(DATE_HANDLE)
         ):
-            self._problem(
-                where,
-                "A Core fact's foreign key gives a `lookup`: the staging natural-key column(s) "
-                "of the dimension, in order (and the as-of date column for an SCD2 one).",
-            )
+            self._problem(where, _lookup_hint(target))
         return fields, target.item_key if target else None, target
 
     def _name_foreign_key(self, where: str, target: _Target, fields: dict[str, Any]) -> bool:
