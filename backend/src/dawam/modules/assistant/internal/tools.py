@@ -731,6 +731,14 @@ class _KpiIdea(BaseModel):
     )
 
 
+_KPI_DATA_RULES = (
+    "Write the formula from the data as it is: compare a column only with values its "
+    "profile shows, spelled and cased as there, and list every column it reads, keys "
+    "included. Never compare a value before and after an event (a status that changed, a "
+    "balance that grew) unless a date or history column records each change: a column like "
+    "status or current_balance holds only today's value."
+)
+
 KPI_SUGGESTION_RULES = (
     "Suggest only KPIs this scope's own data can measure by itself, never one that needs "
     "another Source System, and never a repeat or rewording of a KPI already listed (in any "
@@ -739,7 +747,7 @@ KPI_SUGGESTION_RULES = (
     "formula reads (schema.table.column, columns of this Source System only): a suggestion "
     "naming a column that is not there, or one whose profile found no data, is dropped with "
     "the reason; send corrected versions of the dropped ones (at most 3 times), or leave "
-    "them out. Suggesting nothing is a fine outcome when nothing differs."
+    "them out. Suggesting nothing is a fine outcome when nothing differs. " + _KPI_DATA_RULES
 )
 
 CROSS_SYSTEM_KPI_RULES = (
@@ -747,14 +755,15 @@ CROSS_SYSTEM_KPI_RULES = (
     "Warehouse model. Never a single-system KPI (those belong on that system's page) and never "
     "a repeat or rewording of a KPI already listed (in any review state: live, suggested, "
     "accepted or rejected, under any Source System or the Data Warehouse). Suggest a KPI "
-    "only when its data is there: read the columns it needs first. Give each every column "
-    "its formula reads: Source System columns as SYSTEM.schema.table.column (the System Code "
-    "first) and DW model columns as core.table.column or mart.table.column. A suggestion "
+    "only when its data is there: read the columns it needs and their profiles first. Give "
+    "each every column its formula reads: Source System columns as "
+    "SYSTEM.schema.table.column (the System Code first) and DW model columns as "
+    "core.table.column or mart.table.column. A suggestion "
     "naming a column that is not there or holds no data, or whose columns come from only one "
     "Source System with no DW model column, is dropped with the reason; send corrected "
     "versions of the dropped ones (at most 3 times), or leave them out. When the DW model "
     "exists, give each its formula_sql: one SELECT against the Core and Mart tables. "
-    "Suggesting nothing is a fine outcome when nothing differs."
+    "Suggesting nothing is a fine outcome when nothing differs. " + _KPI_DATA_RULES
 )
 
 

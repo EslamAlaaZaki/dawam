@@ -206,3 +206,17 @@ def test_a_source_system_outside_the_workspace_is_refused(roles, model, fake_llm
     )
 
     assert status == "error" and kpis(roles) == []
+
+
+def test_both_kinds_are_told_to_use_profiled_values_and_no_before_and_after() -> None:
+    """Columns that exist can still give a wrong number: a value cased differently from the
+    data, or a before-and-after on a column that holds only today's value (#703)."""
+    from dawam.modules.assistant.internal.tools import (
+        CROSS_SYSTEM_KPI_RULES,
+        KPI_SUGGESTION_RULES,
+    )
+
+    for rules in (KPI_SUGGESTION_RULES, CROSS_SYSTEM_KPI_RULES):
+        assert "spelled and cased as there" in rules
+        assert "unless a date or history column records each change" in rules
+        assert "their profiles first" in rules
