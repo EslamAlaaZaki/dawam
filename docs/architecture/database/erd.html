@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "d4e8b2f6a173"
+  "e7a3c9d1b524"
  ],
  "modules": [
   {
@@ -9048,7 +9048,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "schema_version",
      "app_default": null,
-     "description": "A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made; a\nsuggestion is stale once the schema differs.",
+     "description": "A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made;\nrejecting it marks the KPI as checked against that schema.",
      "pk": false,
      "fk": []
     },
@@ -9094,6 +9094,21 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "staging_tables",
      "app_default": "list()",
      "description": "The Staging table names that hold the data, with ``needs_redesign``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "column_names",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'{}'::jsonb",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "column_names",
+     "app_default": "dict()",
+     "description": "Each linked column's ``table.column`` when it was suggested: a renamed one makes the\nsuggestion out of date.",
      "pk": false,
      "fk": []
     }

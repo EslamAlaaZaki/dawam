@@ -8,9 +8,18 @@ handler) runs as that member: for a few KPIs at a time the model gets each one's
 definition, formula text, unit and aggregation, the DW Schema's Core and Mart columns and the
 Staging tables' column names, and answers in JSON (``AUTO_LINK_SCHEMA``) with the columns to
 link or what the model lacks to compute the KPI. ``KpiLinkSuggestionService.store`` validates
-each answer like a save would and keeps it as a waiting suggestion (Link suggestions tab); an
-invalid one is dropped and counted. Nothing changes until a user accepts. One job per Workspace
-runs at a time (409 ``kpi_auto_link_running``); it starts only once Core or Mart has tables.
+each answer like a save would and keeps it as a waiting suggestion (Link suggestions tab).
+Nothing changes until a user accepts. One job per Workspace runs at a time (409
+``kpi_auto_link_running``); it starts only once Core or Mart has tables.
+
+An answer that can't be kept is skipped with the reason, and a KPI with one bad column is
+skipped whole (#702): a malformed id, a KPI not in the KPIs tab, a missing column, one that
+isn't in Core or Mart or that ``check_links`` refuses, no columns and no note, a KPI the
+reply left out, or a reply that isn't readable. The skipped KPIs go back to the model, with
+their reasons, for at most ``MAX_FIX_ROUNDS`` rounds per batch; it stops early when nothing is
+skipped or a round skips the same again. A KPI left out of a fix round is withdrawn. What is
+still skipped becomes the Link suggestions tab's Skipped list (``SkippedActionService``): a
+run for all KPIs replaces the list, a run for one KPI only that KPI's rows.
 """
 
 from __future__ import annotations
@@ -18,6 +27,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
@@ -26,8 +36,16 @@ from sqlalchemy.orm import Session
 from dawam.modules.auth import User
 from dawam.modules.jobs import PRIORITY_NORMAL, Job, JobCancelledError, JobContext, JobService
 from dawam.modules.kpis import AutoLinkAnswer, Kpi, KpiLinkSuggestionService
-from dawam.modules.llm import Done, LlmError, Message, RoleService, TextDelta, WorkspaceAiService
-from dawam.modules.warehouse import DwSchema
+from dawam.modules.llm import (
+    Done,
+    Gateway,
+    LlmError,
+    Message,
+    RoleService,
+    TextDelta,
+    WorkspaceAiService,
+)
+from dawam.modules.warehouse import DwSchema, SkippedAction, SkippedActionService
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
@@ -39,6 +57,11 @@ KPI_AUTO_LINK_JOB = "kpi_auto_link"
 BATCH = 20
 """KPIs per model call."""
 ACTIVE = ("queued", "running", "paused")
+MAX_FIX_ROUNDS = 3
+"""Rounds per batch that send the skipped KPIs back to the model."""
+SKIP_ACTION = "link_kpi"
+UNREADABLE = "The AI's reply was not readable."
+NOT_ANSWERED = "The AI didn't answer this KPI."
 
 AUTO_LINK_PROMPT = """\
 
@@ -114,6 +137,79 @@ def _task(kpis: Sequence[Kpi], schema: DwSchema, staging: Mapping[str, Sequence[
     )
 
 
+def _fix_task(
+    kpis: Sequence[Kpi],
+    skips: Sequence[_Skip],
+    schema: DwSchema,
+    staging: Mapping[str, Sequence[str]],
+    fix: int,
+) -> str:
+    why = "\n".join(f"- id {s.kpi_id}: {s.target}: {s.reason}" for s in skips)
+    return (
+        _task(kpis, schema, staging)
+        + f"\n\nFix round {fix} of {MAX_FIX_ROUNDS}: your answers for these KPIs were skipped:\n"
+        + quote_data("skipped", why)
+        + "\n\nAnswer again for these KPIs only. Leave out a KPI you can't fix; an empty list "
+        "withdraws them all."
+    )
+
+
+@dataclass(frozen=True)
+class _Skip:
+    kpi_id: uuid.UUID | None
+    """``None``: an answer with an id that names no KPI of the batch."""
+    target: str
+    reason: str
+
+
+def _uuid(value: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+def _read(
+    answers: Sequence[dict[str, Any]], names: Mapping[uuid.UUID, str], asked: set[uuid.UUID]
+) -> tuple[list[AutoLinkAnswer], list[_Skip]]:
+    """The answers for ``asked`` KPIs that are well formed, and the skips: a malformed or
+    unknown KPI id, a malformed column id (the KPI whole), a KPI answered twice. An answer for
+    a KPI of the batch that was not asked (a fix round) is ignored."""
+    kept: dict[uuid.UUID, AutoLinkAnswer] = {}
+    skips: list[_Skip] = []
+    twice: set[uuid.UUID] = set()
+    for raw in answers:
+        kpi_id = _uuid(raw.get("kpi_id"))
+        if kpi_id is None or kpi_id not in names:
+            shown = str(raw.get("kpi_id"))[:100]
+            why = "Not a valid KPI id." if kpi_id is None else "No KPI of this run has this id."
+            skips.append(_Skip(None, shown, why))
+            continue
+        if kpi_id not in asked or kpi_id in twice:
+            continue
+        if kpi_id in kept:
+            del kept[kpi_id]
+            twice.add(kpi_id)
+            skips.append(_Skip(kpi_id, names[kpi_id], "The AI answered this KPI twice."))
+            continue
+        columns = [_uuid(c) for c in raw.get("columns", [])]
+        bad = next(
+            (c for c, i in zip(raw.get("columns", []), columns, strict=True) if i is None), None
+        )
+        if bad is not None:
+            twice.add(kpi_id)  # skipped whole: a second answer can't revive it
+            skips.append(_Skip(kpi_id, names[kpi_id], f"Not a valid column id: {str(bad)[:100]}."))
+            continue
+        kept[kpi_id] = AutoLinkAnswer(
+            kpi_id,
+            tuple(c for c in columns if c is not None),
+            raw.get("cannot_compute"),
+            raw.get("reason"),
+            tuple(raw.get("staging_tables", [])),
+        )
+    return list(kept.values()), skips
+
+
 class KpiAutoLinkJobs:
     """Starts, reads and runs ``kpi_auto_link`` jobs. Every method that acts for a user
     authorizes through the workspaces module's policy."""
@@ -128,6 +224,7 @@ class KpiAutoLinkJobs:
         jobs: JobService,
         suggestions: KpiLinkSuggestionService,
         users: Callable[[uuid.UUID], User | None],
+        skips: SkippedActionService,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
@@ -136,6 +233,7 @@ class KpiAutoLinkJobs:
         self._jobs = jobs
         self._suggestions = suggestions
         self._users = users
+        self._skips = skips
 
     def start(self, user: User, workspace_id: uuid.UUID, kpi_id: uuid.UUID | None = None) -> Job:
         """Queue a job for every KPI without links (``kpi_id`` ``None``) or for one KPI of the
@@ -187,7 +285,8 @@ class KpiAutoLinkJobs:
 
     def run(self, params: Mapping[str, Any], ctx: JobContext) -> None:
         """The ``kpi_auto_link`` job handler, as the member who started it. Its result counts
-        the suggestions made (``linked``, ``cannot_compute``) and the ones dropped."""
+        the suggestions made (``linked``, ``cannot_compute``), the KPIs skipped (``skipped``)
+        and the answers that match the current links (``unchanged``)."""
         workspace_id = uuid.UUID(str(params["workspace_id"]))
         kpi_id = uuid.UUID(str(params["kpi_id"])) if params.get("kpi_id") else None
         user = self._users(uuid.UUID(str(params["user_id"])))
@@ -204,56 +303,89 @@ class KpiAutoLinkJobs:
             raise RuntimeError(exc.message) from exc
         if found.schema is None or not found.schema.tables:
             raise RuntimeError(_unavailable("no_tables").message)
-        ctx.log(f"Started: {len(found.kpis)} KPIs, {len(found.schema.tables)} DW tables.")
-        linked = cannot = dropped = unchanged = 0
+        schema = found.schema
+        ctx.log(f"Started: {len(found.kpis)} KPIs, {len(schema.tables)} DW tables.")
+        linked = cannot = unchanged = 0
+        skipped: list[_Skip] = []
         for start in range(0, len(found.kpis), BATCH):
             if ctx.cancelled:
                 raise JobCancelledError
             batch = found.kpis[start : start + BATCH]
             ctx.progress(start * 100 // len(found.kpis))
-            messages = [
-                Message("system", SYSTEM_PROMPT + AUTO_LINK_PROMPT + today_line()),
-                Message("user", _task(batch, found.schema, found.staging)),
-            ]
-            reply: list[str] = []
-            try:
-                events = gateway.chat(messages, (), False, json_schema=AUTO_LINK_SCHEMA)
-                with closing(events):
-                    for event in events:
-                        if isinstance(event, TextDelta):
-                            reply.append(event.text)
-                        elif isinstance(event, Done):
-                            break
-            except (LlmError, ApiError) as exc:
-                raise RuntimeError(redact_text(exc.message)) from exc
-            answers = parse_auto_link("".join(reply))
-            if answers is None:
-                dropped += len(batch)
-                ctx.log(f"Batch of {len(batch)}: the answer was not valid and was dropped.")
-                continue
-            ids = {k.id for k in batch}
-            valid = [a for a in answers if uuid.UUID(a["kpi_id"]) in ids]
-            dropped += len(answers) - len(valid)
-            stored = self._suggestions.store(
-                user,
-                workspace_id,
-                ctx.job_id,
-                [
-                    AutoLinkAnswer(
-                        uuid.UUID(a["kpi_id"]),
-                        tuple(uuid.UUID(c) for c in a.get("columns", [])),
-                        a.get("cannot_compute"),
-                        a.get("reason"),
-                        tuple(a.get("staging_tables", [])),
-                    )
-                    for a in valid
-                ],
+            names = {k.id: k.name for k in batch}
+            asked = list(batch)
+            task = _task(asked, schema, found.staging)
+            skips: list[_Skip] = []
+            for fix in range(MAX_FIX_ROUNDS + 1):
+                if fix > 0 and ctx.cancelled:
+                    raise JobCancelledError
+                try:
+                    reply = _ask(gateway, task)
+                except (LlmError, ApiError) as exc:
+                    if fix == 0:
+                        raise RuntimeError(redact_text(exc.message)) from exc
+                    ctx.log(f"Fix round {fix}: the model failed; the skipped KPIs stay skipped.")
+                    break
+                answers = parse_auto_link(reply)
+                ids = {k.id for k in asked}
+                if answers is None:
+                    found_skips = [_Skip(k.id, k.name, UNREADABLE) for k in asked]
+                else:
+                    valid, found_skips = _read(answers, names, ids)
+                    stored = self._suggestions.store(user, workspace_id, ctx.job_id, valid)
+                    linked += stored.linked
+                    cannot += stored.cannot_compute
+                    unchanged += stored.unchanged
+                    found_skips += [_Skip(i, names[i], why) for i, why in stored.skipped]
+                    if fix == 0:  # a KPI left out of a fix round is withdrawn
+                        answered = {_uuid(a.get("kpi_id")) for a in answers}
+                        found_skips += [
+                            _Skip(k.id, k.name, NOT_ANSWERED) for k in asked if k.id not in answered
+                        ]
+                # Unknown ids can't be sent back: they stay skipped as they are.
+                skipped += [s for s in found_skips if s.kpi_id is None]
+                kpi_skips = [s for s in found_skips if s.kpi_id is not None]
+                same = {(s.kpi_id, s.reason) for s in kpi_skips} == {
+                    (s.kpi_id, s.reason) for s in skips
+                }
+                skips = kpi_skips
+                ctx.log(f"Batch of {len(batch)}, round {fix + 1}: {len(found_skips)} skipped.")
+                if not skips or (fix > 0 and same) or fix >= MAX_FIX_ROUNDS:
+                    break
+                again = {s.kpi_id for s in skips}
+                asked = [k for k in batch if k.id in again]
+                task = _fix_task(asked, skips, schema, found.staging, fix + 1)
+            skipped += skips
+        skipped = list(dict.fromkeys(skipped))  # an unknown id sent again in a fix round
+        rows = [SkippedAction(SKIP_ACTION, s.target, s.reason) for s in skipped]
+        if kpi_id is None:
+            self._skips.replace(workspace_id, "auto_link", "kpi", rows)
+        else:
+            self._skips.replace_targets(
+                workspace_id, "auto_link", "kpi", [k.name for k in found.kpis], rows
             )
-            linked += stored.linked
-            cannot += stored.cannot_compute
-            dropped += stored.dropped
-            unchanged += stored.unchanged
-        ctx.log(f"Done: {linked} linked, {cannot} can't be computed, {dropped} dropped.")
+        ctx.log(f"Done: {linked} linked, {cannot} can't be computed, {len(skipped)} skipped.")
         ctx.set_result(
-            {"linked": linked, "cannot_compute": cannot, "dropped": dropped, "unchanged": unchanged}
+            {
+                "linked": linked,
+                "cannot_compute": cannot,
+                "skipped": len(skipped),
+                "unchanged": unchanged,
+            }
         )
+
+
+def _ask(gateway: Gateway, task: str) -> str:
+    messages = [
+        Message("system", SYSTEM_PROMPT + AUTO_LINK_PROMPT + today_line()),
+        Message("user", task),
+    ]
+    reply: list[str] = []
+    events = gateway.chat(messages, (), False, json_schema=AUTO_LINK_SCHEMA)
+    with closing(events):
+        for event in events:
+            if isinstance(event, TextDelta):
+                reply.append(event.text)
+            elif isinstance(event, Done):
+                break
+    return "".join(reply)

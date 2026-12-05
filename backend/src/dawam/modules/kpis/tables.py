@@ -167,6 +167,11 @@ class KpiLinkSuggestionRecord(Base):
     )
     columns: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'"))
     """The ids of the Core or Mart columns to link; empty with a note."""
+    column_names: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default=sa.text("'{}'")
+    )
+    """Each linked column's ``table.column`` when it was suggested: a renamed one makes the
+    suggestion out of date."""
     cannot_compute_note: Mapped[str | None] = mapped_column(
         sa.String(NOT_COMPUTABLE_NOTE_MAX_LENGTH)
     )
@@ -181,6 +186,6 @@ class KpiLinkSuggestionRecord(Base):
     job_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
     """The Auto-link job that made the suggestion."""
     schema_version: Mapped[str] = mapped_column(sa.String(64))
-    """A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made; a
-    suggestion is stale once the schema differs."""
+    """A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made;
+    rejecting it marks the KPI as checked against that schema."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

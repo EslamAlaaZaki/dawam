@@ -58,8 +58,11 @@ class LinkSuggestion(BaseModel):
     current_columns: list[KpiLink] = Field(
         description="The columns the KPI links to now; a suggestion for a linked KPI changes them."
     )
-    stale: bool = Field(
-        description="The DW Schema changed since it was suggested: it can only be rejected."
+    stale: bool = Field(description="It is out of date (`out_of_date`): it can only be rejected.")
+    out_of_date: str | None = Field(
+        description="Why it no longer applies (re-checked on read): its KPI left the KPIs tab, "
+        "or a column it links was deleted, renamed or no longer links. It can only be "
+        "rejected, and accepting it is 409 `suggestion_stale`. Null while it applies."
     )
     created_at: datetime
 
@@ -74,7 +77,7 @@ class AcceptLinkSuggestionRequest(BaseModel):
 
 class AcceptedAllLinkSuggestions(BaseModel):
     accepted: int
-    skipped: int = Field(description="Stale ones and ones that no longer save; they stay.")
+    skipped: int = Field(description="Out of date ones and ones that no longer save; they stay.")
 
 
 def _out(s: LinkSuggestionView) -> LinkSuggestion:
@@ -88,7 +91,8 @@ def _out(s: LinkSuggestionView) -> LinkSuggestion:
         cannot_compute_reason=s.cannot_compute_reason,
         staging_tables=s.staging_tables,
         current_columns=[KpiLink.model_validate(c) for c in s.current_columns],
-        stale=s.stale,
+        stale=s.out_of_date is not None,
+        out_of_date=s.out_of_date,
         created_at=s.created_at,
     )
 
@@ -97,8 +101,8 @@ def _out(s: LinkSuggestionView) -> LinkSuggestion:
 def list_link_suggestions(
     workspace_id: uuid.UUID, user: CurrentUser, suggestions: SuggestionsDep
 ) -> LinkSuggestions:
-    """The waiting Auto-link suggestions (owners and editors), by KPI name; stale ones
-    included, flagged."""
+    """The waiting Auto-link suggestions (owners and editors), by KPI name; out of date ones
+    included, with the reason."""
     return LinkSuggestions(items=[_out(s) for s in suggestions.waiting(user, workspace_id)])
 
 
@@ -112,7 +116,7 @@ def accept_all_link_suggestions(
     ] = None,
 ) -> AcceptedAllLinkSuggestions:
     """Accept every waiting suggestion that can be (owners and editors): each saves like
-    `PUT .../links`. Stale ones and ones that no longer save are skipped and stay."""
+    `PUT .../links`. Out of date ones and ones that no longer save are skipped and stay."""
     done = suggestions.accept_all(user, workspace_id, source_system_id=source_system_id)
     return AcceptedAllLinkSuggestions(accepted=done.accepted, skipped=done.skipped)
 
@@ -132,7 +136,7 @@ def accept_link_suggestion(
 ) -> Response:
     """Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not
     computable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;
-    409 `stale_suggestion` when the DW Schema changed since; 409 `version_conflict` if
+    409 `suggestion_stale` when it is out of date; 409 `version_conflict` if
     `version` is stale."""
     suggestions.accept(user, workspace_id, kpi_id, version=body.version)
     return Response(status_code=204)
@@ -147,6 +151,6 @@ def accept_link_suggestion(
 def reject_link_suggestion(
     workspace_id: uuid.UUID, kpi_id: uuid.UUID, user: CurrentUser, suggestions: SuggestionsDep
 ) -> Response:
-    """Reject a suggestion (owners and editors); a stale one too. 404 without one."""
+    """Reject a suggestion (owners and editors); an out of date one too. 404 without one."""
     suggestions.reject(user, workspace_id, kpi_id)
     return Response(status_code=204)

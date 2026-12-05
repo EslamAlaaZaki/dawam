@@ -488,6 +488,9 @@ class AssistantService:
                 self._engine, workspaces=self._workspaces, kpis=services.kpis, clock=self._clock
             ),
             users=self._users,
+            skips=SkippedActionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
         )
 
     def kpi_suggestions(self) -> KpiSuggestionJobs:

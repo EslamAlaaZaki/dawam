@@ -12671,7 +12671,7 @@
           "kpis"
         ],
         "summary": "List Link Suggestions",
-        "description": "The waiting Auto-link suggestions (owners and editors), by KPI name; stale ones\nincluded, flagged.",
+        "description": "The waiting Auto-link suggestions (owners and editors), by KPI name; out of date ones\nincluded, with the reason.",
         "operationId": "listKpiLinkSuggestions",
         "parameters": [
           {
@@ -12725,7 +12725,7 @@
           "kpis"
         ],
         "summary": "Accept All Link Suggestions",
-        "description": "Accept every waiting suggestion that can be (owners and editors): each saves like\n`PUT .../links`. Stale ones and ones that no longer save are skipped and stay.",
+        "description": "Accept every waiting suggestion that can be (owners and editors): each saves like\n`PUT .../links`. Out of date ones and ones that no longer save are skipped and stay.",
         "operationId": "acceptAllKpiLinkSuggestions",
         "parameters": [
           {
@@ -12798,7 +12798,7 @@
           "kpis"
         ],
         "summary": "Accept Link Suggestion",
-        "description": "Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not\ncomputable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;\n409 `stale_suggestion` when the DW Schema changed since; 409 `version_conflict` if\n`version` is stale.",
+        "description": "Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not\ncomputable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;\n409 `suggestion_stale` when it is out of date; 409 `version_conflict` if\n`version` is stale.",
         "operationId": "acceptKpiLinkSuggestion",
         "parameters": [
           {
@@ -12865,7 +12865,7 @@
           "kpis"
         ],
         "summary": "Reject Link Suggestion",
-        "description": "Reject a suggestion (owners and editors); a stale one too. 404 without one.",
+        "description": "Reject a suggestion (owners and editors); an out of date one too. 404 without one.",
         "operationId": "rejectKpiLinkSuggestion",
         "parameters": [
           {
@@ -20419,7 +20419,7 @@
           "skipped": {
             "type": "integer",
             "title": "Skipped",
-            "description": "Stale ones and ones that no longer save; they stay."
+            "description": "Out of date ones and ones that no longer save; they stay."
           }
         },
         "type": "object",
@@ -21450,7 +21450,7 @@
             "title": "Cannot Compute",
             "description": "KPIs the model can't compute, suggested as such; null until it succeeded."
           },
-          "dropped": {
+          "skipped": {
             "anyOf": [
               {
                 "type": "integer"
@@ -21459,8 +21459,8 @@
                 "type": "null"
               }
             ],
-            "title": "Dropped",
-            "description": "Suggestions dropped because their columns were not valid links; null until the job has succeeded."
+            "title": "Skipped",
+            "description": "Answers skipped, each with its reason in the Skipped list (source `auto_link`); null until the job has succeeded."
           },
           "unchanged": {
             "anyOf": [
@@ -21501,7 +21501,7 @@
           "kpi_id",
           "linked",
           "cannot_compute",
-          "dropped",
+          "skipped",
           "created_at",
           "finished_at"
         ],
@@ -29114,7 +29114,19 @@
           "stale": {
             "type": "boolean",
             "title": "Stale",
-            "description": "The DW Schema changed since it was suggested: it can only be rejected."
+            "description": "It is out of date (`out_of_date`): it can only be rejected."
+          },
+          "out_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Out Of Date",
+            "description": "Why it no longer applies (re-checked on read): its KPI left the KPIs tab, or a column it links was deleted, renamed or no longer links. It can only be rejected, and accepting it is 409 `suggestion_stale`. Null while it applies."
           },
           "created_at": {
             "type": "string",
@@ -29134,6 +29146,7 @@
           "staging_tables",
           "current_columns",
           "stale",
+          "out_of_date",
           "created_at"
         ],
         "title": "LinkSuggestion"

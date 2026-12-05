@@ -163,6 +163,27 @@ def describe_columns(
     return [_column((c, t)) for c, t in rows]
 
 
+def column_layers(
+    db: Session, workspace_id: uuid.UUID, column_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """The Layer of each given column of a table of the Workspace's Data Warehouse that is not
+    deleted, any Layer (others are left out): tells a Staging column from a missing one."""
+    ids = list(column_ids)
+    warehouse = _warehouse(db, workspace_id)
+    if warehouse is None or not ids:
+        return {}
+    rows = db.execute(
+        sa.select(DwColumnRecord.id, DwTableRecord.layer)
+        .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+        .where(
+            DwColumnRecord.id.in_(ids),
+            DwTableRecord.data_warehouse_id == warehouse.id,
+            DwTableRecord.status != DELETED,
+        )
+    ).all()
+    return {column_id: layer for column_id, layer in rows}
+
+
 def mart_columns_reading(db: Session, core_column_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
     """For each Core column a Mart column is mapped from (a ``value`` edge), that Mart
     column as ``table.column``: a KPI links to the highest Layer holding the measure."""

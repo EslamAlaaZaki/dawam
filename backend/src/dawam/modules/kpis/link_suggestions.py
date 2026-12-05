@@ -6,8 +6,10 @@ for what the model lacks to compute it; ``store`` validates each answer like a s
 (``check_links``, the highest-Layer rule) and keeps the valid ones, one per KPI, replacing the
 KPI's earlier one. Nothing about the KPI changes until a user accepts it (the same save as
 ``PUT .../links``, or #695's not-computable mark), edits it (the Edit links form saves it) or
-rejects it. A suggestion goes stale when the DW Schema changes after it was made: it can then
-only be rejected.
+rejects it. An answer it can't keep is skipped with the reason, for the job's Skipped list.
+Waiting suggestions are re-checked on every read: one whose KPI left the KPIs tab, or whose
+column was deleted, renamed or no longer links (``check_links``), is out of date with the
+reason, and can only be rejected (accepting it is 409 ``suggestion_stale``).
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.warehouse import (
     DwSchema,
+    SchemaColumn,
+    column_layers,
     describe_columns,
     read_schema,
     read_staging_tables,
@@ -71,7 +75,8 @@ class AutoLinkTargets:
 class StoredSuggestions:
     linked: int
     cannot_compute: int
-    dropped: int
+    skipped: list[tuple[uuid.UUID, str]] = field(default_factory=list)
+    """Each answer not kept: its KPI and the reason."""
     unchanged: int = 0
     """Answers that match the KPI's current links: nothing is stored."""
 
@@ -89,8 +94,8 @@ class LinkSuggestion:
     staging_tables: list[str]
     current_columns: list[KpiLink]
     """The KPI's links now: a suggestion for a linked KPI changes them."""
-    stale: bool
-    """The DW Schema changed since it was made."""
+    out_of_date: str | None
+    """Why it no longer applies, re-checked on read; ``None`` while it does."""
     created_at: datetime
 
 
@@ -98,11 +103,55 @@ class LinkSuggestion:
 class AcceptedAll:
     accepted: int
     skipped: int
-    """Stale ones, and ones whose KPI or columns changed since."""
+    """Out of date ones, and ones whose KPI changed since."""
 
 
 def _no_suggestion() -> ApiError:
     return ApiError(404, "not_found", "There is no Auto-link suggestion for this KPI.")
+
+
+NOT_IN_TAB = "The KPI isn't in the KPIs tab."
+
+
+def _column_problem(
+    db: Session, workspace_id: uuid.UUID, column_ids: list[uuid.UUID]
+) -> tuple[list[SchemaColumn], str | None]:
+    """The columns ``check_links`` keeps, or why it refuses them: a column that doesn't exist
+    or was deleted, one that isn't in Core or Mart, or its own message."""
+    try:
+        return check_links(db, workspace_id, column_ids), None
+    except ApiError as exc:
+        missing = [uuid.UUID(i) for i in (exc.details or {}).get("missing", [])]
+        if not missing:
+            return [], exc.message
+        layers = column_layers(db, workspace_id, missing)
+        gone = [i for i in missing if i not in layers]
+        if gone:
+            return [], f"Column {gone[0]} doesn't exist or was deleted."
+        return [], f"Column {missing[0]} isn't in Core or Mart (it's in {layers[missing[0]]})."
+
+
+def _name(column: SchemaColumn) -> str:
+    return f"{column.table_name}.{column.name}"
+
+
+def _out_of_date(db: Session, row: KpiLinkSuggestionRecord, kpi: KpiRecord | None) -> str | None:
+    """Why a waiting suggestion no longer applies, or ``None``: the list and accept share it."""
+    if kpi is None or kpi.review_state not in CATALOG_STATES:
+        return NOT_IN_TAB
+    ids = [uuid.UUID(c) for c in row.columns]
+    if not ids:
+        return None
+    found = {c.id: c for c in describe_columns(db, row.workspace_id, ids)}
+    names = row.column_names or {}
+    for i in ids:
+        was = names.get(str(i))
+        if i not in found:
+            return f"Column {was or i} was deleted or is no longer in Core or Mart."
+        if was is not None and _name(found[i]) != was:
+            return f"Column {was} was renamed to {_name(found[i])}."
+    _, problem = _column_problem(db, row.workspace_id, ids)
+    return problem
 
 
 class KpiLinkSuggestionService:
@@ -163,13 +212,15 @@ class KpiLinkSuggestionService:
         answers: list[AutoLinkAnswer],
     ) -> StoredSuggestions:
         """Keep the valid answers as waiting suggestions, one per KPI, replacing earlier
-        ones. An answer is dropped (and counted) for a KPI that is not in the KPIs tab, for
-        columns ``check_links`` refuses, and for neither columns nor a note. An answer that matches
+        ones. An answer is skipped, with the reason, for a KPI that is not in the KPIs tab, for
+        columns ``check_links`` refuses (the whole answer), and for neither columns nor a
+        note. An answer that matches
         the KPI's current links stores nothing (``unchanged``). A can't-compute
         answer keeps only real Staging table names; with none left its reason is
         ``not_in_sources``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
-        linked = cannot = dropped = unchanged = 0
+        linked = cannot = unchanged = 0
+        skipped: list[tuple[uuid.UUID, str]] = []
         now = self._clock()
         with Session(self._engine) as db, db.begin():
             version = schema_version(read_schema(db, workspace_id))
@@ -181,20 +232,20 @@ class KpiLinkSuggestionService:
                     or record.workspace_id != workspace_id
                     or record.review_state not in CATALOG_STATES
                 ):
-                    dropped += 1
+                    skipped.append((answer.kpi_id, NOT_IN_TAB))
                     continue
                 note = redact_text((answer.cannot_compute or "").strip())
                 note = note[:NOT_COMPUTABLE_NOTE_MAX_LENGTH].strip()
-                columns: list[uuid.UUID] = []
+                described: list[SchemaColumn] = []
                 if answer.columns:
-                    try:
-                        columns = [c.id for c in check_links(db, workspace_id, answer.columns)]
-                    except ApiError:
-                        dropped += 1
+                    described, problem = _column_problem(db, workspace_id, list(answer.columns))
+                    if problem is not None:
+                        skipped.append((record.id, problem))
                         continue
                 elif not note:
-                    dropped += 1
+                    skipped.append((record.id, "The answer has neither columns nor a note."))
                     continue
+                columns = [c.id for c in described]
                 reason = None
                 tables: list[str] = []
                 if not columns:
@@ -217,6 +268,7 @@ class KpiLinkSuggestionService:
                         kpi_id=record.id,
                         workspace_id=workspace_id,
                         columns=[str(c) for c in columns],
+                        column_names={str(c.id): _name(c) for c in described},
                         cannot_compute_note=None if columns else note,
                         cannot_compute_reason=reason,
                         staging_tables=tables,
@@ -229,22 +281,19 @@ class KpiLinkSuggestionService:
                     linked += 1
                 else:
                     cannot += 1
-        return StoredSuggestions(linked, cannot, dropped, unchanged)
+        return StoredSuggestions(linked, cannot, skipped, unchanged)
 
     def waiting(self, user: User, workspace_id: uuid.UUID) -> list[LinkSuggestion]:
-        """The waiting suggestions (owners and editors), by KPI name; stale ones included."""
+        """The waiting suggestions (owners and editors), by KPI name; out of date ones
+        included, with the reason (a KPI no longer in the KPIs tab too)."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         with Session(self._engine) as db:
             rows = db.execute(
                 sa.select(KpiLinkSuggestionRecord, KpiRecord)
                 .join(KpiRecord, KpiRecord.id == KpiLinkSuggestionRecord.kpi_id)
-                .where(
-                    KpiLinkSuggestionRecord.workspace_id == workspace_id,
-                    KpiRecord.review_state.in_(CATALOG_STATES),
-                )
+                .where(KpiLinkSuggestionRecord.workspace_id == workspace_id)
                 .order_by(sa.func.lower(KpiRecord.name), KpiRecord.id)
             ).all()
-            current = schema_version(read_schema(db, workspace_id))
             ids = {uuid.UUID(c) for s, _ in rows for c in s.columns}
             described = {c.id: c for c in describe_columns(db, workspace_id, ids)}
             current_links = described_many(db, workspace_id, [k.id for _, k in rows])
@@ -266,7 +315,7 @@ class KpiLinkSuggestionService:
                         suggestion.cannot_compute_reason,
                         list(suggestion.staging_tables or []),
                         [_link_view(c) for c in current_links.get(kpi.id, [])],
-                        suggestion.schema_version != current,
+                        _out_of_date(db, suggestion, kpi),
                         suggestion.created_at,
                     )
                 )
@@ -276,18 +325,20 @@ class KpiLinkSuggestionService:
         self, user: User, workspace_id: uuid.UUID, kpi_id: uuid.UUID, *, version: int
     ) -> None:
         """Save the suggestion as ``PUT .../links`` would (links, or the not-computable mark
-        with its note) and delete it. 404 without a suggestion; 409 ``stale_suggestion`` when
-        the DW Schema changed since; 409 ``version_conflict`` for a stale KPI ``version``."""
+        with its note) and delete it. 404 without a suggestion; 409 ``suggestion_stale`` when
+        it is out of date (as the list shows it); 409 ``version_conflict`` for a stale KPI
+        ``version``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         with Session(self._engine) as db:
             row = db.get(KpiLinkSuggestionRecord, kpi_id)
             if row is None or row.workspace_id != workspace_id:
                 raise _no_suggestion()
-            if row.schema_version != schema_version(read_schema(db, workspace_id)):
+            stale = _out_of_date(db, row, db.get(KpiRecord, kpi_id))
+            if stale is not None:
                 raise ApiError(
                     409,
-                    "stale_suggestion",
-                    "The model changed since this was suggested. Run Auto-link again.",
+                    "suggestion_stale",
+                    f"{stale} Reject this suggestion, or run Auto-link again.",
                 )
             columns = [uuid.UUID(c) for c in row.columns]
             note = row.cannot_compute_note
@@ -314,7 +365,7 @@ class KpiLinkSuggestionService:
         source_system_id: uuid.UUID | None = None,
     ) -> AcceptedAll:
         """Accept every waiting suggestion that can be, or only those for one Source System's
-        KPIs: stale ones and ones that no longer save are skipped (and stay)."""
+        KPIs: out of date ones and ones that no longer save are skipped (and stay)."""
         accepted = skipped = 0
         for suggestion in self.waiting(user, workspace_id):
             if source_system_id is not None and suggestion.source_system_id != source_system_id:
@@ -327,7 +378,7 @@ class KpiLinkSuggestionService:
         return AcceptedAll(accepted, skipped)
 
     def reject(self, user: User, workspace_id: uuid.UUID, kpi_id: uuid.UUID) -> None:
-        """Delete the suggestion (audited); a stale one too. 404 without one."""
+        """Delete the suggestion (audited); an out of date one too. 404 without one."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         with Session(self._engine) as db, db.begin():
             row = db.get(KpiLinkSuggestionRecord, kpi_id)

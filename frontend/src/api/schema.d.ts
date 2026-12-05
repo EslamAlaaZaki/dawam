@@ -3455,8 +3455,8 @@ export interface paths {
         };
         /**
          * List Link Suggestions
-         * @description The waiting Auto-link suggestions (owners and editors), by KPI name; stale ones
-         *     included, flagged.
+         * @description The waiting Auto-link suggestions (owners and editors), by KPI name; out of date ones
+         *     included, with the reason.
          */
         get: operations["listKpiLinkSuggestions"];
         put?: never;
@@ -3479,7 +3479,7 @@ export interface paths {
         /**
          * Accept All Link Suggestions
          * @description Accept every waiting suggestion that can be (owners and editors): each saves like
-         *     `PUT .../links`. Stale ones and ones that no longer save are skipped and stay.
+         *     `PUT .../links`. Out of date ones and ones that no longer save are skipped and stay.
          */
         post: operations["acceptAllKpiLinkSuggestions"];
         delete?: never;
@@ -3501,7 +3501,7 @@ export interface paths {
          * Accept Link Suggestion
          * @description Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not
          *     computable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;
-         *     409 `stale_suggestion` when the DW Schema changed since; 409 `version_conflict` if
+         *     409 `suggestion_stale` when it is out of date; 409 `version_conflict` if
          *     `version` is stale.
          */
         post: operations["acceptKpiLinkSuggestion"];
@@ -3523,7 +3523,7 @@ export interface paths {
         post?: never;
         /**
          * Reject Link Suggestion
-         * @description Reject a suggestion (owners and editors); a stale one too. 404 without one.
+         * @description Reject a suggestion (owners and editors); an out of date one too. 404 without one.
          */
         delete: operations["rejectKpiLinkSuggestion"];
         options?: never;
@@ -5550,7 +5550,7 @@ export interface components {
             accepted: number;
             /**
              * Skipped
-             * @description Stale ones and ones that no longer save; they stay.
+             * @description Out of date ones and ones that no longer save; they stay.
              */
             skipped: number;
         };
@@ -6003,10 +6003,10 @@ export interface components {
              */
             cannot_compute: number | null;
             /**
-             * Dropped
-             * @description Suggestions dropped because their columns were not valid links; null until the job has succeeded.
+             * Skipped
+             * @description Answers skipped, each with its reason in the Skipped list (source `auto_link`); null until the job has succeeded.
              */
-            dropped: number | null;
+            skipped: number | null;
             /**
              * Unchanged
              * @description Linked KPIs whose answer matches their current links, so nothing was suggested; null until the job has succeeded.
@@ -9467,9 +9467,14 @@ export interface components {
             current_columns: components["schemas"]["KpiLink"][];
             /**
              * Stale
-             * @description The DW Schema changed since it was suggested: it can only be rejected.
+             * @description It is out of date (`out_of_date`): it can only be rejected.
              */
             stale: boolean;
+            /**
+             * Out Of Date
+             * @description Why it no longer applies (re-checked on read): its KPI left the KPIs tab, or a column it links was deleted, renamed or no longer links. It can only be rejected, and accepting it is 409 `suggestion_stale`. Null while it applies.
+             */
+            out_of_date: string | null;
             /**
              * Created At
              * Format: date-time

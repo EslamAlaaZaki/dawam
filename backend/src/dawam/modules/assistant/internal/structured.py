@@ -8,7 +8,9 @@ off drops the cards and the Markdown answer stands alone. The cards travel in th
 a fenced ``dawam-kpis`` block, which the web app draws.
 
 The Auto-link job asks for one JSON answer per KPI under ``AUTO_LINK_SCHEMA`` (the columns to
-link, or what the model lacks to compute it); ``parse_auto_link`` validates it the same way.
+link, or what the model lacks to compute it); ``parse_auto_link`` validates it the same way,
+except that ids are only strings there: the job skips one KPI for a malformed id instead of
+losing the whole reply.
 """
 
 from __future__ import annotations
@@ -122,6 +124,15 @@ AUTO_LINK_SCHEMA: dict[str, Any] = {
 }
 
 
+def _without_formats(schema: Any) -> Any:
+    if isinstance(schema, dict):
+        return {k: _without_formats(v) for k, v in schema.items() if k != "format"}
+    return schema
+
+
+_AUTO_LINK_READ = _without_formats(AUTO_LINK_SCHEMA)
+
+
 def parse_auto_link(reply: str) -> list[dict[str, Any]] | None:
     """The answers in a model's JSON ``reply`` (each with ``kpi_id`` and ``columns`` or
     ``cannot_compute`` with ``reason``), or ``None`` when it is not valid."""
@@ -131,6 +142,6 @@ def parse_auto_link(reply: str) -> list[dict[str, Any]] | None:
         parsed = json.loads(reply)
     except (ValueError, RecursionError):
         return None
-    if validate(parsed, AUTO_LINK_SCHEMA):
+    if validate(parsed, _AUTO_LINK_READ):
         return None
     return list(parsed["answers"])

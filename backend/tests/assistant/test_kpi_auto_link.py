@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import KPI_AUTO_LINK_JOB
 from dawam.modules.jobs import JobService, QueuedJobRunner
+from dawam.modules.kpis.tables import KpiRecord
 from dawam.modules.llm import FakeAdapter, Reply
 from dawam.modules.warehouse.tables import DataWarehouseRecord, DwColumnRecord, DwTableRecord
 from tests.assistant import test_chat
@@ -43,8 +44,9 @@ def waiting(roles: RoleClients) -> dict[str, dict[str, Any]]:
     return {i["kpi_name"]: i for i in items}
 
 
-def staging_table(app, roles: RoleClients, name: str) -> None:
-    """A Staging table with one column (the modelling API only makes Core and Mart ones)."""
+def staging_table(app, roles: RoleClients, name: str) -> str:
+    """A Staging table with one column, its id (the modelling API only makes Core and Mart
+    ones)."""
     now = datetime.now(UTC)
     with Session(app.state.engine) as db, db.begin():
         warehouse_id = db.scalars(
@@ -63,19 +65,37 @@ def staging_table(app, roles: RoleClients, name: str) -> None:
         )
         db.add(table)
         db.flush()
-        db.add(
-            DwColumnRecord(
-                table_id=table.id,
-                name="amount",
-                ordinal=1,
-                data_type={"type": "decimal"},
-                is_nullable=True,
-                role="attribute",
-                created_at=now,
-                updated_at=now,
-                version=1,
-            )
+        column = DwColumnRecord(
+            table_id=table.id,
+            name="amount",
+            ordinal=1,
+            data_type={"type": "decimal"},
+            is_nullable=True,
+            role="attribute",
+            created_at=now,
+            updated_at=now,
+            version=1,
         )
+        db.add(column)
+        db.flush()
+        return str(column.id)
+
+
+def skipped(roles: RoleClients) -> list[tuple[str, str]]:
+    items = (
+        roles.client("editor")
+        .get(
+            f"{base(roles)}/data-warehouse/skipped-actions",
+            params={"source": "auto_link", "layer": "kpi"},
+        )
+        .json()["items"]
+    )
+    assert all(i["action"] == "link_kpi" for i in items)
+    return [(i["target"], i["reason"]) for i in items]
+
+
+def job(roles: RoleClients) -> dict[str, Any]:
+    return roles.client("editor").get(f"{base(roles)}/kpi-auto-link").json()["job"]
 
 
 def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
@@ -111,7 +131,8 @@ def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
     assert "never answer `cannot_compute` just because Mart lacks a" in system
     job = roles.client("editor").get(f"{base(roles)}/kpi-auto-link").json()["job"]
     assert job["status"] == "succeeded" and job["scope"] == "all"
-    assert (job["linked"], job["cannot_compute"], job["dropped"]) == (1, 1, 2)
+    assert (job["linked"], job["cannot_compute"], job["skipped"]) == (1, 1, 2)
+    assert len(fake_llm.calls) == 1  # unknown ids can't be sent back: no fix round
     shown = waiting(roles)
     assert [c["column_name"] for c in shown["Total loans"]["columns"]] == ["amount_m"]
     assert shown["Loan mix"]["cannot_compute_note"] == "Needs the write-off amount"
@@ -120,23 +141,104 @@ def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
     assert shown["Loan mix"]["stale"] is False
 
 
-def test_a_core_column_that_a_mart_column_reads_is_dropped(
+def test_each_dropped_answer_is_skipped_with_its_reason_and_a_bad_column_skips_the_kpi(
+    roles, model, warehouse, fake_llm: FakeAdapter, app
+):
+    gone, staged, empty, half, garbled = (
+        created(roles, name=n) for n in ("Gone", "Staged", "Empty", "Half", "Garbled")
+    )
+    staging = staging_table(app, roles, "stg_loans")
+    ghost = str(uuid.uuid4())
+    answers = (
+        {"kpi_id": gone["id"], "columns": [ghost]},
+        {"kpi_id": staged["id"], "columns": [staging]},
+        {"kpi_id": empty["id"]},
+        {"kpi_id": half["id"], "columns": [warehouse["amount"]["id"], ghost]},
+        {"kpi_id": garbled["id"], "columns": ["col-1"]},
+        {"kpi_id": "kpi-1", "columns": [warehouse["amount"]["id"]]},
+    )
+    answer(fake_llm, *answers)
+    answer(fake_llm, *answers)  # the fix round skips the same again: it stops
+
+    start(roles)
+
+    assert job(roles)["status"] == "succeeded"
+    assert len(fake_llm.calls) == 2
+    fix = fake_llm.calls[1].messages[-1].content or ""
+    assert "Fix round 1 of 3" in fix and "Not a valid KPI id" not in fix
+    assert sorted(skipped(roles)) == sorted(
+        [
+            ("kpi-1", "Not a valid KPI id."),
+            ("Gone", f"Column {ghost} doesn't exist or was deleted."),
+            ("Staged", f"Column {staging} isn't in Core or Mart (it's in staging)."),
+            ("Empty", "The answer has neither columns nor a note."),
+            ("Half", f"Column {ghost} doesn't exist or was deleted."),
+            ("Garbled", "Not a valid column id: col-1."),
+        ]
+    )
+    assert job(roles)["skipped"] == 6
+    assert waiting(roles) == {}
+
+
+def test_fix_rounds_send_back_the_skipped_kpis_and_stop_after_three(
     roles, model, warehouse, fake_llm: FakeAdapter
 ):
-    kpi = created(roles, name="Total loans")
-    mapped = roles.client("editor").put(
-        f"{base(roles)}/data-warehouse/tables/{warehouse['mart']['id']}/columns/"
-        f"{warehouse['amount_m']['id']}/mapping",
-        json={"branches": []},
+    total = created(roles, name="Total loans")
+    mix = created(roles, name="Loan mix")
+    fake_llm.script(Reply(text="not json"))  # unreadable: the whole batch is skipped
+    for _ in range(3):  # Total loans: another missing column each round; Loan mix left out
+        answer(fake_llm, {"kpi_id": total["id"], "columns": [str(uuid.uuid4())]})
+
+    start(roles)
+
+    assert len(fake_llm.calls) == 4
+    first_fix = fake_llm.calls[1].messages[-1].content or ""
+    assert "The AI's reply was not readable." in first_fix and "Loan mix" in first_fix
+    assert "Loan mix" not in (fake_llm.calls[2].messages[-1].content or "")  # withdrawn
+    assert [target for target, _ in skipped(roles)] == ["Total loans"]
+    assert "doesn't exist or was deleted" in skipped(roles)[0][1]
+    assert (job(roles)["linked"], job(roles)["skipped"]) == (0, 1)
+    assert mix["id"] not in {s["kpi_id"] for s in waiting(roles).values()}
+
+
+def test_a_fix_round_can_link_and_an_empty_one_withdraws_and_a_clean_run_clears(
+    roles, model, warehouse, fake_llm: FakeAdapter
+):
+    total = created(roles, name="Total loans")
+    mix = created(roles, name="Loan mix")
+    answer(fake_llm)  # neither KPI answered
+    answer(
+        fake_llm,
+        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]},
+        {"kpi_id": mix["id"], "columns": ["bad"]},
     )
-    assert mapped.status_code in (200, 404, 405, 422)  # the mapping route is not under test
-    answer(fake_llm, {"kpi_id": kpi["id"]})  # neither columns nor a note
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": ["bad"]})  # the same: skipped for good
+    start(roles)
+    assert "The AI didn't answer this KPI." in (fake_llm.calls[1].messages[-1].content or "")
+    assert job(roles)["linked"] == 1 and skipped(roles) == [
+        ("Loan mix", "Not a valid column id: bad.")
+    ]
 
-    start(roles, {"kpi_id": kpi["id"]})
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": ["bad"]})
+    answer(fake_llm)  # an empty fix round withdraws it
+    start(roles)
 
-    job = roles.client("editor").get(f"{base(roles)}/kpi-auto-link").json()["job"]
-    assert (job["scope"], job["kpi_id"], job["dropped"]) == ("kpi", kpi["id"], 1)
-    assert waiting(roles) == {}
+    assert skipped(roles) == []
+
+
+def test_one_kpi_run_replaces_only_its_skipped_row(roles, model, warehouse, fake_llm: FakeAdapter):
+    total = created(roles, name="Total loans")
+    mix = created(roles, name="Loan mix")
+    for _ in range(2):
+        answer(fake_llm, {"kpi_id": total["id"]}, {"kpi_id": mix["id"]})
+    start(roles)
+    assert {t for t, _ in skipped(roles)} == {"Total loans", "Loan mix"}
+
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]})
+    assert start(roles, {"kpi_id": total["id"]}).status_code == 202
+
+    assert list(waiting(roles)) == ["Total loans"]
+    assert skipped(roles) == [("Loan mix", "The answer has neither columns nor a note.")]
 
 
 def test_one_job_runs_per_workspace_and_it_needs_core_or_mart(
@@ -235,7 +337,7 @@ def test_all_reads_a_marked_kpi_again_once_the_model_changed(
     assert len(fake_llm.calls) == 1
 
 
-def test_accept_saves_links_or_the_mark_and_accept_all_skips_stale_ones(
+def test_accept_saves_links_or_the_mark_and_accept_all_skips_out_of_date_ones(
     roles, model, warehouse, fake_llm: FakeAdapter
 ):
     total = created(roles, name="Total loans")
@@ -257,15 +359,54 @@ def test_accept_saves_links_or_the_mark_and_accept_all_skips_stale_ones(
     assert [i["column_name"] for i in links["items"]] == ["amount"]
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "version_conflict"
     assert list(waiting(roles)) == ["Loan mix"]
-    # the model changes: the suggestion goes stale and can only be rejected
+    # an unrelated model change leaves it as it is
     test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
-    assert waiting(roles)["Loan mix"]["stale"] is True
-    mix_now = editor.get(f"{kpis_path(roles)}/{mix['id']}").json()
-    refused = editor.post(f"{path}/{mix['id']}/accept", json={"version": mix_now["version"]})
-    assert refused.status_code == 409 and refused.json()["error"]["code"] == "stale_suggestion"
-    assert editor.post(f"{path}/accept-all").json() == {"accepted": 0, "skipped": 1}
-    assert editor.delete(f"{path}/{mix['id']}").status_code == 204
-    assert waiting(roles) == {}
+    assert waiting(roles)["Loan mix"]["out_of_date"] is None
+    assert editor.post(f"{path}/accept-all").json() == {"accepted": 1, "skipped": 0}
+
+
+def test_a_suggestion_goes_out_of_date_on_read_and_accepting_it_is_409(
+    roles, model, warehouse, fake_llm: FakeAdapter, app
+):
+    renamed, deleted, removed = (created(roles, name=n) for n in ("Renamed", "Deleted", "Removed"))
+    rate = warehouse["rate"]["id"]
+    answer(
+        fake_llm,
+        {"kpi_id": renamed["id"], "columns": [warehouse["amount"]["id"]]},
+        {"kpi_id": deleted["id"], "columns": [rate]},
+        {"kpi_id": removed["id"], "columns": [warehouse["amount_m"]["id"]]},
+    )
+    start(roles)
+    editor = roles.client("editor")
+    core = f"{base(roles)}/data-warehouse/tables/{warehouse['core']['id']}/columns"
+    assert editor.patch(
+        f"{core}/{warehouse['amount']['id']}", json={"version": 1, "name": "principal"}
+    ).is_success
+    assert editor.delete(f"{core}/{rate}").status_code == 204
+    with Session(app.state.engine) as db, db.begin():
+        db.execute(
+            sa.update(KpiRecord)
+            .where(KpiRecord.id == uuid.UUID(removed["id"]))
+            .values(review_state="rejected")
+        )
+
+    shown = waiting(roles)
+
+    assert shown["Renamed"]["out_of_date"] == (
+        "Column fact_loan.amount was renamed to fact_loan.principal."
+    )
+    assert shown["Deleted"]["out_of_date"] == (
+        "Column fact_loan.rate was deleted or is no longer in Core or Mart."
+    )
+    assert shown["Removed"]["out_of_date"] == "The KPI isn't in the KPIs tab."
+    assert all(s["stale"] for s in shown.values())
+    path = f"{base(roles)}/kpi-link-suggestions"
+    for kpi in (renamed, deleted):
+        refused = editor.post(f"{path}/{kpi['id']}/accept", json={"version": kpi["version"]})
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "suggestion_stale"
+    assert editor.post(f"{path}/accept-all").json() == {"accepted": 0, "skipped": 3}
+    assert editor.delete(f"{path}/{deleted['id']}").status_code == 204
 
 
 def test_accept_all_and_the_mark(roles, model, warehouse, fake_llm: FakeAdapter, app):
@@ -346,6 +487,7 @@ def test_the_old_link_tools_are_gone_and_the_new_one_starts_the_job(
     fake_llm.script(
         Reply(tool_calls=(tool("start_kpi_auto_link"),)),
         Reply(text=json.dumps({"answers": []})),  # the job's answer
+        Reply(text=json.dumps({"answers": []})),  # its fix round withdraws the KPI
         Reply(text="Started."),
     )
     client = roles.client("editor")

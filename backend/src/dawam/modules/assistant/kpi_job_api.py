@@ -170,9 +170,9 @@ class AutoLinkJob(BaseModel):
     cannot_compute: int | None = Field(
         description="KPIs the model can't compute, suggested as such; null until it succeeded."
     )
-    dropped: int | None = Field(
-        description="Suggestions dropped because their columns were not valid links; null "
-        "until the job has succeeded."
+    skipped: int | None = Field(
+        description="Answers skipped, each with its reason in the Skipped list (source "
+        "`auto_link`); null until the job has succeeded."
     )
     unchanged: int | None = Field(
         default=None,
@@ -203,7 +203,7 @@ def _auto_link_out(job: Job) -> AutoLinkJob:
         kpi_id=uuid.UUID(params["kpi_id"]) if params.get("kpi_id") else None,
         linked=count("linked"),
         cannot_compute=count("cannot_compute"),
-        dropped=count("dropped"),
+        skipped=count("skipped") if "skipped" in result else count("dropped"),  # older jobs
         unchanged=count("unchanged"),
         created_at=job.created_at,
         finished_at=job.finished_at,

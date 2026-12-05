@@ -238,6 +238,7 @@ def build_assistant_service(
                     engine, workspaces=workspaces, kpis=kpis, clock=clock
                 ),
                 users=users,
+                skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
             ),
         ),
         source_query_seconds=settings.assistant_source_query_seconds,
