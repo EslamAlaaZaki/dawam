@@ -41,8 +41,8 @@ class DwGenerationJob(BaseModel):
     )
     outcome: str | None = Field(
         default=None,
-        description='The status line, e.g. "3 suggestions, 1 skipped. 2 KPIs not covered: '
-        'A, B"; null until it succeeded.',
+        description='The status line, e.g. "3 suggestions, 1 skipped after 2 fix rounds. 2 '
+        'KPIs not covered: A, B"; null until it succeeded.',
     )
     created_by: uuid.UUID | None
     created_at: datetime

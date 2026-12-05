@@ -7658,7 +7658,7 @@ export interface components {
             skipped?: number | null;
             /**
              * Outcome
-             * @description The status line, e.g. "3 suggestions, 1 skipped. 2 KPIs not covered: A, B"; null until it succeeded.
+             * @description The status line, e.g. "3 suggestions, 1 skipped after 2 fix rounds. 2 KPIs not covered: A, B"; null until it succeeded.
              */
             outcome?: string | null;
             /** Created By */

@@ -302,6 +302,7 @@ def test_fix_rounds_stop_after_three(staged, model, fake_llm):
     job = run(staged, fake_llm, [bad(0)], [bad(1)], [bad(2)], [bad(3)], [bad(4)])
 
     assert job["status"] == "succeeded"
+    assert job["outcome"] == "0 suggestions, 1 skipped after 3 fix rounds."
     told = results(fake_llm)[1:]
     assert all(f"Fix round {n} of 3" in told[n - 1] for n in (1, 2, 3))
     assert "Done" in told[3] and '"finished"' in told[4]
@@ -351,7 +352,7 @@ def test_skips_are_stored_with_the_kpis_not_covered_and_a_clean_run_clears_them(
     job = run(staged, fake_llm, [customer(), sales(), bad(0)], [bad(0)])
 
     assert job["outcome"] == (
-        "3 suggestions, 1 skipped. 1 KPI not covered: Complaint resolution time"
+        "3 suggestions, 1 skipped after 1 fix round. 1 KPI not covered: Complaint resolution time"
     )
     first = results(fake_llm)[1]
     assert '"kpis_not_covered"' in first and "Complaint resolution time" in first

@@ -377,15 +377,18 @@ def uncovered_text(kpis: Sequence[str]) -> str:
     return f"{len(kpis)} {noun} not covered: {', '.join(kpis)}"
 
 
-def outcome_text(made: int, skipped: int, uncovered: Sequence[str]) -> str:
-    """The run's status line: what it suggested and skipped, ending with the KPIs the
-    design still can't compute."""
+def outcome_text(made: int, skipped: int, uncovered: Sequence[str], rounds: int = 0) -> str:
+    """The run's status line: what it suggested and skipped (after how many fix
+    ``rounds``), ending with the KPIs the design still can't compute: "12 suggestions, 2
+    skipped after 3 fix rounds. 1 KPI not covered: …"."""
     if not made and not skipped:
         text = "No changes suggested"
     else:
         text = f"{made} {'suggestion' if made == 1 else 'suggestions'}"
     if skipped:
         text += f", {skipped} skipped"
+        if rounds:
+            text += f" after {rounds} {'fix round' if rounds == 1 else 'fix rounds'}"
     gaps = uncovered_text(uncovered)
     return f"{text}. {gaps}" if gaps else f"{text}."
 
@@ -440,6 +443,11 @@ class ScopedDwTools:
         self._skipped: list[tuple[Any, str]] = []  # the last round's skips and why
         self._rounds = 0
         self.done = False
+
+    @property
+    def fix_rounds(self) -> int:
+        """The fix rounds the model answered (its first answer is not one)."""
+        return max(0, self._rounds - 1)
 
     def specs(self) -> Sequence[ToolSpec]:
         return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
@@ -816,7 +824,7 @@ class DwGenerationJobs:
             ctx.log(f"Skipped {skip.action} {skip.target}: {skip.reason}")
         if self._skips is not None:  # a run that skips nothing clears the list
             self._skips.replace(workspace_id, "dw_generation", layer, tools.skips)  # type: ignore[arg-type]
-        outcome = outcome_text(len(ids), len(tools.skips), tools.uncovered)
+        outcome = outcome_text(len(ids), len(tools.skips), tools.uncovered, tools.fix_rounds)
         ctx.log(f"Done: {outcome}")
         ctx.set_result(
             {
