@@ -5382,6 +5382,165 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "List Skipped Actions",
+        "description": "The latest run's skipped actions, empty once dismissed (owners and editors).\n`layer` is `kpi` for `auto_link`, `core` or `mart` otherwise.",
+        "operationId": "listSkippedActions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dw_generation",
+                "mapping",
+                "auto_link"
+              ],
+              "type": "string",
+              "title": "Source"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart",
+                "kpi"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkippedActionList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Dismiss Skipped Actions",
+        "description": "Hide the list for everyone until a later run skips something (owners and editors).",
+        "operationId": "dismissSkippedActions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dw_generation",
+                "mapping",
+                "auto_link"
+              ],
+              "type": "string",
+              "title": "Source"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "core",
+                "mart",
+                "kpi"
+              ],
+              "type": "string",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions": {
       "get": {
         "tags": [
@@ -35365,6 +35524,60 @@
           "password"
         ],
         "title": "SignInRequest"
+      },
+      "SkippedActionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedActionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SkippedActionList"
+      },
+      "SkippedActionOut": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "What was skipped, e.g. `add_table` or `update_column`."
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "description": "The object it targets, e.g. `core.dim_customer.email`."
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "target",
+          "reason",
+          "created_at"
+        ],
+        "title": "SkippedActionOut"
       },
       "SkippedItem": {
         "properties": {

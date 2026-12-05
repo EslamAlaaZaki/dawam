@@ -483,6 +483,46 @@ class DisabledCheckRecord(Base):
     disabled_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 
+SKIP_SOURCES = ("dw_generation", "mapping", "auto_link")
+SKIP_LAYERS = ("core", "mart", "kpi")
+
+
+class SkippedActionRecord(Base):
+    """One action a run skipped, so the person can see what it did not do. Each run keeps
+    only its latest skips per workspace, source and Layer: a new run deletes the previous
+    rows first, so a run that skips nothing clears the list. Dismissing marks the rows
+    dismissed for every member; a later run that skips something writes new, undismissed
+    rows."""
+
+    __tablename__ = "skipped_actions"
+    __table_args__ = (
+        sa.CheckConstraint(f"source IN ({_in(SKIP_SOURCES)})", name="source"),
+        sa.CheckConstraint(f"layer IN ({_in(SKIP_LAYERS)})", name="layer"),
+        sa.Index("ix_skipped_actions_scope", "workspace_id", "source", "layer"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    source: Mapped[str] = mapped_column(sa.String(16))
+    """The run that skipped it: ``dw_generation`` (a Core or Mart generation job),
+    ``mapping`` (a mapping job) or ``auto_link`` (KPI Auto-link)."""
+    layer: Mapped[str] = mapped_column(sa.String(8))
+    """``core`` or ``mart`` for a generation or mapping run; ``kpi`` for Auto-link."""
+    position: Mapped[int] = mapped_column()
+    """The order the run skipped it in."""
+    action: Mapped[str] = mapped_column(sa.String(64))
+    """What was skipped, e.g. ``add_table``, ``update_column``, ``remove_index``, a mapping
+    branch or a KPI link."""
+    target: Mapped[str] = mapped_column(sa.Text)
+    """The object it targets, as the person reads it, e.g. ``core.dim_customer.email``."""
+    reason: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    dismissed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    """Set when a member dismissed the list; it then stays hidden for everyone."""
+
+
 SUGGESTION_KINDS = ("table", "date", "column", "index", "change", "conflict")
 SUGGESTION_LAYERS = ("core", "mart")
 

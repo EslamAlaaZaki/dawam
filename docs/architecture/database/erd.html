@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "b9e4f6c2d037"
+  "c1d5a7e3f428"
  ],
  "modules": [
   {
@@ -16436,6 +16436,263 @@ a.tlink:hover { text-decoration: underline; }
    "description": "A signed-in browser. The cookie holds a random token; only its SHA-256 is stored."
   },
   {
+   "name": "skipped_actions",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "id",
+     "app_default": "uuid4()",
+     "description": null,
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "workspace_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "workspaces",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "source",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_skipped_actions_source",
+      "values": [
+       "dw_generation",
+       "mapping",
+       "auto_link"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "source",
+     "app_default": null,
+     "description": "The run that skipped it: ``dw_generation`` (a Core or Mart generation job),\n``mapping`` (a mapping job) or ``auto_link`` (KPI Auto-link).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "layer",
+     "type": "character varying(8)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_skipped_actions_layer",
+      "values": [
+       "core",
+       "mart",
+       "kpi"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "layer",
+     "app_default": null,
+     "description": "``core`` or ``mart`` for a generation or mapping run; ``kpi`` for Auto-link.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "position",
+     "type": "integer",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "position",
+     "app_default": null,
+     "description": "The order the run skipped it in.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "action",
+     "type": "character varying(64)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "action",
+     "app_default": null,
+     "description": "What was skipped, e.g. ``add_table``, ``update_column``, ``remove_index``, a mapping\nbranch or a KPI link.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "target",
+     "type": "text",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "target",
+     "app_default": null,
+     "description": "The object it targets, as the person reads it, e.g. ``core.dim_customer.email``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "reason",
+     "type": "text",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "reason",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "dismissed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "dismissed_at",
+     "app_default": null,
+     "description": "Set when a member dismissed the list; it then stays hidden for everyone.",
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_skipped_actions_workspace_id_workspaces",
+     "columns": [
+      "workspace_id"
+     ],
+     "ref_table": "workspaces",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "ck_skipped_actions_layer",
+     "kind": "CHECK",
+     "columns": [
+      "layer"
+     ],
+     "definition": "CHECK (((layer)::text = ANY ((ARRAY['core'::character varying, 'mart'::character varying, 'kpi'::character varying])::text[])))"
+    },
+    {
+     "name": "ck_skipped_actions_source",
+     "kind": "CHECK",
+     "columns": [
+      "source"
+     ],
+     "definition": "CHECK (((source)::text = ANY ((ARRAY['dw_generation'::character varying, 'mapping'::character varying, 'auto_link'::character varying])::text[])))"
+    },
+    {
+     "name": "fk_skipped_actions_workspace_id_workspaces",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "workspace_id"
+     ],
+     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_skipped_actions",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "id"
+     ],
+     "definition": "PRIMARY KEY (id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_skipped_actions_scope",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "workspace_id",
+      "source",
+      "layer"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_skipped_actions_scope ON public.skipped_actions USING btree (workspace_id, source, layer)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_skipped_actions",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_skipped_actions ON public.skipped_actions USING btree (id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "warehouse",
+   "orm_class": "SkippedActionRecord",
+   "source": "backend/src/dawam/modules/warehouse/tables.py",
+   "description": "One action a run skipped, so the person can see what it did not do. Each run keeps\nonly its latest skips per workspace, source and Layer: a new run deletes the previous\nrows first, so a run that skips nothing clears the list. Dismissing marks the rows\ndismissed for every member; a later run that skips something writes new, undismissed\nrows."
+  },
+  {
    "name": "smtp_settings",
    "columns": [
     {
@@ -23336,6 +23593,21 @@ a.tlink:hover { text-decoration: underline; }
     "user_id"
    ],
    "to_table": "users",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_skipped_actions_workspace_id_workspaces",
+   "from_table": "skipped_actions",
+   "from_columns": [
+    "workspace_id"
+   ],
+   "to_table": "workspaces",
    "to_columns": [
     "id"
    ],

@@ -1562,6 +1562,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Skipped Actions
+         * @description The latest run's skipped actions, empty once dismissed (owners and editors).
+         *     `layer` is `kpi` for `auto_link`, `core` or `mart` otherwise.
+         */
+        get: operations["listSkippedActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Skipped Actions
+         * @description Hide the list for everyone until a later run skips something (owners and editors).
+         */
+        post: operations["dismissSkippedActions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-suggestions": {
         parameters: {
             query?: never;
@@ -12236,6 +12277,28 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** SkippedActionList */
+        SkippedActionList: {
+            /** Items */
+            items: components["schemas"]["SkippedActionOut"][];
+        };
+        /** SkippedActionOut */
+        SkippedActionOut: {
+            /**
+             * Action
+             * @description What was skipped, e.g. `add_table` or `update_column`.
+             */
+            action: string;
+            /**
+             * Target
+             * @description The object it targets, e.g. `core.dim_customer.email`.
+             */
+            target: string;
+            /** Reason */
+            reason: string;
+            /** Created At */
+            created_at: string | null;
+        };
         /** SkippedItem */
         SkippedItem: {
             /**
@@ -18210,6 +18273,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RejectedDwSuggestions"];
                 };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listSkippedActions: {
+        parameters: {
+            query: {
+                source: "dw_generation" | "mapping" | "auto_link";
+                layer: "core" | "mart" | "kpi";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkippedActionList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismissSkippedActions: {
+        parameters: {
+            query: {
+                source: "dw_generation" | "mapping" | "auto_link";
+                layer: "core" | "mart" | "kpi";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation error */
             422: {

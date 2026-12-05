@@ -2097,6 +2097,20 @@ ROWS: list[Row] = [
         "Edit KPIs, DW Schema, mappings (reject a DW suggestion)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
     ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        "Edit KPIs, DW Schema, mappings (a run's skipped actions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "dw_generation", "layer": "core"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        "Edit KPIs, DW Schema, mappings (dismiss a run's skipped actions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "dw_generation", "layer": "core"},
+    ),
     # Mapping drafts (story 101, #680): owners and editors start a Layer's run or some tables'
     # (needs the warehouse and an agent model), read its state and decide its suggestions.
     Row(
