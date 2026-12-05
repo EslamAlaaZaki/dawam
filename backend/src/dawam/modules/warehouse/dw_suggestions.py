@@ -477,13 +477,24 @@ class DwSuggestionService:
     ) -> bool:
         """Accept a removal: the object and what goes with it, as the model is now (a part a
         member already removed or changed is no longer in it), announced as a manual delete
-        is. Removing a table needs what deleting one by hand needs (an owner). 409
+        is. Checked in this order: 409 ``suggestion_blocked`` while a suggestion it needs is
+        pending; 403 when removing a table and not an owner (as deleting one by hand); 409
         ``suggestion_stale`` once the object itself is gone. False: not a removal."""
         with Session(self._engine) as db, db.begin():
             warehouse, row = self._row(db, workspace_id, suggestion_id)
             if row.kind != "remove":
                 return False
             assert row.object_id is not None
+            pending = list(
+                db.scalars(
+                    sa.select(DwSuggestionRecord).where(
+                        DwSuggestionRecord.data_warehouse_id == warehouse.id,
+                        DwSuggestionRecord.id.in_([uuid.UUID(d) for d in row.depends_on]),
+                    )
+                )
+            )
+            if pending:
+                raise _blocked([_qualified(p) for p in pending])
             if row.object_type == TABLE:
                 self._workspaces.authorize(user, Action.DELETE_OBJECTS, workspace_id)
             found = removals.cascade(db, warehouse, row.object_type, row.object_id, row.table_id)

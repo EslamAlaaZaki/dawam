@@ -9,7 +9,7 @@ from typing import Any
 from dawam.modules.assistant.dw_generation import _design
 from dawam.modules.warehouse import ActionPlan, DesignAction, SkippedActionService
 from dawam.modules.warehouse.generation import _Planner
-from dawam.modules.warehouse.generation_actions import DEPENDS, MALFORMED, MANAGED
+from dawam.modules.warehouse.generation_actions import DEPENDS, JOINT, MALFORMED, MANAGED
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
 from tests.assistant.test_generate_dw import (
@@ -481,3 +481,55 @@ def test_a_problem_skips_only_the_action_it_names(staged, model, fake_llm, monke
     )
 
     assert reasons(planned, 3) == ["Too long.", None, None]
+
+
+def test_a_foreign_key_to_a_table_whose_key_the_answer_removes_is_skipped(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fk = {"role": "fk", "references": "core.dim_customer", "data_type": {"type": "bigint"}}
+
+    planned = plan(
+        staged,
+        column("core.fact_sales.buyer_key", role_name="buyer", **fk),
+        remove("core.dim_customer.dim_customer_key"),
+    )
+
+    found = reasons(planned, 2)
+    assert "whose key core.dim_customer.dim_customer_key" in str(found[0])
+    assert found[1] == MANAGED
+
+
+def test_actions_that_fail_only_together_never_fail_the_job(staged, model, fake_llm, monkeypatch):
+    generate_first(staged, fake_llm)
+    original = _Planner.plan
+
+    def together_fails(self, specs):
+        names = {s.name for s in specs}
+        if {"dim_one", "dim_two"} <= names:
+            raise TypeError("only together")
+        return original(self, specs)
+
+    monkeypatch.setattr(_Planner, "plan", together_fails)
+
+    planned = plan(
+        staged,
+        table("core.dim_one", **dimension()),
+        table("core.dim_two", **dimension()),
+        column("core.dim_customer.segment"),
+    )
+
+    assert reasons(planned, 3) == [JOINT, None, None]
+    assert "create core.dim_two" in items(planned)
+
+
+def test_a_planner_that_never_works_still_keeps_the_removals(staged, model, fake_llm, monkeypatch):
+    generate_first(staged, fake_llm)
+
+    def broken(self, specs):
+        raise TypeError("broken")
+
+    monkeypatch.setattr(_Planner, "plan", broken)
+
+    planned = plan(staged, column("core.dim_customer.segment"), remove("core.fact_sales"))
+
+    assert reasons(planned, 2) == [MALFORMED, None]
+    assert items(planned) == ["delete core.fact_sales"]

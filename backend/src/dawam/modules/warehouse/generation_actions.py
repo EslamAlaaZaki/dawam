@@ -64,6 +64,10 @@ COLUMN_ACTIONS = frozenset({"add_column", "update_column", "rename_column", "rem
 INDEX_ACTIONS = frozenset({"add_index", "remove_index"})
 REMOVALS = frozenset({"remove_table", "remove_column", "remove_index"})
 DEPENDS = "Depends on a skipped action."
+JOINT = (
+    "DAWAM could not plan this action together with the rest of the answer: send it again on "
+    "its own, or leave it out."
+)
 MALFORMED = "Malformed: DAWAM could not read this action; check each field's type and values."
 MANAGED = (
     "DAWAM manages this object (the date dimension, keys, SCD and audit columns); leave it out."
@@ -367,10 +371,30 @@ class _Actions:
                 for c in self._model.columns[owner.id]:
                     if c.references_table_id == table_id and owner.id != table_id:
                         fk_of[c.id] = j
+        # Tables whose key a remove_column of the answer names (skipped as DAWAM's or not):
+        # a foreign key to one of them points at a column the answer removes.
+        key_removed: dict[uuid.UUID, int] = {}
+        for i, a in enumerate(acts):
+            if a.action != "remove_column":
+                continue
+            layer, _, rest = a.target.lower().partition(".")
+            name, _, column = rest.partition(".")
+            owner = self._live.get((layer, name))
+            if owner is not None and any(
+                c.role == "sk" and c.name.lower() == column for c in self._model.columns[owner.id]
+            ):
+                key_removed[owner.id] = i
         clash: dict[int, str] = {}
         for i in live:
             a = acts[i]
             table = self._table.get(i)
+            for ref in self._refs(a):
+                target = self._existing(ref)
+                if target is not None and target.id in key_removed:
+                    clash[i] = (
+                        f"References {ref}, whose key {acts[key_removed[target.id]].target} "
+                        "this answer removes."
+                    )
             if a.action in ("remove_table", "add_table"):
                 pass
             elif table is not None and table.id in removed_tables:
@@ -507,8 +531,8 @@ class _Actions:
                     raise
                 problems = [str(p) for p in (exc.details or {}).get("problems", [])]
                 if not self._blame(problems, exact, tables):
-                    if not exact:
-                        raise
+                    if not exact:  # nothing of the answer is planned: only its removals
+                        return self._bare(active)
                     for i in exact:  # nothing names one action: the design as a whole
                         self._skip(i, " ".join(problems)[:500])
                 self._spread()
@@ -516,8 +540,12 @@ class _Actions:
             except Exception:
                 # Something in an action DAWAM could not read: find it, skip it, go on.
                 self._db.rollback()
-                if not self._isolate(model, active):
-                    raise
+                if not (self._isolate(model, active) or self._leave_out(model, active)):
+                    planned = [i for i in active if self._actions[i].action not in REMOVALS]
+                    if not planned:
+                        return self._bare(active)
+                    for i in planned:
+                        self._skip(i, JOINT)
                 self._spread()
                 continue
             planner.cover(self._cover(model, specs, active), kpis)
@@ -528,6 +556,44 @@ class _Actions:
                 frozenset(self.dropped),
             )
 
+    def _bare(self, active: Sequence[int]) -> ActionPlan:
+        """The plan of the answer's removals alone, when nothing else of it can be planned."""
+        origin = "regeneration" if any(t.generation_key for t in self._model.tables) else "ai"
+        return ActionPlan(
+            GenerationPlan(origin, self._removals(active), [], self._layer),
+            dict(self.skipped),
+            frozenset(self.dropped),
+        )
+
+    def _needs(self, i: int) -> set[int]:
+        """The action and every action it needs, however deep."""
+        needs = {i}
+        grew = True
+        while grew:
+            more = {d for n in needs for d in self._deps[n]} - needs
+            grew = bool(more)
+            needs |= more
+        return needs
+
+    def _leave_out(self, model: _Model, active: Sequence[int]) -> bool:
+        """When only the actions together fail: skip the one whose leaving out (with what
+        needs it) lets the rest plan; whether one was found."""
+        for i in active:
+            if self._actions[i].action in REMOVALS:
+                continue
+            rest = [j for j in active if i not in self._needs(j)]
+            specs, _, _ = self._specs(model, rest)
+            try:
+                _Planner(self._db, model, layer=self._layer).plan(specs)
+            except ApiError:
+                pass
+            except Exception:
+                self._db.rollback()
+                continue
+            self._skip(i, JOINT)
+            return True
+        return False
+
     def _isolate(self, model: _Model, active: Sequence[int]) -> bool:
         """Plan each action alone (with what it needs) and skip those the planner cannot
         read at all; whether one was found."""
@@ -535,13 +601,7 @@ class _Actions:
         for i in active:
             if self._actions[i].action in REMOVALS:
                 continue
-            needs = {i}
-            grew = True
-            while grew:
-                more = {d for n in needs for d in self._deps[n]} - needs
-                grew = bool(more)
-                needs |= more
-            specs, _, _ = self._specs(model, sorted(needs & set(active)))
+            specs, _, _ = self._specs(model, sorted(self._needs(i) & set(active)))
             try:
                 _Planner(self._db, model, layer=self._layer).plan(specs)
             except ApiError:

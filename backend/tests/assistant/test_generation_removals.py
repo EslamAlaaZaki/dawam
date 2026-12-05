@@ -3,7 +3,10 @@ removes ("Also removes"), across Layers, and Accept applies it as the model is t
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+import sqlalchemy as sa
 
 from dawam.modules.warehouse import StructuralChange
 from tests.assistant.test_generate_dw import (
@@ -191,3 +194,39 @@ def test_accepting_a_removal_announces_it_as_a_manual_delete_does(
     accept(staged, row["id"])
 
     assert [(c.kind, c.column_name) for c in heard] == [("removed", "city")]
+
+
+def test_a_removal_that_needs_a_pending_suggestion_is_blocked_first(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    run(
+        staged,
+        fake_llm,
+        [
+            remove("core.fact_sales"),
+            {"action": "update_table", "target": "core.dim_customer", "table": {"scd_type": 1}},
+        ],
+    )
+    removal, change = sorted(suggested(staged), key=lambda r: r["kind"] != "remove")
+    with staged.app.state.engine.begin() as connection:  # a removal that needs another row
+        connection.execute(
+            sa.text("update dw_suggestions set depends_on = :d where id = :id"),
+            {"d": json.dumps([change["id"]]), "id": removal["id"]},
+        )
+
+    blocked = accept(staged, removal["id"], 409, role="editor")
+
+    assert blocked.json()["error"]["code"] == "suggestion_blocked"
+
+
+def test_a_removal_whose_table_is_gone_is_refused_to_an_editor_then_stale(staged, model, fake_llm):
+    model_tables = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [remove("core.fact_sales")])
+    [row] = suggested(staged)
+    gone = staged.client("owner").delete(
+        f"{dw(staged)}/tables/{model_tables['core.fact_sales']['id']}"
+    )
+    assert gone.status_code == 204, gone.text
+
+    assert accept(staged, row["id"], 403).status_code == 403
+    stale = accept(staged, row["id"], 409, role="owner")
+    assert stale.json()["error"]["code"] == "suggestion_stale"
