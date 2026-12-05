@@ -106,3 +106,19 @@ def test_a_change_to_a_column_made_by_hand_says_so_and_may_be_accepted(staged, m
 
     assert row["overwrites"] == "Made by hand" and row["out_of_date"] is None
     accept(staged, row["id"])
+
+
+def test_removing_a_column_made_by_hand_says_it_discards_it(staged, model, fake_llm):
+    model_tables = generate_first(staged, fake_llm)
+    dim = model_tables["core.dim_customer"]
+    made = staged.client("editor").post(
+        f"{dw(staged)}/tables/{dim['id']}/columns",
+        json={"name": "segment", "data_type": {"type": "string"}, "role": "attribute"},
+    )
+    assert made.status_code == 201, made.text
+    removal = {"action": "remove_column", "target": "core.dim_customer.segment", "reason": "No."}
+    run(staged, fake_llm, [removal])
+
+    [row] = suggested(staged)
+
+    assert row["overwrites"] == "Made by hand; removing it discards it"

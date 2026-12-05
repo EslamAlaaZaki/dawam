@@ -411,7 +411,7 @@ class DwSuggestionService:
                     .order_by(DwSuggestionRecord.position, DwSuggestionRecord.id)
                 )
             )
-            return _Views(db, warehouse, rows, _Now(db, warehouse, rows)).all()
+            return _Views(db, warehouse, rows, _Now(db, warehouse, rows, rows)).all()
 
     # -- deciding -------------------------------------------------------------------
 
@@ -600,7 +600,7 @@ def _refuse_out_of_date(
             )
         )
     )
-    reason = _Now(db, warehouse, pending).out_of_date(row)
+    reason = _Now(db, warehouse, [row], pending).out_of_date(row)
     if reason is not None:
         raise ApiError(
             409, "suggestion_stale", f"{reason} Reject this suggestion, or generate again."
@@ -624,34 +624,60 @@ def _you_edited(fields: Sequence[str]) -> str:
 
 
 class _Now:
-    """The Core and Mart model as it is now, read once (four queries) for a request's rows:
-    what Out of date and the ⚠ of a hand edit are checked against. ``pending`` are the
-    Layer's waiting rows: a name one of them renames or removes is free, and a table one of
-    them creates may be referenced."""
+    """The parts of the Core and Mart model a request's ``rows`` are about, as they are now,
+    read once (at most four queries): what Out of date and the ⚠ of a hand edit are checked
+    against. Only what the checks need is read: the rows' tables and the tables they
+    reference, the tables holding a name they take (and the date dimension, for its row), and
+    the columns and indexes of the tables whose columns or indexes they change. ``pending``
+    are the Layer's waiting rows: a name one of them renames or removes is free, and a table
+    one of them creates may be referenced."""
 
     def __init__(
         self,
         db: Session,
         warehouse: DataWarehouseRecord,
+        rows: Sequence[DwSuggestionRecord],
         pending: Sequence[DwSuggestionRecord],
     ) -> None:
+        ids: set[uuid.UUID] = set()
+        names: set[str] = set()
+        for r in rows:
+            ids.add(r.table_id)
+            specs = [r.payload, *(r.payload.get("columns") or []), r.base_values or {}]
+            ids |= {
+                uuid.UUID(str(s["references_table_id"]))
+                for s in specs
+                if isinstance(s, Mapping) and s.get("references_table_id")
+            }
+            if r.kind == "table" or (r.object_type == TABLE and "name" in r.payload):
+                names.add(str(r.payload["name"]).lower())
+        wanted = [DwTableRecord.id.in_(ids), sa.func.lower(DwTableRecord.name).in_(names)]
+        if any(r.kind == "date" for r in rows):
+            wanted.append(DwTableRecord.kind == "generated")
         self.tables: dict[uuid.UUID, DwTableRecord] = {
             t.id: t
             for t in db.scalars(
                 sa.select(DwTableRecord).where(
                     DwTableRecord.data_warehouse_id == warehouse.id,
                     DwTableRecord.layer.in_(MODEL_LAYERS),
+                    sa.or_(*wanted),
                 )
             )
         }
+        with_columns = [r.table_id for r in rows if r.object_type in (COLUMN, INDEX)]
+        with_indexes = [r.table_id for r in rows if r.object_type == INDEX]
         self.columns: dict[uuid.UUID, DwColumnRecord] = {}
         self.indexes: dict[uuid.UUID, DwIndexRecord] = {}
         self.index_columns: dict[uuid.UUID, list[uuid.UUID]] = {}
-        if self.tables:
-            ids = list(self.tables)
-            for c in db.scalars(sa.select(DwColumnRecord).where(DwColumnRecord.table_id.in_(ids))):
+        if with_columns:
+            for c in db.scalars(
+                sa.select(DwColumnRecord).where(DwColumnRecord.table_id.in_(with_columns))
+            ):
                 self.columns[c.id] = c
-            for i in db.scalars(sa.select(DwIndexRecord).where(DwIndexRecord.table_id.in_(ids))):
+        if with_indexes:
+            for i in db.scalars(
+                sa.select(DwIndexRecord).where(DwIndexRecord.table_id.in_(with_indexes))
+            ):
                 self.indexes[i.id] = i
                 self.index_columns[i.id] = []
         if self.indexes:
@@ -806,11 +832,15 @@ class _Now:
             return None
         if record is None:
             return None
+        if row.kind == "remove":
+            if record.generation_key is None:
+                return "Made by hand; removing it discards it"
+            if record.edited_fields:
+                return "You edited it by hand after the last run; removing it discards those edits"
+            return None
         if record.generation_key is None:
             return "Made by hand"
-        edited = list(record.edited_fields or [])
-        if row.kind != "remove":
-            edited = [f for f in row.payload if f not in DERIVED and f in edited]
+        edited = [f for f in row.payload if f not in DERIVED and f in record.edited_fields]
         return _you_edited(edited) if edited else None
 
 
