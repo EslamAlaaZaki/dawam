@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { LineageNode, NodeLineage } from "../api/lineage";
 import type { Me } from "../api/queries";
 import { LineageGraph } from "../diagrams/LineageGraph";
 import { edgeStyle, groupCards, layoutLineage, splitLabel } from "../diagrams/lineageLayout";
-import { currentLocation } from "../test/navigation";
+import { currentLocation, setLocation } from "../test/navigation";
 import { json, renderApp, setCsrfCookie, type ApiRequest } from "../test/renderApp";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -249,6 +249,19 @@ describe("the lineage page", () => {
     fireEvent.click(staged);
     expect(params().get("folder")).toBe("dw/staging/mappings");
     expect(params().get("table")).toBe(STG_TABLE_ID);
+  });
+
+  it("closes the details when another node is shown, by Back or the URL", async () => {
+    renderApp(backend(), `${PATH}?folder=dw/lineage&node=${KPI.id}`);
+    const canvas = await screen.findByRole("group", { name: "Lineage canvas" });
+    fireEvent.click(within(cardOf(canvas, "fact_orders")).getByRole("button", { name: "amount_c" }));
+    expect(await screen.findByRole("dialog", { name: "fact_orders" })).toBeInTheDocument();
+
+    // The source column's lineage has a fact_orders card too: its dialog must not reopen.
+    act(() => setLocation(`${PATH}?folder=dw/lineage&node=${SRC.id}`));
+    const next = await screen.findByRole("group", { name: "Lineage canvas" });
+    expect(await within(next).findByText("Margin")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("opens a source table at its Source schema, and marks the column shown", async () => {

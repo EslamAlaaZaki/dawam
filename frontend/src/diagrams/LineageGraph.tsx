@@ -2,6 +2,8 @@
 
 import { Maximize, Minus, Plus } from "lucide-react";
 import {
+  memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -202,18 +204,23 @@ export function LineageGraph({
     window.addEventListener("pointercancel", end);
   }
 
-  const open = (cardId: string, focusId: string | null) => {
+  // Stable handlers, so a hover re-renders only the cards it changes.
+  const handlers = useRef({ onOpen, onPick });
+  useLayoutEffect(() => {
+    handlers.current = { onOpen, onPick };
+  });
+  const open = useCallback((cardId: string, focusId: string | null) => {
     if (suppressClick.current) {
       suppressClick.current = false;
       return;
     }
-    onOpen(cardId, focusId);
-  };
-  const pick = (event: ReactMouseEvent, node: LineageNode) => {
+    handlers.current.onOpen(cardId, focusId);
+  }, []);
+  const pick = useCallback((event: ReactMouseEvent, node: LineageNode) => {
     event.preventDefault();
     setHoverId(null);
-    onPick(node);
-  };
+    handlers.current.onPick(node);
+  }, []);
 
   const q = query.trim().toLowerCase();
   // A hovered node another lineage no longer has lights nothing.
@@ -405,8 +412,17 @@ export function fullName(nodeId: string, layout: LineageLayout): string {
   return slot.row < 0 ? slot.card.name : `${slot.card.name}.${slot.name}`;
 }
 
+/** Whether focus came from the keyboard (a click's focus does not light a path). */
+const keyboardFocus = (el: Element) => {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+};
+
 /** A table's or a KPI's card: the header, then a row per column in the lineage. */
-function Card({
+const Card = memo(function Card({
   card,
   layout,
   at,
@@ -469,7 +485,9 @@ function Card({
           }}
           onMouseEnter={() => onHover(card.head?.id ?? null)}
           onMouseLeave={() => onHover(null)}
-          onFocus={() => onHover(card.head?.id ?? null)}
+          onFocus={(event) => {
+            if (keyboardFocus(event.currentTarget)) onHover(card.head?.id ?? null);
+          }}
           onBlur={() => onHover(null)}
         >
           <span
@@ -505,18 +523,21 @@ function Card({
                   aria-haspopup="dialog"
                   title={`${card.name}.${name}\nClick: details · Right-click: show its lineage`}
                   className={cn(
-                    "block h-full min-w-0 flex-1 cursor-grab truncate px-2.5 text-left font-mono text-xs hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                    "block h-full min-w-0 flex-1 cursor-grab truncate px-2.5 text-left font-mono text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                     picked
                       ? "bg-primary-subtle font-semibold text-primary"
-                      : lit && !lit.has(row.id)
-                        ? "text-subtle-foreground"
-                        : "text-foreground",
+                      : cn(
+                          "hover:bg-muted",
+                          lit && !lit.has(row.id) ? "text-subtle-foreground" : "text-foreground",
+                        ),
                   )}
                   onClick={() => onOpen(card.id, row.id)}
                   onContextMenu={(event) => onPick(event, row)}
                   onMouseEnter={() => onHover(row.id)}
                   onMouseLeave={() => onHover(null)}
-                  onFocus={() => onHover(row.id)}
+                  onFocus={(event) => {
+                    if (keyboardFocus(event.currentTarget)) onHover(row.id);
+                  }}
                   onBlur={() => onHover(null)}
                 >
                   {name}
@@ -529,7 +550,7 @@ function Card({
       )}
     </div>
   );
-}
+});
 
 /** A mouse with its left or right button filled, for the hint. */
 function MouseIcon({ button }: { button: "left" | "right" }) {

@@ -4,7 +4,7 @@ import { ChevronDown, Search } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useDwTable, useDwTables } from "../api/dwModel";
+import { useDwTable, useDwTables, type DwLayer } from "../api/dwModel";
 import { useKpis } from "../api/kpis";
 import { usePiiMarks } from "../api/piiView";
 import { useLineage, type LineageNode } from "../api/lineage";
@@ -194,6 +194,8 @@ export function LineagePanel({ workspace }: { workspace: Workspace }) {
           <EmptyState className="m-4">No lineage is recorded for this node yet.</EmptyState>
         ) : (
           <LineageView
+            // Another pick (the filters, a right-click, Back) starts with no dialog open.
+            key={lineage.data.start.id}
             workspaceId={workspace.id}
             nodes={lineage.data.nodes}
             edges={lineage.data.edges}
@@ -397,7 +399,8 @@ function DwPicker({
   onFilters: (filters: Filters) => void;
   onPick: (id: string) => void;
 }) {
-  const tables = useDwTables(workspaceId, filters.layer === "source" ? "staging" : filters.layer);
+  // Rendered for a DW Layer only.
+  const tables = useDwTables(workspaceId, filters.layer as DwLayer);
   const table = tables.data?.find((t) => t.name === filters.table) ?? null;
   const detail = useDwTable(workspaceId, table?.id ?? null);
   const columns = table && detail.data?.id === table.id ? detail.data.columns : [];

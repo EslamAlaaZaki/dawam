@@ -1,11 +1,14 @@
 "use client";
 
+import { useQueries } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useMemo } from "react";
 
+import { useApiClient } from "../api/context";
 import { useDwTables } from "../api/dwModel";
 import { EDGE_KIND_LABELS, LAYER_LABELS, type LineageEdge } from "../api/lineage";
-import { useSourceSchema } from "../api/snapshots";
+import { sourceSchemaQuery, type SourceSchema } from "../api/snapshots";
 import { useSourceSystems } from "../api/systems";
 import { Badge } from "../components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
@@ -29,39 +32,83 @@ import { TableCard, h5Classes } from "./parts";
 
 type Adjacency = ReturnType<typeof adjacency>;
 
-/** The page a card's table lives on, and the link that opens it there (spec §6.14). */
-export function useCardTarget(workspaceId: string, card: LineageCard) {
-  const pathname = usePathname();
-  const systems = useSourceSystems(workspaceId);
-  const source = card.layer === "source";
-  const system = source
-    ? systems.data?.find((s) => card.name.startsWith(`${s.code}.`))
-    : undefined;
-  const schema = useSourceSchema(workspaceId, system?.id ?? "", system !== undefined);
-  const dwLayer = card.layer === "core" || card.layer === "mart" ? card.layer : "staging";
-  const dwTables = useDwTables(workspaceId, dwLayer);
+export interface CardTarget {
+  /** The page, e.g. `Staging › Mappings`. */
+  dest: string;
+  href: string;
+  systemName?: string;
+}
 
-  let params: Record<string, string>;
-  let dest: string;
-  if (card.kind === "kpi") {
-    params = { folder: "dw/kpis", kpi: card.id };
-    dest = "KPIs";
-  } else if (source) {
-    const rest = system ? card.name.slice(system.code.length + 1) : "";
-    const table = schema.data?.tables.find(
-      (t) => (t.db_schema ? `${t.db_schema}.${t.name}` : t.name) === rest,
-    );
-    params = system
-      ? { folder: `systems/${system.id}/source-schema`, ...(table ? { table: table.id } : {}) }
-      : { folder: "systems" };
-    dest = `${system?.name ?? card.name.split(".")[0]} › Source schema`;
-  } else {
-    const id = card.head?.id ?? dwTables.data?.find((t) => t.name === card.name)?.id;
-    const page = card.layer === "staging" ? "mappings" : "model";
-    params = { folder: `dw/${card.layer}/${page}`, ...(id ? { table: id } : {}) };
-    dest = `${LAYER_LABELS[card.layer]} › ${card.layer === "staging" ? "Mappings" : "Model"}`;
-  }
-  return { dest, href: `${pathname}?${new URLSearchParams(params)}`, systemName: system?.name };
+/**
+ * The page each card's table lives on, and the link that opens it there (spec §6.14),
+ * resolved once for a whole dialog: the Source Systems, the DW tables by Layer and the
+ * Source Schemas of the systems the cards come from.
+ */
+export function useCardTargets(
+  workspaceId: string,
+  cards: readonly LineageCard[],
+): Map<string, CardTarget> {
+  const pathname = usePathname();
+  const client = useApiClient();
+  const systems = useSourceSystems(workspaceId);
+  const staging = useDwTables(workspaceId, "staging");
+  const core = useDwTables(workspaceId, "core");
+  const mart = useDwTables(workspaceId, "mart");
+  const systemOf = useCallback(
+    (card: LineageCard) =>
+      card.layer === "source"
+        ? systems.data?.find((s) => card.name.startsWith(`${s.code}.`))
+        : undefined,
+    [systems.data],
+  );
+  const needed = useMemo(
+    () => [
+      ...new Set(cards.map((c) => systemOf(c)?.id).filter((id): id is string => id !== undefined)),
+    ],
+    [cards, systemOf],
+  );
+  const schemas = useQueries({
+    queries: needed.map((id) => sourceSchemaQuery(client, workspaceId, id)),
+    combine: useCallback(
+      (results: { data?: SourceSchema }[]) => results.map((r) => r.data),
+      [],
+    ),
+  });
+  return useMemo(() => {
+    const dw = { staging: staging.data, core: core.data, mart: mart.data };
+    const targets = new Map<string, CardTarget>();
+    for (const card of cards) {
+      let params: Record<string, string>;
+      let dest: string;
+      const system = systemOf(card);
+      if (card.kind === "kpi") {
+        params = { folder: "dw/kpis", kpi: card.id };
+        dest = "KPIs";
+      } else if (card.layer === "source") {
+        const rest = system ? card.name.slice(system.code.length + 1) : "";
+        const schema = system ? schemas[needed.indexOf(system.id)] : undefined;
+        const table = schema?.tables.find(
+          (t) => (t.db_schema ? `${t.db_schema}.${t.name}` : t.name) === rest,
+        );
+        params = system
+          ? { folder: `systems/${system.id}/source-schema`, ...(table ? { table: table.id } : {}) }
+          : { folder: "systems" };
+        dest = `${system?.name ?? card.name.split(".")[0]} › Source schema`;
+      } else {
+        const layer = card.layer as "staging" | "core" | "mart";
+        const id = card.head?.id ?? dw[layer]?.find((t) => t.name === card.name)?.id;
+        const page = layer === "staging" ? "mappings" : "model";
+        params = { folder: `dw/${layer}/${page}`, ...(id ? { table: id } : {}) };
+        dest = `${LAYER_LABELS[layer]} › ${layer === "staging" ? "Mappings" : "Model"}`;
+      }
+      targets.set(card.id, {
+        dest,
+        href: `${pathname}?${new URLSearchParams(params)}`,
+        systemName: system?.name,
+      });
+    }
+    return targets;
+  }, [cards, systemOf, needed, schemas, staging.data, core.data, mart.data, pathname]);
 }
 
 /** A line of the link's kind, as the graph draws it. */
@@ -79,19 +126,19 @@ const linkClasses =
 
 /** A node at the other end of a link: its name and where it opens. */
 function NodeLink({
-  workspaceId,
   layout,
+  targets,
   nodeId,
   kind,
 }: {
-  workspaceId: string;
   layout: LineageLayout;
+  targets: ReadonlyMap<string, CardTarget>;
   nodeId: string;
   kind: LineageEdge["kind"];
 }) {
   const router = useRouter();
   const card = layout.slots.get(nodeId)!.card;
-  const target = useCardTarget(workspaceId, card);
+  const target = targets.get(card.id)!;
   return (
     <a
       href={target.href}
@@ -121,7 +168,7 @@ function Section({
   title,
   head,
   rows,
-  workspaceId,
+  targets,
   layout,
   adj,
   pickedId,
@@ -130,7 +177,7 @@ function Section({
   title: string;
   head: string;
   rows: Row[];
-  workspaceId: string;
+  targets: ReadonlyMap<string, CardTarget>;
   layout: LineageLayout;
   adj: Adjacency;
   pickedId: string;
@@ -142,7 +189,7 @@ function Section({
       <span className="block py-1 text-subtle-foreground">{none}</span>
     ) : (
       shown.map((e) => (
-        <NodeLink key={e.id} workspaceId={workspaceId} layout={layout} nodeId={e[end]} kind={e.kind} />
+        <NodeLink key={e.id} layout={layout} targets={targets} nodeId={e[end]} kind={e.kind} />
       ))
     );
   };
@@ -240,10 +287,27 @@ function Details({
   pickedId: string;
 }) {
   const router = useRouter();
-  const target = useCardTarget(workspaceId, card);
+  // The cards this dialog links to: its own, and those at the other end of its links.
+  const linked = useMemo(() => {
+    const ids = [card.head?.id, ...card.rows.map((r) => r.id)].filter((i): i is string => !!i);
+    const cards = new Set([card]);
+    for (const id of ids) {
+      for (const e of adj.in.get(id) ?? []) {
+        const slot = layout.slots.get(e.from_id);
+        if (slot) cards.add(slot.card);
+      }
+      for (const e of adj.out.get(id) ?? []) {
+        const slot = layout.slots.get(e.to_id);
+        if (slot) cards.add(slot.card);
+      }
+    }
+    return [...cards];
+  }, [card, adj, layout]);
+  const targets = useCardTargets(workspaceId, linked);
+  const target = targets.get(card.id)!;
   const kpi = card.kind === "kpi";
   const n = card.rows.length;
-  const props = { workspaceId, layout, adj, pickedId, focusId };
+  const props = { targets, layout, adj, pickedId, focusId };
   const none = "Nothing in this lineage.";
   return (
     <>
