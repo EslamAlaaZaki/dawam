@@ -410,9 +410,7 @@ export function DwSuggestedTab({
             <span role="columnheader">Object</span>
             <span role="columnheader">What changes</span>
             <span role="columnheader">Needs</span>
-            <span role="columnheader" className="text-end">
-              Decision
-            </span>
+            <span role="columnheader">Decision</span>
           </div>
           {list.length === 0 ? (
             <p className="m-0 px-5 py-4 text-sm text-muted-foreground">
@@ -588,7 +586,7 @@ export function DwSuggestedTab({
                           <span
                             role="cell"
                             data-decision
-                            className="flex justify-end gap-1.5"
+                            className="flex gap-1.5"
                           >
                             {stale ? null : blocked.length > 0 ? (
                               <Tooltip>
