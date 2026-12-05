@@ -128,12 +128,21 @@ const FIELDS: Record<string, string> = {
 /** The Change | Object | What changes | Needs | Decision grid. */
 const gridCols =
   "grid grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,2fr)_minmax(0,1fr)_10rem] items-center gap-3";
-/** A new table's indexes, in a row's detail. */
-const indexCols =
-  "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,2fr)] items-center gap-3";
-/** A new table's columns, in a row's detail. */
-const miniCols =
-  "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,2fr)] items-center gap-3";
+/** A new table's indexes and columns, in a row's detail: twelve columns, spanned per cell. */
+const miniGrid = "grid grid-cols-12 items-center gap-3";
+/** Index | Columns | Why. */
+const indexSpans = [
+  "col-span-4 min-w-0",
+  "col-span-3 min-w-0",
+  "col-span-5 min-w-0",
+];
+/** Column | Type | Role | Details. */
+const miniSpans = [
+  "col-span-3 min-w-0",
+  "col-span-3 min-w-0",
+  "col-span-2 min-w-0",
+  "col-span-4 min-w-0",
+];
 
 const matchesFilter = (s: DwSuggestion, filter: SuggestedFilter) =>
   filter === "all" ||
@@ -375,11 +384,12 @@ export function DwSuggestedTab({
   return (
     <div className="flex flex-col gap-3">
       {skipped}
-      <p className="m-0 text-sm text-muted-foreground">
-        From the run at {lastRun ? time(lastRun) : "—"} · {all.length} waiting ·
-        accepted rows apply at once and stay editable in Model. A new run
-        replaces what is still waiting here.
-      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="m-0 text-base font-semibold">Suggestions</h2>
+        <span className="text-sm text-subtle-foreground">
+          Accept or reject each one. A new run replaces the ones still waiting.
+        </span>
+      </div>
       {(accept.isError || reject.isError) && (
         <ErrorText>{accept.error?.message ?? reject.error?.message}</ErrorText>
       )}
@@ -696,30 +706,68 @@ function value(field: string, v: unknown): ReactNode {
 
 const CASCADE = /^(Column|Index|Foreign key|Mapping of|KPI link) (.+)$/;
 
-/** One "Also removes" line: its kind in words, the object in mono. */
-function AlsoChip({ line }: { line: string }) {
-  const match = CASCADE.exec(line);
-  const kpi = match?.[1] === "KPI link";
-  let body: ReactNode = line;
-  if (match && match[2] !== "the table") {
-    const [what, column] = kpi ? match[2]!.split(" → ") : [null, match[2]];
-    body = (
-      <>
-        {match[1]} {what && `${what} → `}
-        <span className={monoClasses}>{column}</span>
-      </>
-    );
-  }
+/** One "Also removes" chip; a KPI link's is danger. */
+function AlsoChip({
+  children,
+  mono = false,
+  danger = false,
+}: {
+  children: ReactNode;
+  mono?: boolean;
+  danger?: boolean;
+}) {
   return (
     <span
       className={cn(
-        "rounded-md px-1.5 py-0.5 text-xs",
-        kpi
+        "rounded-md px-1.5 py-0.5",
+        mono && monoClasses,
+        danger
           ? "bg-danger-subtle text-danger-strong"
           : "border border-border bg-surface-raised",
       )}
     >
-      {body}
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The "Also removes" chips: each foreign key by name, the columns, indexes and mappings
+ * counted, and the KPI links with their KPIs. A line DAWAM doesn't know reads as it is.
+ */
+function AlsoChips({ lines }: { lines: readonly string[] }) {
+  const of = (kind: string) =>
+    lines.flatMap((line) => {
+      const match = CASCADE.exec(line);
+      return match?.[1] === kind ? [match[2]!] : [];
+    });
+  const kpis = [...new Set(of("KPI link").map((l) => l.split(" → ")[0]))];
+  const counted: [number, string, string][] = [
+    [of("Column").length, "column", "columns"],
+    [of("Index").length, "index", "indexes"],
+    [of("Mapping of").length, "mapping", "mappings"],
+  ];
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {of("Foreign key").map((fk) => (
+        <AlsoChip key={fk} mono>
+          {`${fk.replace(/^(core|mart)\./, "")} (FK)`}
+        </AlsoChip>
+      ))}
+      {counted.map(
+        ([n, one, many]) =>
+          n > 0 && <AlsoChip key={one}>{plural(n, one, many)}</AlsoChip>,
+      )}
+      {kpis.length > 0 && (
+        <AlsoChip danger>
+          {`${plural(of("KPI link").length, "KPI link", "KPI links")}: ${kpis.join(", ")}`}
+        </AlsoChip>
+      )}
+      {lines
+        .filter((line) => !CASCADE.test(line))
+        .map((line) => (
+          <AlsoChip key={line}>{line}</AlsoChip>
+        ))}
     </span>
   );
 }
@@ -735,11 +783,7 @@ function Removal({ s }: { s: DwSuggestion }) {
       {removal.also_removes.length > 0 && (
         <>
           <span className="font-medium text-foreground">Also removes</span>
-          <span className="flex flex-wrap gap-1.5">
-            {removal.also_removes.map((line) => (
-              <AlsoChip key={line} line={line} />
-            ))}
-          </span>
+          <AlsoChips lines={removal.also_removes} />
         </>
       )}
       {!s.column_name && !s.index && (
@@ -893,14 +937,14 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
           <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
             <div
               className={cn(
-                miniCols,
+                miniGrid,
                 "border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground",
               )}
             >
-              <span>Column</span>
-              <span>Type</span>
-              <span>Role</span>
-              <span>Details</span>
+              <span className={miniSpans[0]}>Column</span>
+              <span className={miniSpans[1]}>Type</span>
+              <span className={miniSpans[2]}>Role</span>
+              <span className={miniSpans[3]}>Details</span>
             </div>
             {t.columns.map((c) => {
               const [roleLabel, roleVariant] = ROLES[c.role] ?? [
@@ -911,19 +955,27 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
                 <div
                   key={c.name}
                   className={cn(
-                    miniCols,
+                    miniGrid,
                     "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0",
                     c.dawam && "text-muted-foreground",
                   )}
                 >
-                  <span className={cn(monoClasses, "break-all")}>{c.name}</span>
-                  <span className={cn(monoClasses, "text-muted-foreground")}>
+                  <span className={cn(miniSpans[0], monoClasses, "break-all")}>
+                    {c.name}
+                  </span>
+                  <span
+                    className={cn(
+                      miniSpans[1],
+                      monoClasses,
+                      "text-muted-foreground",
+                    )}
+                  >
                     {typeText(c.data_type as Parameters<typeof typeText>[0])}
                   </span>
-                  <span>
+                  <span className={miniSpans[2]}>
                     <Badge variant={roleVariant}>{roleLabel}</Badge>
                   </span>
-                  <span className="text-muted-foreground">
+                  <span className={cn(miniSpans[3], "text-muted-foreground")}>
                     {columnDetails(c)}
                   </span>
                 </div>
@@ -935,27 +987,37 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
           <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
             <div
               className={cn(
-                indexCols,
+                miniGrid,
                 "border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground",
               )}
             >
-              <span>Index</span>
-              <span>Columns</span>
-              <span>Why</span>
+              <span className={indexSpans[0]}>Index</span>
+              <span className={indexSpans[1]}>Columns</span>
+              <span className={indexSpans[2]}>Why</span>
             </div>
             {(t.indexes ?? []).map((i) => (
               <div
                 key={i.name}
                 className={cn(
-                  indexCols,
+                  miniGrid,
                   "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0",
                 )}
               >
-                <span className={cn(monoClasses, "break-all")}>{i.name}</span>
-                <span className={cn(monoClasses, "text-muted-foreground")}>
+                <span className={cn(indexSpans[0], monoClasses, "break-all")}>
+                  {i.name}
+                </span>
+                <span
+                  className={cn(
+                    indexSpans[1],
+                    monoClasses,
+                    "text-muted-foreground",
+                  )}
+                >
                   ({i.columns.join(", ")})
                 </span>
-                <span className="text-muted-foreground">{i.why || "—"}</span>
+                <span className={cn(indexSpans[2], "text-muted-foreground")}>
+                  {i.why || "—"}
+                </span>
               </div>
             ))}
           </div>

@@ -846,7 +846,7 @@ function ResultStrip({
       type="button"
       variant="ghost"
       size="icon"
-      className="ms-auto shrink-0"
+      className="shrink-0"
       aria-label="Dismiss"
       onClick={onDismiss}
     >
@@ -867,45 +867,62 @@ function ResultStrip({
             {job.error || "The job ended before it finished."}
           </div>
         </div>
-        {close}
+        <span className="ms-auto">{close}</span>
       </div>
     );
   }
   const n = job.suggestions ?? 0;
+  const finished = job.finished_at;
   return (
     <div
       role="status"
-      className="flex items-start gap-2.5 rounded-pill border border-border bg-surface-raised px-4 py-3 text-sm"
+      className="flex flex-wrap items-center gap-3 rounded-pill border border-border bg-surface px-3.5 py-2.5 text-sm"
     >
-      <Badge variant="success">Generated</Badge>
-      <div className="min-w-0">
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />
+      <span className="font-medium text-foreground">
+        {`${LAYER_LABELS[layer]} generation finished`}
+      </span>
+      <span className="min-w-0 text-muted-foreground">
         {job.outcome ? (
-          <>
-            {job.outcome}
-            {n > 0 && " Nothing changes until you accept them."}
-          </>
+          <span>{job.outcome.replace(/\.$/, "")}</span>
         ) : (
-          <>
-            {plural(n, "suggestion", "suggestions")}
-            : {suggestionSummary(suggestionCounts(made))}. Nothing changes until you accept them.
-          </>
+          <span>
+            {plural(n, "suggestion", "suggestions")}:{" "}
+            {suggestionSummary(suggestionCounts(made))}
+          </span>
         )}
-        {n > 0 && (
-          <>
-            {" "}
-            <button
-              type="button"
-              className="cursor-pointer font-medium text-primary hover:underline"
-              onClick={onReview}
-            >
-              Review suggestions
-            </button>
-          </>
+        {finished && ` · ${took(job.created_at, finished)}`}
+      </span>
+      {n > 0 && (
+        <button
+          type="button"
+          className="cursor-pointer font-medium text-primary hover:underline"
+          onClick={onReview}
+        >
+          Review suggestions
+        </button>
+      )}
+      <span className="ms-auto flex items-center gap-2">
+        {finished && (
+          <span className="text-xs text-subtle-foreground">{endedAt(finished)}</span>
         )}
-      </div>
-      {close}
+        {close}
+      </span>
     </div>
   );
+}
+
+/** How long a run took: "4 min" (at least 1). */
+function took(from: string, to: string): string {
+  return `${Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000))} min`;
+}
+
+/** When a run ended: "Today 10:42", or the date before the time. */
+function endedAt(iso: string): string {
+  const at = new Date(iso);
+  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const today = at.toDateString() === new Date().toDateString();
+  return `${today ? "Today" : at.toLocaleDateString()} ${clock}`;
 }
 
 function TableDetail({
@@ -978,7 +995,7 @@ function TableDetail({
   const sources = t.source_tables ?? [];
   const edited = (field: string) => editedFields.includes(field);
   const editedBadge = (
-    <Badge variant="accent" title="Your edit: a later run suggests a change to it only as a conflict">
+    <Badge variant="accent" title="Your edit: a later run's change to it is marked ⚠ and overwrites your edit only if accepted">
       Edited
     </Badge>
   );

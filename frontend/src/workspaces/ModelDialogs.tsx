@@ -165,8 +165,8 @@ function YourEditNote() {
       className="bg-primary-subtle text-foreground [&>svg]:text-primary"
     >
       <p className="m-0 text-xs">
-        What you change here is marked as your edit. A later run never changes it on its own: it
-        suggests a change only as a conflict, for you to accept or reject.
+        What you change here is marked as your edit. A later run never changes it on its own: its
+        change to it is marked ⚠ and overwrites your edit only if you accept it.
       </p>
     </Callout>
   );

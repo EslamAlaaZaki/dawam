@@ -120,7 +120,7 @@ export function SkippedSection({
                 <span
                   className={cn(
                     monoClasses,
-                    "col-span-2 justify-self-start rounded-md bg-muted px-1.5",
+                    "col-span-2 justify-self-start rounded-md bg-muted px-1.5 py-0.5",
                   )}
                 >
                   {item.action}

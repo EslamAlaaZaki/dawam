@@ -519,7 +519,10 @@ describe("the Suggested tab after a change-only run", () => {
     expect(row).toHaveTextContent("Remove");
     expect(row).toHaveTextContent("Why: Region is an attribute of dim_branch.");
     expect(row).toHaveTextContent("Also removes");
-    expect(within(row).getByText("core.fact_sales.dim_region_key")).toBeInTheDocument();
+    // As the prototype groups them: FKs by name, the rest counted, KPI links by KPI.
+    expect(within(row).getByText("fact_sales.dim_region_key (FK)")).toBeInTheDocument();
+    expect(within(row).getByText("1 column")).toBeInTheDocument();
+    expect(within(row).getByText("1 KPI link: Deposits by region")).toBeInTheDocument();
     expect(row).toHaveTextContent("The table goes to the Deleted list");
     fireEvent.click(within(row).getByRole("button", { name: "Accept all 4" }));
 
@@ -606,6 +609,9 @@ describe("the Suggested tab after a change-only run", () => {
     const strip = await screen.findByText(/1 KPI not covered: Churn/);
     expect(strip).toHaveTextContent("1 suggestion, 2 skipped.");
     expect(strip).not.toHaveTextContent("No changes suggested");
+    const status = strip.closest("[role=status]")!;
+    expect(status).toHaveTextContent("Core generation finished");
+    expect(status).toHaveTextContent("Churn · 4 min");
   });
 
   it("filters Removals, and has no Conflicts filter", async () => {
