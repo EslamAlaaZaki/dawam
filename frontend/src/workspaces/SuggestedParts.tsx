@@ -16,19 +16,21 @@ import { ErrorText, monoClasses } from "./parts";
 
 /** The ⚠ after an object's name: what accepting overwrites, on hover. */
 export function Overwrites({ text }: { text: string }) {
+  // A removal's text already says what accepting discards.
+  const said = text.includes("removing it") ? `${text}.` : `${text}. Accepting overwrites it.`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={`${text}. Accepting overwrites it.`}
+          aria-label={said}
           className="inline-flex cursor-help text-warning-strong [&_svg]:size-3.5"
         >
           <TriangleAlert aria-hidden />
         </button>
       </TooltipTrigger>
       <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
-        {text}. Accepting overwrites it.
+        {said}
       </TooltipContent>
     </Tooltip>
   );
@@ -36,23 +38,26 @@ export function Overwrites({ text }: { text: string }) {
 
 /**
  * Skipped (N): what the Layer's latest run wanted but failed DAWAM's checks, collapsed at the
- * top of a Suggested tab. Nothing to accept; the X hides it for every member until a later run
- * skips something.
+ * top of a Suggested tab. Nothing to accept; the X hides it for every member until a later run skips
+ * something.
  */
 export function SkippedSection({
   workspaceId,
   layer,
   source,
   run,
+  enabled = true,
   canDismiss,
 }: {
   workspaceId: string;
   layer: ModelLayer;
+  /** Whose run's skips: the DW generation's or the mapping job's. */
   source: SkipSource;
   run: string | null;
+  enabled?: boolean;
   canDismiss: boolean;
 }) {
-  const skipped = useSkippedActions(workspaceId, layer, run, true, source);
+  const skipped = useSkippedActions(workspaceId, layer, run, enabled, source);
   const dismiss = useDismissSkippedActions(workspaceId, layer, source);
   const [open, setOpen] = useState(false);
   const items = skipped.data ?? [];
@@ -96,15 +101,20 @@ export function SkippedSection({
             <li
               key={i}
               className={cn(
-                "grid grid-cols-[7.5rem_16rem_minmax(0,1fr)] items-start gap-3 px-3.5 py-3 text-sm",
+                "grid grid-cols-12 items-start gap-3 px-3.5 py-3 text-sm",
                 i > 0 && "border-t border-warning",
               )}
             >
-              <span className={cn(monoClasses, "justify-self-start rounded-md bg-muted px-1.5")}>
+              <span
+                className={cn(
+                  monoClasses,
+                  "col-span-2 justify-self-start rounded-md bg-muted px-1.5",
+                )}
+              >
                 {item.action}
               </span>
-              <span className={cn(monoClasses, "break-all")}>{item.target}</span>
-              <span className="text-muted-foreground">{item.reason}</span>
+              <span className={cn(monoClasses, "col-span-3 break-all")}>{item.target}</span>
+              <span className="col-span-7 text-muted-foreground">{item.reason}</span>
             </li>
           ))}
         </ul>
