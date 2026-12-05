@@ -21,6 +21,8 @@ OWNER_MAX_LENGTH = 200
 REFRESH_MAX_LENGTH = 100
 TARGET_TEXT_MAX_LENGTH = 100
 MAX_TARGETS = 20
+NOT_COMPUTABLE_NOTE_MAX_LENGTH = 1000
+NOT_COMPUTABLE_REASONS = ("needs_redesign", "not_in_sources")
 
 ORIGINS = ("user", "ai", "rule")
 REVIEW_STATES = ("live", "suggested", "accepted", "rejected")
@@ -91,6 +93,26 @@ class KpiRecord(Base):
     )
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    not_computable_note: Mapped[str | None] = mapped_column(
+        sa.String(NOT_COMPUTABLE_NOTE_MAX_LENGTH)
+    )
+    """What is missing for the model to compute the KPI, when it is marked; ``None`` without a
+    note. Only meaningful while ``not_computable_at`` is set."""
+    not_computable_reason: Mapped[str | None] = mapped_column(sa.String(16))
+    """Why the model can't compute the KPI, when it is marked: ``needs_redesign`` (the data is in
+    Staging but Core or Mart doesn't model it) or ``not_in_sources`` (no Source System has it);
+    ``None`` on a mark made before the split, which reads as ``not_in_sources``."""
+    not_computable_tables: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=sa.text("'[]'")
+    )
+    """The Staging table names that hold the data, with ``needs_redesign``."""
+    checked_fingerprint: Mapped[str | None] = mapped_column(sa.String(64))
+    """The DW Schema's fingerprint (``schema_version``) when the KPI's links or mark were saved
+    (or a re-check suggestion was rejected); Auto-link reads a linked or marked KPI again once
+    the schema differs. ``None`` on an older row: read as changed."""
+    not_computable_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    """When someone marked the KPI as one the model can't compute yet; ``None``: not marked.
+    A marked KPI has no links, and saving links clears the mark."""
     version: Mapped[int] = mapped_column()
     """Starts at 1 and goes up by one on every edit (optimistic concurrency, spec §8.3)."""
 
@@ -128,3 +150,42 @@ class KpiSuggestionDismissalRecord(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
     dismissed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+class KpiLinkSuggestionRecord(Base):
+    """What the Auto-link job suggests for one KPI (spec §6.13): the DW columns to link, or a
+    note of what the model lacks to compute it. It waits here until a user accepts, edits or
+    rejects it, and changes nothing meanwhile. One per KPI; a new job replaces it."""
+
+    __tablename__ = "kpi_link_suggestions"
+
+    kpi_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("kpis.id", ondelete="CASCADE"), primary_key=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    columns: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'"))
+    """The ids of the Core or Mart columns to link; empty with a note."""
+    column_names: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default=sa.text("'{}'")
+    )
+    """Each linked column's ``table.column`` when it was suggested: a renamed one makes the
+    suggestion out of date."""
+    cannot_compute_note: Mapped[str | None] = mapped_column(
+        sa.String(NOT_COMPUTABLE_NOTE_MAX_LENGTH)
+    )
+    """What is missing for the model to compute the KPI; ``None`` when columns are suggested."""
+    cannot_compute_reason: Mapped[str | None] = mapped_column(sa.String(16))
+    """``needs_redesign`` or ``not_in_sources`` (as ``kpis.not_computable_reason``); ``None`` when
+    columns are suggested."""
+    staging_tables: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=sa.text("'[]'")
+    )
+    """The Staging table names that hold the data, with ``needs_redesign``."""
+    job_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
+    """The Auto-link job that made the suggestion."""
+    schema_version: Mapped[str] = mapped_column(sa.String(64))
+    """A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made;
+    rejecting it marks the KPI as checked against that schema."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

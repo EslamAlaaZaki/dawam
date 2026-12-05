@@ -318,7 +318,7 @@ describe("the Staging Checks page", () => {
     ).toHaveTextContent("Grade B");
     expect(
       screen.getByText(
-        "Staging is scored on naming and traceability only. Its score is kept apart from the Data Warehouse score.",
+        "Staging is scored on naming and traceability only. Its score counts toward the Data Warehouse score.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -331,7 +331,7 @@ describe("the Staging Checks page", () => {
     expect(band).toHaveTextContent("/ 100");
     // 88.2 against 85 in the run before: up 3.
     expect(band).toHaveTextContent(
-      "Up 3 since the last run. Not part of the Data Warehouse score.",
+      "Up 3 since the last run.",
     );
     expect(
       within(band).getByRole("img", {

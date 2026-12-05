@@ -6,6 +6,7 @@ the suggestion dismissed."""
 from __future__ import annotations
 
 from dawam.modules.audit import AuditService
+from dawam.modules.kpis.service import suggestion_ref
 from tests.kpis import test_kpi_suggestions as suggestions
 from tests.kpis.test_kpi_suggestions import suggestions_path
 from tests.kpis.test_kpis import error_code, kpis_path
@@ -161,10 +162,18 @@ def test_rejecting_is_audited_once_and_refused_for_a_suggestion_already_a_kpi(
     [entry] = AuditService(app.state.engine).list(
         roles.workspace_id, entity_type="kpi_suggestion", entity_id=key
     )
-    assert entry.new == {"review_state": "rejected", "name": NAME}
+    assert entry.new == {"review_state": "rejected", "name": NAME, "key": key}
     # accepted after all: it is a KPI in the KPIs tab now, so it cannot be rejected
     assert post(roles, "accept", key).status_code == 201
     refused = post(roles, "dismiss", key)
     assert refused.status_code == 409
     assert error_code(refused) == "invalid_review_state"
     assert page(roles)["rejected_rule_suggestions"] == []
+
+
+def test_a_long_rule_key_gets_a_short_stable_audit_id():
+    key = "sum:" + "core.fact_loan_with_a_very_long_name.amount_" * 4
+    ref = suggestion_ref(key)
+
+    assert len(ref) == 64 and ref == suggestion_ref(key) and ref.startswith("sum:core.")
+    assert suggestion_ref("short") == "short"

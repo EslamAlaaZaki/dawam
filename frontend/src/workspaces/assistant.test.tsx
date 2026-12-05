@@ -123,6 +123,8 @@ function backend(options: Options = {}) {
         });
       case `GET ${API}/members`:
         return json({ items: [] });
+      case `GET ${API}/deleted`:
+        return json({ systems: [], tables: [] });
       case `GET ${API}/jobs`:
         return json({ items: [], next_cursor: null });
       case `GET ${API}/ai-settings`:

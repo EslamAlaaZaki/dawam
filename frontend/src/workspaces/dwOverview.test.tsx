@@ -128,6 +128,7 @@ const SCORE = {
     { layer: "staging", score: 95, grade: "A", scored: true, table_count: 2 },
     { layer: "core", score: 81.2, grade: "B", scored: true, table_count: 2 },
     { layer: "mart", score: 90, grade: "A", scored: true, table_count: 1 },
+    { layer: "kpis", score: 72.9, grade: "C", scored: true, table_count: 5 },
   ],
   tables: [],
   failed_checks: [
@@ -257,24 +258,31 @@ describe("the Data Warehouse overview", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the score card and links it to Core Checks", async () => {
+  it("shows the Checks score as the floored total of four areas, each opening its Checks page", async () => {
     renderApp(backend(), PATH);
 
-    const card = await screen.findByRole("link", {
-      name: "Score 84, grade B. Open Core Checks",
-    });
-    expect(card).toHaveAttribute("href", "?folder=dw%2Fcore%2Fchecks");
-    expect(within(card).getByText("Checks score")).toBeInTheDocument();
-    expect(within(card).getByText("Open Core Checks")).toBeInTheDocument();
+    const card = await screen.findByRole("region", { name: "Checks score" });
+    expect(within(card).getByText("84")).toBeInTheDocument();
     expect(within(card).getByText("Grade B")).toBeInTheDocument();
-    expect(within(card).getByText("81 · B")).toBeInTheDocument();
-    expect(within(card).getByText("90 · A")).toBeInTheDocument();
-    expect(within(card).getByText("1 error")).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        "The average of the four areas below. Each opens its Checks page.",
+      ),
+    ).toBeInTheDocument();
+    const rows = within(card)
+      .getAllByRole("link")
+      .map((l) => [l.getAttribute("href"), l.textContent]);
+    expect(rows).toEqual([
+      ["?folder=dw%2Fkpis%2Fchecks", "KPIs72 · C"],
+      ["?folder=dw%2Fstaging%2Fchecks", "Staging95 · A"],
+      ["?folder=dw%2Fcore%2Fchecks", "Core81 · B"],
+      ["?folder=dw%2Fmart%2Fchecks", "Mart90 · A"],
+    ]);
+    // Every area's failures count, Staging's included.
+    expect(within(card).getByText("2 errors")).toBeInTheDocument();
     expect(within(card).getByText("2 warnings")).toBeInTheDocument();
     expect(within(card).getByText("1 info")).toBeInTheDocument();
-    expect(
-      within(card).getByText(/Core and Mart only. Staging is scored apart./),
-    ).toBeInTheDocument();
+    expect(card).not.toHaveTextContent("Staging is scored apart");
   });
 
   it("shows the setup read-only", async () => {
@@ -334,7 +342,9 @@ describe("the Data Warehouse overview", () => {
   it("counts KPIs and files in the link tiles", async () => {
     renderApp(backend(), PATH);
 
-    const kpis = await screen.findByRole("link", { name: /KPIs/ });
+    const kpis = await screen.findByRole("link", {
+      name: /KPIs(?! checks score)/,
+    });
     expect(kpis).toHaveAttribute("href", "?folder=dw%2Fkpis");
     expect(
       await within(kpis).findByText("2 accepted · 3 suggested"),

@@ -20,8 +20,8 @@ Public interface. Other modules import only what is re-exported here:
   on them; ``delete`` moves a KPI that came from a suggestion to rejected ("removed").
   Formula SQL is one SELECT query validated with sqlglot against the Core and Mart tables of
   the Data Warehouse (only parsed before it is set up). ``links`` / ``set_links`` read and
-  replace the DW columns a KPI uses (``KpiLinks``, ``KpiLink``), at the highest Layer
-  holding the measure, stored with ``kpi`` lineage edges.
+  replace the DW columns a KPI uses (``KpiLinks``, ``KpiLink``), Core or Mart columns,
+  stored with ``kpi`` lineage edges.
   ``link_candidates`` (``LinkCandidates``) lists the KPIs with no links or no formula SQL and
   the DW Schema, for the AI to propose them.
 - ``rule_suggestions`` / ``accept_suggestion`` / ``dismiss_suggestion`` (``RuleSuggestion``):
@@ -57,12 +57,32 @@ Public interface. Other modules import only what is re-exported here:
   ``GET /workspaces/{workspace_id}/kpis/{kpi_id}/feasibility``,
   ``GET /workspaces/{workspace_id}/kpis/suggestions`` and ``POST .../suggestions/accept|dismiss``.
 
-Owns the ``kpis``, ``kpi_links`` and ``kpi_suggestion_dismissals`` tables.
+- ``KpiLinkSuggestionService`` (``AutoLinkAnswer``, ``AutoLinkTargets``): the Auto-link job's
+  suggestions (spec §6.13): ``targets`` lists the KPIs a job reads, ``store`` validates and
+  keeps its answers (columns checked like a save, or what the model lacks to compute the KPI),
+  one waiting suggestion per KPI; ``waiting``, ``accept`` (the same save as ``set_links``),
+  ``accept_all`` and ``reject`` decide them. One is stale once the DW Schema changed
+  (``schema_version``) and can only be rejected. Routes: ``GET
+  /workspaces/{workspace_id}/kpi-link-suggestions``, ``POST .../accept-all``,
+  ``POST .../{kpi_id}/accept`` and ``DELETE .../{kpi_id}``.
+
+Owns the ``kpis``, ``kpi_links``, ``kpi_link_suggestions`` and ``kpi_suggestion_dismissals``
+tables.
 """
 
-from .api import router
+from fastapi import APIRouter
+
+from .api import router as kpis_router
 from .deletion import KpiRef, SystemKpis, kpis_linked_to, release_system_kpis, system_kpis
 from .link_changes import KpiLinkHandler
+from .link_suggestion_api import router as link_suggestion_router
+from .link_suggestions import (
+    AutoLinkAnswer,
+    AutoLinkTargets,
+    KpiLinkSuggestionService,
+    StoredSuggestions,
+    schema_version,
+)
 from .links import kpi_names
 from .platform_change import kpi_formulas_check, plan_kpi_transpile
 from .propagation import KpiPlan, KpiPropagationHandler, plan_kpi_propagation
@@ -82,12 +102,19 @@ from .service import (
 )
 from .suggestions import RuleSuggestion
 
+router = APIRouter()
+router.include_router(kpis_router)
+router.include_router(link_suggestion_router)
+
 __all__ = [
+    "AutoLinkAnswer",
+    "AutoLinkTargets",
     "CrossSystemReadiness",
     "Kpi",
     "KpiFeasibility",
     "KpiLink",
     "KpiLinkHandler",
+    "KpiLinkSuggestionService",
     "KpiLinks",
     "KpiPage",
     "KpiPlan",
@@ -98,6 +125,7 @@ __all__ = [
     "KpiTarget",
     "LinkCandidates",
     "RuleSuggestion",
+    "StoredSuggestions",
     "SuggestedKpis",
     "SystemKpis",
     "kpi_formulas_check",
@@ -108,5 +136,6 @@ __all__ = [
     "plan_kpi_transpile",
     "release_system_kpis",
     "router",
+    "schema_version",
     "system_kpis",
 ]

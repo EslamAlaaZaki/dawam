@@ -124,6 +124,8 @@ describe("the folder tree", () => {
       "Retail DW",
       "Systems",
       "Data Warehouse",
+      "KPIs",
+      "Checks",
       "Staging",
       "Mappings",
       "Checks",
@@ -135,7 +137,6 @@ describe("the folder tree", () => {
       "Model",
       "Mappings",
       "Checks",
-      "KPIs",
       "Lineage",
       "Files",
       "DDL",
@@ -143,14 +144,14 @@ describe("the folder tree", () => {
     ]);
     expect(item("Staging")).toHaveAttribute("aria-level", "3");
     expect(item("Staging")).toHaveAttribute("aria-expanded", "true");
-    expect(item("KPIs")).not.toHaveAttribute("aria-expanded");
+    expect(item("KPIs")).toHaveAttribute("aria-expanded", "true");
   });
 
   it("is the same tree for viewers and for owners", async () => {
     open("viewer");
     await tree();
 
-    expect(screen.getAllByRole("treeitem")).toHaveLength(19);
+    expect(screen.getAllByRole("treeitem")).toHaveLength(20);
     expect(
       screen.getByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
@@ -177,8 +178,8 @@ describe("the folder tree", () => {
     press("Systems", "ArrowDown");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "ArrowDown");
-    expect(item("Staging")).toHaveFocus();
-    press("Staging", "ArrowUp");
+    expect(item("KPIs")).toHaveFocus();
+    press("KPIs", "ArrowUp");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "End");
     expect(item("Document index")).toHaveFocus();
@@ -203,7 +204,7 @@ describe("the folder tree", () => {
     expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "true");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "ArrowRight");
-    expect(item("Staging")).toHaveFocus();
+    expect(item("KPIs")).toHaveFocus();
   });
 
   it("keeps a tab stop and focus when a mouse collapse hides the selected folder", async () => {
@@ -225,9 +226,9 @@ describe("the folder tree", () => {
   it("moves to the parent with Left from a leaf", async () => {
     open("owner");
     await tree();
-    item("KPIs").focus();
+    item("Lineage").focus();
 
-    press("KPIs", "ArrowLeft");
+    press("Lineage", "ArrowLeft");
 
     expect(item("Data Warehouse")).toHaveFocus();
   });

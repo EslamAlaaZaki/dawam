@@ -1,5 +1,4 @@
-// DW generation (spec §6.9 "AI generation"): Generate Core layer, Generate Mart layer and
-// Regenerate this table run as background jobs; their output lands in Model > Suggested, where
+// DW generation (spec §6.9 "AI generation"): Generate Core layer and Generate Mart layer run as background jobs; their output lands in Model > Suggested, where
 // owners and editors accept or reject each suggestion. No Change Set.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -48,23 +47,18 @@ export function useDwGeneration(workspaceId: string, layer: ModelLayer, enabled:
   });
 }
 
-/** Start a run of the Layer (`tableId`: of that one table); fails with `dw_generation_running`
+/** Start a run of the Layer; fails with `dw_generation_running`
  * (409) while the Layer runs, or `dw_generation_unavailable` (409). */
 export function useStartDwGeneration(workspaceId: string, layer: ModelLayer) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const key = jobKey(workspaceId, layer);
   return useMutation({
-    mutationFn: async (tableId?: string) => {
-      const { data, error, response } = tableId
-        ? await client.POST(
-            "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate",
-            { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } } },
-          )
-        : await client.POST(
-            "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
-            { params: { path: { workspace_id: workspaceId, layer } } },
-          );
+    mutationFn: async () => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
+        { params: { path: { workspace_id: workspaceId, layer } } },
+      );
       if (error) {
         throw new ApiError(response.status, error.error);
       }
@@ -96,6 +90,73 @@ export function useDwSuggestions(workspaceId: string, layer: ModelLayer, enabled
       }
       return data.items;
     },
+  });
+}
+
+export type SkippedAction = components["schemas"]["SkippedActionOut"];
+/** The run whose skips are listed: a DW generation or a mapping job of the Layer. */
+export type SkipSource = "dw_generation" | "mapping";
+
+const skippedKey = (workspaceId: string, layer: ModelLayer, source: SkipSource) =>
+  ["workspace", workspaceId, "skipped-actions", source, layer] as const;
+
+/** What the Layer's latest run skipped; empty once a member dismissed it (owners and
+ * editors). `run` is the latest run's id or end, so a new run refetches it. */
+export function useSkippedActions(
+  workspaceId: string,
+  layer: ModelLayer,
+  run: string | null,
+  enabled = true,
+  source: SkipSource = "dw_generation",
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...skippedKey(workspaceId, layer, source), run],
+    enabled,
+    queryFn: async (): Promise<SkippedAction[]> => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        {
+          params: {
+            path: { workspace_id: workspaceId },
+            query: { source, layer },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** Hide the Layer's Skipped list for every member, until a later run skips something. */
+export function useDismissSkippedActions(
+  workspaceId: string,
+  layer: ModelLayer,
+  source: SkipSource = "dw_generation",
+) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  const key = skippedKey(workspaceId, layer, source);
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        {
+          params: {
+            path: { workspace_id: workspaceId },
+            query: { source, layer },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+    },
+    onSuccess: () => queryClient.setQueriesData<SkippedAction[]>({ queryKey: key }, []),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
   });
 }
 

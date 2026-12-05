@@ -36,15 +36,24 @@ import {
 } from "../components/ui/table";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
-import { Big, Card } from "./overviewParts";
+import { Big } from "./overviewParts";
 import { ErrorText, h3Classes, monoClasses } from "./parts";
 
 type Layer = "staging" | "core" | "mart";
+type Area = Layer | "kpis";
 
 const LAYERS: { layer: Layer; name: string }[] = [
   { layer: "staging", name: "Staging" },
   { layer: "core", name: "Core" },
   { layer: "mart", name: "Mart" },
+];
+
+/** The four areas of the Checks score, in the order they are listed. */
+const AREAS: { area: Area; name: string; folder: string }[] = [
+  { area: "kpis", name: "KPIs", folder: "kpis/checks" },
+  { area: "staging", name: "Staging", folder: "staging/checks" },
+  { area: "core", name: "Core", folder: "core/checks" },
+  { area: "mart", name: "Mart", folder: "mart/checks" },
 ];
 
 const STATUS_LABELS: Record<StageStatus, string> = {
@@ -191,14 +200,12 @@ export function DataWarehouseOverviewPanel({
     .filter(Boolean)
     .join(" · ");
 
-  const scoreOf = (layer: Layer) => {
+  const scoreOf = (layer: Area) => {
     const l = score.data?.layers.find((x) => x.layer === layer);
     return l?.scored && l.score != null ? l : null;
   };
   const overall = score.data && score.data.score != null ? score.data : null;
-  const failed = (score.data?.failed_checks ?? []).filter(
-    (c) => c.layer === "core" || c.layer === "mart",
-  );
+  const failed = score.data?.failed_checks ?? [];
 
   const naming = dw?.naming_rules;
   const schemas = dw?.layer_schemas;
@@ -271,21 +278,20 @@ export function DataWarehouseOverviewPanel({
       )}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5 lg:items-start">
         <div className="flex min-w-0 flex-col lg:col-span-3">
-          <Card
-            name="Checks score"
-            label={
-              overall
-                ? `Score ${Math.round(overall.score ?? 0)}${overall.grade ? `, grade ${overall.grade}` : ""}`
-                : "Not scored"
-            }
-            folder="dw/core/checks"
-            icon={Gauge}
-            openLabel="Open Core Checks"
-            onOpen={() => onOpen("core/checks")}
+          <section
+            aria-labelledby="checks-score-title"
+            className="flex min-w-0 flex-col gap-3 rounded-pill border border-border bg-surface-raised p-4"
           >
+            <span
+              id="checks-score-title"
+              className="flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4 [&_svg]:text-subtle-foreground"
+            >
+              <Gauge aria-hidden />
+              Checks score
+            </span>
             {overall ? (
               <span className="flex items-center gap-4">
-                <Big value={Math.round(overall.score ?? 0)} unit="/ 100" />
+                <Big value={Math.floor(overall.score ?? 0)} unit="/ 100" />
                 {overall.grade && (
                   <Badge variant={GRADE_VARIANTS[overall.grade]}>
                     Grade {overall.grade}
@@ -297,15 +303,28 @@ export function DataWarehouseOverviewPanel({
                 Not scored
               </span>
             )}
-            <span className="flex flex-col gap-2">
-              {(["core", "mart"] as const).map((layer) => {
-                const s = scoreOf(layer);
+            <p className="text-sm text-muted-foreground">
+              The average of the four areas below. Each opens its Checks page.
+            </p>
+            <span className="flex flex-col gap-1">
+              {AREAS.map(({ area, name, folder }) => {
+                const s = scoreOf(area);
                 return (
-                  <span
-                    key={layer}
-                    className="grid grid-cols-[4rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm"
+                  <a
+                    key={area}
+                    href={`?${new URLSearchParams({ folder: `dw/${folder}` })}`}
+                    aria-label={
+                      s
+                        ? `${name} checks score ${Math.floor(s.score ?? 0)}, grade ${s.grade}`
+                        : `${name} checks, not scored`
+                    }
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onOpen(folder);
+                    }}
+                    className="grid grid-cols-[4rem_minmax(0,1fr)_4.5rem] items-center gap-3 rounded-md px-1 py-1 text-sm text-foreground transition-colors duration-120 hover:bg-surface"
                   >
-                    <span>{layer === "core" ? "Core" : "Mart"}</span>
+                    <span>{name}</span>
                     <span
                       role="presentation"
                       className="block h-1.5 overflow-hidden rounded-pill bg-muted"
@@ -314,17 +333,17 @@ export function DataWarehouseOverviewPanel({
                         <span
                           className="block h-full rounded-pill bg-primary"
                           style={{
-                            width: `${Math.min(100, Math.max(0, Math.round(s.score ?? 0)))}%`,
+                            width: `${Math.min(100, Math.max(0, Math.floor(s.score ?? 0)))}%`,
                           }}
                         />
                       )}
                     </span>
                     <span className="text-end text-muted-foreground tabular-nums">
                       {s
-                        ? `${Math.round(s.score ?? 0)} · ${s.grade}`
+                        ? `${Math.floor(s.score ?? 0)} · ${s.grade}`
                         : "Not scored"}
                     </span>
-                  </span>
+                  </a>
                 );
               })}
             </span>
@@ -337,9 +356,8 @@ export function DataWarehouseOverviewPanel({
                   </Badge>
                 ) : null;
               })}
-              Core and Mart only. Staging is scored apart.
             </span>
-          </Card>
+          </section>
         </div>
         <section
           aria-labelledby="setup-title"
@@ -482,7 +500,7 @@ export function DataWarehouseOverviewPanel({
                       >
                         {s ? (
                           <>
-                            {Math.round(s.score ?? 0)}{" "}
+                            {Math.floor(s.score ?? 0)}{" "}
                             {s.grade && (
                               <Badge variant={GRADE_VARIANTS[s.grade]}>
                                 {s.grade}

@@ -139,8 +139,8 @@ class DwColumn(BaseModel):
     )
     edited_fields: list[str] = Field(
         default_factory=list,
-        description="The fields a member overrode; a later generation suggests a change to "
-        "one only as a conflict.",
+        description="The fields a member overrode; a later generation's change to one is "
+        "marked ⚠ and overwrites the edit only if accepted.",
     )
     lookup: DwLookup | None = Field(
         default=None,
@@ -233,8 +233,8 @@ class DwTable(BaseModel):
     )
     edited_fields: list[str] = Field(
         default_factory=list,
-        description="The fields a member overrode; a later generation suggests a change to "
-        "one only as a conflict.",
+        description="The fields a member overrode; a later generation's change to one is "
+        "marked ⚠ and overwrites the edit only if accepted.",
     )
     source_tables: list[str] = Field(
         default_factory=list, description="The tables of the Layer below its mapping reads."

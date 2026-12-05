@@ -7,6 +7,7 @@ this one imports): it needs no change to the engine.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -404,32 +405,6 @@ def dimension_has_scd_type(table: DesignTable, design: Design) -> Outcome:
     return PASS
 
 
-def _snowflake_depth(table: DesignTable, design: Design, seen: frozenset = frozenset()) -> int:
-    """How many dimensions deep the table's foreign keys go (cycles stop the walk)."""
-    seen = seen | {table.id}
-    deeper = [
-        1 + _snowflake_depth(target, design, seen)
-        for target in _foreign_keys(table, design)
-        if target.kind == "dimension" and target.id not in seen
-    ]
-    return max(deeper, default=0)
-
-
-@registry.table_check(
-    "no_deep_snowflake",
-    category=DIMENSIONAL,
-    severity="info",
-    layers=MODEL,
-    kinds=("dimension",),
-    hint="Flatten the outer dimension's attributes into this one.",
-    title="Snowflaking deeper than one level",
-)
-def no_deep_snowflake(table: DesignTable, design: Design) -> Outcome:
-    if _snowflake_depth(table, design) > 1:
-        return fail(f"{table.name} reaches a dimension more than one level away.")
-    return PASS
-
-
 @registry.column_check(
     "fact_fk_is_lookup",
     category=DIMENSIONAL,
@@ -630,6 +605,40 @@ def mapping_parses(table: DesignTable, design: Design) -> Outcome | None:
 
 
 @registry.table_check(
+    "no_duplicate_direct_inputs",
+    category="traceability",
+    severity="warning",
+    layers=MODEL,
+    hint="Delete one of the columns if they are the same thing.",
+    title="No two columns of a branch copy the same input",
+)
+def no_duplicate_direct_inputs(table: DesignTable, design: Design) -> Outcome | None:
+    if _is_generated(table) or not _has_sql(table):
+        return None
+    by_input: dict[tuple[uuid.UUID | None, str], list[str]] = {}
+    for column in table.columns:
+        if column.needs_no_mapping:
+            continue
+        for m in column.mappings:
+            if m.mapping_type != "direct" or not m.sql_expression:
+                continue
+            parsed = _expression(m.sql_expression, design.platform)
+            if isinstance(parsed, str) or len(parsed.value) != 1:
+                continue
+            ref = parsed.value[0]
+            source = f"{ref.table}.{ref.column}" if ref.table else ref.column
+            by_input.setdefault((m.branch_id, source.lower()), []).append(column.name)
+    copies = [
+        f"{names[0]} and {names[1]} both copy {source}"
+        for (_, source), names in by_input.items()
+        if len(names) > 1
+    ]
+    if copies:
+        return fail(f"{table.name}: {'; '.join(copies)}; delete one if they are the same thing.")
+    return PASS
+
+
+@registry.table_check(
     "inputs_exist",
     category="traceability",
     severity="error",
@@ -794,6 +803,26 @@ def kpi_links_measure(kpi: DesignKpi, design: Design) -> Outcome:
     if any(i in measures for i in kpi.linked_column_ids):
         return PASS
     return fail(f"{kpi.name} is not linked to any measure.")
+
+
+@registry.kpi_check(
+    "kpi_computable",
+    category="traceability",
+    severity="warning",
+    hint="Map the linked columns, so the KPI can be computed. Runs only on KPIs that link a "
+    "measure.",
+    title="Every linked KPI can be computed from the model",
+)
+def kpi_computable(kpi: DesignKpi, design: Design) -> Outcome | None:
+    if kpi_links_measure(kpi, design) is not PASS or kpi.feasibility is None:
+        return None
+    if kpi.feasibility == "needs_data":
+        return fail(
+            f"Needs data: {', '.join(kpi.unmapped) or 'its columns'} don't exist in the model"
+        )
+    if kpi.feasibility == "needs_mapping":
+        return fail(f"Needs mapping: {', '.join(kpi.unmapped)} aren't mapped yet", severity="info")
+    return PASS
 
 
 # --- performance readiness -----------------------------------------------------------

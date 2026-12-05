@@ -7,9 +7,12 @@ the server pins. The model gets lookup tools for that system only (its Source Sc
 profiles, relationships and documents; ``system_id`` is filled in by the job and is not an
 argument it can set) and ``suggest_kpis`` for that system. The task lists the system's tables
 and every KPI documented under it in every review state, so it suggests only different ones.
-``KpiService.suggest`` drops a suggestion based on a table outside the system and skips a
-name already there; the job reports what was created, dropped and skipped as its result.
-Suggesting nothing is a normal outcome. One job per Source System runs at a time.
+``KpiService.suggest`` drops a suggestion the data can't compute (it names the columns its
+formula reads; one that is not there or holds no data drops it, with the reason, #703) and
+skips a name already there. The model may send corrected versions of the dropped ones up to
+``MAX_FIX_ROUNDS`` times; the job reports what was created, what stayed dropped (and why) and
+what was skipped as its result. Suggesting nothing is a normal outcome. One job per Source
+System runs at a time.
 
 **Suggest cross-system KPIs** on the Data Warehouse's KPIs page (``start_dw``) runs the same
 job at Data Warehouse scope, pinned by the server too: ``suggest_kpis`` creates the KPIs under
@@ -40,7 +43,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
+from .internal.agent import Finished, ToolFinished, ToolOutcome, call_line, run_agent
 from .internal.prompt import SYSTEM_PROMPT, quote_data, today_line
 from .internal.tools import (
     CROSS_SYSTEM_KPI_RULES,
@@ -71,6 +74,8 @@ DW_LOOKUPS = frozenset(
 )
 """At Data Warehouse scope: a summary of each Source System (no profiles), any system."""
 SUGGEST = "suggest_kpis"
+MAX_FIX_ROUNDS = 2
+"""Calls of ``suggest_kpis`` after the first that may correct dropped suggestions."""
 DW_SCOPE = "data_warehouse"
 """The ``scope`` param of a Data Warehouse (cross-system) job."""
 
@@ -80,8 +85,11 @@ KPI_JOB_PROMPT = """\
 Background job, KPI suggestions:
 - You suggest KPIs for one Source System, named in the task. Your tools read that system \
 only, and suggest_kpis documents KPIs under it.
-- Read what you need (tables, profiles, relationships, documents), then call suggest_kpis \
-once with your suggestions, each with a short rationale and the tables it is based on.
+- Read what you need (tables, columns, profiles, relationships, documents), then call \
+suggest_kpis once with your suggestions, each with a short rationale and every column its \
+formula reads. Suggest a KPI only when those columns exist and hold data.
+- If some are dropped, send corrected versions of those only (at most twice), or leave \
+them out.
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
 - Finish with one short sentence.\
 """
@@ -95,8 +103,11 @@ or the DW model. suggest_kpis documents them under the Data Warehouse.
 - Read a summary of each Source System named in the task (search_workspace with a system_id, and \
 get_object for a table's description and classification; not every column) and the \
 relationships within and between them (get_relationships; shared keys such as a customer id).
-- Then call suggest_kpis once with your suggestions, each with a short rationale and the \
-tables it is based on (and formula_sql when the task shows a DW model).
+- Then call suggest_kpis once with your suggestions, each with a short rationale and every \
+column its formula reads (and formula_sql when the task shows a DW model). Suggest a KPI only \
+when those columns exist and hold data.
+- If some are dropped, send corrected versions of those only (at most twice), or leave \
+them out.
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
 - Finish with one short sentence.\
 """
@@ -107,15 +118,32 @@ class ScopedKpiTools:
     ``suggest_kpis`` are offered, ``system_id`` is gone from their schemas and every call
     runs with the job's system. At Data Warehouse scope (``system_id`` ``None``) the lookups
     read any Source System and only ``suggest_kpis`` is pinned, to the Data Warehouse. What
-    ``suggest_kpis`` created, dropped and skipped is counted."""
+    ``suggest_kpis`` created, dropped and skipped is counted: a suggestion dropped and then
+    created in a fix round is not dropped. After ``MAX_FIX_ROUNDS`` fix rounds the tool
+    answers that the run is complete."""
 
     def __init__(self, tools: Any, system_id: uuid.UUID | None) -> None:
         self._tools = tools
         self._system_id = system_id
         self._names = (LOOKUPS if system_id is not None else DW_LOOKUPS) | {SUGGEST}
         self.created = 0
-        self.dropped = 0
-        self.skipped = 0
+        self.without_sql = 0
+        self._dropped: dict[str, str] = {}  # name -> why, until a fix round creates it
+        self._skipped: set[str] = set()
+        self._made: set[str] = set()
+        self._rounds = 0
+
+    @property
+    def dropped(self) -> int:
+        return len(self._dropped)
+
+    @property
+    def skipped(self) -> int:
+        return len(self._skipped)
+
+    def why_dropped(self) -> dict[str, str]:
+        """The suggestions that stayed dropped, and why."""
+        return dict(self._dropped)
 
     def specs(self) -> Sequence[ToolSpec]:
         if self._system_id is None:
@@ -134,6 +162,15 @@ class ScopedKpiTools:
     def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
         if name not in self._names:
             return ToolOutcome(f"There is no tool called `{name}`.", "error")
+        if name == SUGGEST and arguments.get("suggestions"):
+            if self._rounds > MAX_FIX_ROUNDS:
+                finished = {
+                    "status": "finished",
+                    "note": "This run's suggestions are complete: no more fix rounds. Finish "
+                    "with one short sentence.",
+                }
+                return ToolOutcome(json.dumps(finished), "ok")
+            self._rounds += 1
         if name == "get_object" and arguments.get("kind") == "kpi":
             return ToolOutcome(KPIS_IN_TASK, "error")
         if self._system_id is not None:
@@ -149,9 +186,16 @@ class ScopedKpiTools:
         outcome = self._tools.execute(name, pinned)  # as the member, authorised again
         if name == SUGGEST and outcome.status == "ok" and arguments.get("suggestions"):
             result = json.loads(outcome.content)
-            self.created += len(result.get("created", []))
-            self.dropped += len(result.get("dropped", []))
-            self.skipped += len(result.get("skipped", []))
+            made = [str(c.get("name", "")) for c in result.get("created", [])]
+            self.created += len(made)
+            self.without_sql += len(result.get("without_sql", []))
+            self._made.update(made)
+            for done in made:
+                self._dropped.pop(done, None)
+            for d in result.get("dropped", []):
+                self._dropped[str(d.get("name", ""))] = str(d.get("reason", ""))
+            # A name this run created, sent again, is not one that was there before.
+            self._skipped.update(str(n) for n in result.get("skipped", []) if n not in self._made)
         return outcome
 
 
@@ -331,7 +375,7 @@ class KpiSuggestionJobs:
             ):
                 if isinstance(event, ToolFinished):
                     calls += 1
-                    ctx.log(f"{event.call.name} {event.call.status}")
+                    ctx.log(call_line(event.call))
                     ctx.progress(min(95, calls * 100 // self._cap))
                 elif isinstance(event, Finished):
                     finished = event
@@ -344,17 +388,20 @@ class KpiSuggestionJobs:
             raise RuntimeError(
                 redact_text(finished.error_message or "The assistant could not finish.")
             )
-        why = (
-            "based on one Source System's tables only"
-            if system_id is None
-            else "based on tables outside the Source System"
-        )
+        for kpi, why in tools.why_dropped().items():
+            ctx.log(f"Dropped {kpi}: {why}")
         ctx.log(
-            f"Done: {tools.created} suggested, {tools.dropped} dropped ({why}), "
-            f"{tools.skipped} skipped (names already there)."
+            f"Done: {tools.created} suggested, {tools.dropped} dropped (the data can't compute "
+            f"them), {tools.skipped} skipped (names already there)"
+            + (f", {tools.without_sql} without SQL." if tools.without_sql else ".")
         )
         ctx.set_result(
-            {"created": tools.created, "dropped": tools.dropped, "skipped": tools.skipped}
+            {
+                "created": tools.created,
+                "dropped": tools.dropped,
+                "skipped": tools.skipped,
+                "without_sql": tools.without_sql,
+            }
         )
 
     def _system_task(

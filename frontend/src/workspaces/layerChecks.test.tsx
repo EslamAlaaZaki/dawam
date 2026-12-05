@@ -144,10 +144,10 @@ const FAILURES = [
   ),
 ];
 
-function disabled(code = "no_deep_snowflake") {
+function disabled(code = "bridge_has_keys") {
   return {
     check_code: code,
-    title: "No snowflaking deeper than one level",
+    title: "Every bridge table has a group key and two foreign keys",
     category: "Dimensional modeling",
     severity: "info",
     reason: "Kept for the regulator's branch hierarchy.",
@@ -297,7 +297,7 @@ describe("the Core Checks page: header and score", () => {
 
     const heading = await screen.findByRole("heading", { name: /Core checks/ });
     expect(heading).toHaveTextContent("Grade C");
-    // 24 checks apply to Core (pii_in_mart is Mart only).
+    // 25 checks apply to Core (pii_in_mart is Mart only).
     expect(
       screen.getByText(
         "Core is scored by 24 fixed rules, not by AI. The score counts toward the Data Warehouse score.",
@@ -820,60 +820,5 @@ describe("the Mart Checks page", () => {
     );
     expect(params().get("folder")).toBe("dw/mart/mappings");
     expect(params().get("column")).toBe(CHANNEL);
-  });
-});
-
-describe("the Data Warehouse KPI checks", () => {
-  const KPI = "e0000000-0000-4000-8000-000000000001";
-  const kpiFailures = [
-    failure("kpi_has_description", "info", "Churn rate", "No description.", {
-      layer: "dw",
-      object_type: "kpi",
-      object_id: KPI,
-      table_id: KPI,
-      link: `?kpi=${KPI}`,
-    }),
-    failure("kpi_links_measure", "warning", "Margin", "Links no measure.", {
-      layer: "dw",
-      object_type: "kpi",
-      object_id: "e0000000-0000-4000-8000-000000000002",
-      table_id: "e0000000-0000-4000-8000-000000000002",
-      link: "?kpi=e0000000-0000-4000-8000-000000000002",
-    }),
-  ];
-  const kpis = `/workspaces/${WORKSPACE_ID}?folder=dw/kpis`;
-
-  it("shows a warning above the KPIs, one line per failure, with Explain", async () => {
-    renderApp(
-      backend(score(CORE_SCORED, [...FAILURES, ...kpiFailures]), {
-        permissions: EDITOR,
-      }),
-      kpis,
-    );
-
-    const callout = await screen.findByRole("region", { name: "KPI checks" });
-    expect(callout).toHaveTextContent("2 KPIs need attention");
-    expect(callout).toHaveTextContent("Churn rate: No description.");
-    expect(callout).toHaveTextContent("Margin: Links no measure.");
-    expect(
-      within(callout).getByRole("link", { name: "Churn rate" }),
-    ).toHaveAttribute("href", `?folder=dw%2Fkpis&kpi=${KPI}`);
-    expect(
-      within(callout).getAllByRole("button", { name: "Explain" }),
-    ).toHaveLength(2);
-  });
-
-  it("hides Explain from who cannot ask", async () => {
-    renderApp(backend(score(CORE_SCORED, kpiFailures)), kpis);
-
-    const callout = await screen.findByRole("region", { name: "KPI checks" });
-    expect(within(callout).queryByRole("button")).toBeNull();
-  });
-
-  it("shows nothing when the checks pass", async () => {
-    renderApp(backend(score(CORE_SCORED, FAILURES)), kpis);
-
-    await screen.findByRole("heading", { name: "Data Warehouse KPIs" });
-    expect(screen.queryByRole("region", { name: "KPI checks" })).toBeNull();
   });
 });

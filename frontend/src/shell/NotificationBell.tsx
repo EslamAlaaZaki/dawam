@@ -33,7 +33,7 @@ import { isToday, relativeTime } from "../lib/relativeTime";
  * its Source System) that system's Source schema on the Data catalog tab; for a finished DW
  * generation run its Layer's Model > Suggested, for a mapping draft its Mappings > Suggested;
  * for a regeneration offer the Model page with
- * its Generate button (Core), or the table to regenerate. */
+ * its Generate button (Core), or the table whose mapping changed. */
 export function notificationHref(notification: Notification, workspaceId: string): string {
   const home = `/workspaces/${workspaceId}`;
   const { ref_type: type, ref_id: id } = notification;

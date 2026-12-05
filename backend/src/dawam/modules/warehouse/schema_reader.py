@@ -40,6 +40,8 @@ class SchemaColumn:
     additivity: str | None
     references_table_id: uuid.UUID | None = None
     """A foreign key's dimension (a table of the same Layer)."""
+    is_system: bool = False
+    """DAWAM added it (a surrogate key or load timestamp), not the model's author."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,7 @@ def _column(row: tuple[DwColumnRecord, DwTableRecord]) -> SchemaColumn:
         role=column.role,
         additivity=column.additivity,
         references_table_id=column.references_table_id,
+        is_system=column.is_system,
     )
 
 
@@ -114,6 +117,29 @@ def read_schema(db: Session, workspace_id: uuid.UUID) -> DwSchema | None:
     )
 
 
+def read_staging_tables(db: Session, workspace_id: uuid.UUID) -> dict[str, tuple[str, ...]]:
+    """The Staging tables (not deleted) with their column names, by table name; empty before
+    the DW is set up."""
+    warehouse = _warehouse(db, workspace_id)
+    if warehouse is None:
+        return {}
+    rows = db.execute(
+        sa.select(DwTableRecord.name, DwColumnRecord.name)
+        .join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
+        .where(
+            DwTableRecord.data_warehouse_id == warehouse.id,
+            DwTableRecord.layer == "staging",
+            DwTableRecord.status != DELETED,
+            DwColumnRecord.is_system.is_(False),
+        )
+        .order_by(DwTableRecord.name, DwColumnRecord.ordinal)
+    ).all()
+    tables: dict[str, list[str]] = {}
+    for table, column in rows:
+        tables.setdefault(table, []).append(column)
+    return {t: tuple(c) for t, c in tables.items()}
+
+
 def describe_columns(
     db: Session, workspace_id: uuid.UUID, column_ids: Iterable[uuid.UUID]
 ) -> list[SchemaColumn]:
@@ -135,6 +161,27 @@ def describe_columns(
         .order_by(DwTableRecord.layer, DwTableRecord.name, DwColumnRecord.ordinal)
     ).all()
     return [_column((c, t)) for c, t in rows]
+
+
+def column_layers(
+    db: Session, workspace_id: uuid.UUID, column_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """The Layer of each given column of a table of the Workspace's Data Warehouse that is not
+    deleted, any Layer (others are left out): tells a Staging column from a missing one."""
+    ids = list(column_ids)
+    warehouse = _warehouse(db, workspace_id)
+    if warehouse is None or not ids:
+        return {}
+    rows = db.execute(
+        sa.select(DwColumnRecord.id, DwTableRecord.layer)
+        .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+        .where(
+            DwColumnRecord.id.in_(ids),
+            DwTableRecord.data_warehouse_id == warehouse.id,
+            DwTableRecord.status != DELETED,
+        )
+    ).all()
+    return {column_id: layer for column_id, layer in rows}
 
 
 def mart_columns_reading(db: Session, core_column_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -200,8 +247,8 @@ class MappingState:
     value_edges: tuple[tuple[uuid.UUID, uuid.UUID], ...]
     """``(from column, to column)`` for every ``value`` edge into a Core or Mart column."""
     mapped: frozenset[uuid.UUID]
-    """Core and Mart columns with a mapping that fills them, and every column of a Generated
-    Table (DAWAM fills those itself)."""
+    """Core and Mart columns with a mapping that fills them, plus the ones the load fills
+    itself: every column of a Generated Table, surrogate keys and DAWAM's system columns."""
 
 
 def read_mapping_state(db: Session, workspace_id: uuid.UUID) -> MappingState:
@@ -234,6 +281,8 @@ def read_mapping_state(db: Session, workspace_id: uuid.UUID) -> MappingState:
             in_scope,
             sa.or_(
                 DwTableRecord.kind == "generated",
+                DwColumnRecord.role == "sk",
+                DwColumnRecord.is_system,
                 ColumnMappingRecord.mapping_type.not_in(UNMAPPED_TYPES),
             ),
         )

@@ -17,10 +17,15 @@ import {
 import { useSourceSystems } from "../api/systems";
 import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
 
 // An ended job's outcome shows until it is dismissed, also on a later visit to the page.
 const seenKey = (jobId: string) => `dawam:kpi-suggestions-seen:${jobId}`;
@@ -48,6 +53,8 @@ type Texts = {
   reads: (total: number, rejected: number) => ReactNode;
   failed: string;
   dropped: (n: number) => string;
+  /** Cross-system only: KPIs kept in words because their SQL didn't fit the DW Schema. */
+  withoutSql: (n: number) => string;
   busy: string;
 };
 
@@ -59,13 +66,14 @@ function textsFor(scope: KpiSuggestionScope, name: string): Texts {
       reads: (total, rejected) => (
         <>
           The AI reads the Source Schema, profiles and documents, and the{" "}
-          {plural(total, "KPI", "KPIs")} already here ({rejected} rejected), so it only suggests
-          different ones.
+          {plural(total, "KPI", "KPIs")} already here ({rejected} rejected), so
+          it only suggests different ones.
         </>
       ),
       failed: "Suggesting KPIs failed",
       dropped: (n) =>
-        ` ${plural(n, "more was", "more were")} dropped: based on tables outside ${name}.`,
+        ` ${plural(n, "more was", "more were")} dropped: ${name}'s data can't compute ${n === 1 ? "it" : "them"} (missing or empty columns).`,
+      withoutSql: () => "",
       busy: "KPIs are already being suggested for this Source System.",
     };
   }
@@ -74,20 +82,27 @@ function textsFor(scope: KpiSuggestionScope, name: string): Texts {
     running: "Suggesting cross-system KPIs for the Data Warehouse…",
     reads: (total, rejected) => (
       <>
-        The AI reads a summary of each Source System, the relationships between them, the DW
-        model and all {plural(total, "KPI", "KPIs")} in the Workspace ({rejected} rejected). It
-        only suggests KPIs that need more than one system or the DW model.
+        The AI reads a summary of each Source System, the relationships between
+        them, the DW model and all {plural(total, "KPI", "KPIs")} in the
+        Workspace ({rejected} rejected). It only suggests KPIs that need more
+        than one system or the DW model.
       </>
     ),
     failed: "Suggesting cross-system KPIs failed",
     dropped: (n) =>
-      ` ${n} ${n === 1 ? "more was" : "more were"} dropped: ${n === 1 ? "it used" : "they used"} only one Source System or named tables that don't exist.`,
+      ` ${n} ${n === 1 ? "more was" : "more were"} dropped: the data can't compute ${n === 1 ? "it" : "them"} (missing or empty columns, or only one Source System).`,
+    withoutSql: (n) =>
+      ` ${plural(n, "suggestion has", "suggestions have")} no formula SQL: it didn't fit the DW model.`,
     busy: "Cross-system KPIs are already being suggested.",
   };
 }
 
 const sourceSystemCount = (n: number) =>
-  n === 0 ? "no Source Systems" : n === 1 ? "one Source System" : `${n} Source Systems`;
+  n === 0
+    ? "no Source Systems"
+    : n === 1
+      ? "one Source System"
+      : `${n} Source Systems`;
 
 /**
  * For owners and editors: the button (secondary, beside Add KPI) and, under the header, a
@@ -117,7 +132,8 @@ export function KpiSuggestJob({
   const start = useStartKpiSuggestions(workspaceId, scope);
   const systems = useSourceSystems(workspaceId);
   const systemId = "systemId" in scope ? scope.systemId : null;
-  const name = systems.data?.find((s) => s.id === systemId)?.name ?? "this Source System";
+  const name =
+    systems.data?.find((s) => s.id === systemId)?.name ?? "this Source System";
   const texts = textsFor(scope, name);
   const current = state.data?.job ?? null;
   const running = isRunning(current);
@@ -131,7 +147,9 @@ export function KpiSuggestJob({
     setWatched(current.job_id);
   }
   const ended =
-    current && !running && (current.job_id === watched || !wasSeen(current.job_id))
+    current &&
+    !running &&
+    (current.job_id === watched || !wasSeen(current.job_id))
       ? current
       : null;
   const endedId = ended?.job_id;
@@ -141,7 +159,9 @@ export function KpiSuggestJob({
     if (endedId === undefined) {
       return;
     }
-    void queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId, "kpis"] });
+    void queryClient.invalidateQueries({
+      queryKey: ["workspace", workspaceId, "kpis"],
+    });
     if (created > 0) {
       onSuggested();
     }
@@ -187,18 +207,23 @@ export function KpiSuggestJob({
           <TooltipContent className="flex flex-col gap-1.5 border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
             <p className="m-0 font-medium">Not available yet</p>
             <p className="m-0">
-              Cross-system KPIs need at least two Source Systems or a Data Warehouse model. This
-              Workspace has {sourceSystemCount(state.data?.sourceSystems ?? 0)} and no DW model
-              yet.
+              Cross-system KPIs need at least two Source Systems or a Data
+              Warehouse model. This Workspace has{" "}
+              {sourceSystemCount(state.data?.sourceSystems ?? 0)} and no DW
+              model yet.
             </p>
           </TooltipContent>
         )}
       </Tooltip>
       {running ? (
         <StatusBar tone="running">
-          <Loader2 aria-hidden className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin" />
+          <Loader2
+            aria-hidden
+            className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin"
+          />
           <Message title={texts.running}>
-            {texts.reads(kpis.length, rejected)} You can leave this page; the job keeps running.
+            {texts.reads(kpis.length, rejected)} You can leave this page; the
+            job keeps running.
           </Message>
         </StatusBar>
       ) : ended && ended.job_id !== dismissed ? (
@@ -229,7 +254,10 @@ function Outcome({
 }) {
   const created = job.created ?? 0;
   const dropped = job.dropped ?? 0;
-  const droppedLine = dropped > 0 ? texts.dropped(dropped) : "";
+  const withoutSql = job.without_sql ?? 0;
+  const droppedLine =
+    (dropped > 0 ? texts.dropped(dropped) : "") +
+    (withoutSql > 0 ? texts.withoutSql(withoutSql) : "");
   const close = (
     <Button
       variant="ghost"
@@ -244,7 +272,9 @@ function Outcome({
   if (job.status !== "succeeded") {
     return (
       <StatusBar tone="failed">
-        <Message title={texts.failed}>{job.error || "The job ended before it finished."}</Message>
+        <Message title={texts.failed}>
+          {job.error || "The job ended before it finished."}
+        </Message>
         {close}
       </StatusBar>
     );
@@ -253,7 +283,8 @@ function Outcome({
     return (
       <StatusBar tone="done">
         <Message title={`${plural(created, "new KPI", "new KPIs")} suggested`}>
-          They are in the Suggested tab for you to accept or reject.{droppedLine}
+          They are in the Suggested tab for you to accept or reject.
+          {droppedLine}
         </Message>
         {close}
       </StatusBar>
@@ -262,8 +293,9 @@ function Outcome({
   return (
     <StatusBar tone="none">
       <Message title="No new KPIs to suggest">
-        The AI found nothing that differs from the {plural(total, "KPI", "KPIs")} already here,
-        including rejected ones.{droppedLine}
+        The AI found nothing that differs from the{" "}
+        {plural(total, "KPI", "KPIs")} already here, including rejected ones.
+        {droppedLine}
       </Message>
       {close}
     </StatusBar>
@@ -278,7 +310,13 @@ const TONES = {
 } as const;
 
 /** A full-width row under the page header (`order-last` in its wrapping flex row). */
-function StatusBar({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
+export function StatusBar({
+  tone,
+  children,
+}: {
+  tone: keyof typeof TONES;
+  children: ReactNode;
+}) {
   return (
     <div
       role="status"
@@ -293,11 +331,17 @@ function StatusBar({ tone, children }: { tone: keyof typeof TONES; children: Rea
   );
 }
 
-function Message({ title, children }: { title: string; children: ReactNode }) {
+export function Message({
+  title,
+  children,
+}: {
+  title: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="min-w-0">
       <div className="font-medium text-foreground">{title}</div>
-      <div className="text-muted-foreground">{children}</div>
+      {children && <div className="text-muted-foreground">{children}</div>}
     </div>
   );
 }

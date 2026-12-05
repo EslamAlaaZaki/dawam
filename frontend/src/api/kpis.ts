@@ -9,6 +9,7 @@ export type Kpi = components["schemas"]["Kpi"];
 export type KpiReviewState = Kpi["review_state"];
 export type KpiFeasibility = NonNullable<Kpi["feasibility"]>;
 export type KpiLink = components["schemas"]["KpiLink"];
+export type KpiCoverageItem = components["schemas"]["KpiCoverageItem"];
 export type KpiTarget = components["schemas"]["Target"];
 export type CreateKpiRequest = components["schemas"]["CreateKpiRequest"];
 export type UpdateKpiRequest = components["schemas"]["UpdateKpiRequest"];
@@ -226,5 +227,79 @@ export function useKpiLinks(workspaceId: string, kpiId: string, enabled: boolean
       }
       return data.items;
     },
+  });
+}
+
+/** How far the model supports each KPI of the KPIs tab, with its Source System. */
+export function useKpiCoverage(workspaceId: string) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...kpisKey(workspaceId), "coverage"],
+    queryFn: async () => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/kpis/coverage",
+        { params: { path: { workspace_id: workspaceId } } },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** The Core and Mart columns a KPI can link to (asked only while `enabled`). */
+export function useLinkableColumns(workspaceId: string, enabled: boolean) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...kpisKey(workspaceId), "linkable-columns"],
+    enabled,
+    queryFn: async () => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns",
+        { params: { path: { workspace_id: workspaceId } } },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/**
+ * Replace a KPI's links, or mark it as one the model can't compute yet (which clears them);
+ * owners and editors. Fails with `version_conflict` (409) or `invalid_kpi_link` (422).
+ */
+export function useSetKpiLinks(workspaceId: string, kpiId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: {
+      version: number;
+      dw_column_ids: string[];
+      not_computable: boolean;
+      not_computable_note: string | null;
+      not_computable_reason?: "needs_redesign" | "not_in_sources" | null;
+    }) => {
+      const { data, error, response } = await client.PUT(
+        "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}/links",
+        {
+          params: { path: { workspace_id: workspaceId, kpi_id: kpiId } },
+          body,
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: kpisKey(workspaceId) }),
+        queryClient.invalidateQueries({
+          queryKey: ["workspace", workspaceId, "score"],
+        }),
+      ]),
   });
 }

@@ -110,14 +110,13 @@ SPECIALISTS: Mapping[str, Specialist] = {
         ),
         Specialist(
             "kpi_analyst",
-            "the KPI analyst: reads and suggests KPIs and links them to the DW",
+            "the KPI analyst: reads and suggests KPIs and starts Auto-link for their DW links",
             _LOOKUP
             | {
                 "explore_graph",
                 "search_documents",
                 "suggest_kpis",
-                "get_kpi_link_candidates",
-                "propose_kpi_links",
+                "start_kpi_auto_link",
             },
         ),
     )

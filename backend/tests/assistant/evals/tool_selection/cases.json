@@ -415,18 +415,18 @@
  {
   "id": "kpi-link-candidates",
   "language": "en",
-  "question": "Which KPIs could be linked to warehouse columns?",
+  "question": "Link the KPIs to warehouse columns.",
   "page_context": {
    "type": "data_warehouse",
    "id": null,
    "label": "Data Warehouse"
   },
   "expected": {
-   "tool": "get_kpi_link_candidates",
+   "tool": "start_kpi_auto_link",
    "arguments": {}
   },
   "recorded": {
-   "tool": "get_kpi_link_candidates",
+   "tool": "start_kpi_auto_link",
    "arguments": {}
   }
  },

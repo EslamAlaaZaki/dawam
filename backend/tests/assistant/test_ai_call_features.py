@@ -17,6 +17,7 @@ from dawam.job_handlers import AI_FEATURES, with_ai_call_context
 from dawam.modules.assistant import (
     ASSISTANT_JOB,
     DW_GENERATE_JOB,
+    KPI_AUTO_LINK_JOB,
     KPI_SUGGEST_JOB,
     MAPPING_DRAFT_JOB,
 )
@@ -42,6 +43,7 @@ def test_every_ai_job_type_has_its_feature():
     assert dict(AI_FEATURES) == {
         ASSISTANT_JOB: "assistant",
         KPI_SUGGEST_JOB: "kpi_suggestions",
+        KPI_AUTO_LINK_JOB: "kpi_suggestions",
         DW_GENERATE_JOB: "dw_generation",
         MAPPING_DRAFT_JOB: "mapping_drafts",
         CATALOG_SUGGEST_JOB: "catalog_suggestions",

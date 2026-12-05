@@ -45,11 +45,15 @@ const CHANGE_TIP: readonly [string, "success" | "neutral" | "warning" | "info", 
     "info",
     "Sets the integration rule and match keys of a table with two or more branches.",
   ],
-  ["Change", "neutral", "A different value for a mapping the AI wrote and nobody has edited since."],
   [
-    "Conflict",
+    "Change",
+    "neutral",
+    "A different value for a mapping or table rule. A ⚠ marks one you edited or made by hand: Accept replaces it; Reject keeps it.",
+  ],
+  [
+    "Out of date",
     "warning",
-    "A different value for a mapping you edited. Accept replaces your edit; Reject keeps it.",
+    "The mappings changed since the run, so it no longer applies. You can only reject it.",
   ],
 ];
 

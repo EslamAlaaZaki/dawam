@@ -56,7 +56,9 @@ Public interface. Other modules import only what is re-exported here:
   ``RENAMED_ENTITY_TYPES``).
   ``Renames`` / ``rename_in_sql`` / ``sql_reads`` respell or find renamed identifiers in SQL
   text, in place.
-- ``read_schema`` / ``describe_columns`` / ``mart_columns_reading`` and ``replace_kpi_edges`` /
+- ``read_schema`` / ``read_staging_tables`` / ``describe_columns`` / ``column_layers`` /
+  ``mart_columns_reading`` and
+  ``replace_kpi_edges`` /
   ``clear_kpi_edges`` (in the caller's session, no permission check): the Core and Mart
   tables a KPI's formula SQL and links refer to, and the ``kpi`` lineage edges this module
   stores for them (``DwSchema``, ``SchemaTable``, ``SchemaColumn``; ``SQL_DIALECTS`` maps a
@@ -196,7 +198,10 @@ from .generation import (
     GenerationNote,
     GenerationPlan,
     GenerationService,
+    KpiHint,
 )
+from .generation_actions import ACTIONS as GENERATION_ACTIONS
+from .generation_actions import ActionPlan, DesignAction
 from .lineage_graph import LineageEdge, LineageNode, lineage_edges, lineage_nodes
 from .lineage_sql import DIALECTS as SQL_DIALECTS
 from .lineage_sql import Renames, rename_in_sql, sql_reads
@@ -258,10 +263,12 @@ from .schema_reader import (
     SchemaColumn,
     SchemaTable,
     clear_kpi_edges,
+    column_layers,
     describe_columns,
     mart_columns_reading,
     read_mapping_state,
     read_schema,
+    read_staging_tables,
     replace_kpi_edges,
 )
 from .score_export import ScoreExportService, ScoreReportFile
@@ -274,6 +281,7 @@ from .score_trigger import touch as touch_score
 from .score_trigger import uninstall as uninstall_score_recalculation
 from .scoring import DesignKpi
 from .service import DataWarehouse, DataWarehouseService, DateDimension, LayerSchemas, NamingRules
+from .skipped_actions import SkippedAction, SkippedActionService
 from .sql_transpile import Transpiled
 from .sql_transpile import transpile as transpile_sql
 from .staging_mappings import StagingMappingsService
@@ -282,12 +290,14 @@ from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
+    "GENERATION_ACTIONS",
     "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_KEY",
     "PLATFORM_PROFILES",
     "RENAMED_ENTITY_TYPES",
     "SQL_DIALECTS",
     "TARGET_PLATFORMS",
+    "ActionPlan",
     "AiEvaluation",
     "BrokenBranch",
     "ColumnMappingHandler",
@@ -300,6 +310,7 @@ __all__ = [
     "DdlService",
     "DdlServiceDep",
     "DeletedDwTable",
+    "DesignAction",
     "DesignKpi",
     "DraftBranch",
     "DraftColumn",
@@ -324,6 +335,7 @@ __all__ = [
     "GenerationPlan",
     "GenerationService",
     "Impact",
+    "KpiHint",
     "KpiReader",
     "KpiRemoval",
     "KpiRename",
@@ -369,6 +381,8 @@ __all__ = [
     "ScoreService",
     "SheetFormat",
     "SheetLayer",
+    "SkippedAction",
+    "SkippedActionService",
     "StagingColumnHandler",
     "StagingDeletion",
     "StagingFlag",
@@ -384,6 +398,7 @@ __all__ = [
     "ValidationReport",
     "ValidationService",
     "clear_kpi_edges",
+    "column_layers",
     "deleted_dw_tables",
     "describe_columns",
     "dw_table_deletion",
@@ -409,6 +424,7 @@ __all__ = [
     "purge_staging",
     "read_mapping_state",
     "read_schema",
+    "read_staging_tables",
     "rename_in_sql",
     "replace_kpi_edges",
     "router",

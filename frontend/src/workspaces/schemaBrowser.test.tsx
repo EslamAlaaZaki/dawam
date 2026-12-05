@@ -317,22 +317,34 @@ describe("the Source Schema browser", () => {
     ).toBeInTheDocument();
   });
 
-  it("searches by name and opens a result's table", async () => {
+  it("filters the tree by table, column, routine or Database Schema name", async () => {
     const searches: string[] = [];
     renderApp(backend(searches), FOLDER);
+    const search = await screen.findByLabelText("Search by name");
+    const tree = screen.getByRole("list", { name: "Database Schemas" });
 
-    fireEvent.change(await screen.findByLabelText("Search by name"), {
-      target: { value: "cust_no" },
-    });
+    // A column name keeps its table; the rest of the tree hides, and no result list shows.
+    fireEvent.change(search, { target: { value: "CUST_NO" } });
+    expect(within(tree).getByRole("button", { name: "customers" })).toBeInTheDocument();
+    expect(within(tree).queryByRole("button", { name: "customer_balances" })).toBeNull();
+    expect(within(tree).queryByRole("button", { name: /account_turnover/ })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Search results" })).toBeNull();
+    fireEvent.click(within(tree).getByRole("button", { name: "customers" }));
+    expect(
+      await screen.findByRole("region", { name: "Table core.customers" }),
+    ).toBeInTheDocument();
 
-    const results = await screen.findByRole("list", { name: "Search results" });
-    expect(searches).toEqual(["cust_no"]);
-    expect(results).toHaveTextContent("core.customers.cust_no (column)");
-    fireEvent.click(within(results).getByRole("button"));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("region", { name: "Table core.customers" }),
-      ).toBeInTheDocument(),
-    );
+    fireEvent.change(search, { target: { value: "turnover" } });
+    expect(within(tree).getByRole("button", { name: /account_turnover/ })).toBeInTheDocument();
+    expect(within(tree).queryByRole("button", { name: "customers" })).toBeNull();
+
+    // A Database Schema's name keeps everything in it.
+    fireEvent.change(search, { target: { value: "core" } });
+    expect(within(tree).getByRole("button", { name: "customers" })).toBeInTheDocument();
+    expect(within(tree).getByRole("button", { name: "customer_balances" })).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.getByText("No table, column or routine matches.")).toBeInTheDocument();
+    expect(searches).toEqual([]);
   });
 });

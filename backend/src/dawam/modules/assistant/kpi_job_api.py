@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from dawam.modules.auth import CurrentUser
 from dawam.modules.jobs import Job
@@ -26,6 +26,7 @@ router = APIRouter(
 dw_router = APIRouter(
     prefix="/workspaces/{workspace_id}/data-warehouse/kpi-suggestions", tags=["kpis"]
 )
+auto_link_router = APIRouter(prefix="/workspaces/{workspace_id}/kpi-auto-link", tags=["kpis"])
 
 
 class KpiSuggestionJob(BaseModel):
@@ -37,13 +38,20 @@ class KpiSuggestionJob(BaseModel):
         "outcome: nothing differs from the KPIs already there."
     )
     dropped: int | None = Field(
-        description="Suggestions dropped because of the tables they were based on: outside "
-        "the Source System or, for the Data Warehouse, one Source System's only; null until "
-        "the job has succeeded."
+        description="Suggestions the data can't compute, still dropped after the fix rounds: "
+        "they named a column that is not there or holds no data or, for the Data Warehouse, "
+        "one Source System's columns only (the job log gives each reason); null until the "
+        "job has succeeded."
     )
     skipped: int | None = Field(
         description="Suggestions skipped because a KPI of that name exists there (any review "
         "state); null until the job has succeeded."
+    )
+    without_sql: int | None = Field(
+        default=None,
+        description="Data Warehouse suggestions created in words only, their formula SQL not "
+        "fitting the DW Schema; 0 for a Source System; null until the job has succeeded "
+        "(and for jobs before #703).",
     )
     created_at: datetime
     finished_at: datetime | None
@@ -77,6 +85,7 @@ def _out(job: Job) -> KpiSuggestionJob:
         created=count("created"),
         dropped=count("dropped"),
         skipped=count("skipped"),
+        without_sql=count("without_sql"),
         created_at=job.created_at,
         finished_at=job.finished_at,
     )
@@ -138,3 +147,97 @@ def get_dw_kpi_suggestions(
         source_systems=readiness.source_systems,
         dw_model=readiness.dw_model,
     )
+
+
+class StartAutoLinkRequest(BaseModel):
+    scope: Literal["all"] | None = Field(
+        default=None,
+        description="`all`: every live or accepted KPI with no links, no mark and no waiting "
+        "suggestion. Leave out with `kpi_id`.",
+    )
+    kpi_id: uuid.UUID | None = Field(
+        default=None, description="Auto-link this one live or accepted KPI instead."
+    )
+
+    @model_validator(mode="after")
+    def _one(self) -> StartAutoLinkRequest:
+        if (self.scope is None) == (self.kpi_id is None):
+            raise ValueError("Send either scope `all` or a kpi_id.")
+        return self
+
+
+class AutoLinkJob(BaseModel):
+    job_id: uuid.UUID
+    status: Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"]
+    error: str | None = Field(description="Why the job failed; null otherwise.")
+    scope: Literal["all", "kpi"]
+    kpi_id: uuid.UUID | None = Field(description="The KPI of a one-KPI job; null for `all`.")
+    linked: int | None = Field(
+        description="KPIs with links suggested; null until the job has succeeded."
+    )
+    cannot_compute: int | None = Field(
+        description="KPIs the model can't compute, suggested as such; null until it succeeded."
+    )
+    skipped: int | None = Field(
+        description="Answers skipped, each with its reason in the Skipped list (source "
+        "`auto_link`); null until the job has succeeded."
+    )
+    unchanged: int | None = Field(
+        default=None,
+        description="Linked KPIs whose answer matches their current links, so nothing was "
+        "suggested; null until the job has succeeded.",
+    )
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class LatestAutoLinkJob(BaseModel):
+    job: AutoLinkJob | None = Field(description="The newest job; null if none ran yet.")
+
+
+def _auto_link_out(job: Job) -> AutoLinkJob:
+    result = job.result or {}
+    params = job.params or {}
+
+    def count(key: str) -> int | None:
+        value = result.get(key)
+        return value if isinstance(value, int) and job.status == "succeeded" else None
+
+    return AutoLinkJob(
+        job_id=job.id,
+        status=job.status,  # type: ignore[arg-type]  # the jobs table's CHECK values
+        error=job.error,
+        scope="kpi" if params.get("kpi_id") else "all",
+        kpi_id=uuid.UUID(params["kpi_id"]) if params.get("kpi_id") else None,
+        linked=count("linked"),
+        cannot_compute=count("cannot_compute"),
+        skipped=count("skipped") if "skipped" in result else count("dropped"),  # older jobs
+        unchanged=count("unchanged"),
+        created_at=job.created_at,
+        finished_at=job.finished_at,
+    )
+
+
+@auto_link_router.post("", operation_id="startKpiAutoLink", status_code=202)
+def start_kpi_auto_link(
+    workspace_id: uuid.UUID,
+    body: StartAutoLinkRequest,
+    user: CurrentUser,
+    assistant: AssistantServiceDep,
+) -> AutoLinkJob:
+    """Start Auto-link with the AI, as a background job (owners and editors): it suggests
+    the DW columns each KPI links to, or what the model lacks to compute it; suggestions
+    wait in the Link suggestions tab and nothing changes until accepted. 409
+    `kpi_auto_link_unavailable` before Core or Mart has tables (or without an agent model);
+    409 `kpi_auto_link_running` while a job runs for the Workspace."""
+    return _auto_link_out(assistant.kpi_auto_link().start(user, workspace_id, body.kpi_id))
+
+
+@auto_link_router.get("", operation_id="getKpiAutoLink")
+def get_kpi_auto_link(
+    workspace_id: uuid.UUID, user: CurrentUser, assistant: AssistantServiceDep
+) -> LatestAutoLinkJob:
+    """The newest Auto-link job of the Workspace, with its counts once it has succeeded
+    (owners and editors)."""
+    job = assistant.kpi_auto_link().latest(user, workspace_id)
+    return LatestAutoLinkJob(job=_auto_link_out(job) if job is not None else None)

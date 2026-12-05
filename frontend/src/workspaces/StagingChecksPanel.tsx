@@ -170,7 +170,7 @@ function fixTarget(
 }
 
 /**
- * The Staging Layer's Checks page: its score (kept apart from the Data Warehouse score),
+ * The Staging Layer's Checks page: its score (one of the four areas of the Data Warehouse score),
  * the trend, and the five checks it is scored on, each failing one with the objects at fault
  * and Explain and a button that opens Mappings ready to fix it. A scoring run that failed is
  * shown; Run checks, for owners and editors, scores again.
@@ -216,8 +216,8 @@ export function StagingChecksPanel({
         {facts && canRun && <RunChecksButton run={run} layerName="Staging" />}
       </div>
       <p className="max-w-prose text-sm text-muted-foreground">
-        Staging is scored on naming and traceability only. Its score is kept
-        apart from the Data Warehouse score.
+        Staging is scored on naming and traceability only. Its score counts
+        toward the Data Warehouse score.
       </p>
       {facts && (
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
@@ -266,7 +266,7 @@ export function StagingChecksPanel({
     return s == null ? [] : [s];
   });
   const previous = runs.length > 1 ? runs[runs.length - 2] : undefined;
-  const delta = previous === undefined ? null : Math.round(value - previous);
+  const delta = previous === undefined ? null : Math.floor(value) - Math.floor(previous);
   const tableCount = layer.table_count;
   const columnCount = mappings.data?.totals.columns;
   const failedAt = score.data.last_failure_at;
@@ -339,7 +339,7 @@ export function StagingChecksPanel({
             Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
-            {Math.round(value)}
+            {Math.floor(value)}
             <small className="text-sm font-normal text-muted-foreground">
               / 100
             </small>
@@ -351,13 +351,8 @@ export function StagingChecksPanel({
                 while {errors} {errors === 1 ? "error is" : "errors are"}{" "}
                 unresolved. The score alone would be grade {gradeOf(value)}.
               </>
-            ) : (
-              <>
-                {delta === null
-                  ? ""
-                  : `${deltaText(delta)} since the last run. `}
-                Not part of the Data Warehouse score.
-              </>
+            ) : delta === null ? null : (
+              `${deltaText(delta)} since the last run.`
             )}
           </p>
         </div>

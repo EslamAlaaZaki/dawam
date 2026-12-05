@@ -1531,7 +1531,7 @@ export interface paths {
          * Accept Suggestion
          * @description Apply one suggestion as the generator's and remove it (owners and editors). 409
          *     `suggestion_blocked` while a suggestion it needs is pending ("Accept core.dim_x first.");
-         *     409 `suggestion_stale` when what it changes changed since; 422 when the model refuses
+         *     409 `suggestion_stale` when it is out of date; 422 when the model refuses
          *     it.
          */
         post: operations["acceptDwSuggestion"];
@@ -1556,6 +1556,49 @@ export interface paths {
          *     Nothing is remembered: a later run may suggest it again.
          */
         post: operations["rejectDwSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Skipped Actions
+         * @description The latest run's skipped actions, empty once dismissed. A DW generation's or a mapping
+         *     job's (`layer` `core` or `mart`) for members who edit the DW Schema; Auto-link's (`layer`
+         *     `kpi`) for members who edit KPIs. 422 `invalid_skipped_scope` for another pairing.
+         */
+        get: operations["listSkippedActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Skipped Actions
+         * @description Hide the list for everyone until a later run skips something. The same members and
+         *     pairings as reading it; 422 `invalid_skipped_scope` otherwise.
+         */
+        post: operations["dismissSkippedActions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1595,7 +1638,7 @@ export interface paths {
          * Accept Mapping Suggestion
          * @description Apply one suggestion as the AI's and remove it (owners and editors). 409
          *     `suggestion_blocked` while a branch it needs waits ("Accept branch x first."); 409
-         *     `suggestion_stale` when what it changes changed since; 422 when a save would refuse it.
+         *     `suggestion_stale` when it is out of date; 422 when a save would refuse it.
          */
         post: operations["acceptMappingSuggestion"];
         delete?: never;
@@ -3172,6 +3215,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Linkable Columns
+         * @description The Core and Mart columns a KPI can link to (any member): measures first, then the
+         *     others, by Layer and table. Empty before the Data Warehouse exists.
+         */
+        get: operations["listLinkableColumns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpis/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Coverage
+         * @description How far the model supports each KPI of the KPIs tab (any member), with its Source
+         *     System, so a client can count by state and by Source System.
+         */
+        get: operations["getKpiCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/kpis/suggestions": {
         parameters: {
             query?: never;
@@ -3331,7 +3416,7 @@ export interface paths {
          *     edge. 404 `not_set_up`
          *     without a Data Warehouse; 409 `version_conflict` if `version` is stale, 409
          *     `invalid_review_state` for a suggested or rejected KPI; 422
-         *     `invalid_kpi_link`.
+         *     `invalid_kpi_link` (also a mark together with columns).
          */
         put: operations["setKpiLinks"];
         post?: never;
@@ -3357,6 +3442,91 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Link Suggestions
+         * @description The waiting Auto-link suggestions (owners and editors), by KPI name; out of date ones
+         *     included, with the reason.
+         */
+        get: operations["listKpiLinkSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/accept-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept All Link Suggestions
+         * @description Accept every waiting suggestion that can be (owners and editors): each saves like
+         *     `PUT .../links`. Out of date ones and ones that no longer save are skipped and stay.
+         */
+        post: operations["acceptAllKpiLinkSuggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Link Suggestion
+         * @description Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not
+         *     computable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;
+         *     409 `suggestion_stale` when it is out of date; 409 `version_conflict` if
+         *     `version` is stale.
+         */
+        post: operations["acceptKpiLinkSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Reject Link Suggestion
+         * @description Reject a suggestion (owners and editors); an out of date one too. 404 without one.
+         */
+        delete: operations["rejectKpiLinkSuggestion"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5134,6 +5304,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/kpi-auto-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Kpi Auto Link
+         * @description The newest Auto-link job of the Workspace, with its counts once it has succeeded
+         *     (owners and editors).
+         */
+        get: operations["getKpiAutoLink"];
+        put?: never;
+        /**
+         * Start Kpi Auto Link
+         * @description Start Auto-link with the AI, as a background job (owners and editors): it suggests
+         *     the DW columns each KPI links to, or what the model lacks to compute it; suggestions
+         *     wait in the Link suggestions tab and nothing changes until accepted. 409
+         *     `kpi_auto_link_unavailable` before Core or Mart has tables (or without an agent model);
+         *     409 `kpi_auto_link_running` while a job runs for the Workspace.
+         */
+        post: operations["startKpiAutoLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}": {
         parameters: {
             query?: never;
@@ -5155,28 +5354,6 @@ export interface paths {
          *     has a fact); 409 `dw_generation_running` while the Layer runs already.
          */
         post: operations["startDwGeneration"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Regenerate Dw Table
-         * @description Regenerate one Core or Mart table with the AI, as a background job in its Layer's run
-         *     slot (owners and editors): its suggestions replace only that table's pending ones. As
-         *     starting a Layer; 422 `invalid_generation` for a table DAWAM maintains.
-         */
-        post: operations["regenerateDwTable"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5359,6 +5536,24 @@ export interface components {
             display_name: string;
             /** Password */
             password: string;
+        };
+        /** AcceptLinkSuggestionRequest */
+        AcceptLinkSuggestionRequest: {
+            /**
+             * Version
+             * @description The KPI's `version` you last saw.
+             */
+            version: number;
+        };
+        /** AcceptedAllLinkSuggestions */
+        AcceptedAllLinkSuggestions: {
+            /** Accepted */
+            accepted: number;
+            /**
+             * Skipped
+             * @description Out of date ones and ones that no longer save; they stay.
+             */
+            skipped: number;
         };
         /**
          * Action
@@ -5770,6 +5965,61 @@ export interface components {
              * @description The `cursor` of the next page; null on the last.
              */
             next_cursor: string | null;
+        };
+        /** AutoLinkJob */
+        AutoLinkJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Error
+             * @description Why the job failed; null otherwise.
+             */
+            error: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "all" | "kpi";
+            /**
+             * Kpi Id
+             * @description The KPI of a one-KPI job; null for `all`.
+             */
+            kpi_id: string | null;
+            /**
+             * Linked
+             * @description KPIs with links suggested; null until the job has succeeded.
+             */
+            linked: number | null;
+            /**
+             * Cannot Compute
+             * @description KPIs the model can't compute, suggested as such; null until it succeeded.
+             */
+            cannot_compute: number | null;
+            /**
+             * Skipped
+             * @description Answers skipped, each with its reason in the Skipped list (source `auto_link`); null until the job has succeeded.
+             */
+            skipped: number | null;
+            /**
+             * Unchanged
+             * @description Linked KPIs whose answer matches their current links, so nothing was suggested; null until the job has succeeded.
+             */
+            unchanged?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
         };
         /** Body_importMappingSheet */
         Body_importMappingSheet: {
@@ -6293,7 +6543,7 @@ export interface components {
             version: number;
             /**
              * Edited
-             * @description A member changed it by hand since the AI wrote it: a later mapping draft suggests a change to it only as a conflict.
+             * @description A member changed it by hand since the AI wrote it: a later mapping draft's change to it is marked ⚠ and overwrites the edit only if accepted.
              * @default false
              */
             edited: boolean;
@@ -7341,7 +7591,7 @@ export interface components {
             pii_note?: string | null;
             /**
              * Edited Fields
-             * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
+             * @description The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted.
              */
             edited_fields?: string[];
             /** @description A Core fact foreign key's lookup, read-only here: edited in Core > Mappings. */
@@ -7382,7 +7632,7 @@ export interface components {
             job_id: string;
             /**
              * Title
-             * @description E.g. "Generate the Core layer" or "Regenerate core.dim_x".
+             * @description E.g. "Generate the Core layer".
              */
             title: string;
             /**
@@ -7401,10 +7651,15 @@ export interface components {
              */
             suggestions: number | null;
             /**
-             * Table
-             * @description A one-table run's table, as `layer.name`.
+             * Skipped
+             * @description Actions the run skipped (listed under Skipped); null until it succeeded.
              */
-            table: string | null;
+            skipped?: number | null;
+            /**
+             * Outcome
+             * @description The status line, e.g. "3 suggestions, 1 skipped after 2 fix rounds. 2 KPIs not covered: A, B"; null until it succeeded.
+             */
+            outcome?: string | null;
             /** Created By */
             created_by: string | null;
             /**
@@ -7498,10 +7753,10 @@ export interface components {
             layer: "core" | "mart";
             /**
              * Kind
-             * @description `index`: an index of an existing table; `conflict`: a change to a field the member edited.
+             * @description `index`: an index of an existing table; `change`: changed fields of a table or column, a rename included (fields a member edited too, see `overwrites`); `remove`: a table, column or index to remove.
              * @enum {string}
              */
-            kind: "table" | "date" | "column" | "index" | "change" | "conflict";
+            kind: "table" | "date" | "column" | "index" | "change" | "remove";
             /** Position */
             position: number;
             /**
@@ -7536,10 +7791,22 @@ export interface components {
             index?: components["schemas"]["SuggestedIndex"] | null;
             /** Changes */
             changes: components["schemas"]["SuggestedChange"][];
+            /** @description A removal. */
+            removal?: components["schemas"]["SuggestedRemoval"] | null;
             /** Job Id */
             job_id: string | null;
             /** Created At */
             created_at: string | null;
+            /**
+             * Out Of Date
+             * @description Why it no longer applies to the model as it is now (re-checked on every read): it can only be rejected, and accepting it is 409 `suggestion_stale`.
+             */
+            out_of_date?: string | null;
+            /**
+             * Overwrites
+             * @description What accepting overwrites, shown as a warning: "You edited the name after the last run" or "Made by hand". Accepting is still allowed.
+             */
+            overwrites?: string | null;
         };
         /** DwTable */
         DwTable: {
@@ -7604,7 +7871,7 @@ export interface components {
             status: "present" | "source_removed";
             /**
              * Edited Fields
-             * @description The fields a member overrode; a later generation suggests a change to one only as a conflict.
+             * @description The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted.
              */
             edited_fields?: string[];
             /**
@@ -8638,7 +8905,7 @@ export interface components {
             rationale: string | null;
             /**
              * Based On
-             * @description The tables an AI suggestion is based on: under a Source System its tables (`schema.table`); under the Data Warehouse tables of two or more Source Systems (`SYSTEM.schema.table`) or of the DW model (`core.table`, `mart.table`). Empty for other KPIs.
+             * @description What an AI suggestion is based on: the columns its formula reads, each checked to exist and hold data. Under a Source System its columns (`schema.table.column`); under the Data Warehouse columns of two or more Source Systems (`SYSTEM.schema.table.column`) or of the DW model (`core.table.column`, `mart.table.column`). Suggestions made before #703 list tables. Empty for other KPIs.
              */
             based_on: string[];
             /**
@@ -8659,6 +8926,32 @@ export interface components {
             decided_by: string | null;
             /** Decided At */
             decided_at: string | null;
+            /**
+             * Not Computable
+             * @description Someone marked the KPI as one the model can't compute yet (it then has no links).
+             */
+            not_computable: boolean;
+            /**
+             * Not Computable Note
+             * @description What is missing, when marked; null without a note.
+             */
+            not_computable_note: string | null;
+            /**
+             * Not Computable Reason
+             * @description Why, when marked: `needs_redesign` (the data is in Staging but Core or Mart doesn't model it) or `not_in_sources` (no Source System has it).
+             */
+            not_computable_reason: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Not Computable Tables
+             * @description The Staging tables that hold the data, with `needs_redesign`.
+             */
+            not_computable_tables: string[];
+            /**
+             * Link Status
+             * @description `needs_redesign` or `not_in_sources`: marked as one the model can't compute yet, for that reason; `supported`: links at least one measure; `not_linked`: neither.
+             * @enum {string}
+             */
+            link_status: "supported" | "needs_redesign" | "not_in_sources" | "not_linked";
             /**
              * Link Count
              * @description How many DW columns the KPI links to.
@@ -8684,6 +8977,30 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** KpiCoverage */
+        KpiCoverage: {
+            /** Items */
+            items: components["schemas"]["KpiCoverageItem"][];
+        };
+        /** KpiCoverageItem */
+        KpiCoverageItem: {
+            /**
+             * Kpi Id
+             * Format: uuid
+             */
+            kpi_id: string;
+            /**
+             * Source System Id
+             * @description Null: a cross-system KPI.
+             */
+            source_system_id: string | null;
+            /**
+             * State
+             * @description `supported`: linked to a measure and computable; `needs_mapping`; `needs_data`: linked but its columns are missing; `needs_redesign` or `not_in_sources`: marked as not computable yet, for that reason; `not_linked`.
+             * @enum {string}
+             */
+            state: "supported" | "needs_mapping" | "needs_data" | "needs_redesign" | "not_in_sources" | "not_linked";
         };
         /** KpiFeasibility */
         KpiFeasibility: {
@@ -8732,6 +9049,26 @@ export interface components {
             version: number;
             /** Items */
             items: components["schemas"]["KpiLink"][];
+            /**
+             * Not Computable
+             * @description The KPI is marked as one the model can't compute yet; it then has no links.
+             */
+            not_computable: boolean;
+            /**
+             * Not Computable Note
+             * @description What is missing, when marked; null without a note.
+             */
+            not_computable_note: string | null;
+            /**
+             * Not Computable Reason
+             * @description Why, when marked; null when not marked.
+             */
+            not_computable_reason: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Not Computable Tables
+             * @description The Staging tables that hold the data, with `needs_redesign`.
+             */
+            not_computable_tables: string[];
         };
         /** KpiPage */
         KpiPage: {
@@ -8846,7 +9183,7 @@ export interface components {
             created: number | null;
             /**
              * Dropped
-             * @description Suggestions dropped because of the tables they were based on: outside the Source System or, for the Data Warehouse, one Source System's only; null until the job has succeeded.
+             * @description Suggestions the data can't compute, still dropped after the fix rounds: they named a column that is not there or holds no data or, for the Data Warehouse, one Source System's columns only (the job log gives each reason); null until the job has succeeded.
              */
             dropped: number | null;
             /**
@@ -8854,6 +9191,11 @@ export interface components {
              * @description Suggestions skipped because a KPI of that name exists there (any review state); null until the job has succeeded.
              */
             skipped: number | null;
+            /**
+             * Without Sql
+             * @description Data Warehouse suggestions created in words only, their formula SQL not fitting the DW Schema; 0 for a Source System; null until the job has succeeded (and for jobs before #703).
+             */
+            without_sql?: number | null;
             /**
              * Created At
              * Format: date-time
@@ -8866,6 +9208,11 @@ export interface components {
         KpiSuggestions: {
             /** Items */
             items: components["schemas"]["KpiSuggestion"][];
+        };
+        /** LatestAutoLinkJob */
+        LatestAutoLinkJob: {
+            /** @description The newest job; null if none ran yet. */
+            job: components["schemas"]["AutoLinkJob"] | null;
         };
         /** LatestCatalogSuggestionJob */
         LatestCatalogSuggestionJob: {
@@ -8945,10 +9292,10 @@ export interface components {
              * Layer
              * @enum {string}
              */
-            layer: "staging" | "core" | "mart";
+            layer: "staging" | "core" | "mart" | "kpis";
             /**
              * Score
-             * @description 0-100; null: the Layer is not scored.
+             * @description 0-100; null: the area is not scored.
              */
             score: number | null;
             /** Grade */
@@ -9079,6 +9426,76 @@ export interface components {
              * @description The Source Table or Column to link to.
              */
             object_id: string;
+        };
+        /** LinkSuggestion */
+        LinkSuggestion: {
+            /**
+             * Kpi Id
+             * Format: uuid
+             */
+            kpi_id: string;
+            /** Kpi Name */
+            kpi_name: string;
+            /**
+             * Source System Id
+             * @description Null: a Data Warehouse KPI.
+             */
+            source_system_id: string | null;
+            /**
+             * Version
+             * @description The KPI's version; send it back to accept.
+             */
+            version: number;
+            /**
+             * Columns
+             * @description The columns to link; empty with a note.
+             */
+            columns: components["schemas"]["KpiLink"][];
+            /**
+             * Cannot Compute Note
+             * @description What the model lacks to compute the KPI; null when columns are suggested.
+             */
+            cannot_compute_note: string | null;
+            /**
+             * Cannot Compute Reason
+             * @description Why the model can't compute it: the data is in Staging but Core or Mart doesn't model it, or no Source System has it; null when columns are suggested.
+             */
+            cannot_compute_reason: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Staging Tables
+             * @description The Staging tables that hold the data, with `needs_redesign`.
+             */
+            staging_tables: string[];
+            /**
+             * Current Columns
+             * @description The columns the KPI links to now; a suggestion for a linked KPI changes them.
+             */
+            current_columns: components["schemas"]["KpiLink"][];
+            /**
+             * Stale
+             * @description It is out of date (`out_of_date`): it can only be rejected.
+             */
+            stale: boolean;
+            /**
+             * Out Of Date
+             * @description Why it no longer applies (re-checked on read): its KPI left the KPIs tab, or a column it links was deleted, renamed or no longer links. It can only be rejected, and accepting it is 409 `suggestion_stale`. Null while it applies.
+             */
+            out_of_date: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** LinkSuggestions */
+        LinkSuggestions: {
+            /** Items */
+            items: components["schemas"]["LinkSuggestion"][];
+        };
+        /** LinkableColumns */
+        LinkableColumns: {
+            /** Items */
+            items: components["schemas"]["KpiLink"][];
         };
         /** LlmBudgetRequest */
         LlmBudgetRequest: {
@@ -9746,6 +10163,16 @@ export interface components {
              */
             suggestions: number | null;
             /**
+             * Skipped
+             * @description Branches, rules or tables the run skipped (listed under Skipped); null until it succeeded.
+             */
+            skipped?: number | null;
+            /**
+             * Outcome
+             * @description The status line, e.g. "3 suggestions, 1 skipped."; null until it succeeded.
+             */
+            outcome?: string | null;
+            /**
              * Tables
              * @description A table run's tables, as `layer.name`; null for the whole Layer.
              */
@@ -9870,10 +10297,10 @@ export interface components {
             layer: "core" | "mart";
             /**
              * Kind
-             * @description `branch`: a new branch with its mappings; `mapping`: an unmapped column of an existing branch; `rule`: the integration rule and match keys; `change` / `conflict`: a different value for a mapping or table rule (`conflict`: a member edited it).
+             * @description `branch`: a new branch with its mappings; `mapping`: an unmapped column of an existing branch; `rule`: the integration rule and match keys; `change`: a different value for a mapping or table rule (one over a member's edit says so in `overwrites`).
              * @enum {string}
              */
-            kind: "branch" | "mapping" | "rule" | "change" | "conflict";
+            kind: "branch" | "mapping" | "rule" | "change";
             /** Position */
             position: number;
             /**
@@ -9907,7 +10334,7 @@ export interface components {
             mapping: components["schemas"]["SuggestedMapping"] | null;
             /**
              * Current
-             * @description A change or conflict: the mapping or table rule as it is now.
+             * @description A change: the mapping or table rule as it is now.
              */
             current: {
                 [key: string]: unknown;
@@ -9918,6 +10345,16 @@ export interface components {
             job_id: string | null;
             /** Created At */
             created_at: string | null;
+            /**
+             * Out Of Date
+             * @description Why it no longer applies to the mappings as they are now (re-checked on every read): it can only be rejected, and accepting it is 409 `suggestion_stale`.
+             */
+            out_of_date?: string | null;
+            /**
+             * Overwrites
+             * @description What accepting overwrites, shown as a warning: "You edited the SQL expression after the last run" or "Made by hand". Accepting is still allowed.
+             */
+            overwrites?: string | null;
         };
         /** MappingValidation */
         MappingValidation: {
@@ -11613,7 +12050,7 @@ export interface components {
         Score: {
             /**
              * Score
-             * @description The Data Warehouse score (Core and Mart), 0-100; null: nothing to score.
+             * @description The Data Warehouse score, the average of the scored areas (KPIs, Staging, Core and Mart), 0-100; null: nothing to score.
              */
             score: number | null;
             /** Grade */
@@ -11630,7 +12067,7 @@ export interface components {
             calculated_at: string;
             /**
              * Layers
-             * @description Staging is scored apart and is not part of the Data Warehouse score.
+             * @description The four areas of the score: Staging, Core, Mart and KPIs (`table_count` is the number of KPIs for `kpis`).
              */
             layers: components["schemas"]["LayerScore"][];
             /** Tables */
@@ -11824,9 +12261,25 @@ export interface components {
             version: number;
             /**
              * Dw Column Ids
-             * @description Every DW column the KPI uses (replaces the current links): Core or Mart columns, at the highest Layer that holds the measure.
+             * @description Every DW column the KPI uses (replaces the current links): Core or Mart columns: Mart when it holds the measure and the KPI's breakdowns, otherwise Core. Empty with `not_computable`.
              */
             dw_column_ids: string[];
+            /**
+             * Not Computable
+             * @description Mark the KPI as one the model can't compute yet; this clears its links, and saving links clears the mark. Not with `dw_column_ids` (422).
+             * @default false
+             */
+            not_computable: boolean;
+            /**
+             * Not Computable Note
+             * @description What is missing for the model to compute the KPI; may be empty.
+             */
+            not_computable_note?: string | null;
+            /**
+             * Not Computable Reason
+             * @description Why the model can't compute it: `needs_redesign` (the data is in a Source System; Core or Mart needs a redesign) or `not_in_sources`. Required with `not_computable` (422).
+             */
+            not_computable_reason?: ("needs_redesign" | "not_in_sources") | null;
         };
         /** SetUpRequest */
         SetUpRequest: {
@@ -11876,6 +12329,28 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** SkippedActionList */
+        SkippedActionList: {
+            /** Items */
+            items: components["schemas"]["SkippedActionOut"][];
+        };
+        /** SkippedActionOut */
+        SkippedActionOut: {
+            /**
+             * Action
+             * @description What was skipped, e.g. `add_table`, `update_column` or `link_kpi`.
+             */
+            action: string;
+            /**
+             * Target
+             * @description The object it targets, e.g. `core.dim_customer.email`; for Auto-link the KPI's current name.
+             */
+            target: string;
+            /** Reason */
+            reason: string;
+            /** Created At */
+            created_at: string | null;
         };
         /** SkippedItem */
         SkippedItem: {
@@ -12903,6 +13378,19 @@ export interface components {
             /** Link */
             link: string;
         };
+        /** StartAutoLinkRequest */
+        StartAutoLinkRequest: {
+            /**
+             * Scope
+             * @description `all`: every live or accepted KPI with no links, no mark and no waiting suggestion. Leave out with `kpi_id`.
+             */
+            scope?: "all" | null;
+            /**
+             * Kpi Id
+             * @description Auto-link this one live or accepted KPI instead.
+             */
+            kpi_id?: string | null;
+        };
         /** StartMappingDraft */
         StartMappingDraft: {
             /**
@@ -13117,6 +13605,19 @@ export interface components {
             lookup: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** SuggestedRemoval */
+        SuggestedRemoval: {
+            /**
+             * Reason
+             * @description Why the AI removes it.
+             */
+            reason: string;
+            /**
+             * Also Removes
+             * @description What accepting removes with it: columns, indexes, foreign keys in other tables, mappings and KPI links.
+             */
+            also_removes: string[];
         };
         /** SuggestedRule */
         SuggestedRule: {
@@ -17859,6 +18360,90 @@ export interface operations {
             };
         };
     };
+    listSkippedActions: {
+        parameters: {
+            query: {
+                source: "dw_generation" | "mapping" | "auto_link";
+                layer: "core" | "mart" | "kpi";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkippedActionList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismissSkippedActions: {
+        parameters: {
+            query: {
+                source: "dw_generation" | "mapping" | "auto_link";
+                layer: "core" | "mart" | "kpi";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listMappingSuggestions: {
         parameters: {
             query: {
@@ -21632,6 +22217,86 @@ export interface operations {
             };
         };
     };
+    listLinkableColumns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkableColumns"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getKpiCoverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KpiCoverage"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listKpiSuggestions: {
         parameters: {
             query?: never;
@@ -22071,6 +22736,171 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["KpiFeasibility"];
                 };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listKpiLinkSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkSuggestions"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptAllKpiLinkSuggestions: {
+        parameters: {
+            query?: {
+                /** @description Only the suggestions for this Source System's KPIs. */
+                source_system_id?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedAllLinkSuggestions"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptKpiLinkSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                kpi_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptLinkSuggestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rejectKpiLinkSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                kpi_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation error */
             422: {
@@ -26380,6 +27210,90 @@ export interface operations {
             };
         };
     };
+    getKpiAutoLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestAutoLinkJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startKpiAutoLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartAutoLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoLinkJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getDwGeneration: {
         parameters: {
             query?: never;
@@ -26428,47 +27342,6 @@ export interface operations {
             path: {
                 workspace_id: string;
                 layer: "core" | "mart";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DwGenerationJob"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    regenerateDwTable: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                dw_table_id: string;
             };
             cookie?: never;
         };

@@ -6,6 +6,11 @@ more model call restates the answer as JSON under ``KPI_CARDS_SCHEMA``. The repl
 untrusted, so it is validated strictly and trimmed to the fields the cards show; anything
 off drops the cards and the Markdown answer stands alone. The cards travel in the answer as
 a fenced ``dawam-kpis`` block, which the web app draws.
+
+The Auto-link job asks for one JSON answer per KPI under ``AUTO_LINK_SCHEMA`` (the columns to
+link, or what the model lacks to compute it); ``parse_auto_link`` validates it the same way,
+except that ids are only strings there: the job skips one KPI for a malformed id instead of
+losing the whole reply.
 """
 
 from __future__ import annotations
@@ -83,3 +88,60 @@ def strip_cards(text: str) -> str:
     """``text`` with each cards block replaced by a one-line note, so history sent to the
     model on later turns does not carry the cards' tokens again."""
     return _BLOCK.sub("[KPI suggestions shown as cards]", text)
+
+
+MAX_AUTO_LINK_ANSWERS = 100
+AUTO_LINK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "answers": {
+            "type": "array",
+            "maxItems": MAX_AUTO_LINK_ANSWERS,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kpi_id": {"type": "string", "format": "uuid"},
+                    "columns": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {"type": "string", "format": "uuid"},
+                    },
+                    "cannot_compute": {"type": "string", "maxLength": 1000},
+                    "reason": {"enum": ["needs_redesign", "not_in_sources"]},
+                    "staging_tables": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {"type": "string", "maxLength": 200},
+                    },
+                },
+                "required": ["kpi_id"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["answers"],
+    "additionalProperties": False,
+}
+
+
+def _without_formats(schema: Any) -> Any:
+    if isinstance(schema, dict):
+        return {k: _without_formats(v) for k, v in schema.items() if k != "format"}
+    return schema
+
+
+_AUTO_LINK_READ = _without_formats(AUTO_LINK_SCHEMA)
+
+
+def parse_auto_link(reply: str) -> list[dict[str, Any]] | None:
+    """The answers in a model's JSON ``reply`` (each with ``kpi_id`` and ``columns`` or
+    ``cannot_compute`` with ``reason``), or ``None`` when it is not valid."""
+    if len(reply) > MAX_REPLY_CHARS:
+        return None
+    try:
+        parsed = json.loads(reply)
+    except (ValueError, RecursionError):
+        return None
+    if validate(parsed, _AUTO_LINK_READ):
+        return None
+    return list(parsed["answers"])

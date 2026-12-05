@@ -31,6 +31,7 @@ from .score_api import router as score_router
 from .score_export_api import router as score_export_router
 from .score_gate_api import router as score_gate_router
 from .service import CaseStyle, DataWarehouseService, Weekday
+from .skipped_action_api import router as skipped_action_router
 from .staging_api import router as staging_router
 from .suggestion_api import router as suggestion_router
 from .validation_api import router as validation_router
@@ -49,6 +50,7 @@ router.include_router(mapping_import_router)
 router.include_router(validation_router)
 router.include_router(staging_router)
 router.include_router(suggestion_router)
+router.include_router(skipped_action_router)
 router.include_router(mapping_suggestion_router)
 
 

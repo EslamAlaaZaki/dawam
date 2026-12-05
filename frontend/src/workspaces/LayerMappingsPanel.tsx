@@ -10,11 +10,13 @@ import {
   RefreshCw,
   Route,
   Table2,
+  X,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
+import { useTablesWithColumn } from "../api/dwDiagram";
 import { useDwTable, useDwTables, type DwTableSummary } from "../api/dwModel";
 import {
   isDrafting,
@@ -31,6 +33,7 @@ import {
   useSaveBranchColumnMapping,
   useSaveColumnMapping,
   useTableMapping,
+  useUpdateBranch,
   useValidation,
   type ColumnMapping,
   type MappingBranch,
@@ -176,6 +179,11 @@ export function LayerMappingsPanel({
       ? params.get("column")
       : null;
   const [search, setSearch] = useState("");
+  const withColumn = useTablesWithColumn(
+    workspace.id,
+    tables.data ?? [],
+    search.trim().toLowerCase(),
+  );
   const [leftLink, setLeftLink] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<"mappings" | "suggested">(
@@ -196,6 +204,7 @@ export function LayerMappingsPanel({
 
   // When a run seen running here ends, its suggestions and the coverage are fetched again.
   const [watched, setWatched] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<string | null>(null);
   if (job && running && watched !== job.job_id) {
     setWatched(job.job_id);
   }
@@ -362,7 +371,9 @@ export function LayerMappingsPanel({
 
   const needle = search.trim().toLowerCase();
   const searching = needle !== "";
-  const shown = list.filter((t) => t.name.toLowerCase().includes(needle));
+  const shown = list.filter(
+    (t) => t.name.toLowerCase().includes(needle) || withColumn.has(t.id),
+  );
   // The chosen table, or the first one the search leaves.
   const selected = shown.find((t) => t.id === chosen) ?? shown[0] ?? null;
   // The Checks link's `column` opens a row once: leaving its table ends it.
@@ -472,6 +483,29 @@ export function LayerMappingsPanel({
       {running && job && (
         <RunningStrip job={job} layerName={copy.name} />
       )}
+      {!running && job?.status === "succeeded" && job.outcome && hidden !== job.job_id && (
+        <div
+          role="status"
+          aria-label="Last run"
+          className="flex items-center gap-2.5 rounded-pill border border-border bg-surface-raised px-4 py-2.5 text-sm"
+        >
+          <Badge variant="success">Drafted</Badge>
+          <span className="min-w-0 flex-1">
+            {job.outcome}
+            {(job.suggestions ?? 0) > 0 && " Nothing changes until you accept them."}
+            {(job.skipped ?? 0) > 0 && " See Skipped in Suggested."}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Hide the run's outcome"
+            onClick={() => setHidden(job.job_id)}
+          >
+            <X aria-hidden />
+          </Button>
+        </div>
+      )}
       {list.length > 0 && (
         <div className="flex flex-wrap items-end gap-3 border-b border-border">
           <Tabs
@@ -526,6 +560,7 @@ export function LayerMappingsPanel({
           lastRun={lastRun}
           lastTable={lastTable}
           canDecide={active}
+          editable={editable}
         />
       ) : list.length === 0 ? (
         <EmptyState title={`No ${copy.name} tables yet`}>
@@ -535,7 +570,7 @@ export function LayerMappingsPanel({
       ) : (
         <MappingsExplorer
           idPrefix={`${layer}-mappings`}
-          placeholder="A table"
+          placeholder="A table or column"
           treeLabel={`${copy.name} tables`}
           search={search}
           onSearch={setSearch}
@@ -1012,7 +1047,15 @@ function MappedTable({
               </TabsList>
             </div>
           </Tabs>
-          <BranchSql branch={branch} />
+          <BranchQuery
+            key={branch.id}
+            branch={branch}
+            workspaceId={workspace.id}
+            tableId={tableId}
+            tableName={tableName}
+            editable={editable}
+            onConflict={() => void mapping.refetch()}
+          />
         </>
       )}
       <div className="overflow-x-auto">
@@ -1121,7 +1164,13 @@ function Integration({ mapping }: { mapping: TableMapping }) {
 }
 
 /** The branch's query around the column expressions: FROM, joins, WHERE, GROUP BY, HAVING. */
-function BranchSql({ branch }: { branch: MappingBranch }) {
+function BranchSql({
+  branch,
+  className,
+}: {
+  branch: MappingBranch;
+  className?: string;
+}) {
   const lines = [
     branch.driving_input && `FROM ${branch.driving_input}`,
     branch.joins,
@@ -1138,10 +1187,157 @@ function BranchSql({ branch }: { branch: MappingBranch }) {
       className={cn(
         monoClasses,
         "border-b border-border bg-surface px-5 py-3 text-xs break-words whitespace-pre-wrap text-muted-foreground",
+        className,
       )}
     >
       {lines.join("\n")}
     </pre>
+  );
+}
+
+/** The branch query fields an editor can change, with their labels and placeholders. */
+const BRANCH_FIELDS = [
+  { field: "driving_input", label: "From", rows: 1, placeholder: "stg_table alias" },
+  { field: "joins", label: "Joins", rows: 3, placeholder: "JOIN stg_other o ON o.id = t.other_id" },
+  { field: "filters", label: "Where", rows: 2, placeholder: "t.deleted = 0" },
+  { field: "group_by", label: "Group by", rows: 1, placeholder: "t.date_key" },
+  { field: "having", label: "Having", rows: 1, placeholder: "COUNT(*) > 0" },
+] as const;
+
+type BranchField = (typeof BRANCH_FIELDS)[number]["field"];
+
+function branchDraft(branch: MappingBranch): Record<BranchField, string> {
+  return {
+    driving_input: branch.driving_input ?? "",
+    joins: branch.joins ?? "",
+    filters: branch.filters ?? "",
+    group_by: branch.group_by ?? "",
+    having: branch.having ?? "",
+  };
+}
+
+/** The branch's query, with an Edit dialog for an editor: FROM, joins, WHERE, GROUP BY
+ * and HAVING are saved straight away (the branch name stays). */
+function BranchQuery({
+  branch,
+  workspaceId,
+  tableId,
+  tableName,
+  editable,
+  onConflict,
+}: {
+  branch: MappingBranch;
+  workspaceId: string;
+  tableId: string;
+  tableName: string;
+  editable: boolean;
+  onConflict: () => void;
+}) {
+  const fieldId = useId();
+  const save = useUpdateBranch(workspaceId, tableId, branch.id);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(() => branchDraft(branch));
+
+  function start() {
+    setDraft(branchDraft(branch));
+    save.reset();
+    setOpen(true);
+  }
+
+  function submit() {
+    save.mutate(
+      { version: branch.version, ...draft },
+      {
+        onSuccess: () => setOpen(false),
+        // A stale version: reload the mapping and keep the dialog open with what was typed.
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === "version_conflict") {
+            onConflict();
+          }
+        },
+      },
+    );
+  }
+
+  return (
+    <div className="relative">
+      <BranchSql branch={branch} className={editable ? "pe-20" : undefined} />
+      {editable && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Edit the query of ${branch.name}`}
+            onClick={start}
+            className="absolute end-3 top-2"
+          >
+            <Pencil aria-hidden className="size-3.5" />
+            Edit
+          </Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent className="w-full max-w-2xl gap-0 overflow-hidden p-0">
+              <form
+                aria-label={`Query of ${branch.name}`}
+                className="flex min-h-0 flex-col"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submit();
+                }}
+              >
+                <div className="flex flex-col gap-1 border-b border-border px-5 pt-4 pb-3.5 pe-12">
+                  <DialogTitle className="text-lg font-semibold">
+                    Edit branch query
+                  </DialogTitle>
+                  <DialogDescription className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+                    <span className={cn(monoClasses, "font-medium text-foreground")}>
+                      {tableName}
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span>{branch.name}</span>
+                  </DialogDescription>
+                </div>
+                <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4.5">
+                  {BRANCH_FIELDS.map(({ field, label, rows, placeholder }) => (
+                    <div key={field} className="flex flex-col gap-2">
+                      <label
+                        htmlFor={`${fieldId}-${field}`}
+                        className="text-xs font-medium text-muted-foreground"
+                      >
+                        {label}
+                      </label>
+                      <Textarea
+                        id={`${fieldId}-${field}`}
+                        rows={rows}
+                        value={draft[field]}
+                        placeholder={placeholder}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, [field]: e.target.value }))
+                        }
+                        className={monoClasses}
+                      />
+                    </div>
+                  ))}
+                  {save.error && <ErrorText>{save.error.message}</ErrorText>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
+                  <span className="text-xs text-muted-foreground">
+                    Every column of this branch reads through this query.
+                  </span>
+                  <span className="flex-1" />
+                  <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={save.isPending}>
+                    Save query
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
+    </div>
   );
 }
 

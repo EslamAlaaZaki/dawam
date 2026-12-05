@@ -150,7 +150,7 @@ export function Trend({
   const label =
     runs.length === 0
       ? "No runs yet"
-      : `${name} over the last ${plural(runs.length, "run", "runs")}, from ${Math.round(runs[0] ?? 0)} to ${Math.round(runs[runs.length - 1] ?? 0)}`;
+      : `${name} over the last ${plural(runs.length, "run", "runs")}, from ${Math.floor(runs[0] ?? 0)} to ${Math.floor(runs[runs.length - 1] ?? 0)}`;
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div role="img" aria-label={label} className="relative h-16">

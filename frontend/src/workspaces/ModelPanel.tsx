@@ -38,6 +38,7 @@ import {
   type DwTable,
   type DwTableSummary,
 } from "../api/dwModel";
+import { useTablesWithColumn } from "../api/dwDiagram";
 import { useMe } from "../api/queries";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
@@ -217,7 +218,8 @@ export function ModelPanel({
   const me = useMe();
   const editable = allows(workspace, "dw_schema.edit");
   const active = workspace.status === "active";
-  const canDelete = allows(workspace, "objects.delete");
+  // Owners and editors soft-delete a table; the permanent delete stays an owner's.
+  const canDelete = allows(workspace, "dw_schema.edit");
   const generation = useDwGeneration(workspace.id, layer, editable);
   const suggestions = useDwSuggestions(workspace.id, layer, editable);
   const start = useStartDwGeneration(workspace.id, layer);
@@ -229,6 +231,11 @@ export function ModelPanel({
   const [view, setView] = useState<"tables" | "diagram">("tables");
   const [chosen, setChosen] = useState<string | null>(params.get("table"));
   const [search, setSearch] = useState("");
+  const withColumn = useTablesWithColumn(
+    workspace.id,
+    tables.data ?? [],
+    search.trim().toLowerCase(),
+  );
   const [leftLink, setLeftLink] = useState(false);
   const [suggestedSearch, setSuggestedSearch] = useState("");
   const [filter, setFilter] = useState<SuggestedFilter>("all");
@@ -258,8 +265,8 @@ export function ModelPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endedId]);
 
-  const startRun = (tableId?: string) => {
-    start.mutate(tableId, {
+  const startRun = () => {
+    start.mutate(undefined, {
       onSuccess: (started) => setWatched(started.job_id),
       onError: (error) =>
         toast.error(
@@ -402,7 +409,7 @@ export function ModelPanel({
         <RunningStrip
           job={job}
           layer={layer}
-          waiting={job.table ? pending.filter((s) => `${s.object_layer}.${s.table_name}` === job.table).length : pending.length}
+          waiting={pending.length}
           byYou={job.created_by === me.data?.id}
         />
       )}
@@ -542,7 +549,9 @@ export function ModelPanel({
   );
 
   const needle = search.trim().toLowerCase();
-  const visible = list.filter((t) => !needle || t.name.toLowerCase().includes(needle));
+  const visible = list.filter(
+    (t) => !needle || t.name.toLowerCase().includes(needle) || withColumn.has(t.id),
+  );
   const selected = visible.find((t) => t.id === chosen) ?? visible[0] ?? null;
   // The Checks link's `column` and `rename` open a dialog once: leaving its table ends them.
   if (selected && !leftLink && selected.id !== params.get("table")) {
@@ -636,14 +645,12 @@ export function ModelPanel({
             pending.filter((s) => s.kind === "index" && s.table_name === selected.name).length
           }
           platform={targetPlatform}
-          running={running}
           onOpenMappings={onOpenMappings}
           onShowSuggested={(only) => {
             setSuggestedSearch(selected.name);
             setFilter(only ?? "all");
             setTab("suggested");
           }}
-          onRegenerate={() => startRun(selected.id)}
           onDeleted={() => setChosen(null)}
         />
       ) : null}
@@ -667,10 +674,10 @@ export function ModelPanel({
             layer={layer}
             suggestions={suggestions}
             lastRun={lastRun}
-            lastTable={job?.status === "succeeded" ? job.table : null}
             filter={filter}
             search={suggestedSearch}
             canDecide={active}
+            editable={editable}
             dateLine={dateLine}
           />
         ) : list.length === 0 ? (
@@ -704,8 +711,8 @@ export function ModelPanel({
             <DialogTitle>Generate the {label} layer again?</DialogTitle>
             <DialogDescription>
               The new run&apos;s suggestions replace the {pending.length} still waiting in
-              Suggested. What you already accepted stays in the model, and your edits come back
-              only as conflicts.
+              Suggested. What you already accepted stays in the model, and a suggestion that
+              would overwrite your edits is marked ⚠.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -816,18 +823,12 @@ function RunningStrip({
       <Loader2 aria-hidden className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin" />
       <div className="min-w-0">
         <div className="font-medium text-foreground">
-          {job.table ? (
-            <>
-              Regenerating <span className={monoClasses}>{job.table}</span>…
-            </>
-          ) : (
-            `Generating the ${LAYER_LABELS[layer]} layer…`
-          )}
+          {`Generating the ${LAYER_LABELS[layer]} layer…`}
         </div>
         <div className="text-muted-foreground">
           {READS[layer]}
           {waiting > 0 &&
-            ` When it ends, its suggestions replace the ${waiting} waiting${job.table ? " for this table" : ""}.`}{" "}
+            ` When it ends, its suggestions replace the ${waiting} waiting.`}{" "}
           Started by {byYou ? "you" : "another member"} · {relativeTime(job.created_at)}.
         </div>
       </div>
@@ -853,7 +854,7 @@ function ResultStrip({
       type="button"
       variant="ghost"
       size="icon"
-      className="ms-auto shrink-0"
+      className="shrink-0"
       aria-label="Dismiss"
       onClick={onDismiss}
     >
@@ -868,48 +869,68 @@ function ResultStrip({
       >
         <div className="min-w-0">
           <div className="font-medium text-foreground">
-            {job.table ? `Regenerating ${job.table} failed` : `Generating the ${LAYER_LABELS[layer]} layer failed`}
+            {`Generating the ${LAYER_LABELS[layer]} layer failed`}
           </div>
           <div className="text-muted-foreground">
             {job.error || "The job ended before it finished."}
           </div>
         </div>
-        {close}
+        <span className="ms-auto">{close}</span>
       </div>
     );
   }
   const n = job.suggestions ?? 0;
+  const finished = job.finished_at;
   return (
     <div
       role="status"
-      className="flex items-start gap-2.5 rounded-pill border border-border bg-surface-raised px-4 py-3 text-sm"
+      className="flex flex-wrap items-center gap-3 rounded-pill border border-border bg-surface px-3.5 py-2.5 text-sm"
     >
-      <Badge variant="success">Generated</Badge>
-      <div className="min-w-0">
-        {plural(n, "suggestion", "suggestions")}
-        {job.table && (
-          <>
-            {" "}
-            for <span className={monoClasses}>{job.table}</span>
-          </>
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />
+      <span className="font-medium text-foreground">
+        {`${LAYER_LABELS[layer]} generation finished`}
+      </span>
+      <span className="min-w-0 text-muted-foreground">
+        {job.outcome ? (
+          <span>{job.outcome.replace(/\.$/, "")}</span>
+        ) : (
+          <span>
+            {plural(n, "suggestion", "suggestions")}:{" "}
+            {suggestionSummary(suggestionCounts(made))}
+          </span>
         )}
-        : {suggestionSummary(suggestionCounts(made))}. Nothing changes until you accept them.
-        {n > 0 && (
-          <>
-            {" "}
-            <button
-              type="button"
-              className="cursor-pointer font-medium text-primary hover:underline"
-              onClick={onReview}
-            >
-              Review suggestions
-            </button>
-          </>
+        {finished && ` · ${took(job.created_at, finished)}`}
+      </span>
+      {n > 0 && (
+        <button
+          type="button"
+          className="cursor-pointer font-medium text-primary hover:underline"
+          onClick={onReview}
+        >
+          Review suggestions
+        </button>
+      )}
+      <span className="ms-auto flex items-center gap-2">
+        {finished && (
+          <span className="text-xs text-subtle-foreground">{endedAt(finished)}</span>
         )}
-      </div>
-      {close}
+        {close}
+      </span>
     </div>
   );
+}
+
+/** How long a run took: "4 min" (at least 1). */
+function took(from: string, to: string): string {
+  return `${Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000))} min`;
+}
+
+/** When a run ended: "Today 10:42", or the date before the time. */
+function endedAt(iso: string): string {
+  const at = new Date(iso);
+  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const today = at.toDateString() === new Date().toDateString();
+  return `${today ? "Today" : at.toLocaleDateString()} ${clock}`;
 }
 
 function TableDetail({
@@ -924,10 +945,8 @@ function TableDetail({
   waiting,
   waitingIndexes,
   platform,
-  running,
   onOpenMappings,
   onShowSuggested,
-  onRegenerate,
   onDeleted,
 }: {
   workspace: Workspace;
@@ -944,11 +963,9 @@ function TableDetail({
   waitingIndexes: number;
   /** The target platform; indexes exist only on PostgreSQL, SQL Server and Oracle. */
   platform: string | undefined;
-  running: boolean;
   onOpenMappings: (tableId: string) => void;
   /** Opens Suggested for this table, showing only its index suggestions with `"index"`. */
   onShowSuggested: (only?: "index") => void;
-  onRegenerate: () => void;
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
@@ -986,7 +1003,7 @@ function TableDetail({
   const sources = t.source_tables ?? [];
   const edited = (field: string) => editedFields.includes(field);
   const editedBadge = (
-    <Badge variant="accent" title="Your edit: a later run suggests a change to it only as a conflict">
+    <Badge variant="accent" title="Your edit: a later run's change to it is marked ⚠ and overwrites your edit only if accepted">
       Edited
     </Badge>
   );
@@ -1061,18 +1078,6 @@ function TableDetail({
                   }
                 }}
               >
-                {t.kind !== "generated" && (
-                  <>
-                    <DropdownMenuItem disabled={running} onSelect={onRegenerate}>
-                      <Layers aria-hidden />
-                      Regenerate this table
-                    </DropdownMenuItem>
-                    <p className="ps-8 pe-2 pb-1.5 text-xs leading-4 text-subtle-foreground">
-                      The AI redesigns only this table. Its suggestions replace this table&apos;s
-                      waiting ones.
-                    </p>
-                  </>
-                )}
                 <DropdownMenuItem onSelect={() => openDialog("edit")}>
                   <Pencil aria-hidden />
                   Edit table

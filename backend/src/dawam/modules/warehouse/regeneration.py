@@ -7,7 +7,7 @@ the generator reads (a table's classification or SCD hint, a relationship accept
 rejected). A manual mapping edit that adds an input to a Core or Mart table (a column, or a
 table, of the Layer below that fed none of its columns before) offers a regeneration of only
 that table. The offer is a ``regeneration`` notification to the owners and editors; it leads
-to the Generate Core layer / Generate Mart layer buttons (or Regenerate this table) on the
+to the Generate Core layer / Generate Mart layer buttons on the
 Model page, whose job ends in suggestions the member accepts or rejects in Model > Suggested.
 
 Like the score trigger, this module does not rely on each writer: it
@@ -146,10 +146,11 @@ def _offer_message(reasons: Iterable[str]) -> str:
 
 
 def _table_message(table: DwTableRecord) -> str:
+    layer = table.layer.title()
     return (
         f"Your mapping edit changed the inputs of {table.layer}.{table.name}. Open it on "
-        f"{table.layer.title()} > Model and choose Regenerate this table: you accept or reject "
-        "each suggestion."
+        f"{layer} > Model and press Generate {layer} layer: you accept or reject each "
+        "suggestion."
     )
 
 

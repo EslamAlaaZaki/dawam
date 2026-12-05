@@ -142,13 +142,6 @@ const CHECKS: Check[] = [
     fix: EDIT_MODEL,
   },
   {
-    code: "no_deep_snowflake",
-    category: "Dimensional modeling",
-    title: "No snowflaking deeper than one level",
-    hint: "Fold the outer dimension's attributes into the one the fact references.",
-    fix: PROPOSE,
-  },
-  {
     code: "fact_fk_is_lookup",
     category: "Dimensional modeling",
     title: "Every Core fact foreign key is mapped as a lookup",
@@ -196,6 +189,13 @@ const CHECKS: Check[] = [
     category: "Traceability",
     title: "Every mapping expression, join and filter parses",
     hint: "Correct the SQL of the mapping.",
+    fix: EDIT_MAPPINGS,
+  },
+  {
+    code: "no_duplicate_direct_inputs",
+    category: "Traceability",
+    title: "No two columns of a branch copy the same input",
+    hint: "Delete one of the columns if they are the same thing.",
     fix: EDIT_MAPPINGS,
   },
   {
@@ -413,7 +413,7 @@ export function LayerChecksPanel({
     return s == null ? [] : [s];
   });
   const previous = runs.length > 1 ? runs[runs.length - 2] : undefined;
-  const delta = previous === undefined ? null : Math.round(value - previous);
+  const delta = previous === undefined ? null : Math.floor(value) - Math.floor(previous);
   const columnCount = tables.data?.reduce((n, t) => n + t.column_count, 0);
   const failedAt = score.data.last_failure_at;
 
@@ -483,7 +483,7 @@ export function LayerChecksPanel({
             Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
-            {Math.round(value)}
+            {Math.floor(value)}
             <small className="text-sm font-normal text-muted-foreground">
               / 100
             </small>

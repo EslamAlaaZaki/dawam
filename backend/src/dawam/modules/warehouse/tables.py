@@ -284,7 +284,7 @@ class TableMappingRecord(Base):
     )
     """The fields of the table rule a member changed by hand since the AI last wrote it, of
     ``integration_rule``, ``match_keys``:
-    a later mapping draft suggests a change to one only as a conflict."""
+    a later mapping draft's change to one is marked ⚠ and overwrites it only if accepted."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What an accepted mapping suggestion last wrote to the table rule; ``None``: a member made
     it."""
@@ -315,7 +315,7 @@ class MappingBranchRecord(Base):
     )
     """The fields of the branch a member changed by hand since the AI last wrote it, of
     ``driving_input``, ``joins``, ``filters``, ``group_by``, ``having``:
-    a later mapping draft suggests a change to one only as a conflict."""
+    a later mapping draft's change to one is marked ⚠ and overwrites it only if accepted."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What an accepted mapping suggestion last wrote to the branch; ``None``: a member made
     it."""
@@ -368,7 +368,7 @@ class ColumnMappingRecord(Base):
     )
     """The fields of the mapping a member changed by hand since the AI last wrote it, of
     ``mapping_type``, ``sql_expression``, ``lookup``, ``rule_text``:
-    a later mapping draft suggests a change to one only as a conflict."""
+    a later mapping draft's change to one is marked ⚠ and overwrites it only if accepted."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What an accepted mapping suggestion last wrote to the mapping; ``None``: a member made
     it."""
@@ -483,7 +483,51 @@ class DisabledCheckRecord(Base):
     disabled_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 
-SUGGESTION_KINDS = ("table", "date", "column", "index", "change", "conflict")
+SKIP_SOURCES = ("dw_generation", "mapping", "auto_link")
+SKIP_LAYERS = ("core", "mart", "kpi")
+
+
+class SkippedActionRecord(Base):
+    """One action a run skipped, so the person can see what it did not do. Each run keeps
+    only its latest skips per workspace, source and Layer: a new run deletes the previous
+    rows first, so a run that skips nothing clears the list. Dismissing marks the rows
+    dismissed for every member; a later run that skips something writes new, undismissed
+    rows."""
+
+    __tablename__ = "skipped_actions"
+    __table_args__ = (
+        sa.CheckConstraint(f"source IN ({_in(SKIP_SOURCES)})", name="source"),
+        sa.CheckConstraint(f"layer IN ({_in(SKIP_LAYERS)})", name="layer"),
+        sa.Index("ix_skipped_actions_scope", "workspace_id", "source", "layer"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    source: Mapped[str] = mapped_column(sa.String(16))
+    """The run that skipped it: ``dw_generation`` (a Core or Mart generation job),
+    ``mapping`` (a mapping job) or ``auto_link`` (KPI Auto-link)."""
+    layer: Mapped[str] = mapped_column(sa.String(8))
+    """``core`` or ``mart`` for a generation or mapping run; ``kpi`` for Auto-link."""
+    position: Mapped[int] = mapped_column()
+    """The order the run skipped it in."""
+    action: Mapped[str] = mapped_column(sa.String(64))
+    """What was skipped, e.g. ``add_table``, ``update_column``, ``remove_index``, a mapping
+    branch or a KPI link."""
+    target: Mapped[str] = mapped_column(sa.Text)
+    """The object it targets, as the person reads it, e.g. ``core.dim_customer.email``."""
+    object_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
+    """The id of the object it is about, when it has one (Auto-link: the KPI). A run for
+    some objects only replaces their rows by it, and the list reads the KPI's current
+    name."""
+    reason: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    dismissed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    """Set when a member dismissed the list; it then stays hidden for everyone."""
+
+
+SUGGESTION_KINDS = ("table", "date", "column", "index", "change", "conflict", "remove")
 SUGGESTION_LAYERS = ("core", "mart")
 
 
@@ -499,7 +543,7 @@ class DwSuggestionRecord(Base):
     __table_args__ = (
         sa.CheckConstraint(f"layer IN ({_in(SUGGESTION_LAYERS)})", name="layer"),
         sa.CheckConstraint(f"kind IN ({_in(SUGGESTION_KINDS)})", name="kind"),
-        sa.CheckConstraint("operation IN ('create', 'update')", name="operation"),
+        sa.CheckConstraint("operation IN ('create', 'update', 'delete')", name="operation"),
         sa.Index("ix_dw_suggestions_layer", "data_warehouse_id", "layer"),
     )
 
@@ -511,7 +555,8 @@ class DwSuggestionRecord(Base):
     kind: Mapped[str] = mapped_column(sa.String(16))
     """``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index
     of an existing table), ``change`` or ``conflict`` (a change to a field the user
-    edited)."""
+    edited; a rename and its changes are one row), or ``remove`` (a table, a column or an
+    index to remove, with its reason)."""
     position: Mapped[int] = mapped_column()
     """The order the run proposed it in: dimensions before the facts that need them."""
     table_id: Mapped[uuid.UUID] = mapped_column(index=True)

@@ -26,6 +26,7 @@ from .tables import (
     MAX_LINKS,
     MAX_TARGETS,
     NAME_MAX_LENGTH,
+    NOT_COMPUTABLE_NOTE_MAX_LENGTH,
     OWNER_MAX_LENGTH,
     REFRESH_MAX_LENGTH,
     SQL_MAX_LENGTH,
@@ -55,6 +56,7 @@ KpiOrigin = Literal["user", "ai", "rule"]
 KpiReviewState = Literal["live", "suggested", "accepted", "rejected"]
 KpiDecision = Literal["added", "accepted", "rejected", "removed"]
 Feasibility = Literal["computable", "needs_mapping", "needs_data"]
+NotComputableReason = Literal["needs_redesign", "not_in_sources"]
 
 
 def _text(max_length: int):
@@ -108,10 +110,11 @@ class Kpi(BaseModel):
         description="Why the AI suggested the KPI; null unless `origin` is `ai`."
     )
     based_on: list[str] = Field(
-        description="The tables an AI suggestion is based on: under a Source System its tables "
-        "(`schema.table`); under the Data Warehouse tables of two or more Source Systems "
-        "(`SYSTEM.schema.table`) or of the DW model (`core.table`, `mart.table`). Empty for "
-        "other KPIs."
+        description="What an AI suggestion is based on: the columns its formula reads, each "
+        "checked to exist and hold data. Under a Source System its columns "
+        "(`schema.table.column`); under the Data Warehouse columns of two or more Source "
+        "Systems (`SYSTEM.schema.table.column`) or of the DW model (`core.table.column`, "
+        "`mart.table.column`). Suggestions made before #703 list tables. Empty for other KPIs."
     )
     review_state: KpiReviewState = Field(
         description="`live`: added by hand or by a rule; `suggested`: an AI suggestion "
@@ -127,6 +130,25 @@ class Kpi(BaseModel):
         description="Who added the KPI or decided on the suggestion; null if unknown."
     )
     decided_at: datetime | None
+    not_computable: bool = Field(
+        description="Someone marked the KPI as one the model can't compute yet (it then has "
+        "no links)."
+    )
+    not_computable_note: str | None = Field(
+        description="What is missing, when marked; null without a note."
+    )
+    not_computable_reason: NotComputableReason | None = Field(
+        description="Why, when marked: `needs_redesign` (the data is in Staging but Core or "
+        "Mart doesn't model it) or `not_in_sources` (no Source System has it)."
+    )
+    not_computable_tables: list[str] = Field(
+        description="The Staging tables that hold the data, with `needs_redesign`."
+    )
+    link_status: Literal["supported", "needs_redesign", "not_in_sources", "not_linked"] = Field(
+        description="`needs_redesign` or `not_in_sources`: marked as one the model can't "
+        "compute yet, for that reason; `supported`: links at least one measure; "
+        "`not_linked`: neither."
+    )
     link_count: int = Field(description="How many DW columns the KPI links to.")
     feasibility: Feasibility | None = Field(
         description="Whether it can be computed from the Data Warehouse now; null when the "
@@ -313,6 +335,78 @@ def _suggestion(suggestion: RuleSuggestion) -> KpiSuggestion:
     return KpiSuggestion.model_validate(suggestion)
 
 
+class KpiLink(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dw_column_id: uuid.UUID
+    table_id: uuid.UUID
+    layer: Literal["core", "mart"]
+    table_name: str
+    column_name: str
+    role: str
+
+
+class KpiLinks(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    version: int = Field(description="The KPI's version; send it back with the next edit.")
+    items: list[KpiLink]
+    not_computable: bool = Field(
+        description="The KPI is marked as one the model can't compute yet; it then has no links."
+    )
+    not_computable_note: str | None = Field(
+        description="What is missing, when marked; null without a note."
+    )
+    not_computable_reason: NotComputableReason | None = Field(
+        description="Why, when marked; null when not marked."
+    )
+    not_computable_tables: list[str] = Field(
+        description="The Staging tables that hold the data, with `needs_redesign`."
+    )
+
+
+class LinkableColumns(BaseModel):
+    items: list[KpiLink]
+
+
+@router.get("/linkable-columns", operation_id="listLinkableColumns")
+def list_linkable_columns(
+    workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep
+) -> LinkableColumns:
+    """The Core and Mart columns a KPI can link to (any member): measures first, then the
+    others, by Layer and table. Empty before the Data Warehouse exists."""
+    return LinkableColumns(
+        items=[KpiLink.model_validate(c) for c in kpis.linkable_columns(user, workspace_id)]
+    )
+
+
+class KpiCoverageItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kpi_id: uuid.UUID
+    source_system_id: uuid.UUID | None = Field(description="Null: a cross-system KPI.")
+    state: Literal[
+        "supported", "needs_mapping", "needs_data", "needs_redesign", "not_in_sources", "not_linked"
+    ] = Field(
+        description="`supported`: linked to a measure and computable; `needs_mapping`; "
+        "`needs_data`: linked but its columns are missing; `needs_redesign` or "
+        "`not_in_sources`: marked as not computable yet, for that reason; `not_linked`."
+    )
+
+
+class KpiCoverage(BaseModel):
+    items: list[KpiCoverageItem]
+
+
+@router.get("/coverage", operation_id="getKpiCoverage")
+def get_coverage(workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep) -> KpiCoverage:
+    """How far the model supports each KPI of the KPIs tab (any member), with its Source
+    System, so a client can count by state and by Source System."""
+    return KpiCoverage(
+        items=[KpiCoverageItem.model_validate(c) for c in kpis.coverage(user, workspace_id)]
+    )
+
+
 @router.get("/suggestions", operation_id="listKpiSuggestions")
 def list_suggestions(
     workspace_id: uuid.UUID, user: CurrentUser, kpis: KpiServiceDep
@@ -406,30 +500,29 @@ def update_kpi(
     return _out(kpis.update(user, workspace_id, kpi_id, version=body.version, changes=changes))
 
 
-class KpiLink(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    dw_column_id: uuid.UUID
-    table_id: uuid.UUID
-    layer: Literal["core", "mart"]
-    table_name: str
-    column_name: str
-    role: str
-
-
-class KpiLinks(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    version: int = Field(description="The KPI's version; send it back with the next edit.")
-    items: list[KpiLink]
-
-
 class SetKpiLinksRequest(BaseModel):
     version: int = Field(description="The KPI's `version` you last saw.")
     dw_column_ids: list[uuid.UUID] = Field(
         max_length=MAX_LINKS * 2,
         description="Every DW column the KPI uses (replaces the current links): Core or Mart "
-        "columns, at the highest Layer that holds the measure.",
+        "columns: Mart when it holds the measure and the KPI's breakdowns, otherwise Core. "
+        "Empty with `not_computable`.",
+    )
+    not_computable: bool = Field(
+        default=False,
+        description="Mark the KPI as one the model can't compute yet; this clears its links, "
+        "and saving links clears the mark. Not with `dw_column_ids` (422).",
+    )
+    not_computable_note: str | None = Field(
+        default=None,
+        max_length=NOT_COMPUTABLE_NOTE_MAX_LENGTH,
+        description="What is missing for the model to compute the KPI; may be empty.",
+    )
+    not_computable_reason: NotComputableReason | None = Field(
+        default=None,
+        description="Why the model can't compute it: `needs_redesign` (the data is in a Source "
+        "System; Core or Mart needs a redesign) or `not_in_sources`. Required with "
+        "`not_computable` (422).",
     )
 
 
@@ -453,10 +546,17 @@ def set_links(
     edge. 404 `not_set_up`
     without a Data Warehouse; 409 `version_conflict` if `version` is stale, 409
     `invalid_review_state` for a suggested or rejected KPI; 422
-    `invalid_kpi_link`."""
+    `invalid_kpi_link` (also a mark together with columns)."""
     return KpiLinks.model_validate(
         kpis.set_links(
-            user, workspace_id, kpi_id, version=body.version, dw_column_ids=body.dw_column_ids
+            user,
+            workspace_id,
+            kpi_id,
+            version=body.version,
+            dw_column_ids=body.dw_column_ids,
+            not_computable=body.not_computable,
+            not_computable_note=body.not_computable_note,
+            not_computable_reason=body.not_computable_reason,
         )
     )
 

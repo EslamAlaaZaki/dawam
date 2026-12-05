@@ -83,6 +83,7 @@ from .agent import ToolOutcome
 
 if TYPE_CHECKING:
     from ..dw_generation import DwGenerationJobs
+    from ..kpi_auto_link import KpiAutoLinkJobs
     from ..mapping_drafts import MappingDraftJobs
 from .file_query import run_file_query
 
@@ -133,6 +134,8 @@ class ToolServices:
     mapping_draft_jobs: MappingDraftJobs | None = None
     """Starts the mapping draft jobs (``draft_core_mappings``, ``draft_mart_mappings``);
     ``None``: refused."""
+    kpi_auto_link_jobs: KpiAutoLinkJobs | None = None
+    """Starts the Auto-link jobs (``start_kpi_auto_link``); ``None``: refused."""
 
 
 @dataclass(frozen=True)
@@ -402,9 +405,7 @@ class _ListChangeSets(BaseModel):
     origin: str | None = Field(
         default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
     )
-    scope: str | None = Field(
-        default=None, max_length=64, description="A scope kind, e.g. `file`, `kpi_links`."
-    )
+    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `file`.")
     this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
     since: datetime | None = Field(default=None, description="Only those created at or after this.")
     with_items: bool = Field(
@@ -711,13 +712,15 @@ class _KpiIdea(BaseModel):
     formula_text: str = Field(default="", max_length=4000, description="The formula in words.")
     unit: str = Field(default="", max_length=50)
     aggregation: str = Field(default="", max_length=50)
-    based_on: list[Annotated[str, StringConstraints(max_length=300)]] = Field(
+    based_on: list[Annotated[str, StringConstraints(max_length=400)]] = Field(
         default_factory=list,
-        max_length=20,
-        description="The tables the KPI uses. Under a Source System: schema.table, each one "
-        "of its tables. Under the Data Warehouse: Source System tables as SYSTEM.schema.table "
-        "(the System Code first) and DW model tables as core.table or mart.table, spanning two "
-        "or more Source Systems or including a DW model table. Otherwise it is dropped.",
+        max_length=30,
+        description="Every column the KPI's formula reads. Under a Source System: "
+        "schema.table.column, each a column of its tables. Under the Data Warehouse: Source "
+        "System columns as SYSTEM.schema.table.column (the System Code first) and DW model "
+        "columns as core.table.column or mart.table.column, spanning two or more Source "
+        "Systems or including a DW model column. A KPI naming a column that is not there, or "
+        "one whose profile found no data, is dropped with the reason.",
     )
     formula_sql: str = Field(
         default="",
@@ -728,24 +731,39 @@ class _KpiIdea(BaseModel):
     )
 
 
+_KPI_DATA_RULES = (
+    "Write the formula from the data as it is: compare a column only with values its "
+    "profile shows, spelled and cased as there, and list every column it reads, keys "
+    "included. Never compare a value before and after an event (a status that changed, a "
+    "balance that grew) unless a date or history column records each change: a column like "
+    "status or current_balance holds only today's value."
+)
+
 KPI_SUGGESTION_RULES = (
     "Suggest only KPIs this scope's own data can measure by itself, never one that needs "
     "another Source System, and never a repeat or rewording of a KPI already listed (in any "
-    "review state: live, suggested, accepted or rejected). Give each the source tables it is "
-    "based on (schema.table, tables of this Source System only): a suggestion based on any "
-    "other table is dropped. Suggesting nothing is a fine outcome when nothing differs."
+    "review state: live, suggested, accepted or rejected). Suggest a KPI only when its data "
+    "is there: read the columns it needs and their profiles first. Give each every column its "
+    "formula reads (schema.table.column, columns of this Source System only): a suggestion "
+    "naming a column that is not there, or one whose profile found no data, is dropped with "
+    "the reason; send corrected versions of the dropped ones (at most twice), or leave "
+    "them out. Suggesting nothing is a fine outcome when nothing differs. " + _KPI_DATA_RULES
 )
 
 CROSS_SYSTEM_KPI_RULES = (
     "Suggest only cross-system KPIs: ones that need two or more Source Systems, or the Data "
     "Warehouse model. Never a single-system KPI (those belong on that system's page) and never "
     "a repeat or rewording of a KPI already listed (in any review state: live, suggested, "
-    "accepted or rejected, under any Source System or the Data Warehouse). Give each the "
-    "tables it is based on: Source System tables as SYSTEM.schema.table (the System Code "
-    "first) and DW model tables as core.table or mart.table. A suggestion whose tables come "
-    "from only one Source System, with no DW model table, is dropped. When the DW model "
+    "accepted or rejected, under any Source System or the Data Warehouse). Suggest a KPI "
+    "only when its data is there: read the columns it needs and their profiles first. Give "
+    "each every column its formula reads: Source System columns as "
+    "SYSTEM.schema.table.column (the System Code first) and DW model columns as "
+    "core.table.column or mart.table.column. A suggestion "
+    "naming a column that is not there or holds no data, or whose columns come from only one "
+    "Source System with no DW model column, is dropped with the reason; send corrected "
+    "versions of the dropped ones (at most twice), or leave them out. When the DW model "
     "exists, give each its formula_sql: one SELECT against the Core and Mart tables. "
-    "Suggesting nothing is a fine outcome when nothing differs."
+    "Suggesting nothing is a fine outcome when nothing differs. " + _KPI_DATA_RULES
 )
 
 
@@ -804,105 +822,46 @@ class _GetRelationships(BaseModel):
     )
 
 
-class _GetKpiLinkCandidates(BaseModel):
-    pass
-
-
-class _KpiLinkItem(BaseModel):
-    kpi_id: uuid.UUID = Field(description="The KPI's id.")
-    formula_sql: str | None = Field(
+class _StartKpiAutoLink(BaseModel):
+    kpi_id: uuid.UUID | None = Field(
         default=None,
-        max_length=20_000,
-        description="One SELECT query against the DW Schema's Core and Mart tables; leave out "
-        "to keep the KPI's own.",
+        description="One KPI's id; leave out to Auto-link every live or accepted KPI that has "
+        "no links, no not-computable mark and no waiting suggestion.",
     )
-    dw_column_ids: list[uuid.UUID] | None = Field(
-        default=None,
-        max_length=100,
-        description="Ids of the DW columns the KPI uses, at the highest Layer that holds the "
-        "measure (Mart if present, otherwise Core); leave out to keep the KPI's own links.",
-    )
-    label: str = Field(default="", max_length=200, description="The KPI's name.")
 
 
-class _ProposeKpiLinks(BaseModel):
-    title: str = Field(min_length=1, max_length=200, description="What the proposal is for.")
-    items: list[_KpiLinkItem] = Field(min_length=1, max_length=MAX_PROPOSED_ITEMS)
-
-
-def _get_kpi_link_candidates(ctx: ToolContext, args: _GetKpiLinkCandidates) -> Any:
-    found = ctx.services.kpis.link_candidates(ctx.user, ctx.workspace_id)
-    schema = found.schema
-    return {
-        "kpis": [
-            {
-                "id": k.id,
-                "name": k.name,
-                "definition": k.definition,
-                "formula_text": k.formula_text,
-                "formula_sql": k.formula_sql,
-                "unit": k.unit,
-                "aggregation": k.aggregation,
-            }
-            for k in found.kpis
-        ],
-        "dw_schema": None
-        if schema is None
-        else {
-            "platform": schema.platform,
-            "layer_schemas": schema.layer_schemas,
-            "tables": [
-                {
-                    "layer": t.layer,
-                    "name": t.name,
-                    "kind": t.kind,
-                    "columns": [
-                        {"id": c.id, "name": c.name, "role": c.role, "additivity": c.additivity}
-                        for c in t.columns
-                    ],
-                }
-                for t in schema.tables
-            ],
+def _start_kpi_auto_link(ctx: ToolContext, args: _StartKpiAutoLink) -> Any:
+    """Starts an Auto-link job, the same start as the Auto-link KPIs button (or a KPI's
+    Auto-link); the member accepts or rejects each suggestion in KPIs > Link suggestions, so
+    no Change Set. A run already going is reported, not raised."""
+    jobs = ctx.services.kpi_auto_link_jobs
+    if jobs is None:
+        raise ApiError(409, "kpi_auto_link_unavailable", "Auto-link is not available here.")
+    link = "?folder=dw/kpis&tab=link-suggestions"
+    try:
+        job = jobs.start(ctx.user, ctx.workspace_id, args.kpi_id)
+    except ApiError as exc:
+        if exc.code != "kpi_auto_link_running":
+            raise
+        return {
+            "status": "already_running",
+            "job_id": exc.details.get("job_id"),
+            "link": link,
+            "note": f"{exc.message} Nothing has changed yet: when it ends the member reviews "
+            "each suggestion in KPIs > Link suggestions.",
+        }
+    return Reported(
+        {
+            "status": "started",
+            "job_id": str(job.id),
+            "link": link,
+            "note": "A background job is suggesting KPI links. Nothing has changed yet: the "
+            "suggestions will appear in KPIs > Link suggestions, where the member accepts, "
+            "edits or rejects each. Tell them it started and where to review; do not wait "
+            "for it, poll get_jobs or read its results.",
         },
-        "note": "KPIs here have no links or no formula SQL. Without a dw_schema the Data "
-        "Warehouse is not set up and nothing can be proposed.",
-    }
-
-
-def _propose_kpi_links(ctx: ToolContext, args: _ProposeKpiLinks) -> Any:
-    """The changes are not made: they become a Change Set the user reviews."""
-    items = []
-    for n, item in enumerate(args.items):
-        payload: dict[str, Any] = {}
-        if item.formula_sql is not None:
-            payload["formula_sql"] = item.formula_sql
-        if item.dw_column_ids is not None:
-            payload["links"] = [str(i) for i in item.dw_column_ids]
-        items.append(
-            ProposedItem(
-                key=f"kpi{n}",
-                object_type="kpi",
-                operation="update",
-                object_id=item.kpi_id,
-                payload=payload,
-                label=item.label,
-            )
-        )
-    detail = ctx.services.change_sets.propose(
-        ctx.user,
-        ctx.workspace_id,
-        origin="ai",
-        scope={"kind": "kpi_links"},
-        title=args.title,
-        conversation_id=ctx.conversation_id,
-        items=items,
+        {"job_id": str(job.id), "title": job.title},
     )
-    return {
-        "change_set_id": detail.change_set.id,
-        "status": "proposed",
-        "note": "The user reviews these changes; nothing has been changed yet.",
-        "items": len(detail.items),
-    }
 
 
 class _RenderDiagram(BaseModel):
@@ -3266,17 +3225,16 @@ def _suggest_kpis(ctx: ToolContext, args: _SuggestKpis) -> Any:
             for kpi in result.created
         ],
         "skipped": result.skipped,
-        "dropped": result.dropped,
+        "dropped": [{"name": n, "reason": result.why_dropped.get(n, "")} for n in result.dropped],
         **({"without_sql": result.without_sql} if result.without_sql else {}),
         "note": "Created as suggestions in the KPIs folder's Suggested tab, for an owner or "
         "editor to accept or reject. Names that already exist there (rejected ones included) "
-        "were skipped; existing KPIs are never changed. "
+        "were skipped; existing KPIs are never changed. Dropped ones can't be computed from "
+        "the data, for the reason given: send corrected versions, or leave them out."
         + (
-            "Dropped ones were based on no table, or on a table outside the Source System."
+            ""
             if args.system_id
-            else "Dropped ones were based on an unknown table, or on one Source System's "
-            "tables only. Those without_sql were created words only: their SQL did not fit the "
-            "DW Schema."
+            else " Those without_sql were created words only: their SQL did not fit the DW Schema."
         ),
     }
 
@@ -3434,7 +3392,7 @@ GENERATION_NOTE = (
     "Design the Core Layer as a Kimball star schema from the staging tables: facts with a "
     "grain statement and fact type; dimensions with an SCD type (2 where history matters) and "
     "their natural keys (role nk); foreign keys (role fk) whose `references` is a dimension's "
-    "handle or name. Measures (with an additivity) and degenerate dimensions belong on facts "
+    "name (layer.table). Measures (with an additivity) and degenerate dimensions belong on facts "
     "only; a numeric property of a dimension (a balance, a rate, a budget) is an attribute. A "
     "table that references the same dimension more than once gives each foreign key a "
     "`role_name` (opened, resolved); a dimension referenced once gets none. On a fact, every "
@@ -3451,7 +3409,7 @@ GENERATION_NOTE = (
     "type) and derives `is_conformed` (a dimension two or more tables reference): a foreign "
     "key's name and type are replaced, and "
     "`is_conformed` is not yours to set. Every fact can reference the date dimension "
-    "(`references`: its handle, or `date`); never model one. Give every Core fact's foreign "
+    "(`references`: its name, or `date`); never model one. Give every Core fact's foreign "
     "key, except one to the date dimension, a `lookup` with the staging natural-key "
     "columns (and the as-of date for an SCD2 dimension). A column's `data_type.type` is one "
     "of smallint, integer, bigint, decimal, float, double, boolean, char, string, text, "
@@ -3461,9 +3419,11 @@ GENERATION_NOTE = (
     "from Core facts (an aggregate or a snapshot for the KPIs) and references Core "
     "dimensions, never a copy of one; never add a Mart dimension or fact whose data Core "
     "does not hold (a Mart run reads Core as it is and cannot change it). Design only the "
-    "Layer in `layer`. "
-    "Keep every existing table or column you still want by giving its "
-    "`handle` (a new name is a rename); leave the handle out only for something new. "
+    "Layer in `layer`. Cover the KPIs: `kpis` lists them and `kpi_gaps` the open ones (marked "
+    "Needs redesign, or failing their checks), with their Staging tables: give each the facts "
+    "it needs. Send only changes, as actions on objects named by their current name; never "
+    "send an unchanged object: whatever you leave out stays as it is. A new table or column "
+    "whose name already exists is skipped: change the existing one, or choose another name. "
     "Follow the naming rules (`naming_rules`: each "
     "kind's prefix and the case style); a name that breaks them is refused. Give every table and "
     "every column you send a short business `description`: what it holds, in the business's "
@@ -3474,8 +3434,8 @@ INDEX_NOTE = (
     " On PostgreSQL, SQL Server and Oracle, give each table its `indexes`: every fact "
     "foreign key, each dimension's natural key (with scd_current_flag on SCD 2), and the "
     "column sets the KPIs filter or group by, most selective first; give each a short `why`. "
-    "A staging table's `source_indexes` are a hint only. DAWAM names every index; a later "
-    "run never removes one, so leaving one out changes nothing."
+    "A staging table's `source_indexes` are a hint only. DAWAM names every index; leaving "
+    "one out changes nothing (remove_index removes one)."
 )
 """Added to the note only on a platform with indexes."""
 
@@ -3567,13 +3527,7 @@ class _GenTable(BaseModel):
 class _GenerateDwSchema(BaseModel):
     layer: Literal["core", "mart"] | None = Field(
         default=None,
-        description="The Layer to generate: core first; mart once Core has an accepted fact. "
-        "Leave out with `table`.",
-    )
-    table: str | None = Field(
-        default=None,
-        max_length=300,
-        description="Regenerate only this existing Core or Mart table (`layer.name`).",
+        description="The Layer to generate: core first; mart once Core has an accepted fact.",
     )
 
 
@@ -3593,17 +3547,14 @@ def _generated_table(table: _GenTable) -> GeneratedTable:
 
 def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
     """Starts a DW generation job, the same start as the Generate Core layer and Generate
-    Mart layer buttons (or Regenerate this table); the member accepts or rejects each
+    Mart layer buttons; the member accepts or rejects each
     suggestion in that Layer's Model > Suggested, so no Change Set. A run already going is
     reported, not raised."""
     jobs = ctx.services.dw_generation
     if jobs is None:
         raise ApiError(409, "dw_generation_unavailable", "DW generation is not available here.")
     try:
-        if args.table:
-            job = jobs.regenerate(ctx.user, ctx.workspace_id, args.table)
-        else:
-            job = jobs.start(ctx.user, ctx.workspace_id, args.layer or "core")
+        job = jobs.start(ctx.user, ctx.workspace_id, args.layer or "core")
     except ApiError as exc:
         if exc.code != "dw_generation_running":
             raise
@@ -3619,12 +3570,12 @@ def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
     label = layer.title()
     note = (
         "A background job is generating "
-        + (job.title.removeprefix("Regenerate ") if args.table else f"the {label} Layer")
+        + f"the {label} Layer"
         + f". Nothing has changed yet: the member accepts or rejects each suggestion in "
         f"{label} > Model > Suggested. Tell them it started and where to review; do not wait "
         "for it, poll get_jobs or read its results."
     )
-    if layer == "core" and not args.table:
+    if layer == "core":
         note += (
             " Mart is a separate run on the Core they accept: once they have accepted the "
             "Core facts, they ask you to generate the Mart layer, or press Generate Mart layer."
@@ -4184,11 +4135,12 @@ TOOLS: tuple[Tool, ...] = (
         "After reading a Source System's schema, profiles and documents, propose KPIs for that "
         "one scope. Call it first without suggestions to read every KPI already there, in "
         "every review state. They are created as suggestions with your rationale and the "
-        "tables they are based on, waiting in the Suggested tab for an owner or editor to "
+        "columns their formula reads, waiting in the Suggested tab for an owner or editor to "
         "accept or reject; a name that already exists in the same scope (rejected included) "
-        "is skipped, one based on a table outside the Source System is dropped, and existing "
-        "KPIs are never changed. Without a system_id only cross-system KPIs count (two or more "
-        "Source Systems, or the DW model, with formula SQL once it exists). "
+        "is skipped, one the data can't compute (a column not there or holding no data) is "
+        "dropped with the reason, and existing KPIs are never changed. Without a system_id "
+        "only cross-system KPIs count (two or more Source Systems, or the DW model, with "
+        "formula SQL once it exists). "
         "Never put sample values or personal data in the text.",
         _SuggestKpis,
         "write",
@@ -4221,27 +4173,21 @@ TOOLS: tuple[Tool, ...] = (
         _find_relationships,
     ),
     Tool(
-        "get_kpi_link_candidates",
-        "List the KPIs that have no links to DW columns or no formula SQL, with the Data "
-        "Warehouse's Core and Mart tables and columns (ids included) to propose them from.",
-        _GetKpiLinkCandidates,
-        "read",
-        Action.REVIEW_CHANGE_SETS,
-        _get_kpi_link_candidates,
-    ),
-    Tool(
-        "propose_kpi_links",
-        "Propose links from KPIs to DW columns and their formula SQL against the DW Schema. "
-        "Nothing changes until the user accepts the proposal as a Change Set.",
-        _ProposeKpiLinks,
+        "start_kpi_auto_link",
+        "Start the Auto-link job (the Auto-link KPIs button, or Auto-link on one KPI): the AI "
+        "suggests what KPIs link to. Use it when asked to link KPIs. Leave out `kpi_id` for "
+        "every KPI with no links. Suggestions wait in KPIs > Link suggestions for the member to "
+        "accept, edit or reject; no Change Set. It returns at once: answer then, saying the job "
+        "started and where to review, without waiting for it. A run already going is reported.",
+        _StartKpiAutoLink,
         "write",
-        Action.REVIEW_CHANGE_SETS,
-        _propose_kpi_links,
+        Action.EDIT_KPI,
+        _start_kpi_auto_link,
     ),
     Tool(
         "generate_dw_schema",
         "Start the background job that generates one Layer of the Data Warehouse (the "
-        "Generate Core layer / Generate Mart layer buttons), or regenerates one table. Core "
+        "Generate Core layer / Generate Mart layer buttons). Core "
         "comes first; Mart needs a Core fact the member accepted. Asked for both Layers, start "
         "the Core job only and tell the member to accept Core first, then ask for Mart; never "
         "start both. The member accepts or rejects each suggestion in that Layer's Model > "
@@ -4460,7 +4406,7 @@ BASE_TOOLS = frozenset(
 """The tools sent on every page once tool search is on (``agent.TOOL_SEARCH_THRESHOLD``)."""
 
 _FILE_TOOLS = frozenset({"list_files", "read_file", "query_file", "describe_image"})
-_KPI_TOOLS = frozenset({"suggest_kpis", "get_kpi_link_candidates", "propose_kpi_links"})
+_KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link"})
 _SCORE_TOOLS = frozenset({"get_score", "explain_check", "propose_check_fix", "run_validation"})
 
 PAGE_TOOLS: dict[str, frozenset[str]] = {

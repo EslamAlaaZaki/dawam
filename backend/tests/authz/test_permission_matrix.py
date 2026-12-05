@@ -15,7 +15,9 @@ import pytest
 from fastapi import FastAPI
 
 from dawam.modules.auth import AuthService, Invitations, PasswordResets, UserAdministration
+from dawam.modules.kpis import AutoLinkAnswer, KpiLinkSuggestionService, KpiService
 from dawam.modules.mail import MailService
+from dawam.modules.sources import SourceSystemService
 from dawam.modules.workspaces import WorkspaceService
 from tests.authz.matrix import (
     Row,
@@ -29,6 +31,7 @@ from tests.authz.matrix import (
     dw_column_id,
     dw_table_id,
     ensure_data_warehouse,
+    kpi_id,
     linked_file_id,
     mapping_draft_ready,
     mapping_suggestion_id,
@@ -76,6 +79,28 @@ def _two_systems(roles: RoleClients) -> None:
     system_id(roles)
     path = f"/api/v1/workspaces/{roles.workspace_id}/systems"
     roles.client("owner").post(path, json={"name": "CRM", "code": "crm"})  # 409 if there
+
+
+def _link_suggestion(roles: RoleClients) -> None:
+    """A KPI with a waiting Auto-link suggestion for a Core measure."""
+    state = roles.app.state
+    clock = state.services.clock
+    workspaces = WorkspaceService(state.engine, clock=clock)
+    kpis = KpiService(
+        state.engine,
+        workspaces=workspaces,
+        systems=SourceSystemService(state.engine, workspaces=workspaces, clock=clock),
+        clock=clock,
+    )
+    stored = KpiLinkSuggestionService(
+        state.engine, workspaces=workspaces, kpis=kpis, clock=clock
+    ).store(
+        roles.user("owner"),
+        roles.workspace_id,
+        uuid.uuid4(),
+        [AutoLinkAnswer(kpi_id(roles), (uuid.UUID(dw_column_id(roles)),))],
+    )
+    assert stored.linked == 1
 
 
 def _archive(roles: RoleClients) -> None:
@@ -927,8 +952,8 @@ ROWS: list[Row] = [
     Row(
         "DELETE",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
-        "Delete Source Systems or DW tables (soft, then confirm): soft-delete a table",
-        workspace(admin=False, owner=True, editor=False, viewer=False),
+        "Soft-delete DW tables (an owner confirms the permanent delete)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
     ),
     Row(
         "POST",
@@ -1336,6 +1361,18 @@ ROWS: list[Row] = [
         "GET",
         "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}/links",
         "Open Workspace content (a KPI's links)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/kpis/coverage",
+        "Open Workspace content (how far the model supports the KPIs)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/kpis/linkable-columns",
+        "Open Workspace content (the columns a KPI can link to)",
         workspace(admin=False, owner=True, editor=True, viewer=True),
     ),
     Row(
@@ -1983,6 +2020,49 @@ ROWS: list[Row] = [
         "Edit KPIs (the latest cross-system KPI suggestion job)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
     ),
+    # Auto-link (#697): owners and editors start the job (needs an agent model and Core or
+    # Mart tables), read its outcome and decide the waiting link suggestions.
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/kpi-auto-link",
+        "Edit KPIs (Auto-link KPIs with the AI)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        json=lambda roles: {"scope": "all"},
+        setup=mapping_draft_ready,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/kpi-auto-link",
+        "Edit KPIs (the latest Auto-link job)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions",
+        "Edit KPIs (the waiting link suggestions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/accept-all",
+        "Edit KPIs (accept all link suggestions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}/accept",
+        "Edit KPIs (accept a link suggestion)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        json=lambda roles: {"version": 1},
+        setup=_link_suggestion,
+    ),
+    Row(
+        "DELETE",
+        "/api/v1/workspaces/{workspace_id}/kpi-link-suggestions/{kpi_id}",
+        "Edit KPIs (reject a link suggestion)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=_link_suggestion,
+    ),
     # DW generation (story 88, #678): owners and editors start a Layer's run or one table's
     # (needs the warehouse and an agent model), read its state and decide its suggestions.
     Row(
@@ -1997,13 +2077,6 @@ ROWS: list[Row] = [
         "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
         "Edit KPIs, DW Schema, mappings (a Layer's latest generation run)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
-    ),
-    Row(
-        "POST",
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/regenerate",
-        "Edit KPIs, DW Schema, mappings (regenerate one table with the AI)",
-        workspace(admin=False, owner=True, editor=True, viewer=False),
-        setup=agent_model,
     ),
     Row(
         "GET",
@@ -2023,6 +2096,20 @@ ROWS: list[Row] = [
         "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/reject",
         "Edit KPIs, DW Schema, mappings (reject a DW suggestion)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        "Edit KPIs, DW Schema, mappings (a run's skipped actions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "dw_generation", "layer": "core"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        "Edit KPIs, DW Schema, mappings (dismiss a run's skipped actions)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "dw_generation", "layer": "core"},
     ),
     # Mapping drafts (story 101, #680): owners and editors start a Layer's run or some tables'
     # (needs the warehouse and an agent model), read its state and decide its suggestions.
@@ -2281,6 +2368,34 @@ def test_the_kpi_review_tabs_follow_the_matrix(role: Role, roles: RoleClients):
     response = send(KPI_REVIEW, role, roles)
 
     assert outcome_of(response.status_code) == KPI_REVIEW.expect[role], response.text[:300]
+
+
+AUTO_LINK_SKIPPED = [
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        "Edit KPIs (Auto-link's skipped KPIs)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "auto_link", "layer": "kpi"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        "Edit KPIs (dismiss Auto-link's skipped KPIs)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        query={"source": "auto_link", "layer": "kpi"},
+    ),
+]
+"""The Link suggestions tab's Skipped list: the same endpoints as the DW tabs' (one row each in
+``ROWS``), for Auto-link's scope, which ``kpi.edit`` guards."""
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize("row", AUTO_LINK_SKIPPED, ids=lambda row: row.matrix)
+def test_auto_link_skipped_follows_the_matrix(row: Row, role: Role, roles: RoleClients):
+    response = send(row, role, roles)
+
+    assert outcome_of(response.status_code) == row.expect[role], response.text[:300]
 
 
 @pytest.mark.parametrize("role", ROLES)

@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, aliased
 from dawam.modules.auth import User
 from dawam.modules.files import FileService, MentionedFile
 from dawam.modules.jobs import JobCancelledError, JobContext, JobPausedError
+from dawam.modules.kpis import KpiLinkSuggestionService
 from dawam.modules.llm import (
     REASONING_EFFORTS,
     DataSharingLevel,
@@ -35,7 +36,11 @@ from dawam.modules.llm import (
     WorkspaceAiService,
     in_ai_call_context,
 )
-from dawam.modules.warehouse import DwSuggestionService, MappingSuggestionService
+from dawam.modules.warehouse import (
+    DwSuggestionService,
+    MappingSuggestionService,
+    SkippedActionService,
+)
 from dawam.modules.workspaces import Action, WorkspaceScope, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -86,6 +91,7 @@ from .internal.routing import is_simple_question
 from .internal.structured import strip_cards
 from .internal.supervisor import DELEGATE, SUPERVISOR_PROMPT, SpecialistAsked, Supervisor
 from .internal.tools import ToolRegistry
+from .kpi_auto_link import KpiAutoLinkJobs
 from .kpi_suggestions import KpiSuggestionJobs
 from .mapping_drafts import MappingDraftJobs
 from .tables import (
@@ -437,6 +443,12 @@ class AssistantService:
             ),
             kpis=services.kpis,
             users=self._users,
+            link_suggestions=KpiLinkSuggestionService(
+                self._engine, workspaces=self._workspaces, kpis=services.kpis, clock=self._clock
+            ),
+            skips=SkippedActionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
             tools=self._tools,
             timer=self._timer,
         )
@@ -456,8 +468,29 @@ class AssistantService:
                 self._engine, workspaces=self._workspaces, clock=self._clock
             ),
             users=self._users,
+            skips=SkippedActionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
             tools=self._tools,
             timer=self._timer,
+        )
+
+    def kpi_auto_link(self) -> KpiAutoLinkJobs:
+        """The Auto-link jobs (one per Workspace), on this assistant's model."""
+        services = self._tools.services
+        return KpiAutoLinkJobs(
+            self._engine,
+            workspaces=self._workspaces,
+            roles=self._roles,
+            ai=self._ai,
+            jobs=services.jobs,
+            suggestions=KpiLinkSuggestionService(
+                self._engine, workspaces=self._workspaces, kpis=services.kpis, clock=self._clock
+            ),
+            users=self._users,
+            skips=SkippedActionService(
+                self._engine, workspaces=self._workspaces, clock=self._clock
+            ),
         )
 
     def kpi_suggestions(self) -> KpiSuggestionJobs:

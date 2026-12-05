@@ -15,11 +15,11 @@ that yields ``Finding`` objects itself (for checks that look across the whole de
 
 Formula (spec §6.11): severity weights error 10, warning 3, info 1. A table's score is the
 weighted pass percentage of the findings about it (its columns' included); a Layer's score is
-the average of its tables' scores weighted by column count; the Data Warehouse score is the
-weighted pass percentage over the Core and Mart findings plus the DW-wide KPI checks (Layer
-``dw``, about a KPI, not a table). Staging is scored on its own and never counts towards the
-Data Warehouse. Nothing to score is ``None`` ("not scored"), never
-0 or 100. An unresolved error caps a grade at C.
+the average of its tables' scores weighted by column count; the KPIs area's score is the plain
+average of the KPIs' own scores (the DW-wide KPI checks, Layer ``dw``, about a KPI, not a
+table). The Data Warehouse score is the simple average of the scored areas: KPIs, Staging, Core
+and Mart. Nothing to score is ``None`` ("not scored"), never 0 or 100, and an area with
+nothing to score is left out of the average. An unresolved error in any area caps a grade at C.
 """
 
 from __future__ import annotations
@@ -46,12 +46,13 @@ SEVERITY_WEIGHTS: Mapping[str, int] = {"error": 10, "warning": 3, "info": 1}
 GRADES: tuple[tuple[float, Grade], ...] = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
 ERROR_CAP: Grade = "C"
 DW_LAYERS: tuple[str, ...] = ("core", "mart")
-"""The Layers that make up the Data Warehouse score."""
+"""The Layers whose checks the DW-wide checks sit beside (the Model checks)."""
 ALL_LAYERS: tuple[str, ...] = ("staging", "core", "mart")
 DW_WIDE = "dw"
 """The pseudo-Layer of the checks about the Data Warehouse as a whole (its KPIs): they count
 towards the Data Warehouse score and towards no Layer or table."""
-DW_SCORED: tuple[str, ...] = (*DW_LAYERS, DW_WIDE)
+KPIS = "kpis"
+"""The area of the DW-wide KPI checks in the score: the fourth, beside the three Layers."""
 
 
 def grade_of(score: float, *, has_errors: bool = False) -> Grade:
@@ -145,6 +146,15 @@ class DesignKpi:
     """The business definition."""
     linked_column_ids: tuple[uuid.UUID, ...] = ()
     """The DW columns it uses (its links)."""
+    not_computable: bool = False
+    """Someone marked it as one the model can't compute yet (it then has no links)."""
+    feasibility: str | None = None
+    """``computable``, ``needs_mapping`` or ``needs_data``, for a KPI whose links (and
+    formula) are read against the model; ``None`` when it has no links."""
+    unmapped: tuple[str, ...] = ()
+    """The ``table.column`` names a *needs mapping* KPI waits on."""
+    not_computable_reason: str | None = None
+    """``needs_redesign`` or ``not_in_sources``, with ``not_computable``."""
 
 
 @dataclass(frozen=True)
@@ -416,12 +426,13 @@ class LayerScore:
     """``None``: "not scored" (no table, or no check applies)."""
     grade: Grade | None
     table_count: int
+    """For the ``kpis`` area: the number of KPIs."""
 
 
 @dataclass(frozen=True)
 class ScoreReport:
     score: float | None
-    """The Data Warehouse score (Core and Mart); ``None`` when there is nothing to score."""
+    """The Data Warehouse score, the average of the scored areas; ``None`` when none is."""
     grade: Grade | None
     capped: bool
     """An unresolved error held the grade at C."""
@@ -488,9 +499,15 @@ def evaluate(
         layers.append(
             LayerScore(name, score, grade, sum(1 for t in design.tables if t.layer == name))
         )
-    dw_findings = [f for f in findings if f.layer in DW_SCORED]
-    score = _percentage(dw_findings)
-    grade, capped = _scored(score, dw_findings)
+    kpi_scores = [
+        score for kpi in design.kpis if (score := _percentage(by_table.get(kpi.id, []))) is not None
+    ]
+    kpi_score = round(sum(kpi_scores) / len(kpi_scores), 2) if kpi_scores else None
+    kpi_grade, _ = _scored(kpi_score, [f for f in findings if f.layer == DW_WIDE])
+    layers.append(LayerScore(KPIS, kpi_score, kpi_grade, len(design.kpis)))
+    areas = [item.score for item in layers if item.score is not None]
+    score = round(sum(areas) / len(areas), 2) if areas else None
+    grade, capped = _scored(score, findings)
     return ScoreReport(
         score=score,
         grade=grade,

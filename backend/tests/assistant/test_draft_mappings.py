@@ -6,14 +6,20 @@ Change Set is made. The model is the scripted fake provider; jobs run inline in 
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import MAPPING_DRAFT_JOB
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import Reply
+from dawam.modules.warehouse import MappingDraftService
+from dawam.modules.warehouse.mapping_draft import DraftBranch, DraftColumn, DraftTable
+from dawam.modules.warehouse.tables import ColumnMappingRecord
+from dawam.modules.workspaces import WorkspaceService
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_generate_dw import (
     CUSTOMERS,
@@ -291,8 +297,67 @@ def test_problems_are_reported_to_the_model_and_fixed(staged, model, fake_llm):
 
     assert job["status"] == "succeeded", job["error"]
     answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
-    assert "not_collected" in answers[0] and "no_such_column" in answers[0]
+    assert '"skipped"' in answers[0] and "no_such_column" in answers[0]
     assert [r["kind"] for r in suggested(staged)] == ["branch"]
+
+
+def test_a_branch_lists_its_unmapped_columns_and_a_resend_adds_only_those(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+    run(staged, fake_llm, [customer_draft()])
+    accept_all(staged)
+    with Session(staged.app.state.engine) as db, db.begin():  # a column added since
+        db.execute(
+            sa.delete(ColumnMappingRecord).where(
+                ColumnMappingRecord.id
+                == uuid.UUID(columns(staged, core["core.dim_customer"]["id"])["city"]["id"])
+            )
+        )
+    state = staged.app.state
+    drafts = MappingDraftService(
+        state.engine, workspaces=WorkspaceService(state.engine, clock=state.services.clock)
+    )
+
+    read = drafts.inputs(staged.user("editor"), staged.workspace_id, ["dim_customer"])
+
+    assert read["targets"][0]["branches"][0]["unmapped"] == ["city"]
+    short = customer_draft()
+    short["branches"][0]["columns"].pop()
+    run(staged, fake_llm, [short])
+    answer = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"][-1]
+    assert "leaves city unmapped" in answer and '"skipped"' in answer
+    city = customer_draft()
+    city["branches"][0]["columns"] = customer_draft()["branches"][0]["columns"][2:]
+    run(staged, fake_llm, [city])
+    [row] = suggested(staged)
+    accept(staged, row["id"])
+    by_name = columns(staged, core["core.dim_customer"]["id"])
+    assert {n for n, c in by_name.items() if c["mapping_type"] != "unmapped"} >= {
+        "customer_no",
+        "name",
+        "city",
+    }
+
+
+def test_two_columns_copying_one_input_draw_a_note_not_a_problem(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    state = staged.app.state
+    drafts = MappingDraftService(
+        state.engine, workspaces=WorkspaceService(state.engine, clock=state.services.clock)
+    )
+    cols = [
+        DraftColumn("customer_no", "direct", f"{CUSTOMERS}.customer_no"),
+        DraftColumn("name", "direct", f"{CUSTOMERS}.city"),
+        DraftColumn("city", "direct", f"{CUSTOMERS}.city"),
+    ]
+
+    plan = drafts.plan(
+        staged.user("editor"),
+        staged.workspace_id,
+        [DraftTable("dim_customer", [DraftBranch("Shop", CUSTOMERS, columns=cols)])],
+    )
+
+    [note] = plan.notes
+    assert note.code == "duplicate_input" and "city copies the same input as name" in note.message
 
 
 def test_a_branch_filter_reading_an_unqualified_column_goes_back_to_the_model(
@@ -308,7 +373,7 @@ def test_a_branch_filter_reading_an_unqualified_column_goes_back_to_the_model(
 
     assert job["status"] == "succeeded", job["error"]
     answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
-    assert "not_collected" in answers[0] and "as table.column" in answers[0]
+    assert '"skipped"' in answers[0] and "as table.column" in answers[0]
     [row] = suggested(staged)
     assert row["kind"] == "branch"
     assert row["branch"]["filters"] == ""
@@ -343,10 +408,11 @@ def test_a_rerun_suggests_changes_to_the_ais_mappings_and_conflicts_with_edits(
     run(staged, fake_llm, [changed])
 
     rows = suggested(staged)
-    # customer_no is unchanged: nothing; name is the AI's: a change; city was edited: a conflict.
-    assert [(r["kind"], r["column_name"]) for r in rows] == [
-        ("change", "name"),
-        ("conflict", "city"),
+    # customer_no is unchanged: nothing; name is the AI's: a change; city was edited: a
+    # change marked with what it overwrites.
+    assert [(r["kind"], r["column_name"], r["overwrites"]) for r in rows] == [
+        ("change", "name", None),
+        ("change", "city", "You edited the mapping type and SQL expression after the last run"),
     ]
     assert rows[1]["current"]["sql_expression"] == f"UPPER({CUSTOMERS}.city)"
     assert rows[1]["mapping"]["sql_expression"] == f"{CUSTOMERS}.city"
@@ -382,8 +448,10 @@ def test_a_suggestion_whose_mapping_changed_since_is_stale(staged, model, fake_l
 
     assert error["code"] == "suggestion_stale"
     assert error["message"] == (
-        "The mappings changed since this was suggested: reject it, or redraft dim_customer."
+        "The mapping of name changed since. Reject it, or redraft dim_customer."
     )
+    [row] = suggested(staged)
+    assert row["out_of_date"] == "The mapping of name changed since."
 
 
 def test_a_table_rule_needs_its_branches_and_a_reject_cascades(staged, model, fake_llm):

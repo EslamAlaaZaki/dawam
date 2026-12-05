@@ -29,8 +29,8 @@ from tests.roles import RoleClients
 model = test_chat.model
 settings = test_chat.settings
 
-CBS = "cbs.public.accounts"
-CRM = "crm.public.accounts"
+CBS = "cbs.public.accounts.id"
+CRM = "crm.public.accounts.id"
 
 
 def path(roles: RoleClients) -> str:
@@ -192,10 +192,10 @@ def test_the_scope_is_pinned_and_one_system_suggestions_are_dropped_and_counted(
                     "suggest_kpis",
                     system_id=other,
                     suggestions=[
-                        idea("Customers in both", "CBS.public.Accounts", CRM),
+                        idea("Customers in both", "CBS.public.Accounts.ID", CRM),
                         idea("Only Core Banking", CBS),
-                        idea("Unknown table", CBS, "crm.public.nope"),
-                        idea("No tables"),
+                        idea("Unknown column", CBS, "crm.public.accounts.nope"),
+                        idea("No columns"),
                     ],
                 ),
             )
@@ -235,19 +235,19 @@ def test_with_a_dw_model_suggestions_carry_validated_formula_sql_and_links(
         fake_llm,
         idea(
             "Loan volume by customer",
-            "core.fact_loan",
+            "core.fact_loan.amount",
             CBS,
             sql="SELECT SUM(amount) FROM fact_loan",
         ),
-        idea("Bad SQL", "core.fact_loan", sql="SELECT SUM(nope) FROM fact_loan"),
+        idea("Bad SQL", "core.fact_loan.amount", sql="SELECT SUM(nope) FROM fact_loan"),
     )
 
-    assert (job["created"], job["dropped"]) == (2, 0)
+    assert (job["created"], job["dropped"], job["without_sql"]) == (2, 0, 1)
     kpis = dw_kpis(roles)
     good = kpis["Loan volume by customer"]
     assert good["formula_sql"] == "SELECT SUM(amount) FROM fact_loan"
     assert good["link_count"] == 1 and good["feasibility"] is not None
-    assert good["based_on"] == ["core.fact_loan", CBS]
+    assert good["based_on"] == ["core.fact_loan.amount", CBS]
     links = roles.client("owner").get(
         f"/api/v1/workspaces/{roles.workspace_id}/kpis/{good['id']}/links"
     )
@@ -278,7 +278,7 @@ def test_every_kpi_in_the_workspace_reaches_the_prompt(roles, model, fake_llm: F
     ).suggest(
         roles.user("owner"),
         roles.workspace_id,
-        [KpiSuggestion(name="Rejected KPI", rationale="r", based_on=("public.accounts",))],
+        [KpiSuggestion(name="Rejected KPI", rationale="r", based_on=("public.accounts.id",))],
         source_system_id=uuid.UUID(system),
     )
     rejected = next(

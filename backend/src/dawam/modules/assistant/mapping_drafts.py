@@ -7,10 +7,13 @@ the same job for that table only (``start`` with ``tables``). The Assistant's
 for the whole Layer or a list of its tables. A ``mapping_draft`` job (``run`` is its handler)
 runs the agent loop as that member: the model reads the inputs a few tables at a time with
 ``draft_mappings`` (``tables``), looks up what helps, then sends those tables' mappings in
-``drafts``; ``MappingDraftService.plan`` checks them as a save would and the model fixes what it
-reports. When the job ends, the drafts are stored as suggestions
+``drafts``; ``MappingDraftService.plan`` checks them as a save would. The branch is the unit of
+a skip (#702): valid branches are kept, an invalid one is skipped whole with what depends on
+it, and the model gets at most ``MAX_FIX_ROUNDS`` fix rounds per table, each sending back only
+the skipped ones. When the job ends, the drafts are stored as suggestions
 (``MappingSuggestionService.replace``) for the member to accept or reject in Mappings >
-Suggested. Nothing changes until then; no Change Set is made.
+Suggested, and what stayed skipped as the Layer's skipped actions
+(``SkippedActionService.replace``). Nothing changes until then; no Change Set is made.
 
 One run per Layer at a time, a table run included: a second start is refused (409
 ``mapping_draft_running``). Mart does not wait for Core's mappings.
@@ -49,18 +52,24 @@ from dawam.modules.warehouse import (
     MappingDraftService,
     MappingSuggestionService,
     PlannedTable,
+    SkippedAction,
+    SkippedActionService,
 )
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .internal.agent import Finished, ToolFinished, ToolOutcome, run_agent
+from .dw_generation import outcome_text
+from .internal.agent import Finished, ToolFinished, ToolOutcome, call_line, run_agent
 from .internal.prompt import SYSTEM_PROMPT, today_line
 from .internal.tools import ToolRegistry, _drop_titles, _json
 
 MAPPING_DRAFT_JOB = "mapping_draft"
 LAYER_LABELS = {"core": "Core", "mart": "Mart"}
 MAX_TOOL_CALLS = 60
+MAX_FIX_ROUNDS = 2
+DRAFTED_TWICE = "Drafted twice in one answer; send it once."
+NO_NAME = "(no table name)"
 STOP_POLL_SECONDS = 1.0
 DRAFT = "draft_mappings"
 LOOKUPS = frozenset(
@@ -81,9 +90,11 @@ MAPPING_DRAFT_NOTE = (
     "keys and SCD or audit columns: DAWAM maps them. A table fed by two or more branches also "
     "gets its `integration_rule` (how the branches combine, in plain words) and `match_keys` "
     "(its columns that identify one row across them). Reuse an existing branch's name to fill "
-    "its unmapped columns; keep a mapping that is right as it is (`mapped` shows it): a "
-    "different value is suggested as a change, and a member's edit is never overwritten "
-    "unless they accept."
+    "its unmapped columns (a branch's `unmapped` lists columns it doesn't map yet: send that "
+    "branch again with them, or `not_in_branch`); keep a mapping that is right as it is "
+    "(`mapped` shows it): a different value is suggested as a change, and a member's edit is "
+    "never overwritten unless they accept. A branch that leaves a column unmapped is skipped. "
+    "A table that is mapped right as it is: send it with `branches: []` (no changes)."
 )
 
 JOB_PROMPT = """\
@@ -93,8 +104,13 @@ Background job, mapping drafts:
 - You draft the mappings of the Data Warehouse tables named in the task.
 - Call draft_mappings with `tables` (at most 10 at a time) to read their inputs. Look up \
 source tables, relationships or documents with your other tools where that helps.
-- Then call draft_mappings with `drafts` for the tables you read. If it lists problems, fix \
-them and call it again for those tables. Repeat until every table is drafted.
+- Then call draft_mappings with `drafts` for the tables you read. DAWAM keeps the valid \
+branches and skips an invalid one whole (one bad column skips its branch), with the table \
+rule that depends on it. If it lists skipped ones, send each such table again with corrected \
+versions of the skipped branches (and rule) only; the kept ones stay kept. At most twice per \
+table. Leave out what you can't fix: a table sent with `branches: []` then withdraws them.
+- A branch of an existing name that leaves a column unmapped is skipped: map it, or use \
+not_in_branch.
 - Your drafts are not applied: the member accepts or rejects each change they make.
 - Finish with one short sentence.\
 """
@@ -133,7 +149,11 @@ class _DraftBranch(BaseModel):
 
 class _DraftTableMappings(BaseModel):
     table: str = Field(min_length=1, max_length=300, description="`name` or `layer.name`.")
-    branches: list[_DraftBranch] = Field(min_length=1, max_length=20)
+    branches: list[_DraftBranch] = Field(
+        max_length=20,
+        description="Empty: no changes (a table mapped right), or in a fix round withdraws "
+        "the skipped branches.",
+    )
     integration_rule: str | None = Field(
         default=None,
         max_length=4000,
@@ -146,7 +166,7 @@ class _DraftTableMappings(BaseModel):
     )
 
 
-class _JobDraft(BaseModel):
+class _JobDraftSpec(BaseModel):
     tables: list[str] | None = Field(
         default=None,
         max_length=MAX_MAPPING_DRAFT_INPUT_TABLES,
@@ -155,33 +175,115 @@ class _JobDraft(BaseModel):
     drafts: list[_DraftTableMappings] | None = Field(
         default=None,
         max_length=MAX_MAPPING_DRAFT_INPUT_TABLES,
-        description="The mappings of tables you read. Drafting a table again replaces it.",
+        description="The mappings of tables you read. In a fix round: only the skipped "
+        "branches (and rule) of a table.",
     )
 
 
-def _draft_table(table: _DraftTableMappings) -> DraftTable:
-    return DraftTable(
-        table.table,
-        [
-            DraftBranch(
-                **branch.model_dump(exclude={"columns"}),
-                columns=[
-                    DraftColumn(
-                        **column.model_dump(exclude={"lookup"}),
-                        lookup=column.lookup.model_dump() if column.lookup else None,
-                    )
-                    for column in branch.columns
-                ],
+class _JobDraft(BaseModel):
+    """What the tool takes: each draft is read on its own, so one malformed field skips
+    only what it belongs to."""
+
+    tables: list[str] | None = Field(default=None, max_length=MAX_MAPPING_DRAFT_INPUT_TABLES)
+    drafts: list[Any] | None = Field(default=None, max_length=MAX_MAPPING_DRAFT_INPUT_TABLES)
+
+
+class _DraftHead(BaseModel):
+    table: str = Field(min_length=1, max_length=300)
+    branches: list[Any] = Field(default_factory=list, max_length=20)
+    integration_rule: Any = None
+    match_keys: Any = None
+
+
+class _DraftRule(BaseModel):
+    integration_rule: str | None = Field(default=None, max_length=4000)
+    match_keys: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _malformed(exc: ValidationError) -> str:
+    return (
+        "Malformed: "
+        + "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in exc.errors()
+        )[:300]
+    )
+
+
+def _branch_of(raw: Any) -> DraftBranch | tuple[str, str]:
+    """The model's branch as DAWAM checks it, or ``(name, why)`` when it can't be read."""
+    name = str(raw.get("name") or "?")[:200] if isinstance(raw, Mapping) else "?"
+    try:
+        branch = _DraftBranch.model_validate(raw)
+        return DraftBranch(
+            **branch.model_dump(exclude={"columns"}),
+            columns=[
+                DraftColumn(
+                    **column.model_dump(exclude={"lookup"}),
+                    lookup=column.lookup.model_dump() if column.lookup else None,
+                )
+                for column in branch.columns
+            ],
+        )
+    except ValidationError as exc:
+        return name, _malformed(exc)
+    except Exception as exc:  # a field DAWAM could not read
+        return name, f"Malformed: {type(exc).__name__}."
+
+
+@dataclass
+class _Answer:
+    """One table's answer in one call, read field by field."""
+
+    branches: list[DraftBranch]
+    unreadable: list[tuple[str, str]]
+    rule: tuple[str | None, list[str]] | None
+    rule_unreadable: str | None
+
+    @property
+    def empty(self) -> bool:
+        return not (self.branches or self.unreadable or self.rule or self.rule_unreadable)
+
+
+def _answer(head: _DraftHead) -> _Answer:
+    branches: list[DraftBranch] = []
+    unreadable: list[tuple[str, str]] = []
+    for raw in head.branches:
+        read = _branch_of(raw)
+        if isinstance(read, DraftBranch):
+            branches.append(read)
+        else:
+            unreadable.append(read)
+    rule: tuple[str | None, list[str]] | None = None
+    rule_unreadable = None
+    if head.integration_rule is not None or head.match_keys is not None:
+        try:
+            r = _DraftRule.model_validate(
+                {"integration_rule": head.integration_rule, "match_keys": head.match_keys or []}
             )
-            for branch in table.branches
-        ],
-        integration_rule=table.integration_rule,
-        match_keys=table.match_keys,
-    )
+            if (r.integration_rule or "").strip() or r.match_keys:
+                rule = (r.integration_rule, list(r.match_keys))
+        except ValidationError as exc:
+            rule_unreadable = _malformed(exc)
+    return _Answer(branches, unreadable, rule, rule_unreadable)
+
+
+@dataclass
+class _TableState:
+    """A table of the run: what is kept of its answers, and its fix rounds."""
+
+    branches: list[DraftBranch] = dataclasses.field(default_factory=list)
+    rule: tuple[str | None, list[str]] | None = None
+    waiting_rule: tuple[str | None, list[str]] | None = None
+    """A rule skipped only because a branch it combines was: sent again with the fix."""
+    planned: PlannedTable | None = None
+    notes: list[DraftNote] = dataclasses.field(default_factory=list)
+    skips: list[SkippedAction] = dataclasses.field(default_factory=list)
+    rounds: int = 0
+    done: bool = False
 
 
 def _spec() -> ToolSpec:
-    schema = _JobDraft.model_json_schema()
+    schema = _JobDraftSpec.model_json_schema()
     _drop_titles(schema)
     return ToolSpec(
         DRAFT,
@@ -212,7 +314,10 @@ def _unavailable(reason: str, layer: str) -> ApiError:
 
 class ScopedMappingTools:
     """A job's bound tools narrowed to the lookups and this run's ``draft_mappings``, whose
-    tables the job pins. The last checked draft of each table is kept."""
+    tables the job pins. Per table, the valid branches (and rule) of every answer are kept
+    and checked together; the skipped ones go back to the model for at most
+    ``MAX_FIX_ROUNDS`` fix rounds (each sends only them), fewer when a round skips nothing or
+    the same as the last. An empty fix answer withdraws them."""
 
     def __init__(
         self,
@@ -231,8 +336,26 @@ class ScopedMappingTools:
         self._tables = list(tables)
         self._allowed = {t.lower() for t in tables}
         self._on_drafted = on_drafted
-        self.planned: dict[uuid.UUID, PlannedTable] = {}
-        self.notes: list[DraftNote] = []
+        self._state: dict[str, _TableState] = {}  # by the run's `layer.name`
+        # Drafts DAWAM could not tie to a drafted table: a malformed head (cleared once its
+        # table, or for one without a name any table, is drafted), or no table of this run.
+        self._stray: dict[str, SkippedAction] = {}
+        self.last_result = ""  # the job log's line for the last draft the model sent
+
+    @property
+    def planned(self) -> dict[uuid.UUID, PlannedTable]:
+        """The tables answered so far, with what of them is kept; a table whose answer left
+        it with gaps (not fully mapped) is not drafted."""
+        return {s.planned.table_id: s.planned for s in self._state.values() if s.planned}
+
+    @property
+    def notes(self) -> list[DraftNote]:
+        return [n for s in self._state.values() for n in s.notes]
+
+    @property
+    def skips(self) -> list[SkippedAction]:
+        """What stayed skipped: drafts of no table of the run, then each table's."""
+        return [*self._stray.values(), *(k for s in self._state.values() for k in s.skips)]
 
     def specs(self) -> Sequence[ToolSpec]:
         return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
@@ -263,8 +386,15 @@ class ScopedMappingTools:
 
     def _ours(self, names: Sequence[str]) -> list[str]:
         """The names that are not tables of this run."""
-        known = {t.rpartition(".")[2] for t in self._allowed} | self._allowed
-        return [n for n in names if n.strip().lower() not in known]
+        return [n for n in names if self._canonical(n) is None]
+
+    def _canonical(self, name: str) -> str | None:
+        """The run's ``layer.name`` for a name the model wrote, or None."""
+        wanted = name.strip().lower()
+        for table in self._tables:
+            if wanted in (table.lower(), table.rpartition(".")[2].lower()):
+                return table
+        return None
 
     def _draft(self, args: _JobDraft) -> dict[str, Any]:
         if args.drafts is None:
@@ -283,37 +413,139 @@ class ScopedMappingTools:
             inputs = self._drafts.inputs(self._user, self._workspace_id, args.tables)
             inputs["note"] = MAPPING_DRAFT_NOTE
             return inputs
-        other = self._ours([d.table for d in args.drafts])
-        if other:
-            raise ApiError(
-                422, "invalid_mapping_draft", f"Not tables of this run: {', '.join(other)}."
-            )
-        try:
-            plan = self._drafts.plan(
-                self._user, self._workspace_id, [_draft_table(t) for t in args.drafts]
-            )
-        except ApiError as exc:
-            if exc.code != "invalid_mapping_draft":
-                raise
-            return {
-                "status": "not_collected",
-                "problems": (exc.details or {}).get("problems", []),
-                "note": f"{exc.message} Call again with the whole draft of these tables.",
-            }
-        for table in plan.tables:
-            self.planned[table.table_id] = table
-        self.notes.extend(plan.notes)
+        return self._write(list(args.drafts))
+
+    def _write(self, raws: list[Any]) -> dict[str, Any]:
+        """One answer: each table's draft merged with what is kept of it, and checked."""
+        answers: dict[str, list[_Answer]] = {}
+        stray: list[SkippedAction] = []
+        for raw in raws:
+            try:
+                head = _DraftHead.model_validate(raw)
+            except ValidationError as exc:
+                target = raw.get("table") if isinstance(raw, Mapping) else None
+                name = str(target).strip()[:400] if isinstance(target, str) else ""
+                stray.append(SkippedAction("table", name or NO_NAME, _malformed(exc)))
+                continue
+            table = self._canonical(head.table)
+            if table is None:
+                stray.append(SkippedAction("table", head.table[:400], "Not a table of this run."))
+                continue
+            answers.setdefault(table, []).append(_answer(head))
+        finished: list[str] = []
+        if not raws:  # an empty answer withdraws every skipped branch
+            for state in self._state.values():
+                if not state.done and state.skips:
+                    _withdraw(state)
+        for table, given in answers.items():
+            state = self._state.setdefault(table, _TableState())
+            if state.done:
+                finished.append(table)
+                continue
+            if len(given) > 1:  # a contradiction, not a round
+                state.skips = [SkippedAction("table", table, DRAFTED_TWICE)]
+                continue
+            self._round(table, state, given[0])
+            if state.planned is not None:  # its malformed drafts of earlier answers
+                for key, skip in list(self._stray.items()):
+                    mine = skip.target == NO_NAME or self._canonical(skip.target) == table
+                    if mine and skip.reason.startswith("Malformed"):
+                        del self._stray[key]
+        for skip in stray:  # after: only a later answer clears a malformed draft
+            self._stray[f"{skip.target}|{skip.reason}"] = skip
         self._on_drafted(len(self.planned), len(self._tables))
+        mine = [t for t in answers if t not in finished]
+        skipped = [
+            {"action": k.action, "target": k.target, "reason": k.reason}
+            for k in [*stray, *(k for t in mine for k in self._state[t].skips)]
+        ]
+        fixing = [t for t in mine if not self._state[t].done]
         left = len(self._tables) - len(self.planned)
-        return {
-            "status": "collected",
-            "drafted": len(self.planned),
-            "left": left,
-            "notes": [dataclasses.asdict(n) for n in plan.notes],
-            "note": "When the job ends these become suggestions the member accepts or rejects; "
-            "nothing has changed. Drafting a table again replaces its draft."
-            + (f" {left} table(s) are still to draft." if left else ""),
-        }
+        self.last_result = (
+            f"{len(mine)} tables checked, {len(self.planned)} of {len(self._tables)} drafted, "
+            f"{len(skipped)} skipped"
+        )
+        out: dict[str, Any] = {"status": "collected", "drafted": len(self.planned), "left": left}
+        if skipped:
+            out["skipped"] = skipped
+        notes = [dataclasses.asdict(n) for t in mine for n in self._state[t].notes]
+        if notes:
+            out["notes"] = notes
+        if finished:
+            out["finished"] = finished
+        parts = [
+            "When the job ends the kept branches become suggestions the member accepts or "
+            "rejects; nothing has changed."
+        ]
+        if fixing:
+            rounds = ", ".join(
+                f"{t} (fix round {self._state[t].rounds} of {MAX_FIX_ROUNDS})" for t in fixing
+            )
+            parts.append(
+                f"Send these tables again with corrected versions of the skipped branches "
+                f"(and rule) only; the kept ones stay kept: {rounds}. Leave out what you can't "
+                "fix: `branches: []` withdraws them."
+            )
+        if finished:
+            parts.append("Finished tables are final; they were not changed.")
+        if left:
+            parts.append(f"{left} table(s) are still to draft.")
+        elif not any(not s.done for s in self._state.values()):
+            parts.append("Every table is drafted. Finish with one short sentence.")
+        out["note"] = " ".join(parts)
+        return out
+
+    def _round(self, table: str, state: _TableState, answer: _Answer) -> None:
+        """One round of a table: its answer merged with what is kept, checked, and whether
+        the table is done (nothing skipped, the same skips again, or the last fix round)."""
+        fix = state.rounds  # 0: the first answer
+        state.rounds += 1
+        before = {(k.action, k.target, k.reason) for k in state.skips}
+        if fix > 0 and answer.empty:
+            _withdraw(state)
+            return
+        skips: list[SkippedAction] = []
+        kept = {b.name.strip().lower() for b in state.branches}
+        # A kept branch sent again stays as it was kept.
+        new = [b for b in answer.branches if b.name.strip().lower() not in kept]
+        unreadable = [u for u in answer.unreadable if u[0].strip().lower() not in kept]
+        rule = state.rule or answer.rule or state.waiting_rule
+        draft = DraftTable(
+            table,
+            [*state.branches, *new],
+            integration_rule=rule[0] if rule else None,
+            match_keys=rule[1] if rule else (),
+            unreadable=unreadable,
+            rule_unreadable=None if state.rule else answer.rule_unreadable,
+        )
+        plan = self._drafts.plan(self._user, self._workspace_id, [draft])
+        skips = list(plan.skipped)
+        if plan.tables:
+            planned = plan.tables[0]
+            skips += planned.skipped
+            # A table left with gaps (an empty answer while it isn't fully mapped) is
+            # not drafted: what was kept of it before stays.
+            if not any(k.action == "table" for k in planned.skipped):
+                state.planned = planned
+            state.notes = list(plan.notes)
+            names = {str(b.values["name"]).strip().lower() for b in planned.branches}
+            state.branches = [b for b in draft.branches if b.name.strip().lower() in names]
+            state.rule = rule if planned.rule is not None else None
+            state.waiting_rule = (
+                rule
+                if rule and any(k.action == "rule" and "Depends on" in k.reason for k in skips)
+                else None
+            )
+        state.skips = skips
+        same = {(k.action, k.target, k.reason) for k in state.skips} == before
+        state.done = not state.skips or (fix > 0 and same) or fix >= MAX_FIX_ROUNDS
+
+
+def _withdraw(state: _TableState) -> None:
+    """An empty fix answer: the skipped branches and rule are withdrawn and the table is
+    done. A gap of the table itself (not fully mapped) stays skipped."""
+    state.skips = [k for k in state.skips if k.action == "table" and k.reason != DRAFTED_TWICE]
+    state.done = True
 
 
 class MappingDraftJobs:
@@ -331,11 +563,13 @@ class MappingDraftJobs:
         drafts: MappingDraftService,
         suggestions: MappingSuggestionService,
         users: Callable[[uuid.UUID], User | None],
+        skips: SkippedActionService | None = None,
         tools: ToolRegistry | None = None,
         timer: Callable[[], float] = time.monotonic,
         max_tool_calls: int = MAX_TOOL_CALLS,
     ) -> None:
         """``tools``: the assistant's registry, needed only to run a job."""
+        self._skips = skips
         self._engine = engine
         self._workspaces = workspaces
         self._roles = roles
@@ -455,14 +689,14 @@ class MappingDraftJobs:
     def finished_notice(
         title: str, params: Mapping[str, Any], result: Mapping[str, Any] | None
     ) -> FinishedNotice:
-        """The finish notification: how many suggestions wait, linked to the Layer's
-        Mappings > Suggested."""
+        """The finish notification: how many suggestions wait (and were skipped), linked to
+        the Layer's Mappings > Suggested."""
         layer = str(params["layer"])
         made = int((result or {}).get("suggestions", 0))
-        noun = "suggestion" if made == 1 else "suggestions"
+        skipped = int((result or {}).get("skipped", 0))
         return FinishedNotice(
-            f"{LAYER_LABELS[layer]} mappings: {made} {noun}. Nothing changes until you accept "
-            "them.",
+            f"{LAYER_LABELS[layer]} mappings: {outcome_text(made, skipped, [])} Nothing changes "
+            "until you accept them.",
             f"mapping_{layer}_suggestions",
             uuid.UUID(str(params["workspace_id"])),
         )
@@ -524,7 +758,10 @@ class MappingDraftJobs:
             ):
                 if isinstance(event, ToolFinished):
                     calls += 1
-                    ctx.log(f"{event.call.name} {event.call.status}")
+                    ctx.log(call_line(event.call))
+                    if event.call.name == DRAFT and tools.last_result:
+                        ctx.log(f"{DRAFT}: {tools.last_result}")
+                        tools.last_result = ""
                     ctx.progress(min(95, calls * 100 // self._cap))
                 elif isinstance(event, Finished):
                     finished = event
@@ -534,12 +771,16 @@ class MappingDraftJobs:
         if finished.status == "cancelled":
             raise JobCancelledError
         if finished.status == "failed":
-            raise RuntimeError(
-                redact_text(finished.error_message or "The assistant could not finish.")
-            )
-        if not tools.planned:
+            error = redact_text(finished.error_message or "The assistant could not finish.")
+            if not tools.planned and not tools.skips:
+                raise RuntimeError(error)
+            ctx.log(f"The AI stopped early ({error}); kept the branches it sent that passed.")
+        if not tools.planned and not tools.skips:
             raise RuntimeError("The AI ended without a draft that DAWAM could check.")
         plan = MappingDraftPlan(list(tools.planned.values()), tools.notes)
+        unsent = sorted(set(names) - {f"{p.layer}.{p.name}" for p in tools.planned.values()})
+        if unsent:  # their columns stay unmapped
+            ctx.log(f"Not drafted, columns still unmapped: {', '.join(unsent)[:200]}.")
         ids = self._suggestions.replace(
             workspace_id,
             plan,
@@ -547,10 +788,27 @@ class MappingDraftJobs:
             table_ids=[uuid.UUID(str(i)) for i in params.get("table_ids") or []] if only else None,
             job_id=ctx.job_id,
         )
-        ctx.log(f"Done: {len(ids)} suggestions.")
+        skips = tools.skips
+        for skip in skips:
+            ctx.log(f"Skipped {skip.action} {skip.target}: {skip.reason}"[:500])
+        if self._skips is not None:  # a run that skips nothing clears the list
+            if only:  # a table run leaves the other tables' skips as they are
+                mine = {t.lower() for t in names}
+                others = [
+                    n
+                    for _, n in self._drafts.resolve(user, workspace_id, layer=layer)
+                    if n.lower() not in mine
+                ]
+                self._skips.replace_tables(workspace_id, "mapping", layer, others, skips)  # type: ignore[arg-type]
+            else:
+                self._skips.replace(workspace_id, "mapping", layer, skips)  # type: ignore[arg-type]
+        outcome = outcome_text(len(ids), len(skips), [])
+        ctx.log(f"Done: {outcome}")
         ctx.set_result(
             {
                 "suggestions": len(ids),
+                "skipped": len(skips),
+                "outcome": outcome,
                 "layer": layer,
                 "tables": only or None,
                 "done": len(tools.planned),

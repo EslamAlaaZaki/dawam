@@ -249,6 +249,7 @@ def test_a_specialists_expensive_call_pauses_the_job_and_resumes_the_specialist(
 
 
 def test_the_dw_modeler_starts_the_dw_generation_job(app, services, roles, model, fake_llm):
+    from dawam.modules.llm.internal.e2e import adds
     from tests.assistant.test_generate_dw import customer, sales, set_up, suggested
 
     set_up(roles)
@@ -256,7 +257,7 @@ def test_the_dw_modeler_starts_the_dw_generation_job(app, services, roles, model
         Reply(tool_calls=(delegate("dw_modeler", "Generate the Core layer"),)),
         Reply(tool_calls=(tool("generate_dw_schema", "s1"),)),  # the specialist starts it
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),  # the DW job reads the inputs
-        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer(), sales()]),)),
+        Reply(tool_calls=(tool("generate_dw_schema", "g", actions=adds([customer(), sales()])),)),
         Reply(text="Generated."),  # the DW job
         Reply(text="Started the Core run."),  # the specialist's report
         Reply(text="The Core layer is being generated."),  # the supervisor

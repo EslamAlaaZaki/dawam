@@ -1,25 +1,23 @@
 """AI generation of the Core and Mart Layers (spec §6.9 "AI generation", "Generation
 provenance", "Regeneration"; story 88).
 
-A DW generation job (one per Layer, or one table) reads what the generator needs with
-``GenerationService.inputs`` (the staging tables, the existing Core and Mart objects, each
-behind a short opaque handle, the date dimension and what users deleted) and turns the
-model's answer into planned items with ``plan``; ``dw_suggestions`` stores them as
-suggestions, one row per change, which an owner or editor accepts or rejects in Model >
-Suggested. The model never sees an id or a ``generation_key``: it names existing objects by
-handle, and DAWAM maps handles back, so an AI rename stays a rename. An item with an unknown
-or missing handle becomes a create, flagged "possible duplicate of X" when an existing table
-has its name or nearly its columns (or, for a column, its table already has one of that
-name). DAWAM issues a ``generation_key`` to every table and column the generator creates and
-stores the last generated value of each field (``generated``); a field the user overrode
-(``edited_fields``) is changed only by a conflict item the user accepts. Nothing remembers a
-generated object a user deleted: a later run may propose it again. Every fact can rely on a date
-dimension: when there is none, the plan creates the built-in one. A regeneration may be
-limited to one existing table (``table``, story 98a): the model then reads what that table's
-mapping reads and describes only that table. A Layer run (``layer``) describes and changes
-that Layer only; a Mart run reads the Core Layer as it is. Only an accepted suggestion
-applies as the generator's (``GENERATOR``); an item of any Change Set, e.g. from
-``propose_check_fix``, is a user edit.
+A DW generation job (one per Layer) reads what the generator needs with
+``GenerationService.inputs`` (the staging tables, the existing Core and Mart objects by name,
+the date dimension) and hands the model's change-only answer to ``plan_actions``
+(``generation_actions``, #702): each action names an existing object by its current name, and
+whatever the answer leaves out stays as it is. ``plan_actions`` turns the valid actions into
+the specs ``_Planner`` reads, each existing object behind a short opaque handle the planner
+keeps to itself (the model never sees one), so a rename stays a rename; ``dw_suggestions``
+stores the planned items as suggestions, one row per object, which an owner or editor accepts
+or rejects in Model > Suggested. A new table that has an existing table's name or nearly its
+columns is flagged "possible duplicate of X". DAWAM issues a ``generation_key`` to every table
+and column the generator creates and stores the last generated value of each field
+(``generated``); a field the user overrode (``edited_fields``) is changed only by a conflict
+item the user accepts. Nothing remembers a generated object a user deleted: a later run may
+propose it again. Every fact can rely on a date dimension: when there is none, the plan
+creates the built-in one. A Layer run changes that Layer only; a Mart run reads the Core Layer
+as it is. Only an accepted suggestion applies as the generator's (``GENERATOR``); an item of
+any Change Set, e.g. from ``propose_check_fix``, is a user edit.
 
 A plan that is collected always applies (#617): planning checks the rules the handlers
 enforce, then dry-runs the items through the handlers in a savepoint it always rolls back.
@@ -30,8 +28,8 @@ reference the dimension); the model never sends them.
 Indexes (PostgreSQL, SQL Server and Oracle only; elsewhere any the model sends are dropped
 with a note): a new table's create carries its indexes; for an existing table each index it
 lacks (the same columns in the same order) is its own ``dw_index`` item, which needs the
-new-column items it uses. A run never suggests removing or changing an index, and never one
-a user deleted. DAWAM names every index.
+new-column items it uses; only a ``remove_index`` action removes one. DAWAM names every
+index.
 
 ``DwTableHandler``, ``DwColumnHandler`` and ``DwIndexHandler`` apply ``dw_table``,
 ``dw_column`` and ``dw_index`` changes (Core and Mart creates and updates; an index is only
@@ -42,11 +40,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -85,7 +84,6 @@ from .model_service import (
 )
 from .naming import check_column_name, check_table_name
 from .platforms import max_identifier_length, platform_profile
-from .regeneration import table_inputs
 from .service import NamingRules
 from .staging_naming import stable_hash
 from .tables import (
@@ -96,6 +94,9 @@ from .tables import (
     DwIndexRecord,
     DwTableRecord,
 )
+
+if TYPE_CHECKING:
+    from .generation_actions import ActionPlan, DesignAction
 
 TABLE = "dw_table"
 COLUMN = "dw_column"
@@ -170,6 +171,15 @@ class GeneratedTable:
 
 
 @dataclass(frozen=True)
+class KpiHint:
+    """A live or accepted KPI the design should be able to compute: its name and the words
+    of its formula text and definition."""
+
+    name: str
+    text: str = ""
+
+
+@dataclass(frozen=True)
 class GenerationNote:
     code: str
     object: str
@@ -182,8 +192,6 @@ class GenerationPlan:
     """``ai`` for a first generation, ``regeneration`` once generated objects exist."""
     items: list[ProposedItem]
     notes: list[GenerationNote] = field(default_factory=list)
-    table_id: uuid.UUID | None = None
-    """Set for a regeneration of only this table (story 98a)."""
     layer: str | None = None
     """Set for a run of one Layer."""
 
@@ -309,38 +317,53 @@ def _load(db: Session, warehouse: DataWarehouseRecord) -> _Model:
     )
 
 
-def _scoped_table(model: _Model, ref: str) -> DwTableRecord:
-    """The Core or Mart table a table-scoped regeneration is limited to: by handle, by
-    ``layer.name`` or by a name only one table has. 422 ``invalid_generation``."""
-    found = model.by_handle.get(ref)
-    if not isinstance(found, DwTableRecord):
-        wanted = ref.strip().lower()
-        matches = [
-            t for t in model.tables if wanted in (t.name.lower(), f"{t.layer}.{t.name}".lower())
-        ]
-        found = matches[0] if len(matches) == 1 else None
-    if found is None or found.kind == "generated":
-        raise _invalid(
-            f"No single Core or Mart fact, dimension or bridge is {ref!r}; give its handle or "
-            "its layer and name."
-        )
-    return found
-
-
-def _mapping_inputs(db: Session, table_id: uuid.UUID) -> list[str]:
-    """What a table's mapping reads now, as ``table.column``: the user's mapping decisions
-    a table-scoped regeneration follows."""
-    ids = table_inputs(db, table_id)
-    rows = db.execute(
-        sa.select(DwTableRecord.name, DwColumnRecord.name)
-        .join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
-        .where(DwColumnRecord.id.in_(ids))
-    )
-    return sorted(f"{t}.{c}" for t, c in rows)
-
-
 def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
+
+
+_STOP_WORDS = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "per",
+        "with",
+        "from",
+        "into",
+        "over",
+        "rate",
+        "ratio",
+        "total",
+        "count",
+        "number",
+        "amount",
+        "average",
+        "avg",
+        "sum",
+        "value",
+        "values",
+        "new",
+        "all",
+        "each",
+        "any",
+        "are",
+        "not",
+        "that",
+        "this",
+        "than",
+    ]
+)
+
+
+def _words(*texts: str) -> set[str]:
+    """The meaningful words of names and sentences, singular and lower case."""
+    found: set[str] = set()
+    for text in texts:
+        for word in re.findall(r"[a-z]{3,}", text.lower()):
+            word = word[:-1] if word.endswith("s") and len(word) > 3 else word
+            if word not in _STOP_WORDS:
+                found.add(word)
+    return found
 
 
 def _free_name(name: str, taken: set[str], limit: int) -> str:
@@ -401,41 +424,22 @@ class GenerationService:
 
     # -- reading --------------------------------------------------------------------
 
-    def find_table(
-        self, user: User, workspace_id: uuid.UUID, ref: str
-    ) -> tuple[uuid.UUID, str, str]:
-        """The id, Layer and name of the Core or Mart table a one-table regeneration names:
-        by id, ``layer.name`` or a name only one table has (owners and editors). 404
-        ``not_set_up``; 422 ``invalid_generation``."""
-        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
-        with Session(self._engine) as db:
-            model = _load(db, self._warehouse(db, workspace_id))
-            by_id = {str(t.id): t for t in model.tables}
-            found = by_id.get(ref.strip()) or _scoped_table(model, ref)
-            if found.kind == "generated":
-                raise _invalid(f"DAWAM maintains {found.layer}.{found.name}; it is not generated.")
-            return found.id, found.layer, found.name
-
     def inputs(
         self,
         user: User,
         workspace_id: uuid.UUID,
         *,
-        table: str | None = None,
         layer: str | None = None,
     ) -> dict[str, Any]:
         """What the generator reads (owners and editors): the target platform and naming
         rules, the staging tables, the existing Core and Mart objects behind handles, the
-        date dimension and the generated objects users deleted. With ``table`` (a handle,
-        ``layer.name`` or name), also the one table a regeneration is limited to and what
-        its mapping reads (``regenerate_only``). With ``layer``, a run of that Layer: Core
-        sees the Core tables; Mart sees Mart and, to reference, Core as it is. 404
-        ``not_set_up``; 422 ``invalid_generation`` for an unknown ``table``."""
+        date dimension and the generated objects users deleted. With ``layer``, a run of that
+        Layer: Core sees the Core tables; Mart sees Mart and, to reference, Core as it is.
+        404 ``not_set_up``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db:
             warehouse = self._warehouse(db, workspace_id)
             model = _load(db, warehouse)
-            only = _scoped_table(model, table) if table is not None else None
             staging = db.execute(
                 sa.select(DwTableRecord, DwColumnRecord)
                 .join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
@@ -490,28 +494,15 @@ class GenerationService:
                     if layer != "core" or t.layer == "core"
                 ],
                 "date_dimension": {
-                    "handle": model.handle_of[date.id] if date else DATE_HANDLE,
-                    "name": date.name if date else generated_table_name(rules, "date"),
+                    "name": f"core.{date.name}" if date else DATE_HANDLE,
                     "exists": date is not None,
                 },
-                **(
-                    {
-                        "regenerate_only": {
-                            "handle": model.handle_of[only.id],
-                            "layer": only.layer,
-                            "name": only.name,
-                            "mapping_inputs": _mapping_inputs(db, only.id),
-                        }
-                    }
-                    if only is not None
-                    else {}
-                ),
             }
 
     @staticmethod
     def _existing(model: _Model, table: DwTableRecord) -> dict[str, Any]:
+        names = {t.id: f"{t.layer}.{t.name}" for t in model.tables}
         out: dict[str, Any] = {
-            "handle": model.handle_of[table.id],
             "layer": table.layer,
             "name": table.name,
             "kind": table.kind,
@@ -535,12 +526,11 @@ class GenerationService:
             {
                 k: v
                 for k, v in {
-                    "handle": model.handle_of[c.id],
                     "name": c.name,
                     "type": _type(c.data_type),
                     "role": c.role,
                     "additivity": c.additivity,
-                    "references": model.handle_of.get(c.references_table_id)
+                    "references": names.get(c.references_table_id, "date")
                     if c.references_table_id
                     else None,
                     "role_name": c.role_name,
@@ -557,7 +547,7 @@ class GenerationService:
             if not c.is_system
         ]
         if has_indexes(model.warehouse.target_platform):
-            refs = {c.id: model.handle_of.get(c.id, c.name) for c in model.columns[table.id]}
+            refs = {c.id: c.name for c in model.columns[table.id]}
             out["indexes"] = [
                 {"columns": [refs[i] for i in ids if i in refs]}
                 for _, ids in model.indexes.get(table.id, [])
@@ -572,16 +562,15 @@ class GenerationService:
         workspace_id: uuid.UUID,
         tables: Sequence[GeneratedTable],
         *,
-        table: str | None = None,
         layer: str | None = None,
+        kpis: Sequence[KpiHint] = (),
     ) -> GenerationPlan:
         """The items that bring the DW Schema to the model's ``tables`` (owners
         and editors). Nothing is changed. 422 ``invalid_generation`` lists every problem the
         model must fix (a fact without a grain, a measure without an additivity, a foreign
-        key to nothing); notes report what DAWAM decided on its own. With ``table`` the
-        regeneration is limited to that one existing table: ``tables`` describes only it,
-        by its handle. With ``layer`` the run changes that Layer only: ``tables`` holds its
-        tables, and the other Layer is left as it is."""
+        key to nothing); notes report what DAWAM decided on its own. With ``layer`` the run
+        changes that Layer only: ``tables`` holds its tables, and the other Layer is left as
+        it is."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         if not tables:
             raise _invalid("Describe at least one table.")
@@ -590,13 +579,7 @@ class GenerationService:
         with Session(self._engine) as db:
             warehouse = self._warehouse(db, workspace_id)
             model = _load(db, warehouse)
-            only = _scoped_table(model, table) if table is not None else None
-            if only is not None and [t.handle for t in tables] != [model.handle_of[only.id]]:
-                raise _invalid(
-                    f"This regeneration is limited to {only.layer}.{only.name}: describe only "
-                    f"that table, with its handle {model.handle_of[only.id]!r}."
-                )
-            if layer is not None and only is None:
+            if layer is not None:
                 wrong = [f"{t.layer}.{t.name}" for t in tables if t.layer != layer]
                 if wrong:
                     raise _invalid(
@@ -604,10 +587,47 @@ class GenerationService:
                         f"{layer} tables.",
                         [f"{w}: not a {layer} table." for w in wrong],
                     )
-            only_id = only.id if only is not None else None
-            plan = _Planner(db, model, scoped=only is not None, layer=layer).plan(tables)
-            plan = replace(plan, layer=only.layer if only is not None else layer)
-            return replace(plan, table_id=only_id) if only_id is not None else plan
+            planner = _Planner(db, model, layer=layer)
+            plan = planner.plan(tables)
+            if layer is not None:
+                planner.cover(tables, kpis)  # adds to plan.notes
+            return replace(plan, layer=layer)
+
+    def plan_actions(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        actions: Sequence[DesignAction],
+        *,
+        layer: str,
+        kpis: Sequence[KpiHint] = (),
+    ) -> ActionPlan:
+        """A Layer run's change-only answer (owners and editors): the plan of its valid
+        actions, and the skipped ones with their reasons (``generation_actions``). Nothing is
+        changed."""
+        from .generation_actions import plan_actions
+
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = self._warehouse(db, workspace_id)
+            return plan_actions(db, warehouse, actions, layer=layer, kpis=kpis)
+
+
+def _lookup_hint(target: _Target) -> str:
+    """What a Core fact's foreign key to ``target`` gives as its lookup, spelled out: the
+    shape, the dimension's natural keys in order, and the as-of date of an SCD2 one."""
+    keys = ", ".join(target.nk_names) or "its natural key"
+    count = len(target.nk_names) or target.nk_count
+    inputs = ", ".join(['"stg_table.column"'] * max(count, 1))
+    as_of = ', "as_of_input": "stg_table.date_column"' if target.scd_type == 2 else ""
+    text = (
+        f"A Core fact's foreign key to {target.name or 'a dimension'} gives a `lookup`, "
+        f'`{{"nk_inputs": [{inputs}]{as_of}}}`: for each natural key of the dimension, in '
+        f"order ({keys}), the staging column of this fact's source that holds it."
+    )
+    if as_of:
+        text += " The dimension is SCD2: as_of_input is the staging date the row is as of."
+    return text + " Leave the foreign key out when the fact's staging has no such column."
 
 
 @dataclass
@@ -629,6 +649,10 @@ class _Target:
     record: DwTableRecord | None = None
     derived_conformed: bool = False
     """Two or more tables reference it once the plan is applied."""
+    name: str = ""
+    """Its ``layer.table`` name, for the messages that point at it."""
+    nk_names: tuple[str, ...] = ()
+    """Its natural-key columns, in order: a lookup gives one staging input for each."""
 
     @property
     def keeps_conformed(self) -> bool:
@@ -641,13 +665,9 @@ class _Target:
 
 
 class _Planner:
-    def __init__(
-        self, db: Session, model: _Model, *, scoped: bool = False, layer: str | None = None
-    ) -> None:
+    def __init__(self, db: Session, model: _Model, *, layer: str | None = None) -> None:
         self._db = db
         self._model = model
-        self._scoped = scoped
-        """A regeneration of one table: the other existing tables are left as they are."""
         self._layer = layer
         """A run of one Layer: the other Layer's tables get only what DAWAM derives
         (``is_conformed``), which is recomputed after an accept, never suggested."""
@@ -702,6 +722,26 @@ class _Planner:
                     claimed.add(found.id)
             matched.append((spec, record))
 
+        # A table without a usable handle whose name is an unclaimed table of its Layer is
+        # that table.
+        for index, (spec, record) in enumerate(matched):
+            if record is not None:
+                continue
+            same = next(
+                (
+                    t
+                    for t in self._model.tables
+                    if t.layer == spec.layer
+                    and t.kind == spec.kind
+                    and t.name.lower() == spec.name.lower()
+                    and t.id not in claimed
+                ),
+                None,
+            )
+            if same is not None:
+                claimed.add(same.id)
+                matched[index] = (spec, same)
+
         creates = self._creates(matched)
         targets = self._targets(matched, creates)
         self._conform(matched, creates, targets)
@@ -713,6 +753,27 @@ class _Planner:
         # created, or made conformed, before it.
         planned = {r.id for _, r in matched if r is not None}
         for layer in MODEL_LAYERS:
+            # A rename that frees a name a new table takes goes first.
+            reused = {
+                creates[i][1].lower()
+                for i, (s, r) in enumerate(matched)
+                if r is None and i in creates and s.layer == layer
+            }
+            freeing = {
+                r.id
+                for s, r in matched
+                if r is not None and r.layer == layer and r.name.lower() in reused
+            }
+            # Only the table's own update (the rename) goes first: its columns may reference a
+            # table created below, so they follow the creates.
+            freed_rest: list[ProposedItem] = []
+            for spec, record in matched:
+                if record is not None and record.id in freeing:
+                    for item in self._update_table(spec, record, targets):
+                        if item.object_type == TABLE and item.object_id == record.id:
+                            items.append(item)
+                        else:
+                            freed_rest.append(item)
             new_items: list[tuple[str, int, ProposedItem]] = []
             for index, (spec, record) in enumerate(matched):
                 if record is None and index in creates and spec.layer == layer:
@@ -721,15 +782,15 @@ class _Planner:
                         new_items.append((spec.kind, index, item))
             new_items.sort(key=lambda t: (_KIND_ORDER[t[0]], t[1]))
             items += [i for *_, i in new_items]
+            items += freed_rest
             for spec, record in matched:
-                if record is not None and record.layer == layer:
+                if record is not None and record.layer == layer and record.id not in freeing:
                     items += self._update_table(spec, record, targets)
-            if not self._scoped:
-                for table in model.tables:
-                    if table.layer == layer and table.id not in planned:
-                        items += self._untouched_table(
-                            table, derived_only=self._layer not in (None, layer)
-                        )
+            for table in model.tables:
+                if table.layer == layer and table.id not in planned:
+                    items += self._untouched_table(
+                        table, derived_only=self._layer not in (None, layer)
+                    )
         items = self._unconform_last(self._after_conformed(items))
         if not self._problems:
             self._dry_run(items)
@@ -740,6 +801,39 @@ class _Planner:
             )
         origin = "regeneration" if any(t.generation_key for t in model.tables) else "ai"
         return GenerationPlan(origin, items, self._notes)
+
+    def cover(self, specs: Sequence[GeneratedTable], kpis: Sequence[KpiHint]) -> None:
+        """Note each KPI no fact of the design seems to measure (a word of its name or
+        text in no fact's name or columns), with the Staging tables sharing its words. A
+        Mart run counts the Core facts as they stand. Unused Staging tables are never
+        flagged."""
+        model = self._model
+        facts = [_words(t.name, *(c.name for c in t.columns)) for t in specs if t.kind == "fact"]
+        if self._layer == "mart":
+            facts += [
+                _words(t.name, *(c.name for c in model.columns[t.id]))
+                for t in model.tables
+                if t.layer == "core" and t.kind == "fact"
+            ]
+        for kpi in kpis:
+            wanted = _words(kpi.name, kpi.text)
+            if not wanted or any(wanted & fact for fact in facts):
+                continue
+            staged = sorted(
+                name for name, columns in model.staging.items() if wanted & _words(name, *columns)
+            )
+            hint = (
+                f" Staging has {', '.join(staged[:5])}: add the facts the KPI needs from "
+                "them, or say in one line why the data isn't there."
+                if staged
+                else " No Staging table matches its words: say in one line why the data "
+                "isn't there."
+            )
+            self._note(
+                "kpi_not_covered",
+                kpi.name,
+                f"No fact of this design seems to measure the KPI {kpi.name!r}." + hint,
+            )
 
     # -- what DAWAM derives and adds ------------------------------------------------
 
@@ -785,8 +879,8 @@ class _Planner:
             if target.kind != "dimension":
                 continue
             target.derived_conformed = len(refs.get(target.id, ())) >= 2
-            if target.keeps_conformed or (self._scoped and target.id not in in_plan):
-                # A member's flag stands; a one-table regeneration changes no other table.
+            if target.keeps_conformed:
+                # A member's flag stands.
                 assert target.record is not None
                 target.is_conformed = target.record.is_conformed
             else:
@@ -990,11 +1084,16 @@ class _Planner:
     ) -> dict[int, tuple[uuid.UUID, str, list[dict[str, str]]]]:
         """For each table to create: its id, its (free) name and its review flags."""
         model = self._model
+        # The names the layers hold once the plan is applied: a rename frees its old name
+        # and takes its new one.
         taken = {
             layer: {t.name.lower() for t in model.tables if t.layer == layer}
             for layer in MODEL_LAYERS
         }
-        for spec, record in matched:  # a new table never takes the name a rename gives
+        for spec, record in matched:
+            if record is not None and spec.name.lower() != record.name.lower():
+                taken[record.layer].discard(record.name.lower())
+        for spec, record in matched:
             if record is not None and spec.name.lower() != record.name.lower():
                 taken[spec.layer].add(spec.name.lower())
         unclaimed = [t for t in model.tables if t.id not in {r.id for _, r in matched if r}]
@@ -1014,6 +1113,21 @@ class _Planner:
                 continue
             asked.add(where.lower())
             flags: list[dict[str, str]] = []
+            clash = next(
+                (
+                    t
+                    for t in model.tables
+                    if t.layer == spec.layer and t.name.lower() == name.lower()
+                ),
+                None,
+            )
+            if clash is not None and clash.id not in {r.id for _, r in matched if r}:
+                self._problem(
+                    where,
+                    f"{where} already exists (handle {model.handle_of[clash.id]}). Send it with "
+                    "that handle to change it, or choose another name.",
+                )
+                continue
             duplicate = self._duplicate_of(spec, name, unclaimed)
             if duplicate is not None:
                 label = f"{duplicate.layer}.{duplicate.name}"
@@ -1026,7 +1140,12 @@ class _Planner:
                     f"Proposed as new and flagged as a possible duplicate of {label} (give "
                     "its handle to change that table instead).",
                 )
-            name = _free_name(name, taken[spec.layer], self._limit)
+            if name.lower() in taken[spec.layer]:
+                self._problem(
+                    where,
+                    f"{where} is the name of another table in this plan; choose another name.",
+                )
+                continue
             taken[spec.layer].add(name.lower())
             out[index] = (uuid.uuid4(), name, flags)
         return out
@@ -1069,7 +1188,8 @@ class _Planner:
                 out.setdefault(name.lower(), target)
 
         for index, (spec, record) in enumerate(matched):
-            nk = sum(1 for c in spec.columns if c.role == "nk")
+            nks = tuple(c.name for c in spec.columns if c.role == "nk")
+            nk = len(nks)
             scd = spec.scd_type if spec.kind == "dimension" else None
             if spec.kind == "dimension" and scd is None:
                 scd = 1
@@ -1085,6 +1205,8 @@ class _Planner:
                     key=self._key_of(record),
                     key_type=self._key_type_of(record),
                     record=record,
+                    name=f"{record.layer}.{record.name}",
+                    nk_names=nks,
                 )
                 out[model.handle_of[record.id]] = target
                 add(target, spec.layer, spec.name, record.name)
@@ -1100,6 +1222,8 @@ class _Planner:
                     f"t:{table_id}",
                     key=key_name(name, spec.kind, self._platform),
                     key_type=SURROGATE_KEY_TYPE,
+                    name=f"{spec.layer}.{name}",
+                    nk_names=nks,
                 )
                 add(target, spec.layer, spec.name, name)
             else:
@@ -1108,7 +1232,10 @@ class _Planner:
         for table in model.tables:
             target = self._by_id.get(table.id)
             if target is None:
-                nk = sum(1 for c in model.columns[table.id] if c.role == "nk" and not c.is_system)
+                nks = tuple(
+                    c.name for c in model.columns[table.id] if c.role == "nk" and not c.is_system
+                )
+                nk = len(nks)
                 target = _Target(
                     table.id,
                     table.layer,
@@ -1120,6 +1247,8 @@ class _Planner:
                     key=self._key_of(table),
                     key_type=self._key_type_of(table),
                     record=table,
+                    name=f"{table.layer}.{table.name}",
+                    nk_names=nks,
                 )
                 self._by_id[table.id] = target
             out.setdefault(model.handle_of[table.id], target)
@@ -1269,14 +1398,10 @@ class _Planner:
                 self._problem(where, f"The lookup input {text!r} is no staging column.")
                 return None
         if not nk_inputs or len(nk_inputs) != target.nk_count:
-            self._problem(
-                where,
-                f"The dimension has {target.nk_count} natural-key column(s); the lookup "
-                "gives one staging input for each, in order.",
-            )
+            self._problem(where, _lookup_hint(target))
             return None
         if target.scd_type == 2 and not as_of:
-            self._problem(where, "The dimension is SCD2: give the as_of_input date column.")
+            self._problem(where, _lookup_hint(target))
             return None
         spec: dict[str, Any] = {"nk_inputs": nk_inputs}
         if as_of:
@@ -1345,11 +1470,7 @@ class _Planner:
             and target.kind != "generated"
             and target is not targets.get(DATE_HANDLE)
         ):
-            self._problem(
-                where,
-                "A Core fact's foreign key gives a `lookup`: the staging natural-key column(s) "
-                "of the dimension, in order (and the as-of date column for an SCD2 one).",
-            )
+            self._problem(where, _lookup_hint(target))
         return fields, target.item_key if target else None, target
 
     def _name_foreign_key(self, where: str, target: _Target, fields: dict[str, Any]) -> bool:
@@ -1703,6 +1824,7 @@ class _Planner:
         existing_columns = self._model.columns[record.id]
         own = {self._model.handle_of[c.id]: c for c in existing_columns if not c.is_system}
         names = {c.name.lower() for c in existing_columns}
+        proposed: set[str] = set()  # names of the new columns of this proposal
         history = (
             wanted.get("scd_type") == 2
             or any(c.scd_type_override == 2 for c in spec.columns)
@@ -1712,11 +1834,31 @@ class _Planner:
         seen: set[uuid.UUID] = set()
         matched: dict[str, DwColumnRecord] = {}  # the model's name -> the column it keeps
         added: dict[str, tuple[str, str]] = {}  # name -> (the new column's name, its item)
-        for column in spec.columns:
+        # Handle matches first, so a name match never takes a column a handle names.
+        by_handle_hit: dict[int, DwColumnRecord] = {}
+        for index, column in enumerate(spec.columns):
+            hit = own.get(column.handle or "")
+            if hit is not None and hit.id not in seen:
+                seen.add(hit.id)
+                by_handle_hit[index] = hit
+        by_name = {c.name.lower(): c for c in own.values()}
+        # A column renamed by handle frees its old name and takes its new one.
+        renames = {
+            hit.name.lower(): spec.columns[i].name.lower()
+            for i, hit in by_handle_hit.items()
+            if spec.columns[i].name.lower() != hit.name.lower()
+        }
+        names = (names - set(renames)) | set(renames.values())
+        for index, column in enumerate(spec.columns):
             col_where = f"{where}.{column.name}"
-            existing = own.get(column.handle or "")
-            if existing is not None and existing.id not in seen and not existing.is_system:
-                seen.add(existing.id)
+            existing = by_handle_hit.get(index)
+            if existing is None:
+                # No usable handle: the exact name of an unmatched column is that column.
+                named = by_name.get(column.name.lower())
+                if named is not None and named.id not in seen:
+                    seen.add(named.id)
+                    existing = named
+            if existing is not None:
                 matched[column.name.lower()] = existing
                 items += self._update_column(col_where, spec, record, existing, column, targets)
                 continue
@@ -1742,6 +1884,55 @@ class _Planner:
             if column.role == "fk" and fields["name"].lower() in names | set(reserved):
                 self._problem(col_where, _fk_collision(fields["name"]))
                 continue
+            if fields["name"].lower() in set(renames.values()):
+                self._problem(col_where, f"Another column of {record.name} is renamed to it.")
+                continue
+            clash = next(
+                (
+                    c
+                    for c in existing_columns
+                    if c.name.lower() == fields["name"].lower() and c.name.lower() not in renames
+                ),
+                None,
+            )
+            if clash is not None:
+                handle = self._model.handle_of.get(clash.id)
+                self._problem(
+                    col_where,
+                    f"Column {fields['name']} exists on {record.name}"
+                    + (f" (handle {handle})" if handle else "")
+                    + "; send it with that handle to change it, or choose another name.",
+                )
+                continue
+            dimension = fields.get("references_table_id")
+            role = (fields.get("role_name") or "").lower()
+            twin = next(
+                (
+                    c
+                    for c in existing_columns
+                    if dimension
+                    and str(c.references_table_id) == str(dimension)
+                    and (c.role_name or "").lower() in ("", role)
+                ),
+                None,
+            )
+            if twin is not None:
+                dim_name = next(
+                    (t.name for t in self._model.tables if t.id == twin.references_table_id), "it"
+                )
+                self._problem(
+                    col_where,
+                    f"{record.name} already references {dim_name} through {twin.name} "
+                    f"(handle {self._model.handle_of.get(twin.id)}); send that column with its "
+                    "handle, or give each its own role.",
+                )
+                continue
+            if fields["name"].lower() in proposed:
+                self._problem(
+                    col_where,
+                    f"Two new columns are named {fields['name']}; give each its own name.",
+                )
+                continue
             if fields["name"].lower() in names:
                 flags.append(
                     {
@@ -1758,6 +1949,7 @@ class _Planner:
                 fields["name"] = _free_name(fields["name"], names, self._limit)
             names_taken = any(f["code"] == "possible_duplicate" for f in flags)
             names.add(fields["name"].lower())
+            proposed.add(fields["name"].lower())
             new_key = f"c:{record.id}:{fields['name'].lower()}"
             added.setdefault(column.name.lower(), (fields["name"], new_key))
             added.setdefault(fields["name"].lower(), (fields["name"], new_key))

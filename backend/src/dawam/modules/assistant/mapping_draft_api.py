@@ -38,6 +38,15 @@ class MappingDraftJob(BaseModel):
     suggestions: int | None = Field(
         description="Suggestions the run left in Mappings > Suggested; null until it succeeded."
     )
+    skipped: int | None = Field(
+        default=None,
+        description="Branches, rules or tables the run skipped (listed under Skipped); null "
+        "until it succeeded.",
+    )
+    outcome: str | None = Field(
+        default=None,
+        description='The status line, e.g. "3 suggestions, 1 skipped."; null until it succeeded.',
+    )
     tables: list[str] | None = Field(
         description="A table run's tables, as `layer.name`; null for the whole Layer."
     )
@@ -77,6 +86,10 @@ def _out(job: Job) -> MappingDraftJob:
         status=job.status,  # type: ignore[arg-type]  # the jobs table's CHECK values
         error=job.error,
         suggestions=_int(result.get("suggestions")) if job.status == "succeeded" else None,
+        skipped=_int(result.get("skipped")) if job.status == "succeeded" else None,
+        outcome=str(result["outcome"])
+        if job.status == "succeeded" and result.get("outcome")
+        else None,
         tables=[str(t) for t in tables] if tables else None,
         done=_int(result.get("done")),
         total=_int(result.get("total")),

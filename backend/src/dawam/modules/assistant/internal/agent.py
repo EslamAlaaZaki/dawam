@@ -220,6 +220,10 @@ NAME_WEIGHT = 3
 """A query word found in a tool's name counts this many times a hit in its description."""
 
 TOOL_KEYWORDS: dict[str, str] = {
+    "start_kpi_auto_link": "link them",
+    "get_score": "healthy health grade design quality",
+    "get_relationships": "tables related relate each other",
+    "draft_core_mappings": "map source",
     "explore_graph": "lineage upstream downstream trace path",
     "evaluate_dw": "design review",
     "run_validation": "validate check",
@@ -404,6 +408,22 @@ class ToolCallRecord:
     content: str | None = None
     """The result as the model received it (cut to the window), kept on the run so a follow-up
     can send it again; ``None`` for a call that produced no model-visible result."""
+
+
+_DATA_TAG = re.compile(r"</?data(?:\s[^>]*)?>")
+CALL_REASON_CHARS = 500
+
+
+def call_line(call: ToolCallRecord) -> str:
+    """A job log's line for a tool call: its name and status and, when it did not succeed,
+    what it answered the model (on one line, cut short), so the log says why."""
+    line = f"{call.name} {call.status}"
+    if call.status == "ok" or not call.content:
+        return line
+    why = " ".join(_DATA_TAG.sub(" ", call.content).split())
+    if len(why) > CALL_REASON_CHARS:
+        why = why[: CALL_REASON_CHARS - 1] + "…"
+    return f"{line}: {why}"
 
 
 @dataclass(frozen=True)

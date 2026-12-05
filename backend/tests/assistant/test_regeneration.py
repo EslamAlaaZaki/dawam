@@ -22,9 +22,7 @@ from tests.assistant.test_generate_dw import (
     dw,
     generate_first,
     provenance,
-    results,
     run,
-    suggested,
     tables,
 )
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
@@ -200,7 +198,7 @@ def test_what_propagation_changes_never_offers_a_regeneration(
 # -- a manual mapping edit -----------------------------------------------------------------
 
 
-def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_only_that_table(
+def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_its_layer(
     app, services, staged, model, fake_llm
 ):
     fact = generate_first(staged, fake_llm)["core.fact_sales"]
@@ -238,27 +236,6 @@ def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_only_that_table(
         .json()["items"]
         if c["status"] == "pending"
     ]
-
-
-# -- a table's regeneration ------------------------------------------------------------------
-
-
-def test_a_table_regeneration_changes_only_that_table(staged, model, fake_llm):
-    dim = generate_first(staged, fake_llm)["core.dim_customer"]
-
-    job = run(
-        staged,
-        fake_llm,
-        [again(staged, name="dim_client"), again(staged, description="A buyer.")],
-        [again(staged, description="A buyer.")],
-        table=dim["id"],
-    )
-
-    assert job["status"] == "succeeded", job["error"]
-    read, refused, _ = results(fake_llm)
-    assert "regenerate_only" in read and "mapping_inputs" in read
-    assert "not_collected" in refused and "limited to core.dim_customer" in refused
-    assert {r["table_id"] for r in suggested(staged)} == {dim["id"]}
 
 
 # -- provenance --------------------------------------------------------------------------------

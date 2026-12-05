@@ -20,21 +20,7 @@ export function useLayerModel(workspaceId: string, layer: DwLayer) {
       : []),
   ];
   const details = useQueries({
-    queries: wanted.map((t) => ({
-      queryKey: ["workspace", workspaceId, "dw-model", "table", t.id],
-      queryFn: async (): Promise<DwTable> => {
-        const { data, error, response } = await client.GET(
-          "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
-          {
-            params: { path: { workspace_id: workspaceId, dw_table_id: t.id } },
-          },
-        );
-        if (error) {
-          throw new ApiError(response.status, error.error);
-        }
-        return data;
-      },
-    })),
+    queries: wanted.map((t) => tableQuery(client, workspaceId, t.id)),
   });
   const failed = own.error ?? details.find((d) => d.error)?.error ?? null;
   const pending =
@@ -43,5 +29,49 @@ export function useLayerModel(workspaceId: string, layer: DwLayer) {
     tables: details.flatMap((d) => (d.data ? [d.data] : [])),
     isPending: pending && !failed,
     error: failed,
+  };
+}
+
+/**
+ * The ids of the tables with a column whose name contains `needle` (already lowercased).
+ * The tables' columns are read only once a search starts, and shared with the diagram.
+ */
+export function useTablesWithColumn(
+  workspaceId: string,
+  tables: readonly { id: string }[],
+  needle: string,
+): ReadonlySet<string> {
+  const client = useApiClient();
+  const details = useQueries({
+    queries: tables.map((t) => ({
+      ...tableQuery(client, workspaceId, t.id),
+      enabled: needle !== "",
+    })),
+  });
+  if (needle === "") {
+    return new Set();
+  }
+  return new Set(
+    details.flatMap((d) =>
+      d.data && d.data.columns.some((c) => c.name.toLowerCase().includes(needle))
+        ? [d.data.id]
+        : [],
+    ),
+  );
+}
+
+function tableQuery(client: ReturnType<typeof useApiClient>, workspaceId: string, id: string) {
+  return {
+    queryKey: ["workspace", workspaceId, "dw-model", "table", id],
+    queryFn: async (): Promise<DwTable> => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
+        { params: { path: { workspace_id: workspaceId, dw_table_id: id } } },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
   };
 }

@@ -12,11 +12,13 @@ import {
   useDeleteKpi,
   useKpiLinks,
   useKpiList,
+  useLinkableColumns,
   useUpdateKpi,
   type Kpi,
   type KpiFeasibility,
   type KpiScope,
 } from "../api/kpis";
+import type { LinkSuggestion } from "../api/kpiAutoLink";
 import { useMembers } from "../api/members";
 import { useSourceSystems, type SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
@@ -62,8 +64,22 @@ import {
   type KpiRow,
   type SystemFilter,
 } from "./KpiDwParts";
-import type { AssistantRequest } from "./assistantRequests";
-import { KpiChecksCallout } from "./KpiChecksCallout";
+import {
+  EditLinks,
+  EditLinksButton,
+  LinkedColumns,
+  LinkStatusBadge,
+  LinksRow,
+  NO_MODEL_TIP,
+} from "./KpiLinksPanel";
+import {
+  AutoLinkButton,
+  AutoLinkStatusBar,
+  LinkSuggestionsTab,
+  SuggestionBlock,
+  useAutoLink,
+  type AutoLink,
+} from "./AutoLink";
 import { KpiSuggestJob } from "./KpiSuggestJob";
 import { DecidedBy } from "./PiiPanel";
 import {
@@ -85,26 +101,46 @@ const CONFLICT_MESSAGE =
 // ---------------------------------------------------------------------------------------
 // The review: tabs, origin, formula and feasibility badges, and their ⓘ tooltips.
 
-type KpiTab = "kpis" | "suggested" | "accepted" | "rejected";
+type KpiTab =
+  "kpis" | "suggested" | "link-suggestions" | "accepted" | "rejected";
 
-const TABS: readonly { tab: KpiTab; label: string; empty: [string, string] }[] = [
-  { tab: "kpis", label: "KPIs", empty: ["No KPIs yet", "Add one, or accept a suggestion."] },
-  {
-    tab: "suggested",
-    label: "Suggested",
-    empty: ["Nothing to review", "New AI suggestions show up here."],
-  },
-  {
-    tab: "accepted",
-    label: "Accepted",
-    empty: ["No accepted suggestions", "Suggestions you accept are listed here."],
-  },
-  {
-    tab: "rejected",
-    label: "Rejected",
-    empty: ["No rejected suggestions", "Rejected and removed suggestions are listed here."],
-  },
-];
+const TABS: readonly { tab: KpiTab; label: string; empty: [string, string] }[] =
+  [
+    {
+      tab: "kpis",
+      label: "KPIs",
+      empty: ["No KPIs yet", "Add one, or accept a suggestion."],
+    },
+    {
+      tab: "suggested",
+      label: "Suggested",
+      empty: ["Nothing to review", "New AI suggestions show up here."],
+    },
+    {
+      tab: "link-suggestions",
+      label: "Link suggestions",
+      empty: [
+        "No link suggestions",
+        "Start Auto-link KPIs to have the AI suggest links for the KPIs that have none.",
+      ],
+    },
+    {
+      tab: "accepted",
+      label: "Accepted",
+      empty: [
+        "No accepted suggestions",
+        "Suggestions you accept are listed here.",
+      ],
+    },
+    {
+      tab: "rejected",
+      label: "Rejected",
+      empty: [
+        "No rejected suggestions",
+        "Rejected and removed suggestions are listed here.",
+      ],
+    },
+  ];
 
 /** Which KPIs a tab holds: the KPIs tab is every live and accepted one. */
 function inTab(kpi: Kpi, tab: KpiTab): boolean {
@@ -124,11 +160,14 @@ const ORIGIN_FILTERS: { origin: OriginFilter; label: string }[] = [
 ];
 
 const matchesOrigin = (kpi: Kpi, origin: OriginFilter) =>
-  origin === "all" || (origin === "manual" ? kpi.origin === "user" : kpi.origin === origin);
+  origin === "all" ||
+  (origin === "manual" ? kpi.origin === "user" : kpi.origin === origin);
 
 const matchesSearch = (kpi: Kpi, query: string) =>
   query === "" ||
-  `${kpi.name}\n${kpi.definition}\n${kpi.owner}`.toLowerCase().includes(query.toLowerCase());
+  `${kpi.name}\n${kpi.definition}\n${kpi.owner}`
+    .toLowerCase()
+    .includes(query.toLowerCase());
 
 const DECISION_VERBS = {
   added: "Added by",
@@ -137,7 +176,10 @@ const DECISION_VERBS = {
   removed: "Removed by",
 } as const;
 
-const FEASIBILITY: Record<KpiFeasibility, { label: string; variant: "success" | "warning" | "neutral" }> = {
+const FEASIBILITY: Record<
+  KpiFeasibility,
+  { label: string; variant: "success" | "warning" | "neutral" }
+> = {
   computable: { label: "Computable", variant: "success" },
   needs_mapping: { label: "Needs mapping", variant: "warning" },
   needs_data: { label: "Needs data", variant: "neutral" },
@@ -173,7 +215,10 @@ const TIPS = {
       </p>
       <TipItems
         items={[
-          [<Badge key="s">Core Banking</Badge>, "A Source System: the KPI uses that system's data only."],
+          [
+            <Badge key="s">Core Banking</Badge>,
+            "A Source System: the KPI uses that system's data only.",
+          ],
           [
             <Badge key="d" variant="accent">
               Data Warehouse
@@ -229,18 +274,68 @@ const TIPS = {
       />
     </>
   ),
-  Feasibility: (
+  Links: (
     <>
       <p className="m-0">
-        <b>Feasibility</b>: can this KPI be calculated from the Data Warehouse now? DAWAM checks
-        the DW columns it uses.
+        <b>Links</b>: how the KPI is tied to the Data Warehouse model.
       </p>
       <TipItems
         items={[
-          [<FeasibilityBadge key="c" feasibility="computable" />, "Every column it needs exists in the DW model and is mapped."],
-          [<FeasibilityBadge key="m" feasibility="needs_mapping" />, "The columns exist, but some are not mapped from the source yet."],
-          [<FeasibilityBadge key="d" feasibility="needs_data" />, "A column it needs is not in the DW model."],
-          [<Badge key="n">—</Badge>, "Not checked yet: the KPI has no DW links (words only)."],
+          [
+            <LinkStatusBadge key="s" kpi={{ link_status: "supported" }} />,
+            "Linked to at least one measure in Core or Mart.",
+          ],
+          [
+            <LinkStatusBadge
+              key="m"
+              kpi={{ link_status: "supported", feasibility: "needs_mapping" }}
+            />,
+            "Linked, but a column it reads isn't mapped yet.",
+          ],
+          [
+            <LinkStatusBadge key="r" kpi={{ link_status: "needs_redesign" }} />,
+            "Marked: the data is in a Source System, but Core or Mart needs a redesign to model it.",
+          ],
+          [
+            <LinkStatusBadge key="d" kpi={{ link_status: "not_in_sources" }} />,
+            "Marked: no Source System has the data.",
+          ],
+          [
+            <LinkStatusBadge key="n" kpi={{ link_status: "not_linked" }} />,
+            "No links to the model yet. Use Edit links in the KPI's panel.",
+          ],
+          [
+            <Badge key="x">—</Badge>,
+            "The Data Warehouse has no Core or Mart tables yet.",
+          ],
+        ]}
+      />
+    </>
+  ),
+  Feasibility: (
+    <>
+      <p className="m-0">
+        <b>Feasibility</b>: can this KPI be calculated from the Data Warehouse
+        now? DAWAM checks the DW columns it uses.
+      </p>
+      <TipItems
+        items={[
+          [
+            <FeasibilityBadge key="c" feasibility="computable" />,
+            "Every column it needs exists in the DW model and is mapped.",
+          ],
+          [
+            <FeasibilityBadge key="m" feasibility="needs_mapping" />,
+            "The columns exist, but some are not mapped from the source yet.",
+          ],
+          [
+            <FeasibilityBadge key="d" feasibility="needs_data" />,
+            "A column it needs is not in the DW model.",
+          ],
+          [
+            <Badge key="n">—</Badge>,
+            "Not checked yet: the KPI has no DW links (words only).",
+          ],
         ]}
       />
     </>
@@ -258,7 +353,13 @@ function Head({ children }: { children: string }) {
   );
 }
 
-function Decision({ kpi, names }: { kpi: Kpi; names: ReadonlyMap<string, string> }) {
+function Decision({
+  kpi,
+  names,
+}: {
+  kpi: Kpi;
+  names: ReadonlyMap<string, string>;
+}) {
   if (!kpi.decision) return <Dash />;
   return (
     <DecidedBy
@@ -275,6 +376,8 @@ interface KpiActionHandlers {
   onDelete: (kpi: Kpi) => void;
   onDecide: (kpi: KpiRow, action: "accept" | "reject") => void;
   pending: boolean;
+  /** Owners and editors: the row's Auto-link button (the KPIs tab only). */
+  autoLink?: { auto: AutoLink; onOpenSuggestions: () => void };
 }
 
 /** What owners and editors can do to one KPI: Reject / Accept a suggestion, Accept a
@@ -325,20 +428,40 @@ function KpiActions({
   }
   if (compact) {
     return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label={`Actions for ${kpi.name}`}>
-            <MoreHorizontal aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => handlers.onEdit(kpi)}>Edit</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="danger" onSelect={() => handlers.onDelete(kpi)}>
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <>
+        {handlers.autoLink && !isRuleSuggestion(kpi) && (
+          <AutoLinkButton
+            auto={handlers.autoLink.auto}
+            kpiId={kpi.id}
+            size="sm"
+            onOpenSuggestions={handlers.autoLink.onOpenSuggestions}
+          />
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Actions for ${kpi.name}`}
+            >
+              <MoreHorizontal aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => handlers.onEdit(kpi)}>
+              Edit
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="danger"
+              onSelect={() => handlers.onDelete(kpi)}
+            >
+              Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>
     );
   }
   return (
@@ -364,7 +487,15 @@ function KpiActions({
   );
 }
 
-function StatCard({ label, value, sub }: { label: string; value: number; sub: string }) {
+function StatCard({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: number;
+  sub: string;
+}) {
   return (
     <div className="rounded-pill border border-border bg-surface-raised px-3.5 py-3">
       <div className="text-xs font-medium text-subtle-foreground">{label}</div>
@@ -390,7 +521,6 @@ export function KpiCatalog({
   description,
   hideTitle = false,
   systemName = "Data Warehouse",
-  onAsk,
 }: {
   workspace: Workspace;
   scope: KpiScope;
@@ -401,8 +531,6 @@ export function KpiCatalog({
   hideTitle?: boolean;
   /** The Source System the KPIs are documented under; "Data Warehouse" when omitted. */
   systemName?: string;
-  /** Asks the assistant; given, the Data Warehouse's KPI check failures show above the list. */
-  onAsk?: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
   const canEdit = allows(workspace, "kpi.edit");
   // Owners and editors see every tab, archived too; they change KPIs only while active.
@@ -412,6 +540,9 @@ export function KpiCatalog({
   const kpis = useKpiList(workspace.id, scope, canSee ? "all" : "catalog");
   const decide = useDecideKpi(workspace.id);
   const decideRule = useDecideRuleSuggestion(workspace.id);
+  // Until Core or Mart has a table there is nothing to link to (no list yet: assume there is).
+  const linkable = useLinkableColumns(workspace.id, true);
+  const noModel = linkable.isSuccess && linkable.data.length === 0;
   const sourceSystems = useSourceSystems(workspace.id);
   const systems = sourceSystems.data ?? [];
   const members = useMembers(workspace.id);
@@ -422,8 +553,21 @@ export function KpiCatalog({
   // A chat's suggested KPIs link here with `tab=suggested`.
   const searchParams = useSearchParams();
   const linkedTab = searchParams.get("tab");
-  const [tab, setTab] = useState<KpiTab>(linkedTab === "suggested" ? "suggested" : "kpis");
+  const [tab, setTab] = useState<KpiTab>(
+    linkedTab === "suggested" || linkedTab === "link-suggestions"
+      ? linkedTab
+      : "kpis",
+  );
   const shownTab: KpiTab = canSee ? tab : "kpis";
+  // Auto-link: owners and editors, in an active Workspace.
+  const autoLinkOn = canEdit && canSee;
+  const auto = useAutoLink(workspace.id, autoLinkOn, noModel);
+  // A Source System's page shows only its KPIs' suggestions; the Data Warehouse page all.
+  const linkSuggestions = workspaceWide
+    ? auto.suggestions
+    : auto.suggestions.filter((s) => s.source_system_id === scope.systemId);
+  // The KPI whose side panel's Edit links starts from Auto-link's suggestion.
+  const [prefillId, setPrefillId] = useState<string | null>(null);
   const [origin, setOrigin] = useState<OriginFilter>("all");
   const [systemFilter, setSystemFilter] = useState<SystemFilter>("all");
   const [query, setQuery] = useState("");
@@ -431,13 +575,20 @@ export function KpiCatalog({
   // A failed KPI check links here with `kpi`: that KPI opens.
   const [openId, setOpenId] = useState<string | null>(searchParams.get("kpi"));
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The KPI whose side panel opens straight in Edit links mode (from the Edit KPI form).
+  // The KPI Checks page's Edit links opens it that way too (`links=1`).
+  const [linksForId, setLinksForId] = useState<string | null>(
+    searchParams.get("links") === "1" ? searchParams.get("kpi") : null,
+  );
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // A rule suggestion is not a stored KPI: it is a row of Suggested (open) or Rejected.
   const all: KpiRow[] = useMemo(
     () => [
       ...(kpis.data?.kpis ?? []),
-      ...(kpis.data?.ruleSuggestions ?? []).map((s) => ruleSuggestionRow(workspace.id, s)),
+      ...(kpis.data?.ruleSuggestions ?? []).map((s) =>
+        ruleSuggestionRow(workspace.id, s),
+      ),
       ...(kpis.data?.rejectedRuleSuggestions ?? []).map((s) =>
         ruleSuggestionRow(workspace.id, s, s),
       ),
@@ -449,11 +600,17 @@ export function KpiCatalog({
     () => [...new Set(all.map((k) => k.owner.trim()).filter(Boolean))].sort(),
     [all],
   );
-  const count = (t: KpiTab) => all.filter((k) => inTab(k, t)).length;
+  const count = (t: KpiTab) =>
+    t === "link-suggestions"
+      ? linkSuggestions.length
+      : all.filter((k) => inTab(k, t)).length;
   const catalog = all.filter((k) => inTab(k, "kpis"));
   const inShownTab = all.filter((k) => inTab(k, shownTab));
   const rows = inShownTab.filter(
-    (k) => matchesOrigin(k, origin) && matchesSystem(k, systemFilter) && matchesSearch(k, query),
+    (k) =>
+      matchesOrigin(k, origin) &&
+      matchesSystem(k, systemFilter) &&
+      matchesSearch(k, query),
   );
   const current = TABS.find((t) => t.tab === shownTab)!;
   const opened = all.find((k) => k.id === openId) ?? null;
@@ -464,12 +621,28 @@ export function KpiCatalog({
   const decided = (kpi: Kpi, action: "accept" | "reject") => {
     setOpenId(null);
     toast.success(
-      action === "accept" ? `${kpi.name} accepted. It is now in KPIs.` : `${kpi.name} rejected.`,
+      action === "accept"
+        ? `${kpi.name} accepted. It is now in KPIs.`
+        : `${kpi.name} rejected.`,
     );
+  };
+
+  const openSuggestions = () => {
+    setTab("link-suggestions");
+    setOpenId(null);
+  };
+  const editSuggestion = (kpiId: string) => {
+    setOpenId(kpiId);
+    setLinksForId(kpiId);
+    setPrefillId(kpiId);
   };
 
   const handlers: KpiActionHandlers = {
     pending: decide.isPending || decideRule.isPending,
+    autoLink:
+      autoLinkOn && shownTab === "kpis"
+        ? { auto, onOpenSuggestions: openSuggestions }
+        : undefined,
     onEdit: (kpi) => {
       setOpenId(null);
       setEditingId(kpi.id);
@@ -480,20 +653,29 @@ export function KpiCatalog({
     },
     onDecide: (kpi, action) =>
       kpi.ruleKey !== undefined
-        ? decideRule.mutate({ key: kpi.ruleKey, action }, { onSuccess: () => decided(kpi, action) })
-        : decide.mutate({ kpiId: kpi.id, action }, { onSuccess: () => decided(kpi, action) }),
+        ? decideRule.mutate(
+            { key: kpi.ruleKey, action },
+            { onSuccess: () => decided(kpi, action) },
+          )
+        : decide.mutate(
+            { kpiId: kpi.id, action },
+            { onSuccess: () => decided(kpi, action) },
+          ),
   };
 
   const suggestedTab = shownTab === "suggested";
+  // The KPIs tab shows how each KPI is linked to the model instead of who decided on it.
+  const kpisTab = shownTab === "kpis";
   const heads = [
     "Name",
     ...(workspaceWide ? ["Documented under"] : []),
     "Origin",
     suggestedTab ? "Feasibility" : "Formula",
     "Unit",
+    ...(kpisTab ? ["Links"] : []),
     "Owner",
     "Refresh",
-    suggestedTab ? "Why suggested" : "Decision",
+    ...(kpisTab ? [] : [suggestedTab ? "Why suggested" : "Decision"]),
   ];
 
   const openOnEnter = (kpi: KpiRow) => (event: KeyboardEvent) => {
@@ -509,12 +691,26 @@ export function KpiCatalog({
           <h3 id="folder-title" className={hideTitle ? "sr-only" : h3Classes}>
             {title}
           </h3>
-          {description && <p className="m-0 text-sm text-muted-foreground">{description}</p>}
+          {description && (
+            <p className="m-0 text-sm text-muted-foreground">{description}</p>
+          )}
         </div>
+        {autoLinkOn && (
+          <AutoLinkButton
+            auto={auto}
+            kpiId={null}
+            label="Auto-link KPIs"
+            onOpenSuggestions={openSuggestions}
+          />
+        )}
         {canEdit && canSee && (scope.systemId || workspaceWide) && (
           <KpiSuggestJob
             workspaceId={workspace.id}
-            scope={scope.systemId ? { systemId: scope.systemId } : { dataWarehouse: true }}
+            scope={
+              scope.systemId
+                ? { systemId: scope.systemId }
+                : { dataWarehouse: true }
+            }
             kpis={kpis.data?.kpis ?? []}
             disabled={workspace.status !== "active"}
             onSuggested={() => {
@@ -529,20 +725,30 @@ export function KpiCatalog({
             {workspaceWide ? "Add cross-system KPI" : "Add KPI"}
           </Button>
         )}
+        {autoLinkOn && (
+          <AutoLinkStatusBar
+            auto={auto}
+            kpis={catalog}
+            onOpenSuggestions={openSuggestions}
+          />
+        )}
       </div>
-      {workspaceWide && onAsk && (
-        <KpiChecksCallout
-          workspace={workspace}
-          onOpenKpi={setOpenId}
-          onAsk={onAsk}
-        />
-      )}
       {kpis.isSuccess && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div
+          className={cn(
+            "grid grid-cols-2 gap-3",
+            canSee ? "lg:grid-cols-5" : "lg:grid-cols-3",
+          )}
+        >
           <StatCard
             label="KPIs"
             value={catalog.length}
             sub={`${catalog.filter((k) => k.origin === "user").length} added by hand`}
+          />
+          <StatCard
+            label="Linked"
+            value={catalog.filter((k) => k.link_count > 0).length}
+            sub={`of ${catalog.length} KPIs`}
           />
           <StatCard
             label="With formula SQL"
@@ -557,20 +763,42 @@ export function KpiCatalog({
             />
           )}
           {canSee && (
-            <StatCard label="Rejected" value={count("rejected")} sub="incl. removed suggestions" />
+            <StatCard
+              label="Rejected"
+              value={count("rejected")}
+              sub="incl. removed suggestions"
+            />
           )}
         </div>
       )}
       <div className="flex flex-wrap items-center gap-3 border-b border-border">
-        <Tabs value={shownTab} onValueChange={(value) => setTab(value as KpiTab)}>
+        <Tabs
+          value={shownTab}
+          onValueChange={(value) => setTab(value as KpiTab)}
+        >
           <TabsList className="border-b-0 px-0">
-            {TABS.filter((t) => canSee || t.tab === "kpis").map((t) => (
-              <TabsTrigger key={t.tab} value={t.tab} className="flex items-center gap-1.5 text-sm">
+            {TABS.filter(
+              (t) =>
+                (canSee || t.tab === "kpis") &&
+                (autoLinkOn || t.tab !== "link-suggestions"),
+            ).map((t) => (
+              <TabsTrigger
+                key={t.tab}
+                value={t.tab}
+                className="flex items-center gap-1.5 text-sm"
+              >
                 {t.label}
-                {t.tab === "suggested" && count("suggested") > 0 && (
-                  <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                {(t.tab === "suggested"
+                  ? count("suggested")
+                  : t.tab === "link-suggestions"
+                    ? count(t.tab)
+                    : 0) > 0 && (
+                  <span
+                    aria-hidden
+                    className="size-1.5 rounded-full bg-warning"
+                  />
                 )}
-                {kpis.isSuccess && (
+                {(kpis.isSuccess || t.tab === "link-suggestions") && (
                   <span className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums">
                     {count(t.tab)}
                   </span>
@@ -581,7 +809,11 @@ export function KpiCatalog({
         </Tabs>
         <div className="ms-auto flex flex-wrap items-center gap-1 pb-1.5">
           {workspaceWide && (
-            <SystemFilterSelect value={systemFilter} systems={systems} onChange={setSystemFilter} />
+            <SystemFilterSelect
+              value={systemFilter}
+              systems={systems}
+              onChange={setSystemFilter}
+            />
           )}
           <Input
             type="search"
@@ -591,8 +823,14 @@ export function KpiCatalog({
             onChange={(event) => setQuery(event.target.value)}
             className="h-7 w-52 max-w-full text-sm"
           />
-          <div role="group" aria-label="Filter by origin" className="flex gap-1">
-            {ORIGIN_FILTERS.filter((f) => workspaceWide || f.origin !== "rule").map((f) => (
+          <div
+            role="group"
+            aria-label="Filter by origin"
+            className="flex gap-1"
+          >
+            {ORIGIN_FILTERS.filter(
+              (f) => workspaceWide || f.origin !== "rule",
+            ).map((f) => (
               <Button
                 key={f.origin}
                 type="button"
@@ -622,17 +860,34 @@ export function KpiCatalog({
       {decide.isError && <ErrorText>{decide.error.message}</ErrorText>}
       {decideRule.isError && <ErrorText>{decideRule.error.message}</ErrorText>}
       {kpis.isPending && <Loading label="Loading KPIs…" className="p-0" />}
-      {kpis.isError && <ErrorText>Could not load the KPIs: {kpis.error.message}</ErrorText>}
-      {kpis.isSuccess && rows.length === 0 && (
-        <EmptyState title={inShownTab.length ? "No matches" : current.empty[0]}>
-          {inShownTab.length
-            ? "No KPI here matches the search or filter."
-            : workspaceWide && shownTab === "suggested"
-              ? "New AI and rule suggestions show up here."
-              : current.empty[1]}
-        </EmptyState>
+      {kpis.isError && (
+        <ErrorText>Could not load the KPIs: {kpis.error.message}</ErrorText>
       )}
-      {kpis.isSuccess && rows.length > 0 && (
+      {autoLinkOn && shownTab === "link-suggestions" && (
+        <LinkSuggestionsTab
+          workspaceId={workspace.id}
+          systemId={workspaceWide ? null : (scope.systemId ?? null)}
+          canEdit={canEdit}
+          suggestions={linkSuggestions}
+          onDelete={setDeletingId}
+          systems={systems}
+          onEdit={editSuggestion}
+        />
+      )}
+      {kpis.isSuccess &&
+        shownTab !== "link-suggestions" &&
+        rows.length === 0 && (
+          <EmptyState
+            title={inShownTab.length ? "No matches" : current.empty[0]}
+          >
+            {inShownTab.length
+              ? "No KPI here matches the search or filter."
+              : workspaceWide && shownTab === "suggested"
+                ? "New AI and rule suggestions show up here."
+                : current.empty[1]}
+          </EmptyState>
+        )}
+      {kpis.isSuccess && shownTab !== "link-suggestions" && rows.length > 0 && (
         <TableCard>
           <Table aria-label={`${current.label} list`}>
             <TableHeader>
@@ -696,20 +951,36 @@ export function KpiCatalog({
                       <FormulaBadge kpi={kpi} />
                     )}
                   </TableCell>
-                  <TableCell className="align-top">{kpi.unit || <Dash />}</TableCell>
-                  <TableCell className="align-top">{kpi.owner || <Dash />}</TableCell>
-                  <TableCell className="align-top">{kpi.refresh_frequency || <Dash />}</TableCell>
-                  <TableCell className="align-top whitespace-normal">
-                    {suggestedTab ? (
-                      <p className="m-0 max-w-64 text-xs text-muted-foreground">
-                        {kpi.rationale ?? "—"}
-                      </p>
-                    ) : (
-                      <Decision kpi={kpi} names={names} />
-                    )}
+                  <TableCell className="align-top">
+                    {kpi.unit || <Dash />}
                   </TableCell>
+                  {kpisTab && (
+                    <TableCell className="align-top">
+                      <LinkStatusBadge kpi={kpi} noModel={noModel} />
+                    </TableCell>
+                  )}
+                  <TableCell className="align-top">
+                    {kpi.owner || <Dash />}
+                  </TableCell>
+                  <TableCell className="align-top">
+                    {kpi.refresh_frequency || <Dash />}
+                  </TableCell>
+                  {!kpisTab && (
+                    <TableCell className="align-top whitespace-normal">
+                      {suggestedTab ? (
+                        <p className="m-0 max-w-64 text-xs text-muted-foreground">
+                          {kpi.rationale ?? "—"}
+                        </p>
+                      ) : (
+                        <Decision kpi={kpi} names={names} />
+                      )}
+                    </TableCell>
+                  )}
                   {canEdit && (
-                    <TableCell className="align-top" onClick={(event) => event.stopPropagation()}>
+                    <TableCell
+                      className="align-top"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       <div className="flex justify-end gap-1.5">
                         <KpiActions kpi={kpi} compact handlers={handlers} />
                       </div>
@@ -726,8 +997,34 @@ export function KpiCatalog({
         kpi={opened}
         names={names}
         systems={systems}
-        actions={opened && canEdit ? <KpiActions kpi={opened} handlers={handlers} /> : null}
-        onClose={() => setOpenId(null)}
+        actions={
+          opened && canEdit ? (
+            <KpiActions kpi={opened} handlers={handlers} />
+          ) : null
+        }
+        noModel={noModel}
+        canEditLinks={
+          canEdit &&
+          opened != null &&
+          inTab(opened, "kpis") &&
+          !isRuleSuggestion(opened)
+        }
+        editingLinks={opened != null && opened.id === linksForId}
+        onEditingLinks={(on) => {
+          setLinksForId(on && opened ? opened.id : null);
+          setPrefillId(null);
+        }}
+        autoLink={
+          autoLinkOn ? { auto, onOpenSuggestions: openSuggestions } : undefined
+        }
+        suggestion={opened ? auto.waiting.get(opened.id) : undefined}
+        prefill={opened != null && opened.id === prefillId}
+        onEditSuggestion={() => opened && editSuggestion(opened.id)}
+        onClose={() => {
+          setOpenId(null);
+          setLinksForId(null);
+          setPrefillId(null);
+        }}
       />
       {canEdit && (
         <AddKpiDialog
@@ -747,6 +1044,13 @@ export function KpiCatalog({
           documentedUnder={documentedUnderOf(editing, systems)}
           owners={owners}
           reload={() => void kpis.refetch()}
+          canEditLinks={inTab(editing, "kpis")}
+          noModel={noModel}
+          onEditLinks={() => {
+            setEditingId(null);
+            setOpenId(editing.id);
+            setLinksForId(editing.id);
+          }}
           open
           onOpenChange={(open) => !open && setEditingId(null)}
         />
@@ -763,7 +1067,13 @@ export function KpiCatalog({
 }
 
 /** A section of the details panel: a small label over its content. */
-function DetailSection({ label, children }: { label: string; children: ReactNode }) {
+function DetailSection({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
   return (
     <div className="flex flex-col gap-1.5">
       <p className="m-0 text-xs font-medium text-subtle-foreground">{label}</p>
@@ -779,6 +1089,14 @@ function KpiDetails({
   names,
   systems,
   actions,
+  canEditLinks,
+  noModel,
+  editingLinks,
+  onEditingLinks,
+  autoLink,
+  suggestion,
+  prefill,
+  onEditSuggestion,
   onClose,
 }: {
   workspaceId: string;
@@ -786,145 +1104,254 @@ function KpiDetails({
   names: ReadonlyMap<string, string>;
   systems: readonly SourceSystem[];
   actions: ReactNode;
+  /** Owners and editors, on a KPI of the KPIs tab (live or accepted), in an active Workspace. */
+  canEditLinks: boolean;
+  /** Core and Mart have no tables yet: links cannot be edited. */
+  noModel: boolean;
+  /** The panel is in Edit links mode (it can start there, from the Edit KPI form). */
+  editingLinks: boolean;
+  onEditingLinks: (editing: boolean) => void;
+  /** Owners and editors: Auto-link, and the suggestion waiting for this KPI. */
+  autoLink?: { auto: AutoLink; onOpenSuggestions: () => void };
+  suggestion?: LinkSuggestion;
+  /** Edit links starts from the suggestion. */
+  prefill: boolean;
+  onEditSuggestion: () => void;
   onClose: () => void;
 }) {
+  // A KPI of the KPIs tab shows the "Linked columns" section; others keep their plain list.
+  const inCatalog = kpi != null && inTab(kpi, "kpis") && !isRuleSuggestion(kpi);
   // A rule suggestion is not stored yet: it brings its columns with it.
   const links = useKpiLinks(
     workspaceId,
     kpi?.id ?? "",
     kpi != null && kpi.link_count > 0 && !isRuleSuggestion(kpi),
   );
+  // A KPI without links shows none, whatever an earlier read left in the cache.
+  const linked = kpi != null && kpi.link_count > 0 ? (links.data ?? []) : [];
 
   return (
-    <Sheet open={kpi != null} onOpenChange={(open) => !open && onClose()}>
+    <Sheet
+      open={kpi != null}
+      onOpenChange={(open) => {
+        if (!open) {
+          onEditingLinks(false);
+          onClose();
+        }
+      }}
+    >
       {kpi && (
         <SheetContent side="right" className="bg-surface-raised">
           <header className="flex items-start gap-3 border-b border-border px-5 py-4">
             <div className="min-w-0 flex-1">
-              <SheetTitle className="text-lg font-semibold">{kpi.name}</SheetTitle>
-              <SheetDescription className="sr-only">KPI details</SheetDescription>
+              <SheetTitle className="text-lg font-semibold">
+                {kpi.name}
+              </SheetTitle>
+              <SheetDescription
+                className={
+                  editingLinks
+                    ? "m-0 text-xs text-subtle-foreground"
+                    : "sr-only"
+                }
+              >
+                {editingLinks
+                  ? `${documentedUnderOf(kpi, systems)} · Edit links`
+                  : "KPI details"}
+              </SheetDescription>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 <OriginBadge origin={kpi.origin} />
-                {kpi.review_state === "suggested" && <Badge variant="warning">Suggested</Badge>}
+                {kpi.review_state === "suggested" && (
+                  <Badge variant="warning">Suggested</Badge>
+                )}
                 {kpi.review_state === "rejected" && <Badge>Rejected</Badge>}
-                {kpi.feasibility && <FeasibilityBadge feasibility={kpi.feasibility} />}
+                {kpi.feasibility && (
+                  <FeasibilityBadge feasibility={kpi.feasibility} />
+                )}
               </div>
             </div>
             <SheetClose asChild>
-              <Button type="button" variant="ghost" size="icon" aria-label="Close">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close"
+              >
                 <X aria-hidden />
               </Button>
             </SheetClose>
           </header>
-          <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-            {kpi.origin === "ai" && kpi.rationale && (
-              <div aria-label="AI rationale" className="rounded-lg bg-ai-subtle px-3 py-2.5 text-sm">
-                <span className="mb-0.5 block text-xs font-medium text-primary">
-                  Why the AI suggested it
-                </span>
-                {kpi.rationale}
-              </div>
-            )}
-            {kpi.based_on.length > 0 && (
-              <DetailSection label="Based on">
-                <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                  {kpi.based_on.map((table) => (
-                    <li key={table} className={cn(monoClasses, "text-xs")}>
-                      {table}
-                    </li>
-                  ))}
-                </ul>
-              </DetailSection>
-            )}
-            <DetailSection label="Definition">{kpi.definition || <Dash />}</DetailSection>
-            <DetailSection label="Formula in words">{kpi.formula_text || <Dash />}</DetailSection>
-            <DetailSection label="Formula SQL">
-              {kpi.formula_sql ? (
-                <code
-                  className={cn(
-                    monoClasses,
-                    "block rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap",
+          {editingLinks && kpi.link_count > 0 && links.isLoading ? (
+            <p className="m-0 px-5 py-4 text-sm text-muted-foreground">
+              Loading…
+            </p>
+          ) : editingLinks ? (
+            <EditLinks
+              workspaceId={workspaceId}
+              kpi={kpi}
+              links={linked}
+              suggestion={prefill ? suggestion : undefined}
+              onDone={() => onEditingLinks(false)}
+            />
+          ) : (
+            <>
+              <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+                {suggestion && inCatalog && (
+                  <SuggestionBlock
+                    workspaceId={workspaceId}
+                    suggestion={suggestion}
+                    onEdit={onEditSuggestion}
+                  />
+                )}
+                {kpi.origin === "ai" && kpi.rationale && (
+                  <div
+                    aria-label="AI rationale"
+                    className="rounded-lg bg-ai-subtle px-3 py-2.5 text-sm"
+                  >
+                    <span className="mb-0.5 block text-xs font-medium text-primary">
+                      Why the AI suggested it
+                    </span>
+                    {kpi.rationale}
+                  </div>
+                )}
+                {inCatalog && (
+                  <LinkedColumns
+                    kpi={kpi}
+                    links={linked}
+                    loading={kpi.link_count > 0 && links.isLoading}
+                    error={links.isError ? links.error : null}
+                    noModel={noModel}
+                  />
+                )}
+                {kpi.based_on.length > 0 && (
+                  <DetailSection label="Based on">
+                    <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                      {kpi.based_on.map((name) => (
+                        <li key={name} className={cn(monoClasses, "text-xs")}>
+                          {name}
+                        </li>
+                      ))}
+                    </ul>
+                  </DetailSection>
+                )}
+                <DetailSection label="Definition">
+                  {kpi.definition || <Dash />}
+                </DetailSection>
+                <DetailSection label="Formula in words">
+                  {kpi.formula_text || <Dash />}
+                </DetailSection>
+                <DetailSection label="Formula SQL">
+                  {kpi.formula_sql ? (
+                    <code
+                      className={cn(
+                        monoClasses,
+                        "block rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap",
+                      )}
+                    >
+                      {kpi.formula_sql}
+                    </code>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      Not set. Owners and editors can add it in Edit KPI.
+                    </span>
                   )}
-                >
-                  {kpi.formula_sql}
-                </code>
-              ) : (
-                <span className="text-muted-foreground">
-                  Not yet. The AI proposes it once the Data Warehouse exists.
-                </span>
-              )}
-            </DetailSection>
-            {kpi.link_count > 0 && (
-              <DetailSection label="Linked DW columns">
-                {kpi.ruleLinks ? (
-                  <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                    {kpi.ruleLinks.map((label) => (
-                      <li key={label} className={cn(monoClasses, "text-xs")}>
-                        {label}
-                      </li>
-                    ))}
-                  </ul>
-                ) : links.isSuccess ? (
-                  <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                    {links.data.map((link) => (
-                      <li key={link.dw_column_id} className={cn(monoClasses, "text-xs")}>
-                        {link.layer}.{link.table_name}.{link.column_name}
-                      </li>
-                    ))}
-                  </ul>
-                ) : links.isError ? (
-                  <ErrorText>Could not load the links: {links.error.message}</ErrorText>
-                ) : (
-                  <span className="text-muted-foreground">Loading…</span>
+                </DetailSection>
+                {!inCatalog && kpi.link_count > 0 && (
+                  <DetailSection label="Linked DW columns">
+                    {kpi.ruleLinks ? (
+                      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                        {kpi.ruleLinks.map((label) => (
+                          <li
+                            key={label}
+                            className={cn(monoClasses, "text-xs")}
+                          >
+                            {label}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : links.isSuccess ? (
+                      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                        {links.data.map((link) => (
+                          <li
+                            key={link.dw_column_id}
+                            className={cn(monoClasses, "text-xs")}
+                          >
+                            {link.layer}.{link.table_name}.{link.column_name}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : links.isError ? (
+                      <ErrorText>
+                        Could not load the links: {links.error.message}
+                      </ErrorText>
+                    ) : (
+                      <span className="text-muted-foreground">Loading…</span>
+                    )}
+                  </DetailSection>
                 )}
-              </DetailSection>
-            )}
-            <DetailList className="m-0 gap-y-2.5 text-sm [&_dd]:m-0 [&_dt]:font-normal [&_dt]:text-subtle-foreground">
-              <dt>Documented under</dt>
-              <dd>
-                <UnderBadge kpi={kpi} systems={systems} />
-              </dd>
-              <dt>Unit</dt>
-              <dd>{kpi.unit || <Dash />}</dd>
-              <dt>Aggregation</dt>
-              <dd>{kpi.aggregation || <Dash />}</dd>
-              <dt>Owner</dt>
-              <dd>{kpi.owner || <Dash />}</dd>
-              <dt>Refresh</dt>
-              <dd>{kpi.refresh_frequency || <Dash />}</dd>
-              <dt>Targets</dt>
-              <dd>
-                {kpi.targets.length ? (
-                  kpi.targets.map((t, i) => (
-                    <div key={i} className="tabular-nums">
-                      {`${t.label}: ${t.value}`}
-                    </div>
-                  ))
-                ) : (
-                  <Dash />
-                )}
-              </dd>
-              {kpi.feasibility && (
-                <>
-                  <dt>
-                    Feasibility
-                    <InfoTip label="Feasibility">{TIPS.Feasibility}</InfoTip>
-                  </dt>
+                <DetailList className="m-0 gap-y-2.5 text-sm [&_dd]:m-0 [&_dt]:font-normal [&_dt]:text-subtle-foreground">
+                  <dt>Documented under</dt>
                   <dd>
-                    <FeasibilityBadge feasibility={kpi.feasibility} />
+                    <UnderBadge kpi={kpi} systems={systems} />
                   </dd>
-                </>
+                  <dt>Unit</dt>
+                  <dd>{kpi.unit || <Dash />}</dd>
+                  <dt>Aggregation</dt>
+                  <dd>{kpi.aggregation || <Dash />}</dd>
+                  <dt>Owner</dt>
+                  <dd>{kpi.owner || <Dash />}</dd>
+                  <dt>Refresh</dt>
+                  <dd>{kpi.refresh_frequency || <Dash />}</dd>
+                  <dt>Targets</dt>
+                  <dd>
+                    {kpi.targets.length ? (
+                      kpi.targets.map((t, i) => (
+                        <div key={i} className="tabular-nums">
+                          {`${t.label}: ${t.value}`}
+                        </div>
+                      ))
+                    ) : (
+                      <Dash />
+                    )}
+                  </dd>
+                  {kpi.feasibility && (
+                    <>
+                      <dt>
+                        Feasibility
+                        <InfoTip label="Feasibility">
+                          {TIPS.Feasibility}
+                        </InfoTip>
+                      </dt>
+                      <dd>
+                        <FeasibilityBadge feasibility={kpi.feasibility} />
+                      </dd>
+                    </>
+                  )}
+                  <dt>Decision</dt>
+                  <dd>
+                    <Decision kpi={kpi} names={names} />
+                  </dd>
+                </DetailList>
+              </div>
+              {(actions || canEditLinks) && (
+                <footer className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
+                  {canEditLinks && autoLink && !suggestion && (
+                    <AutoLinkButton
+                      auto={autoLink.auto}
+                      kpiId={kpi.id}
+                      onOpenSuggestions={autoLink.onOpenSuggestions}
+                    />
+                  )}
+                  {canEditLinks && (
+                    <EditLinksButton
+                      disabled={links.isLoading || links.isError}
+                      tip={noModel ? NO_MODEL_TIP : undefined}
+                      onClick={() => onEditingLinks(true)}
+                    />
+                  )}
+                  {actions}
+                </footer>
               )}
-              <dt>Decision</dt>
-              <dd>
-                <Decision kpi={kpi} names={names} />
-              </dd>
-            </DetailList>
-          </div>
-          {actions && (
-            <footer className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
-              {actions}
-            </footer>
+            </>
           )}
         </SheetContent>
       )}
@@ -1032,7 +1459,9 @@ function DeleteKpiDialog({
         remove.mutate(undefined, {
           onSuccess: () => {
             toast.success(
-              fromSuggestion ? `${kpi.name} moved to Rejected.` : `${kpi.name} deleted.`,
+              fromSuggestion
+                ? `${kpi.name} moved to Rejected.`
+                : `${kpi.name} deleted.`,
             );
             onClose();
           },
@@ -1049,6 +1478,9 @@ function EditKpiDialog({
   documentedUnder,
   owners,
   reload,
+  canEditLinks,
+  noModel,
+  onEditLinks,
   open,
   onOpenChange,
 }: {
@@ -1057,13 +1489,20 @@ function EditKpiDialog({
   documentedUnder: string;
   owners: readonly string[];
   reload: () => void;
+  /** The KPI is in the KPIs tab (live or accepted): its links can be edited. */
+  canEditLinks: boolean;
+  noModel: boolean;
+  /** Closes this form and opens the KPI's side panel in Edit links mode. */
+  onEditLinks: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const update = useUpdateKpi(workspaceId, kpi.id);
   const [problem, setProblem] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   const conflict =
-    update.error instanceof ApiError && update.error.code === "version_conflict";
+    update.error instanceof ApiError &&
+    update.error.code === "version_conflict";
 
   function onSubmit(form: FormData) {
     const fields = readKpiFields(form);
@@ -1114,7 +1553,27 @@ function EditKpiDialog({
             : update.error
       }
     >
-      <KpiFields initial={kpi} owners={owners} />
+      {/* Any edit bubbles up here, so the Edit links button knows there is something to lose. */}
+      <div
+        className="contents"
+        onInput={() => setChanged(true)}
+        onChange={() => setChanged(true)}
+      >
+        <KpiFields
+          initial={kpi}
+          owners={owners}
+          afterFormulaSql={
+            canEditLinks && (
+              <LinksRow
+                kpi={kpi}
+                changed={changed}
+                noModel={noModel}
+                onEdit={onEditLinks}
+              />
+            )
+          }
+        />
+      </div>
     </EntityFormDialog>
   );
 }

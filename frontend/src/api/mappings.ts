@@ -209,6 +209,35 @@ function invalidateMapping(
   ]);
 }
 
+export type UpdateBranchRequest = components["schemas"]["UpdateBranchRequest"];
+
+/**
+ * Change a branch's query (FROM, joins, filters, group by, having); fields left out stay.
+ * Fails with `invalid_mapping` (422) or `version_conflict` (409).
+ */
+export function useUpdateBranch(workspaceId: string, tableId: string, branchId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: UpdateBranchRequest) => {
+      const { data, error, response } = await client.PATCH(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/mapping/branches/{branch_id}",
+        {
+          params: {
+            path: { workspace_id: workspaceId, dw_table_id: tableId, branch_id: branchId },
+          },
+          body,
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    onSuccess: () => invalidateMapping(queryClient, workspaceId, tableId),
+  });
+}
+
 /** Save one column's mapping within a branch; the same errors as the table-level save. */
 export function useSaveBranchColumnMapping(
   workspaceId: string,

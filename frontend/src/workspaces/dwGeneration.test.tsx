@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { DwGenerationState, DwSuggestion } from "../api/dwGeneration";
+import type { DwGenerationState, DwSuggestion, SkippedAction } from "../api/dwGeneration";
 import type { DwTable, DwTableSummary } from "../api/dwModel";
 import type { Notification } from "../api/notifications";
 import type { Me } from "../api/queries";
@@ -166,7 +166,8 @@ const FACT: DwSuggestion = {
 const CONFLICT: DwSuggestion = {
   ...base,
   id: "s3",
-  kind: "conflict",
+  kind: "change",
+  overwrites: "You edited the description after the last run",
   position: 2,
   table_id: CUSTOMER.id,
   table_name: "dim_customer",
@@ -181,8 +182,9 @@ function backend(
   role: WorkspaceRole,
   {
     suggestions = [],
+    skipped = [],
     state = { job: null, blocked: null },
-  }: { suggestions?: DwSuggestion[]; state?: DwGenerationState } = {},
+  }: { suggestions?: DwSuggestion[]; skipped?: SkippedAction[]; state?: DwGenerationState } = {},
   handle: (r: ApiRequest) => Response | undefined = () => undefined,
 ) {
   return (r: ApiRequest) => {
@@ -206,6 +208,8 @@ function backend(
       case `GET ${DW}/generation/core`:
       case `GET ${DW}/generation/mart`:
         return json(state);
+      case `GET ${DW}/skipped-actions`:
+        return json({ items: r.query.layer === "core" ? skipped : [] });
       case `GET ${DW}/suggestions`:
         return json({ items: r.query.layer === "core" ? suggestions : [] });
       case `GET ${DW}/tables`:
@@ -286,11 +290,10 @@ describe("the Model page header", () => {
           blocked: null,
           job: {
             job_id: "j1",
-            title: "Regenerate core.dim_customer",
+            title: "Generate the Core layer",
             status: "running",
             error: null,
             suggestions: null,
-            table: "core.dim_customer",
             created_by: ADA.id,
             created_at: new Date().toISOString(),
             finished_at: null,
@@ -300,8 +303,7 @@ describe("the Model page header", () => {
       `${PATH}?folder=dw/core/model`,
     );
 
-    const strip = await screen.findByText(/Regenerating/);
-    expect(strip.closest("[role=status]")).toHaveTextContent("core.dim_customer");
+    const strip = await screen.findByText(/Generating the Core layer/);
     expect(strip.closest("[role=status]")).toHaveTextContent("Started by you");
   });
 
@@ -342,14 +344,15 @@ describe("the Suggested tab", () => {
     const table = await screen.findByRole("table", { name: "Suggested changes" });
     // The group's header row names the table too; the suggestion's row comes after it.
     const fact = within(table).getAllByRole("row", { name: /fact_visits/ })[1]!;
-    expect(fact).toHaveTextContent("New table");
+    expect(fact).toHaveTextContent("Add");
     expect(fact).toHaveTextContent("dim_branch");
     expect(within(fact).getByRole("button", { name: "Accept" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    const conflict = within(table).getByRole("row", { name: /You edited this/ });
-    expect(conflict).toHaveTextContent("Conflict");
+    const conflict = within(table).getAllByRole("row", { name: /dim_customer/ })[1]!;
+    expect(conflict).toHaveTextContent("Change");
+    expect(screen.queryByRole("button", { name: "Conflicts" })).not.toBeInTheDocument();
     fireEvent.click(conflict);
     expect(await screen.findByText("Your value · edited by you")).toBeInTheDocument();
     expect(screen.getByText("The AI suggests")).toBeInTheDocument();
@@ -387,11 +390,284 @@ describe("the Suggested tab", () => {
   });
 });
 
+const REMOVE: DwSuggestion = {
+  ...base,
+  id: "s4",
+  kind: "remove",
+  position: 3,
+  table_id: "t-region",
+  table_name: "dim_region",
+  table_exists: true,
+  table_kind: "dimension",
+  column_name: null,
+  depends_on: [],
+  removal: {
+    reason: "Region is an attribute of dim_branch.",
+    also_removes: [
+      "Column region_name",
+      "Foreign key core.fact_sales.dim_region_key",
+      "KPI link Deposits by region → core.dim_region.region_name",
+    ],
+  },
+};
+
+const STALE: DwSuggestion = {
+  ...base,
+  id: "s5",
+  kind: "change",
+  position: 4,
+  table_id: CUSTOMER.id,
+  table_name: "dim_customer",
+  table_exists: true,
+  table_kind: "dimension",
+  column_name: "status",
+  depends_on: [],
+  changes: [{ field: "name", current: "status", suggested: "account_status" }],
+  out_of_date: "You changed this column after the run (renamed it to acct_status).",
+};
+
+const SKIPS: SkippedAction[] = [
+  {
+    action: "add_table",
+    target: "core.fact_complaints",
+    reason: "FK contact_key references core.dim_contact, which doesn't exist.",
+    created_at: "2026-12-02T10:00:00Z",
+  },
+  {
+    action: "add_index",
+    target: "core.fact_complaints (contact_key)",
+    reason: "Depends on a skipped action: add_table core.fact_complaints.",
+    created_at: "2026-12-02T10:00:00Z",
+  },
+];
+
+describe("the Suggested tab after a change-only run", () => {
+  const open = `${PATH}?folder=dw/core/model&tab=suggested`;
+
+  it("lists Skipped (N) collapsed at the top, and dismisses it for everyone", async () => {
+    let dismissed = false;
+    const requests = renderApp(
+      backend("editor", { suggestions: [DIM], skipped: SKIPS }, (r) => {
+        if (r.method === "POST" && r.path === `${DW}/skipped-actions/dismiss`) {
+          dismissed = true;
+          return new Response(null, { status: 204 });
+        }
+        if (r.path === `${DW}/skipped-actions` && dismissed) {
+          return json({ items: [] });
+        }
+        return undefined;
+      }),
+      open,
+    );
+
+    const section = await screen.findByRole("region", { name: "Skipped" });
+    const toggle = within(section).getByRole("button", { name: /Skipped \(2\)/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(section).queryByText("core.fact_complaints")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(within(section).getByText("core.fact_complaints")).toBeInTheDocument();
+    expect(within(section).getByText(/Depends on a skipped action/)).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: /Accept/ })).not.toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Dismiss skipped" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Skipped" })).not.toBeInTheDocument(),
+    );
+    expect(
+      requests.some(
+        (r) => r.path === `${DW}/skipped-actions/dismiss` && r.query.layer === "core",
+      ),
+    ).toBe(true);
+  });
+
+  it("hides Skipped when the run skipped nothing", async () => {
+    renderApp(backend("editor", { suggestions: [DIM] }), open);
+
+    await screen.findByRole("table", { name: "Suggested changes" });
+    expect(screen.queryByRole("region", { name: "Skipped" })).not.toBeInTheDocument();
+  });
+
+  it("marks a change that overwrites a member's edit with ⚠, still acceptable", async () => {
+    renderApp(backend("editor", { suggestions: [CONFLICT] }), open);
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    const row = within(table).getAllByRole("row", { name: /dim_customer/ })[1]!;
+    const warning = within(row).getByRole("button", {
+      name: "You edited the description after the last run. Accepting overwrites it.",
+    });
+    fireEvent.focus(warning);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You edited the description after the last run",
+    );
+    expect(within(row).getByRole("button", { name: "Accept" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+
+  it("shows a removal's reason and Also removes, accepted all at once", async () => {
+    const requests = renderApp(
+      backend("editor", { suggestions: [REMOVE] }, (r) =>
+        r.method === "POST" && r.path === `${DW}/suggestions/s4/accept`
+          ? new Response(null, { status: 204 })
+          : undefined,
+      ),
+      open,
+    );
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    const row = within(table).getAllByRole("row", { name: /dim_region/ })[1]!;
+    expect(row).toHaveTextContent("Remove");
+    expect(row).toHaveTextContent("Why: Region is an attribute of dim_branch.");
+    expect(row).toHaveTextContent("Also removes");
+    // As the prototype groups them: FKs by name, the rest counted, KPI links by KPI.
+    expect(within(row).getByText("fact_sales.dim_region_key (FK)")).toBeInTheDocument();
+    expect(within(row).getByText("1 column")).toBeInTheDocument();
+    expect(within(row).getByText("1 KPI link: Deposits by region")).toBeInTheDocument();
+    expect(row).toHaveTextContent("The table goes to the Deleted list");
+    fireEvent.click(within(row).getByRole("button", { name: "Accept all 4" }));
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.path === `${DW}/suggestions/s4/accept`)).toBe(true),
+    );
+  });
+
+  it("shows an Out of date row's reason with only Reject", async () => {
+    renderApp(backend("editor", { suggestions: [STALE] }), open);
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    const row = within(table).getAllByRole("row", { name: /status/ })[0]!;
+    expect(row).toHaveTextContent("Out of date");
+    expect(row).toHaveTextContent("renamed it to acct_status");
+    expect(within(row).queryByRole("button", { name: /Accept/ })).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  });
+
+  it("names a merged rename and change Rename + Change", async () => {
+    const merged: DwSuggestion = {
+      ...STALE,
+      out_of_date: null,
+      changes: [...STALE.changes, { field: "description", current: "", suggested: "Its status." }],
+    };
+    renderApp(backend("editor", { suggestions: [merged] }), open);
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    expect(within(table).getAllByRole("row", { name: /status/ })[0]).toHaveTextContent(
+      "Rename + Change",
+    );
+  });
+
+  it("ends a run's status line with its outcome", async () => {
+    renderApp(
+      backend("editor", {
+        state: {
+          blocked: null,
+          job: {
+            job_id: "j-outcome",
+            title: "Generate the Core layer",
+            status: "succeeded",
+            error: null,
+            suggestions: 0,
+            skipped: 0,
+            outcome: "No changes suggested. 2 KPIs not covered: Churn, Deposits",
+            created_by: ADA.id,
+            created_at: "2026-12-02T10:00:00Z",
+            finished_at: "2026-12-02T10:04:00Z",
+          },
+        },
+      }),
+      `${PATH}?folder=dw/core/model`,
+    );
+
+    expect(
+      await screen.findByText("No changes suggested. 2 KPIs not covered: Churn, Deposits"),
+    ).toBeInTheDocument();
+  });
+
+  it("ends a run with suggestions with the KPIs not covered", async () => {
+    renderApp(
+      backend("editor", {
+        suggestions: [DIM],
+        state: {
+          blocked: null,
+          job: {
+            job_id: "j-kpis",
+            title: "Generate the Core layer",
+            status: "succeeded",
+            error: null,
+            suggestions: 1,
+            skipped: 2,
+            outcome: "1 suggestion, 2 skipped. 1 KPI not covered: Churn",
+            created_by: ADA.id,
+            created_at: "2026-12-02T10:00:00Z",
+            finished_at: "2026-12-02T10:04:00Z",
+          },
+        },
+      }),
+      `${PATH}?folder=dw/core/model`,
+    );
+
+    const strip = await screen.findByText(/1 KPI not covered: Churn/);
+    expect(strip).toHaveTextContent("1 suggestion, 2 skipped.");
+    expect(strip).not.toHaveTextContent("No changes suggested");
+    const status = strip.closest("[role=status]")!;
+    expect(status).toHaveTextContent("Core generation finished");
+    expect(status).toHaveTextContent("Churn · 4 min");
+  });
+
+  it("filters Removals, and has no Conflicts filter", async () => {
+    renderApp(backend("editor", { suggestions: [DIM, REMOVE] }), open);
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    const show = screen.getByRole("group", { name: "Show" });
+    expect(within(show).queryByRole("button", { name: /Conflicts/ })).not.toBeInTheDocument();
+    fireEvent.click(within(show).getByRole("button", { name: /Removals/ }));
+    expect(within(table).queryAllByRole("row", { name: /core.dim_branch/ })).toHaveLength(0);
+    expect(within(table).getAllByRole("row", { name: /dim_region/ }).length).toBeGreaterThan(0);
+  });
+
+  it("keeps Skipped after a reject or an accept", async () => {
+    const requests = renderApp(
+      backend("editor", { suggestions: [DIM, REMOVE], skipped: SKIPS }, (r) =>
+        r.method === "POST" && r.path === `${DW}/suggestions/s1/reject`
+          ? json({ removed: ["s1"] })
+          : r.method === "POST" && r.path === `${DW}/suggestions/s4/accept`
+            ? new Response(null, { status: 204 })
+            : undefined,
+      ),
+      open,
+    );
+
+    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    await screen.findByRole("region", { name: "Skipped" });
+    const dim = within(table).getAllByRole("row", { name: /dim_branch/ })[1]!;
+    fireEvent.click(within(dim).getByRole("button", { name: "Reject" }));
+    await waitFor(() =>
+      expect(requests.some((r) => r.path === `${DW}/suggestions/s1/reject`)).toBe(true),
+    );
+    expect(screen.getByRole("region", { name: "Skipped" })).toBeInTheDocument();
+
+    const region = within(table).getAllByRole("row", { name: /dim_region/ })[1]!;
+    fireEvent.click(within(region).getByRole("button", { name: "Accept all 4" }));
+    await waitFor(() =>
+      expect(requests.some((r) => r.path === `${DW}/suggestions/s4/accept`)).toBe(true),
+    );
+    expect(screen.getByRole("region", { name: "Skipped" })).toBeInTheDocument();
+  });
+
+  it("has no Regenerate this table", async () => {
+    renderApp(backend("editor", { suggestions: [CONFLICT] }), `${PATH}?folder=dw/core/model`);
+
+    await screen.findByRole("region", { name: "Table dim_customer" });
+    expect(screen.queryByText(/Regenerate this table/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Regenerate/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("where a notification leads", () => {
   const note = (ref_type: string, ref_id: string | null = "x") =>
     ({ ref_type, ref_id }) as Notification;
 
-  it("opens a Layer's Suggested tab, or the table to regenerate", () => {
+  it("opens a Layer's Suggested tab, or the table whose mapping changed", () => {
     expect(notificationHref(note("dw_mart_suggestions"), "w")).toBe(
       "/workspaces/w?folder=dw/mart/model&tab=suggested",
     );

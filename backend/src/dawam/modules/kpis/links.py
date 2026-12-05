@@ -9,6 +9,7 @@ Layer that holds the measure. All functions run in the caller's session.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Sequence
 
@@ -25,7 +26,6 @@ from dawam.modules.warehouse import (
     SchemaTable,
     clear_kpi_edges,
     describe_columns,
-    mart_columns_reading,
     read_schema,
     replace_kpi_edges,
 )
@@ -112,13 +112,23 @@ def validate_formula(schema: DwSchema | None, sql: str) -> None:
         raise _refused("The formula does not fit the DW Schema: " + "; ".join(shown) + ".")
 
 
+def schema_version(schema: DwSchema | None) -> str:
+    """A fingerprint of the Core and Mart tables and columns a suggestion was made against."""
+    digest = hashlib.sha256()
+    for table in schema.tables if schema is not None else ():
+        digest.update(f"{table.id}|{table.layer}|{table.name}|{table.kind}\n".encode())
+        for c in table.columns:
+            digest.update(f"{c.id}|{c.name}|{c.role}|{c.additivity}\n".encode())
+    return digest.hexdigest()
+
+
 def check_links(
     db: Session, workspace_id: uuid.UUID, column_ids: Sequence[uuid.UUID]
 ) -> list[SchemaColumn]:
     """The columns to link, in Layer, table and position order. 404 ``not_set_up`` when
-    there is no Data Warehouse; 422 ``invalid_kpi_link`` for more than ``MAX_LINKS``, a column
-    that is not a Core or Mart column of the Data Warehouse, or a Core column a Mart column
-    is already mapped from (link the Mart column)."""
+    there is no Data Warehouse; 422 ``invalid_kpi_link`` for more than ``MAX_LINKS`` or a
+    column that is not a Core or Mart column of the Data Warehouse. A Core column a Mart
+    column is mapped from is a valid link: the Mart table may lack the KPI's breakdown."""
     ids = list(dict.fromkeys(column_ids))
     if not ids:
         return []
@@ -133,16 +143,6 @@ def check_links(
             "invalid_kpi_link",
             "A KPI links to Core or Mart columns of the Data Warehouse.",
             {"missing": [str(i) for i in ids if i not in {c.id for c in found}]},
-        )
-    higher = mart_columns_reading(db, [c.id for c in found if c.layer == "core"])
-    if higher:
-        named = ", ".join(
-            f"{c.table_name}.{c.name} (use {higher[c.id]})" for c in found if c.id in higher
-        )
-        raise ApiError(
-            422,
-            "invalid_kpi_link",
-            f"Link the highest Layer that holds the measure: {named}.",
         )
     return found
 

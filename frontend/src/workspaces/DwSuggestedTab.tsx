@@ -1,6 +1,14 @@
 "use client";
 
-import { ArrowRight, CalendarDays, Check, ChevronRight, Search, Table2, X } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  Check,
+  ChevronRight,
+  Search,
+  Table2,
+  X,
+} from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
 import {
@@ -23,26 +31,46 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { LAYER_LABELS } from "./ModelDialogs";
 import { EmptyState, ErrorText, monoClasses } from "./parts";
+import { LayerSkippedSection, Overwrites } from "./SuggestedParts";
 
 type Kind = DwSuggestion["kind"];
-export type SuggestedFilter = "all" | "new" | "column" | "index" | "change" | "conflict";
+export type SuggestedFilter =
+  "all" | "new" | "column" | "index" | "change" | "remove";
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
 
-const TYPES: Record<Kind, [string, "success" | "neutral" | "warning" | "info"]> = {
-  table: ["New table", "success"],
-  date: ["New table", "success"],
-  column: ["New column", "success"],
-  index: ["New index", "info"],
+type TypeVariant = "success" | "neutral" | "warning" | "danger" | "accent";
+
+const TYPES: Record<Kind, [string, TypeVariant]> = {
+  table: ["Add", "success"],
+  date: ["Add", "success"],
+  column: ["Add", "success"],
+  index: ["Add", "success"],
   change: ["Change", "neutral"],
-  conflict: ["Conflict", "warning"],
+  remove: ["Remove", "danger"],
 };
+
+/** The Change cell's badge: Add, Change, Rename, Rename + Change, Remove, or Out of date. */
+function typeOf(s: DwSuggestion): [string, TypeVariant] {
+  if (s.out_of_date) {
+    return ["Out of date", "warning"];
+  }
+  if (s.kind === "change" && s.changes.some((c) => c.field === "name")) {
+    return [s.changes.length > 1 ? "Rename + Change" : "Rename", "accent"];
+  }
+  return TYPES[s.kind];
+}
 
 const FILTERS: [SuggestedFilter, string][] = [
   ["all", "All"],
@@ -50,7 +78,7 @@ const FILTERS: [SuggestedFilter, string][] = [
   ["column", "New columns"],
   ["index", "Indexes"],
   ["change", "Changes"],
-  ["conflict", "Conflicts"],
+  ["remove", "Removals"],
 ];
 
 const KINDS: Record<string, string> = {
@@ -100,14 +128,27 @@ const FIELDS: Record<string, string> = {
 /** The Change | Object | What changes | Needs | Decision grid. */
 const gridCols =
   "grid grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,2fr)_minmax(0,1fr)_10rem] items-center gap-3";
-/** A new table's indexes, in a row's detail. */
-const indexCols = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,2fr)] items-center gap-3";
-/** A new table's columns, in a row's detail. */
-const miniCols = "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,2fr)] items-center gap-3";
+/** A new table's indexes and columns, in a row's detail: twelve columns, spanned per cell. */
+const miniGrid = "grid grid-cols-12 items-center gap-3";
+/** Index | Columns | Why. */
+const indexSpans = [
+  "col-span-4 min-w-0",
+  "col-span-3 min-w-0",
+  "col-span-5 min-w-0",
+];
+/** Column | Type | Role | Details. */
+const miniSpans = [
+  "col-span-3 min-w-0",
+  "col-span-3 min-w-0",
+  "col-span-2 min-w-0",
+  "col-span-4 min-w-0",
+];
 
 const matchesFilter = (s: DwSuggestion, filter: SuggestedFilter) =>
   filter === "all" ||
-  (filter === "new" ? s.kind === "table" || s.kind === "date" : s.kind === filter);
+  (filter === "new"
+    ? s.kind === "table" || s.kind === "date"
+    : s.kind === filter);
 
 /** How many of each kind, for the result strip. */
 export function suggestionCounts(list: DwSuggestion[]): Record<Kind, number> {
@@ -117,13 +158,13 @@ export function suggestionCounts(list: DwSuggestion[]): Record<Kind, number> {
     column: 0,
     index: 0,
     change: 0,
-    conflict: 0,
+    remove: 0,
   };
   list.forEach((s) => (counts[s.kind] += 1));
   return counts;
 }
 
-/** "2 new tables, the date dimension, 1 change, 1 conflict with your edits". */
+/** "2 new tables, the date dimension, 1 change, 1 removal". */
 export function suggestionSummary(k: Record<Kind, number>): string {
   return (
     [
@@ -132,7 +173,7 @@ export function suggestionSummary(k: Record<Kind, number>): string {
       k.column > 0 && plural(k.column, "new column", "new columns"),
       k.index > 0 && plural(k.index, "new index", "new indexes"),
       k.change > 0 && plural(k.change, "change", "changes"),
-      k.conflict > 0 && `${plural(k.conflict, "conflict", "conflicts")} with your edits`,
+      k.remove > 0 && plural(k.remove, "removal", "removals"),
     ]
       .filter(Boolean)
       .join(", ") || "nothing new"
@@ -145,7 +186,8 @@ const objectName = (s: DwSuggestion) =>
     : `${s.object_layer}.${s.table_name}${s.column_name ? `.${s.column_name}` : ""}`;
 
 /** What a row is about, in its Object cell and where another row needs it. */
-const shortName = (s: DwSuggestion) => s.index?.name ?? s.column_name ?? s.table_name;
+const shortName = (s: DwSuggestion) =>
+  s.index?.name ?? s.column_name ?? s.table_name;
 
 const changeLabel = (s: DwSuggestion) =>
   s.changes.map((c) => FIELDS[c.field] ?? c.field).join(", ");
@@ -153,9 +195,11 @@ const changeLabel = (s: DwSuggestion) =>
 /** How a suggestion is listed when rejecting another one rejects it too. */
 function rowTitle(s: DwSuggestion): string {
   if (s.kind === "table") return `Create ${objectName(s)}`;
-  if (s.kind === "date") return `Create ${objectName(s)} (built-in date dimension)`;
+  if (s.kind === "date")
+    return `Create ${objectName(s)} (built-in date dimension)`;
   if (s.kind === "column") return `Add ${objectName(s)}`;
   if (s.kind === "index") return `Add index ${objectName(s)}`;
+  if (s.kind === "remove") return `Remove ${objectName(s)}`;
   return `${changeLabel(s)} of ${objectName(s)}`;
 }
 
@@ -189,7 +233,11 @@ export function SuggestedTools({
           onChange={(event) => onSearch(event.target.value)}
         />
       </div>
-      <div role="group" aria-label="Show" className="flex gap-0.5 rounded-lg bg-muted p-0.5">
+      <div
+        role="group"
+        aria-label="Show"
+        className="flex gap-0.5 rounded-lg bg-muted p-0.5"
+      >
         {FILTERS.map(([id, label]) => (
           <button
             key={id}
@@ -230,21 +278,25 @@ export function DwSuggestedTab({
   filter,
   search,
   lastRun,
-  lastTable,
   canDecide,
+  editable,
   dateLine = "Built-in; DAWAM fills it. Facts point to it.",
 }: {
   workspaceId: string;
   layer: ModelLayer;
-  suggestions: { data?: DwSuggestion[]; isPending: boolean; error: Error | null };
+  suggestions: {
+    data?: DwSuggestion[];
+    isPending: boolean;
+    error: Error | null;
+  };
   filter: SuggestedFilter;
   search: string;
   /** When the Layer's last run finished, if it succeeded. */
   lastRun: string | null;
-  /** That run's table, for a one-table run. */
-  lastTable: string | null;
   /** False in an archived Workspace: the rows show but cannot be decided. */
   canDecide: boolean;
+  /** The member may edit the DW schema: only then is the Skipped list read. */
+  editable: boolean;
   /** What the date dimension's row says, from the warehouse's date settings. */
   dateLine?: string;
 }) {
@@ -252,21 +304,38 @@ export function DwSuggestedTab({
   const reject = useRejectDwSuggestion(workspaceId);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<DwSuggestion | null>(null);
+  const skipped = (
+    <LayerSkippedSection
+      workspaceId={workspaceId}
+      layer={layer}
+      source="dw_generation"
+      run={lastRun}
+      enabled={editable}
+      canDismiss={canDecide}
+    />
+  );
 
   if (suggestions.isPending) {
     return <Loading label="Loading suggestions…" className="p-0" />;
   }
   if (suggestions.error) {
-    return <ErrorText>Could not load the suggestions: {suggestions.error.message}</ErrorText>;
+    return (
+      <ErrorText>
+        Could not load the suggestions: {suggestions.error.message}
+      </ErrorText>
+    );
   }
   const all = suggestions.data ?? [];
   if (all.length === 0) {
     return (
-      <EmptyState icon={<Check />} title="No suggestions waiting">
-        {lastRun
-          ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
-          : `Press Generate ${LAYER_LABELS[layer]} layer. The AI's design lands here, one row per change, for you to accept or reject.`}
-      </EmptyState>
+      <div className="flex flex-col gap-3">
+        {skipped}
+        <EmptyState icon={<Check />} title="No suggestions waiting">
+          {lastRun
+            ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
+            : `Press Generate ${LAYER_LABELS[layer]} layer. The AI's design lands here, one row per change, for you to accept or reject.`}
+        </EmptyState>
+      </div>
     );
   }
   const byId = new Map(all.map((s) => [s.id, s]));
@@ -289,7 +358,9 @@ export function DwSuggestedTab({
   };
   const needle = search.trim().toLowerCase();
   const list = all.filter(
-    (s) => matchesFilter(s, filter) && (!needle || objectName(s).toLowerCase().includes(needle)),
+    (s) =>
+      matchesFilter(s, filter) &&
+      (!needle || objectName(s).toLowerCase().includes(needle)),
   );
   const groups: [string, DwSuggestion[]][] = [];
   for (const s of list) {
@@ -312,16 +383,13 @@ export function DwSuggestedTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-sm text-muted-foreground">
-        From the{" "}
-        {lastTable && (
-          <>
-            <span className={monoClasses}>{lastTable}</span>{" "}
-          </>
-        )}
-        run at {lastRun ? time(lastRun) : "—"} · {all.length} waiting · accepted rows apply at
-        once and stay editable in Model. A new run replaces what is still waiting here.
-      </p>
+      {skipped}
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="m-0 text-base font-semibold">Suggestions</h2>
+        <span className="text-sm text-subtle-foreground">
+          Accept or reject each one. A new run replaces the ones still waiting.
+        </span>
+      </div>
       {(accept.isError || reject.isError) && (
         <ErrorText>{accept.error?.message ?? reject.error?.message}</ErrorText>
       )}
@@ -342,9 +410,7 @@ export function DwSuggestedTab({
             <span role="columnheader">Object</span>
             <span role="columnheader">What changes</span>
             <span role="columnheader">Needs</span>
-            <span role="columnheader" className="text-end">
-              Decision
-            </span>
+            <span role="columnheader">Decision</span>
           </div>
           {list.length === 0 ? (
             <p className="m-0 px-5 py-4 text-sm text-muted-foreground">
@@ -366,9 +432,15 @@ export function DwSuggestedTab({
                     )}
                   >
                     <span aria-hidden className="text-subtle-foreground">
-                      {first.table_kind === "generated" ? <CalendarDays /> : <Table2 />}
+                      {first.table_kind === "generated" ? (
+                        <CalendarDays />
+                      ) : (
+                        <Table2 />
+                      )}
                     </span>
-                    <span className={cn(monoClasses, "font-medium")}>{key}</span>
+                    <span className={cn(monoClasses, "font-medium")}>
+                      {key}
+                    </span>
                     <Badge>{KINDS[first.table_kind] ?? first.table_kind}</Badge>
                     <span className="text-subtle-foreground">
                       {first.table_exists ? "in the model" : "new"}
@@ -382,14 +454,18 @@ export function DwSuggestedTab({
                       .map((d) => byId.get(d))
                       .filter((d): d is DwSuggestion => d !== undefined);
                     const isOpen = open.has(s.id);
-                    const [typeLabel, typeVariant] = TYPES[s.kind];
+                    const [typeLabel, typeVariant] = typeOf(s);
+                    const stale = Boolean(s.out_of_date);
+                    const cascade = s.removal?.also_removes.length ?? 0;
                     const acceptButton = (
                       <Button
                         type="button"
                         size="sm"
                         variant="secondary"
                         aria-disabled={blocked.length > 0 || undefined}
-                        className={cn(blocked.length > 0 && "cursor-not-allowed opacity-50")}
+                        className={cn(
+                          blocked.length > 0 && "cursor-not-allowed opacity-50",
+                        )}
                         disabled={!canDecide || accept.isPending}
                         onClick={() => {
                           if (blocked.length === 0) {
@@ -398,7 +474,7 @@ export function DwSuggestedTab({
                         }}
                       >
                         <Check aria-hidden />
-                        Accept
+                        {cascade > 0 ? `Accept all ${cascade + 1}` : "Accept"}
                       </Button>
                     );
                     return (
@@ -408,7 +484,11 @@ export function DwSuggestedTab({
                           aria-expanded={isOpen}
                           tabIndex={0}
                           onClick={(event) => {
-                            if ((event.target as HTMLElement).closest("[data-decision]")) {
+                            if (
+                              (event.target as HTMLElement).closest(
+                                "[data-decision]",
+                              )
+                            ) {
                               return;
                             }
                             setOpen((o) => {
@@ -420,17 +500,29 @@ export function DwSuggestedTab({
                             });
                           }}
                           onKeyDown={(event) => {
-                            if (event.key === "Enter" && event.target === event.currentTarget) {
+                            if (
+                              event.key === "Enter" &&
+                              event.target === event.currentTarget
+                            ) {
                               event.currentTarget.click();
                             }
                           }}
                           className={cn(
                             gridCols,
                             "min-h-11 cursor-pointer border-b border-muted px-5 py-1.5 text-sm",
-                            isOpen ? "bg-primary-subtle" : "hover:bg-muted",
+                            isOpen
+                              ? "bg-primary-subtle"
+                              : stale
+                                ? "bg-surface hover:bg-muted"
+                                : s.kind === "remove"
+                                  ? "bg-danger-subtle hover:bg-muted"
+                                  : "hover:bg-muted",
                           )}
                         >
-                          <span role="cell" className="flex items-center gap-1.5">
+                          <span
+                            role="cell"
+                            className="flex items-center gap-1.5"
+                          >
                             <ChevronRight
                               aria-hidden
                               className={cn(
@@ -440,21 +532,49 @@ export function DwSuggestedTab({
                             />
                             <Badge variant={typeVariant}>{typeLabel}</Badge>
                           </span>
-                          <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                            <span className={cn(monoClasses, "break-all")}>{shortName(s)}</span>
-                            {s.kind === "conflict" && (
-                              <Badge variant="accent">You edited this</Badge>
+                          <span
+                            role="cell"
+                            className="flex min-w-0 flex-wrap items-center gap-1.5"
+                          >
+                            <span
+                              className={cn(
+                                monoClasses,
+                                "break-all",
+                                stale && "text-muted-foreground",
+                              )}
+                            >
+                              {shortName(s)}
+                            </span>
+                            {s.overwrites && <Overwrites text={s.overwrites} />}
+                          </span>
+                          <span
+                            role="cell"
+                            className="min-w-0 text-muted-foreground"
+                          >
+                            {stale ? (
+                              <span className="flex flex-col gap-1">
+                                <span>
+                                  Was: <WhatChanges s={s} dateLine={dateLine} />
+                                </span>
+                                <span className="text-xs text-subtle-foreground">
+                                  {s.out_of_date} Reject it, or generate again.
+                                </span>
+                              </span>
+                            ) : (
+                              <WhatChanges s={s} dateLine={dateLine} />
                             )}
                           </span>
-                          <span role="cell" className="min-w-0 text-muted-foreground">
-                            <WhatChanges s={s} dateLine={dateLine} />
-                          </span>
                           <span role="cell" className="min-w-0">
-                            {blocked.length > 0 ? (
+                            {blocked.length > 0 && !stale ? (
                               blocked.map((b, i) => (
                                 <span key={b.id}>
                                   {i > 0 && ", "}
-                                  <span className={cn(monoClasses, "text-subtle-foreground")}>
+                                  <span
+                                    className={cn(
+                                      monoClasses,
+                                      "text-subtle-foreground",
+                                    )}
+                                  >
                                     {shortName(b)}
                                   </span>
                                 </span>
@@ -463,13 +583,18 @@ export function DwSuggestedTab({
                               <span className="text-subtle-foreground">—</span>
                             )}
                           </span>
-                          <span role="cell" data-decision className="flex justify-end gap-1.5">
-                            {blocked.length > 0 ? (
+                          <span
+                            role="cell"
+                            data-decision
+                            className="flex gap-1.5"
+                          >
+                            {stale ? null : blocked.length > 0 ? (
                               <Tooltip>
-                                <TooltipTrigger asChild>{acceptButton}</TooltipTrigger>
+                                <TooltipTrigger asChild>
+                                  {acceptButton}
+                                </TooltipTrigger>
                                 <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
-                                  Accept{" "}
-                                  {blocked.map(shortName).join(", ")}{" "}
+                                  Accept {blocked.map(shortName).join(", ")}{" "}
                                   first.
                                 </TooltipContent>
                               </Tooltip>
@@ -479,7 +604,7 @@ export function DwSuggestedTab({
                             <Button
                               type="button"
                               size="sm"
-                              variant="ghost"
+                              variant={stale ? "secondary" : "ghost"}
                               disabled={!canDecide || reject.isPending}
                               onClick={() => onReject(s)}
                             >
@@ -502,14 +627,20 @@ export function DwSuggestedTab({
           )}
         </div>
       </div>
-      <Dialog open={rejecting !== null} onOpenChange={(next) => !next && setRejecting(null)}>
+      <Dialog
+        open={rejecting !== null}
+        onOpenChange={(next) => !next && setRejecting(null)}
+      >
         {rejecting && (
           <DialogContent className="w-[min(520px,calc(100%-2rem))]">
             <DialogHeader>
               <DialogTitle>
-                Reject <span className={monoClasses}>{objectName(rejecting)}</span>?
+                Reject{" "}
+                <span className={monoClasses}>{objectName(rejecting)}</span>?
               </DialogTitle>
-              <DialogDescription>These suggestions need it, so they are rejected too:</DialogDescription>
+              <DialogDescription>
+                These suggestions need it, so they are rejected too:
+              </DialogDescription>
             </DialogHeader>
             <ul className={cn(monoClasses, "m-0 list-disc ps-5")}>
               {dependents(rejecting).map((d) => (
@@ -517,7 +648,8 @@ export function DwSuggestedTab({
               ))}
             </ul>
             <p className="m-0 text-xs text-subtle-foreground">
-              Rejected suggestions are not kept. A later run may suggest them again.
+              Rejected suggestions are not kept. A later run may suggest them
+              again.
             </p>
             <DialogFooter>
               <DialogClose asChild>
@@ -561,12 +693,110 @@ function value(field: string, v: unknown): ReactNode {
     return v ? "yes" : "no";
   }
   if (field === "data_type") {
-    return <span className={monoClasses}>{typeText(v as Parameters<typeof typeText>[0])}</span>;
+    return (
+      <span className={monoClasses}>
+        {typeText(v as Parameters<typeof typeText>[0])}
+      </span>
+    );
   }
   return <span className={monoClasses}>{String(v)}</span>;
 }
 
+const CASCADE = /^(Column|Index|Foreign key|Mapping of|KPI link) (.+)$/;
+
+/** One "Also removes" chip; a KPI link's is danger. */
+function AlsoChip({
+  children,
+  mono = false,
+  danger = false,
+}: {
+  children: ReactNode;
+  mono?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <span
+      className={cn(
+        "rounded-md px-1.5 py-0.5",
+        mono && monoClasses,
+        danger
+          ? "bg-danger-subtle text-danger-strong"
+          : "border border-border bg-surface-raised",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The "Also removes" chips: each foreign key by name, the columns, indexes and mappings
+ * counted, and the KPI links with their KPIs. A line DAWAM doesn't know reads as it is.
+ */
+function AlsoChips({ lines }: { lines: readonly string[] }) {
+  const of = (kind: string) =>
+    lines.flatMap((line) => {
+      const match = CASCADE.exec(line);
+      return match?.[1] === kind ? [match[2]!] : [];
+    });
+  const kpis = [...new Set(of("KPI link").map((l) => l.split(" → ")[0]))];
+  const counted: [number, string, string][] = [
+    [of("Column").length, "column", "columns"],
+    [of("Index").length, "index", "indexes"],
+    [of("Mapping of").length, "mapping", "mappings"],
+  ];
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {of("Foreign key").map((fk) => (
+        <AlsoChip key={fk} mono>
+          {`${fk.replace(/^(core|mart)\./, "")} (FK)`}
+        </AlsoChip>
+      ))}
+      {counted.map(
+        ([n, one, many]) =>
+          n > 0 && <AlsoChip key={one}>{plural(n, one, many)}</AlsoChip>,
+      )}
+      {kpis.length > 0 && (
+        <AlsoChip danger>
+          {`${plural(of("KPI link").length, "KPI link", "KPI links")}: ${kpis.join(", ")}`}
+        </AlsoChip>
+      )}
+      {lines
+        .filter((line) => !CASCADE.test(line))
+        .map((line) => (
+          <AlsoChip key={line}>{line}</AlsoChip>
+        ))}
+    </span>
+  );
+}
+
+function Removal({ s }: { s: DwSuggestion }) {
+  const removal = s.removal;
+  if (!removal) {
+    return null;
+  }
+  return (
+    <span className="flex flex-col gap-1.5">
+      {removal.reason && <span>Why: {removal.reason}</span>}
+      {removal.also_removes.length > 0 && (
+        <>
+          <span className="font-medium text-foreground">Also removes</span>
+          <AlsoChips lines={removal.also_removes} />
+        </>
+      )}
+      {!s.column_name && !s.index && (
+        <span className="text-xs text-subtle-foreground">
+          The table goes to the Deleted list for you to confirm.
+        </span>
+      )}
+    </span>
+  );
+}
+
 function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
+  if (s.kind === "remove") {
+    return <Removal s={s} />;
+  }
   if (s.kind === "date") {
     return <>{dateLine}</>;
   }
@@ -574,7 +804,8 @@ function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
     const t = s.table;
     return (
       <>
-        {KINDS[t.kind] ?? t.kind} · {t.kind === "fact" ? t.grain : `SCD ${t.scd_type ?? 1}`} ·{" "}
+        {KINDS[t.kind] ?? t.kind} ·{" "}
+        {t.kind === "fact" ? t.grain : `SCD ${t.scd_type ?? 1}`} ·{" "}
         {plural(t.columns.length, "column", "columns")}
         {(t.indexes ?? []).length > 0 &&
           ` · ${plural((t.indexes ?? []).length, "index", "indexes")}`}
@@ -594,7 +825,9 @@ function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
     const c = s.column;
     return (
       <>
-        <span className={monoClasses}>{typeText(c.data_type as Parameters<typeof typeText>[0])}</span>{" "}
+        <span className={monoClasses}>
+          {typeText(c.data_type as Parameters<typeof typeText>[0])}
+        </span>{" "}
         · {ROLES[c.role]?.[0] ?? c.role}
         {c.references && (
           <>
@@ -611,15 +844,25 @@ function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
         <span key={c.field}>
           {i > 0 && "; "}
           {FIELDS[c.field] ?? c.field}:{" "}
-          <span className="text-subtle-foreground line-through">{value(c.field, c.current)}</span> →{" "}
-          {value(c.field, c.suggested)}
+          <span className="text-subtle-foreground line-through">
+            {value(c.field, c.current)}
+          </span>{" "}
+          → {value(c.field, c.suggested)}
         </span>
       ))}
     </>
   );
 }
 
-function Fact({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) {
+function Fact({
+  label,
+  children,
+  mono = false,
+}: {
+  label: string;
+  children: ReactNode;
+  mono?: boolean;
+}) {
   return (
     <dl className="m-0">
       <dt className="text-xs font-medium text-subtle-foreground">{label}</dt>
@@ -632,17 +875,19 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
 export function ColumnChip({ n, name }: { n: number; name: string }) {
   return (
     <span className="inline-flex h-5.5 items-center gap-1 rounded-md bg-muted px-1.5 text-xs">
-      <span className="font-medium text-subtle-foreground tabular-nums">{n}</span>
+      <span className="font-medium text-subtle-foreground tabular-nums">
+        {n}
+      </span>
       <span className={monoClasses}>{name}</span>
     </span>
   );
 }
 
 function columnDetails(c: SuggestedColumn): ReactNode {
-
   const parts: ReactNode[] = [
     c.additivity &&
-      (ADDITIVITY_LABELS[c.additivity as keyof typeof ADDITIVITY_LABELS] ?? c.additivity),
+      (ADDITIVITY_LABELS[c.additivity as keyof typeof ADDITIVITY_LABELS] ??
+        c.additivity),
     c.references && (
       <>
         → <span className={monoClasses}>{c.references}</span>
@@ -678,43 +923,59 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
           </Fact>
           {t.fact_type && (
             <Fact label="Fact type">
-              {FACT_TYPE_LABELS[t.fact_type as keyof typeof FACT_TYPE_LABELS] ?? t.fact_type}
+              {FACT_TYPE_LABELS[t.fact_type as keyof typeof FACT_TYPE_LABELS] ??
+                t.fact_type}
             </Fact>
           )}
-          {t.kind === "dimension" && <Fact label="History">{SCD[t.scd_type ?? 1]}</Fact>}
+          {t.kind === "dimension" && (
+            <Fact label="History">{SCD[t.scd_type ?? 1]}</Fact>
+          )}
         </div>
         {t.columns.length > 0 && (
           <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
             <div
               className={cn(
-                miniCols,
+                miniGrid,
                 "border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground",
               )}
             >
-              <span>Column</span>
-              <span>Type</span>
-              <span>Role</span>
-              <span>Details</span>
+              <span className={miniSpans[0]}>Column</span>
+              <span className={miniSpans[1]}>Type</span>
+              <span className={miniSpans[2]}>Role</span>
+              <span className={miniSpans[3]}>Details</span>
             </div>
             {t.columns.map((c) => {
-              const [roleLabel, roleVariant] = ROLES[c.role] ?? [c.role, "neutral"];
+              const [roleLabel, roleVariant] = ROLES[c.role] ?? [
+                c.role,
+                "neutral",
+              ];
               return (
                 <div
                   key={c.name}
                   className={cn(
-                    miniCols,
+                    miniGrid,
                     "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0",
                     c.dawam && "text-muted-foreground",
                   )}
                 >
-                  <span className={cn(monoClasses, "break-all")}>{c.name}</span>
-                  <span className={cn(monoClasses, "text-muted-foreground")}>
+                  <span className={cn(miniSpans[0], monoClasses, "break-all")}>
+                    {c.name}
+                  </span>
+                  <span
+                    className={cn(
+                      miniSpans[1],
+                      monoClasses,
+                      "text-muted-foreground",
+                    )}
+                  >
                     {typeText(c.data_type as Parameters<typeof typeText>[0])}
                   </span>
-                  <span>
+                  <span className={miniSpans[2]}>
                     <Badge variant={roleVariant}>{roleLabel}</Badge>
                   </span>
-                  <span className="text-muted-foreground">{columnDetails(c)}</span>
+                  <span className={cn(miniSpans[3], "text-muted-foreground")}>
+                    {columnDetails(c)}
+                  </span>
                 </div>
               );
             })}
@@ -724,31 +985,45 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
           <div className="overflow-hidden rounded-lg border border-border bg-surface-raised">
             <div
               className={cn(
-                indexCols,
+                miniGrid,
                 "border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground",
               )}
             >
-              <span>Index</span>
-              <span>Columns</span>
-              <span>Why</span>
+              <span className={indexSpans[0]}>Index</span>
+              <span className={indexSpans[1]}>Columns</span>
+              <span className={indexSpans[2]}>Why</span>
             </div>
             {(t.indexes ?? []).map((i) => (
               <div
                 key={i.name}
-                className={cn(indexCols, "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0")}
+                className={cn(
+                  miniGrid,
+                  "min-h-8 border-b border-muted px-3.5 py-0.5 last:border-b-0",
+                )}
               >
-                <span className={cn(monoClasses, "break-all")}>{i.name}</span>
-                <span className={cn(monoClasses, "text-muted-foreground")}>
+                <span className={cn(indexSpans[0], monoClasses, "break-all")}>
+                  {i.name}
+                </span>
+                <span
+                  className={cn(
+                    indexSpans[1],
+                    monoClasses,
+                    "text-muted-foreground",
+                  )}
+                >
                   ({i.columns.join(", ")})
                 </span>
-                <span className="text-muted-foreground">{i.why || "—"}</span>
+                <span className={cn(indexSpans[2], "text-muted-foreground")}>
+                  {i.why || "—"}
+                </span>
               </div>
             ))}
           </div>
         )}
         {t.columns.some((c) => c.lookup.length > 0) && (
           <p className="m-0 text-xs text-subtle-foreground">
-            Accepting also writes the lookups to {LAYER_LABELS[s.object_layer]} › Mappings.
+            Accepting also writes the lookups to {LAYER_LABELS[s.object_layer]}{" "}
+            › Mappings.
           </p>
         )}
       </>
@@ -773,8 +1048,9 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
         <p className="m-0 text-xs text-subtle-foreground">
           {blocked[0] ? (
             <>
-              Needs <span className={monoClasses}>{shortName(blocked[0])}</span>, which is still
-              waiting. Accept it first, or rejecting it rejects this too.
+              Needs <span className={monoClasses}>{shortName(blocked[0])}</span>
+              , which is still waiting. Accept it first, or rejecting it rejects
+              this too.
             </>
           ) : (
             "DAWAM names it from the table and its columns. A later run never suggests removing an index."
@@ -808,17 +1084,31 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
         </div>
         {blocked[0] && (
           <p className="m-0 text-xs text-subtle-foreground">
-            Needs <span className={monoClasses}>{blocked[0].column_name ?? blocked[0].table_name}</span>,
-            which is still waiting. Accept it first, or rejecting it rejects this too.
+            Needs{" "}
+            <span className={monoClasses}>
+              {blocked[0].column_name ?? blocked[0].table_name}
+            </span>
+            , which is still waiting. Accept it first, or rejecting it rejects
+            this too.
           </p>
         )}
       </>
     );
   }
-  const mine = s.kind === "conflict";
+  if (s.kind === "remove") {
+    return (
+      <p className="m-0 text-xs text-subtle-foreground">
+        {s.out_of_date
+          ? `${s.out_of_date} Reject it, or generate again.`
+          : "Accepting removes it and everything listed with it, as the model is then. Mappings and KPI links that use them go too."}
+      </p>
+    );
+  }
+  const mine = Boolean(s.overwrites);
+  const byHand = s.overwrites === "Made by hand";
   const mono = s.changes.some((c) => ["name", "data_type"].includes(c.field));
   const shown = (field: string, v: unknown) =>
-    field === "scd_type" ? SCD[v as number] ?? String(v) : value(field, v);
+    field === "scd_type" ? (SCD[v as number] ?? String(v)) : value(field, v);
   return (
     <>
       <div className="grid max-w-215 grid-cols-[minmax(0,1fr)_1.75rem_minmax(0,1fr)] items-stretch gap-2.5">
@@ -829,7 +1119,9 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
           )}
         >
           <span className="text-xs font-medium text-subtle-foreground">
-            {mine ? "Your value · edited by you" : "Current value"}
+            {mine
+              ? `Your value · ${byHand ? "made by hand" : "edited by you"}`
+              : "Current value"}
           </span>
           {s.changes.map((c) => (
             <span key={c.field} className={cn(mono && monoClasses)}>
@@ -838,11 +1130,16 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
             </span>
           ))}
         </div>
-        <div aria-hidden className="grid place-items-center text-subtle-foreground">
+        <div
+          aria-hidden
+          className="grid place-items-center text-subtle-foreground"
+        >
           <ArrowRight className="size-4" />
         </div>
         <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface-raised px-3 py-2.5">
-          <span className="text-xs font-medium text-subtle-foreground">The AI suggests</span>
+          <span className="text-xs font-medium text-subtle-foreground">
+            The AI suggests
+          </span>
           {s.changes.map((c) => (
             <span key={c.field} className={cn(mono && monoClasses)}>
               {s.changes.length > 1 && `${FIELDS[c.field] ?? c.field}: `}
@@ -852,9 +1149,11 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
         </div>
       </div>
       <p className="m-0 text-xs text-subtle-foreground">
-        {mine
-          ? "Accepting replaces your edit. Rejecting keeps it; this row is simply removed."
-          : "You never edited this field, so the AI may change it, but only if you accept."}
+        {s.out_of_date
+          ? `${s.out_of_date} Reject it, or generate again.`
+          : mine
+            ? `${s.overwrites}. Accepting replaces your value. Rejecting keeps it; this row is simply removed.`
+            : "You never edited this field, so the AI may change it, but only if you accept."}
         {s.changes.some((c) => c.field === "name") &&
           " Mappings that read this column follow the rename."}
       </p>

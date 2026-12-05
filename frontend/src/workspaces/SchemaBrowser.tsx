@@ -14,7 +14,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useCatalogSuggestions } from "../api/catalogSuggestions";
 import {
@@ -23,12 +23,7 @@ import {
   useTableProfile,
   type ProfilingRun,
 } from "../api/profiling";
-import {
-  useSchemaSearch,
-  useSourceSchema,
-  type SchemaSearchHit,
-  type SourceSchema,
-} from "../api/snapshots";
+import { useSourceSchema, type SourceSchema } from "../api/snapshots";
 import { useRelationshipsByStatus } from "../api/relationships";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
@@ -61,8 +56,6 @@ import {
   ErrorText,
   TableCard,
   h5Classes,
-  linkButtonClasses,
-  listCardClasses,
   monoClasses,
   CodePreview,
 } from "./parts";
@@ -94,18 +87,6 @@ function StatusBadge({ status }: { status?: string | null }) {
     </Badge>
   );
 }
-
-function useDebounced(value: string, ms: number) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return debounced;
-}
-
-/** A row of an object list: the object, then what kind it is. */
-const rowClasses = "flex min-w-0 items-center gap-1 px-3 py-1.5 hover:bg-muted";
 
 /** The small dot between the facts of a line. */
 export function Sep() {
@@ -381,8 +362,6 @@ export function SchemaBrowser({
   );
   const [search, setSearch] = useState("");
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
-  const query = useDebounced(search.trim(), 250);
-  const results = useSchemaSearch(workspaceId, systemId, query);
 
   if (schema.isPending) {
     return <Loading label="Loading the Source Schema…" className="p-0" />;
@@ -396,23 +375,12 @@ export function SchemaBrowser({
   }
   const content = schema.data;
 
-  function open(hit: SchemaSearchHit) {
-    if (hit.kind === "routine") {
-      setSelection({ kind: "routine", id: hit.id });
-      return;
-    }
-    const table =
-      hit.kind === "column"
-        ? content.tables.find(
-            (t) => t.db_schema === hit.db_schema && t.name === hit.table,
-          )
-        : content.tables.find((t) => t.id === hit.id);
-    if (table) {
-      setSelection({ kind: "table", id: table.id });
-    }
-  }
-
-  const isOpen = (key: string) => !closed.has(key);
+  // A search filters the tree: a table matches by its name or a column's, a routine by its
+  // name, and a Database Schema named like it keeps all it holds. Matching groups open.
+  const needle = search.trim().toLowerCase();
+  const searching = needle !== "";
+  const named = (name: string) => name.toLowerCase().includes(needle);
+  const isOpen = (key: string) => searching || !closed.has(key);
   const toggle = (key: string) =>
     setClosed((current) => {
       const next = new Set(current);
@@ -467,6 +435,26 @@ export function SchemaBrowser({
     );
   }
 
+  const schemas = content.db_schemas.flatMap((dbSchema) => {
+    const all = !searching || named(dbSchema.name);
+    const ofSchema = <T extends { db_schema: string }>(
+      items: T[],
+      matches: (item: T) => boolean,
+    ) =>
+      items.filter(
+        (item) => item.db_schema === dbSchema.name && (all || matches(item)),
+      );
+    const tables = ofSchema(
+      content.tables,
+      (t) => named(t.name) || t.columns.some((c) => named(c.name)),
+    );
+    const removed = ofSchema(content.removed_tables, (t) => named(t.name));
+    const routines = ofSchema(content.routines, (r) => named(r.name));
+    return all || tables.length + removed.length + routines.length > 0
+      ? [{ dbSchema, tables, removed, routines }]
+      : [];
+  });
+
   return (
     <div className="grid overflow-hidden rounded-pill border border-border lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col border-b border-border bg-surface lg:border-e lg:border-b-0">
@@ -488,21 +476,18 @@ export function SchemaBrowser({
               className="ps-8"
             />
           </div>
-          {query !== "" && (
-            <SearchResults query={query} results={results} onOpen={open} />
-          )}
         </div>
         <ul
           aria-label="Database Schemas"
           className="flex flex-1 flex-col gap-px overflow-auto p-2"
         >
-          {content.db_schemas.map((dbSchema) => {
+          {schemas.length === 0 && (
+            <EmptyState className="m-2">
+              No table, column or routine matches.
+            </EmptyState>
+          )}
+          {schemas.map(({ dbSchema, tables, removed, routines }) => {
             const name = dbSchema.name;
-            const ofSchema = <T extends { db_schema: string }>(items: T[]) =>
-              items.filter((item) => item.db_schema === name);
-            const tables = ofSchema(content.tables);
-            const removed = ofSchema(content.removed_tables);
-            const routines = ofSchema(content.routines);
             const kind = <T extends { kind: string }>(items: T[], k: string) =>
               items.filter((item) => item.kind === k);
             const functions = kind(routines, "function");
@@ -523,66 +508,76 @@ export function SchemaBrowser({
                 open={isOpen(name)}
                 onToggle={() => toggle(name)}
               >
-                <TreeGroup
-                  label="Tables"
-                  icon={<Table2 />}
-                  count={tableCount}
-                  level={1}
-                  listLabel={`Tables of ${name}`}
-                  open={isOpen(`${name}/tables`)}
-                  onToggle={() => toggle(`${name}/tables`)}
-                >
-                  {kind(tables, "table").map(tableLeaf)}
-                  {kind(removed, "table").map((t) => (
-                    <RemovedLeaf key={t.id} table={t} level={2} />
-                  ))}
-                </TreeGroup>
-                <TreeGroup
-                  label="Views"
-                  icon={<Eye />}
-                  count={viewCount}
-                  level={1}
-                  listLabel={`Views of ${name}`}
-                  open={isOpen(`${name}/views`)}
-                  onToggle={() => toggle(`${name}/views`)}
-                >
-                  {kind(tables, "view").map(tableLeaf)}
-                  {kind(removed, "view").map((t) => (
-                    <RemovedLeaf key={t.id} table={t} level={2} />
-                  ))}
-                </TreeGroup>
-                <TreeGroup
-                  label="Programmability"
-                  icon={<Code />}
-                  count={routines.length}
-                  level={1}
-                  listLabel={`Routines of ${name}`}
-                  open={isOpen(`${name}/routines`)}
-                  onToggle={() => toggle(`${name}/routines`)}
-                >
+                {(!searching || tableCount > 0) && (
                   <TreeGroup
-                    label="Functions"
-                    icon={<SquareFunction />}
-                    count={functions.length}
-                    level={2}
-                    listLabel={`Functions of ${name}`}
-                    open={isOpen(`${name}/functions`)}
-                    onToggle={() => toggle(`${name}/functions`)}
+                    label="Tables"
+                    icon={<Table2 />}
+                    count={tableCount}
+                    level={1}
+                    listLabel={`Tables of ${name}`}
+                    open={isOpen(`${name}/tables`)}
+                    onToggle={() => toggle(`${name}/tables`)}
                   >
-                    {functions.map(routineLeaf)}
+                    {kind(tables, "table").map(tableLeaf)}
+                    {kind(removed, "table").map((t) => (
+                      <RemovedLeaf key={t.id} table={t} level={2} />
+                    ))}
                   </TreeGroup>
+                )}
+                {(!searching || viewCount > 0) && (
                   <TreeGroup
-                    label="Procedures"
-                    icon={<Parentheses />}
-                    count={procedures.length}
-                    level={2}
-                    listLabel={`Procedures of ${name}`}
-                    open={isOpen(`${name}/procedures`)}
-                    onToggle={() => toggle(`${name}/procedures`)}
+                    label="Views"
+                    icon={<Eye />}
+                    count={viewCount}
+                    level={1}
+                    listLabel={`Views of ${name}`}
+                    open={isOpen(`${name}/views`)}
+                    onToggle={() => toggle(`${name}/views`)}
                   >
-                    {procedures.map(routineLeaf)}
+                    {kind(tables, "view").map(tableLeaf)}
+                    {kind(removed, "view").map((t) => (
+                      <RemovedLeaf key={t.id} table={t} level={2} />
+                    ))}
                   </TreeGroup>
-                </TreeGroup>
+                )}
+                {(!searching || routines.length > 0) && (
+                  <TreeGroup
+                    label="Programmability"
+                    icon={<Code />}
+                    count={routines.length}
+                    level={1}
+                    listLabel={`Routines of ${name}`}
+                    open={isOpen(`${name}/routines`)}
+                    onToggle={() => toggle(`${name}/routines`)}
+                  >
+                    {(!searching || functions.length > 0) && (
+                      <TreeGroup
+                        label="Functions"
+                        icon={<SquareFunction />}
+                        count={functions.length}
+                        level={2}
+                        listLabel={`Functions of ${name}`}
+                        open={isOpen(`${name}/functions`)}
+                        onToggle={() => toggle(`${name}/functions`)}
+                      >
+                        {functions.map(routineLeaf)}
+                      </TreeGroup>
+                    )}
+                    {(!searching || procedures.length > 0) && (
+                      <TreeGroup
+                        label="Procedures"
+                        icon={<Parentheses />}
+                        count={procedures.length}
+                        level={2}
+                        listLabel={`Procedures of ${name}`}
+                        open={isOpen(`${name}/procedures`)}
+                        onToggle={() => toggle(`${name}/procedures`)}
+                      >
+                        {procedures.map(routineLeaf)}
+                      </TreeGroup>
+                    )}
+                  </TreeGroup>
+                )}
               </TreeGroup>
             );
           })}
@@ -624,43 +619,6 @@ export function SchemaBrowser({
         )}
       </div>
     </div>
-  );
-}
-
-function SearchResults({
-  query,
-  results,
-  onOpen,
-}: {
-  query: string;
-  results: ReturnType<typeof useSchemaSearch>;
-  onOpen: (hit: SchemaSearchHit) => void;
-}) {
-  if (results.isPending) {
-    return <p className="text-muted-foreground">Searching…</p>;
-  }
-  if (results.isError) {
-    return <ErrorText>Could not search: {results.error.message}</ErrorText>;
-  }
-  if (results.data.length === 0) {
-    return <EmptyState>Nothing is named like “{query}”.</EmptyState>;
-  }
-  return (
-    <ul aria-label="Search results" className={listCardClasses}>
-      {results.data.map((hit) => (
-        <li key={`${hit.kind}-${hit.id}`} className={rowClasses}>
-          <button
-            type="button"
-            className={`${linkButtonClasses} min-w-0 truncate`}
-            onClick={() => onOpen(hit)}
-          >
-            {[hit.db_schema, hit.table, hit.name].filter(Boolean).join(".")}
-          </button>
-          {` (${hit.kind === "db_schema" ? "Database Schema" : hit.kind})`}
-          <StatusBadge status={hit.status} />
-        </li>
-      ))}
-    </ul>
   );
 }
 

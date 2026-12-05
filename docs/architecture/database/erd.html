@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "d5a9c3e7b182"
+  "f2b6d8a4c917"
  ],
  "modules": [
   {
@@ -4006,7 +4006,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "edited_fields",
      "app_default": "list()",
-     "description": "The fields of the mapping a member changed by hand since the AI last wrote it, of\n``mapping_type``, ``sql_expression``, ``lookup``, ``rule_text``:\na later mapping draft suggests a change to one only as a conflict.",
+     "description": "The fields of the mapping a member changed by hand since the AI last wrote it, of\n``mapping_type``, ``sql_expression``, ``lookup``, ``rule_text``:\na later mapping draft's change to one is marked ⚠ and overwrites it only if accepted.",
      "pk": false,
      "fk": []
     },
@@ -7178,13 +7178,14 @@ a.tlink:hover { text-decoration: underline; }
        "column",
        "index",
        "change",
-       "conflict"
+       "conflict",
+       "remove"
       ]
      },
      "in_orm": true,
      "attribute": "kind",
      "app_default": null,
-     "description": "``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index\nof an existing table), ``change`` or ``conflict`` (a change to a field the user\nedited).",
+     "description": "``table``, ``date`` (the built-in date dimension), ``column``, ``index`` (an index\nof an existing table), ``change`` or ``conflict`` (a change to a field the user\nedited; a rename and its changes are one row), or ``remove`` (a table, a column or an\nindex to remove, with its reason).",
      "pk": false,
      "fk": []
     },
@@ -7274,7 +7275,8 @@ a.tlink:hover { text-decoration: underline; }
       "source": "CHECK ck_dw_suggestions_operation",
       "values": [
        "create",
-       "update"
+       "update",
+       "delete"
       ]
      },
      "in_orm": true,
@@ -7399,7 +7401,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "kind"
      ],
-     "definition": "CHECK (((kind)::text = ANY ((ARRAY['table'::character varying, 'date'::character varying, 'column'::character varying, 'index'::character varying, 'change'::character varying, 'conflict'::character varying])::text[])))"
+     "definition": "CHECK (((kind)::text = ANY ((ARRAY['table'::character varying, 'date'::character varying, 'column'::character varying, 'index'::character varying, 'change'::character varying, 'conflict'::character varying, 'remove'::character varying])::text[])))"
     },
     {
      "name": "ck_dw_suggestions_layer",
@@ -7415,7 +7417,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "operation"
      ],
-     "definition": "CHECK (((operation)::text = ANY ((ARRAY['create'::character varying, 'update'::character varying])::text[])))"
+     "definition": "CHECK (((operation)::text = ANY ((ARRAY['create'::character varying, 'update'::character varying, 'delete'::character varying])::text[])))"
     },
     {
      "name": "fk_dw_suggestions_data_warehouse_id_data_warehouses",
@@ -8948,6 +8950,256 @@ a.tlink:hover { text-decoration: underline; }
    "description": null
   },
   {
+   "name": "kpi_link_suggestions",
+   "columns": [
+    {
+     "name": "kpi_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "kpi_id",
+     "app_default": null,
+     "description": null,
+     "pk": true,
+     "fk": [
+      {
+       "table": "kpis",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "workspace_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "workspaces",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "columns",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'[]'::jsonb",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "columns",
+     "app_default": "list()",
+     "description": "The ids of the Core or Mart columns to link; empty with a note.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "cannot_compute_note",
+     "type": "character varying(1000)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "cannot_compute_note",
+     "app_default": null,
+     "description": "What is missing for the model to compute the KPI; ``None`` when columns are suggested.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "job_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "job_id",
+     "app_default": null,
+     "description": "The Auto-link job that made the suggestion.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "schema_version",
+     "type": "character varying(64)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "schema_version",
+     "app_default": null,
+     "description": "A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made;\nrejecting it marks the KPI as checked against that schema.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "cannot_compute_reason",
+     "type": "character varying(16)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "cannot_compute_reason",
+     "app_default": null,
+     "description": "``needs_redesign`` or ``not_in_sources`` (as ``kpis.not_computable_reason``); ``None`` when\ncolumns are suggested.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "staging_tables",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'[]'::jsonb",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "staging_tables",
+     "app_default": "list()",
+     "description": "The Staging table names that hold the data, with ``needs_redesign``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "column_names",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'{}'::jsonb",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "column_names",
+     "app_default": "dict()",
+     "description": "Each linked column's ``table.column`` when it was suggested: a renamed one makes the\nsuggestion out of date.",
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "kpi_id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_kpi_link_suggestions_kpi_id_kpis",
+     "columns": [
+      "kpi_id"
+     ],
+     "ref_table": "kpis",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    },
+    {
+     "name": "fk_kpi_link_suggestions_workspace_id_workspaces",
+     "columns": [
+      "workspace_id"
+     ],
+     "ref_table": "workspaces",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "fk_kpi_link_suggestions_kpi_id_kpis",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "kpi_id"
+     ],
+     "definition": "FOREIGN KEY (kpi_id) REFERENCES kpis(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "fk_kpi_link_suggestions_workspace_id_workspaces",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "workspace_id"
+     ],
+     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_kpi_link_suggestions",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "kpi_id"
+     ],
+     "definition": "PRIMARY KEY (kpi_id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_kpi_link_suggestions_workspace_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "workspace_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_kpi_link_suggestions_workspace_id ON public.kpi_link_suggestions USING btree (workspace_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_kpi_link_suggestions",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "kpi_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_kpi_link_suggestions ON public.kpi_link_suggestions USING btree (kpi_id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "kpis",
+   "orm_class": "KpiLinkSuggestionRecord",
+   "source": "backend/src/dawam/modules/kpis/tables.py",
+   "description": "What the Auto-link job suggests for one KPI (spec §6.13): the DW columns to link, or a\nnote of what the model lacks to compute it. It waits here until a user accepts, edits or\nrejects it, and changes nothing meanwhile. One per KPI; a new job replaces it."
+  },
+  {
    "name": "kpi_links",
    "columns": [
     {
@@ -9627,6 +9879,81 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "based_on",
      "app_default": "list()",
      "description": "The tables an AI suggestion is based on (checked when it is suggested): under a Source\nSystem its tables (``schema.table``); under the Data Warehouse tables of two or more\nSource Systems (``SYSTEM.schema.table``) or of the DW model (``core.table``); empty for\nany other KPI.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "not_computable_note",
+     "type": "character varying(1000)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "not_computable_note",
+     "app_default": null,
+     "description": "What is missing for the model to compute the KPI, when it is marked; ``None`` without a\nnote. Only meaningful while ``not_computable_at`` is set.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "not_computable_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "not_computable_at",
+     "app_default": null,
+     "description": "When someone marked the KPI as one the model can't compute yet; ``None``: not marked.\nA marked KPI has no links, and saving links clears the mark.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "not_computable_reason",
+     "type": "character varying(16)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "not_computable_reason",
+     "app_default": null,
+     "description": "Why the model can't compute the KPI, when it is marked: ``needs_redesign`` (the data is in\nStaging but Core or Mart doesn't model it) or ``not_in_sources`` (no Source System has it);\n``None`` on a mark made before the split, which reads as ``not_in_sources``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "not_computable_tables",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'[]'::jsonb",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "not_computable_tables",
+     "app_default": "list()",
+     "description": "The Staging table names that hold the data, with ``needs_redesign``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "checked_fingerprint",
+     "type": "character varying(64)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "checked_fingerprint",
+     "app_default": null,
+     "description": "The DW Schema's fingerprint (``schema_version``) when the KPI's links or mark were saved\n(or a re-check suggestion was rejected); Auto-link reads a linked or marked KPI again once\nthe schema differs. ``None`` on an older row: read as changed.",
      "pk": false,
      "fk": []
     }
@@ -12716,7 +13043,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "edited_fields",
      "app_default": "list()",
-     "description": "The fields of the branch a member changed by hand since the AI last wrote it, of\n``driving_input``, ``joins``, ``filters``, ``group_by``, ``having``:\na later mapping draft suggests a change to one only as a conflict.",
+     "description": "The fields of the branch a member changed by hand since the AI last wrote it, of\n``driving_input``, ``joins``, ``filters``, ``group_by``, ``having``:\na later mapping draft's change to one is marked ⚠ and overwrites it only if accepted.",
      "pk": false,
      "fk": []
     },
@@ -16124,6 +16451,278 @@ a.tlink:hover { text-decoration: underline; }
    "orm_class": "SessionRecord",
    "source": "backend/src/dawam/modules/auth/tables.py",
    "description": "A signed-in browser. The cookie holds a random token; only its SHA-256 is stored."
+  },
+  {
+   "name": "skipped_actions",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "id",
+     "app_default": "uuid4()",
+     "description": null,
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "workspace_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "workspaces",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "source",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_skipped_actions_source",
+      "values": [
+       "dw_generation",
+       "mapping",
+       "auto_link"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "source",
+     "app_default": null,
+     "description": "The run that skipped it: ``dw_generation`` (a Core or Mart generation job),\n``mapping`` (a mapping job) or ``auto_link`` (KPI Auto-link).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "layer",
+     "type": "character varying(8)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_skipped_actions_layer",
+      "values": [
+       "core",
+       "mart",
+       "kpi"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "layer",
+     "app_default": null,
+     "description": "``core`` or ``mart`` for a generation or mapping run; ``kpi`` for Auto-link.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "position",
+     "type": "integer",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "position",
+     "app_default": null,
+     "description": "The order the run skipped it in.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "action",
+     "type": "character varying(64)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "action",
+     "app_default": null,
+     "description": "What was skipped, e.g. ``add_table``, ``update_column``, ``remove_index``, a mapping\nbranch or a KPI link.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "target",
+     "type": "text",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "target",
+     "app_default": null,
+     "description": "The object it targets, as the person reads it, e.g. ``core.dim_customer.email``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "reason",
+     "type": "text",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "reason",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "dismissed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "dismissed_at",
+     "app_default": null,
+     "description": "Set when a member dismissed the list; it then stays hidden for everyone.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "object_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "object_id",
+     "app_default": null,
+     "description": "The id of the object it is about, when it has one (Auto-link: the KPI). A run for\nsome objects only replaces their rows by it, and the list reads the KPI's current\nname.",
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_skipped_actions_workspace_id_workspaces",
+     "columns": [
+      "workspace_id"
+     ],
+     "ref_table": "workspaces",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "ck_skipped_actions_layer",
+     "kind": "CHECK",
+     "columns": [
+      "layer"
+     ],
+     "definition": "CHECK (((layer)::text = ANY ((ARRAY['core'::character varying, 'mart'::character varying, 'kpi'::character varying])::text[])))"
+    },
+    {
+     "name": "ck_skipped_actions_source",
+     "kind": "CHECK",
+     "columns": [
+      "source"
+     ],
+     "definition": "CHECK (((source)::text = ANY ((ARRAY['dw_generation'::character varying, 'mapping'::character varying, 'auto_link'::character varying])::text[])))"
+    },
+    {
+     "name": "fk_skipped_actions_workspace_id_workspaces",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "workspace_id"
+     ],
+     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_skipped_actions",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "id"
+     ],
+     "definition": "PRIMARY KEY (id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_skipped_actions_scope",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "workspace_id",
+      "source",
+      "layer"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_skipped_actions_scope ON public.skipped_actions USING btree (workspace_id, source, layer)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_skipped_actions",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_skipped_actions ON public.skipped_actions USING btree (id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "warehouse",
+   "orm_class": "SkippedActionRecord",
+   "source": "backend/src/dawam/modules/warehouse/tables.py",
+   "description": "One action a run skipped, so the person can see what it did not do. Each run keeps\nonly its latest skips per workspace, source and Layer: a new run deletes the previous\nrows first, so a run that skips nothing clears the list. Dismissing marks the rows\ndismissed for every member; a later run that skips something writes new, undismissed\nrows."
   },
   {
    "name": "smtp_settings",
@@ -19806,7 +20405,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "edited_fields",
      "app_default": "list()",
-     "description": "The fields of the table rule a member changed by hand since the AI last wrote it, of\n``integration_rule``, ``match_keys``:\na later mapping draft suggests a change to one only as a conflict.",
+     "description": "The fields of the table rule a member changed by hand since the AI last wrote it, of\n``integration_rule``, ``match_keys``:\na later mapping draft's change to one is marked ⚠ and overwrites it only if accepted.",
      "pk": false,
      "fk": []
     },
@@ -22390,6 +22989,36 @@ a.tlink:hover { text-decoration: underline; }
    "on_update": "NO ACTION"
   },
   {
+   "name": "fk_kpi_link_suggestions_kpi_id_kpis",
+   "from_table": "kpi_link_suggestions",
+   "from_columns": [
+    "kpi_id"
+   ],
+   "to_table": "kpis",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "1:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_kpi_link_suggestions_workspace_id_workspaces",
+   "from_table": "kpi_link_suggestions",
+   "from_columns": [
+    "workspace_id"
+   ],
+   "to_table": "workspaces",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
    "name": "fk_kpi_links_dw_column_id_dw_columns",
    "from_table": "kpi_links",
    "from_columns": [
@@ -22996,6 +23625,21 @@ a.tlink:hover { text-decoration: underline; }
     "user_id"
    ],
    "to_table": "users",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_skipped_actions_workspace_id_workspaces",
+   "from_table": "skipped_actions",
+   "from_columns": [
+    "workspace_id"
+   ],
+   "to_table": "workspaces",
    "to_columns": [
     "id"
    ],

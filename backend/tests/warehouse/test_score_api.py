@@ -86,6 +86,7 @@ def test_an_empty_model_is_not_scored(warehouse: RoleClients):
         ("staging", False),
         ("core", False),
         ("mart", False),
+        ("kpis", False),
     ]
     assert result["failed_checks"] == []
 
@@ -290,7 +291,7 @@ def test_each_run_adds_a_summary_but_only_the_latest_results_are_kept(warehouse:
     stamps = [datetime.fromisoformat(r["created_at"]) for r in runs]
     assert stamps == sorted(stamps) and len(set(stamps)) == len(stamps)
     assert runs[-1]["score"] is not None and runs[-1]["grade"] in "ABCDF"
-    assert {item["layer"] for item in runs[-1]["layers"]} == {"staging", "core", "mart"}
+    assert {item["layer"] for item in runs[-1]["layers"]} == {"staging", "core", "mart", "kpis"}
     with app.state.engine.connect() as conn:
         rows = conn.execute(sa.text("select count(*) from score_check_results")).scalar_one()
         distinct = conn.execute(

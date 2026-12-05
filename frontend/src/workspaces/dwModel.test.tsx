@@ -211,6 +211,17 @@ describe("the model folders", () => {
     expect(screen.getByText("Only owners and editors can edit the model.")).toBeInTheDocument();
   });
 
+  it("searches the tree by column name as well as table name", async () => {
+    renderApp(backend("viewer", [CUSTOMER, SALES]), `${PATH}?folder=dw/core/model`);
+
+    const tree = await screen.findByRole("list", { name: "Core tables by kind" });
+    const search = screen.getByLabelText("Search by name");
+    expect(search).toHaveAttribute("placeholder", "A table or column");
+    fireEvent.change(search, { target: { value: "ROW_HASH" } });
+    expect(await within(tree).findByRole("button", { name: "dim_customer" })).toBeInTheDocument();
+    expect(within(tree).queryByRole("button", { name: "fact_sales" })).not.toBeInTheDocument();
+  });
+
   it("asks only for the Layer it is in", async () => {
     const requests = renderApp(
       backend("viewer", [{ ...SALES, layer: "mart" }]),
@@ -571,7 +582,7 @@ describe("editing a table", () => {
     expect(currentLocation()).toContain("folder=dw%2Fcore%2Fmappings");
   });
 
-  it("offers deleting a table to owners only", async () => {
+  it("offers deleting a table to editors too", async () => {
     renderApp(backend("editor", [CUSTOMER]), `${PATH}?folder=dw/core/model`);
 
     fireEvent.click(
@@ -585,7 +596,7 @@ describe("editing a table", () => {
     ).toBeTruthy();
     openMenu(within(details).getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Edit table" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Delete table" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Delete table" })).toBeInTheDocument();
   });
 
   it("saves a table's changes with its version", async () => {

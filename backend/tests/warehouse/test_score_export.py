@@ -69,7 +69,7 @@ def test_the_xlsx_report_has_overall_layer_table_and_failed_check_sheets(warehou
     assert list(sheets) == ["Summary", "Layers", "Tables", "Failed checks"]
     summary = {r["measure"]: r["value"] for r in sheets["Summary"]}
     assert summary["grade"] in ("C", "D", "F") and summary["checks_failed"] >= 1
-    assert [r["layer"] for r in sheets["Layers"]] == ["staging", "core", "mart"]
+    assert [r["layer"] for r in sheets["Layers"]] == ["staging", "core", "mart", "kpis"]
     assert [r["table"] for r in sheets["Tables"]] == ["fact_sales"]
     [missing] = [r for r in sheets["Failed checks"] if r["check"] == "measure_has_additivity"]
     assert missing["object"] == "fact_sales.amount" and missing["fix_hint"] and missing["severity"]

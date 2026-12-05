@@ -13,7 +13,7 @@ from dawam.modules.llm import FakeAdapter, Reply
 from tests.assistant import test_chat
 from tests.assistant.test_chat import add_kpi, add_system, ask, conversation, tool, tool_names
 from tests.assistant.test_source_tools import payload
-from tests.authz.matrix import dw_model_table, snapshot_id, system_id
+from tests.authz.matrix import dw_model_column, snapshot_id, system_id
 from tests.roles import RoleClients
 
 model = test_chat.model
@@ -37,8 +37,8 @@ def suggest(
     **arguments: Any,
 ) -> tuple[str, str]:
     if "system_id" not in arguments:  # the Data Warehouse's are cross-system
-        model_table = dw_model_table(roles)
-        items = [{"based_on": [model_table], **item} for item in items]
+        model_column = dw_model_column(roles)
+        items = [{"based_on": [model_column], **item} for item in items]
     fake_llm.calls.clear()
     call = tool("suggest_kpis", suggestions=items, **arguments)
     fake_llm.script(Reply(tool_calls=(call,)), Reply(text="done"))
@@ -64,7 +64,7 @@ def test_suggestions_wait_in_suggested_with_a_rationale(roles, model, fake_llm):
     status, seen = suggest(
         roles,
         fake_llm,
-        [idea("Net interest margin", unit="%", based_on=["public.accounts"])],
+        [idea("Net interest margin", unit="%", based_on=["public.accounts.id"])],
         system_id=system,
     )
 
@@ -75,10 +75,10 @@ def test_suggestions_wait_in_suggested_with_a_rationale(roles, model, fake_llm):
     assert kpi["review_state"] == "suggested"
     assert kpi["rationale"] == "The ledger has interest columns."
     assert kpi["source_system_id"] == system and kpi["unit"] == "%"
-    assert kpi["based_on"] == ["public.accounts"]
+    assert kpi["based_on"] == ["public.accounts.id"]
 
 
-def test_a_suggestion_based_on_tables_outside_the_system_is_dropped(roles, model, fake_llm):
+def test_a_suggestion_the_data_cant_compute_is_dropped_with_the_reason(roles, model, fake_llm):
     snapshot_id(roles)
     system = str(system_id(roles))
 
@@ -86,9 +86,10 @@ def test_a_suggestion_based_on_tables_outside_the_system_is_dropped(roles, model
         roles,
         fake_llm,
         [
-            idea("Accounts opened", based_on=["Public.ACCOUNTS"]),
-            idea("Churn", based_on=["crm.customers"]),
-            idea("No tables"),
+            idea("Accounts opened", based_on=["Public.ACCOUNTS.Id"]),
+            idea("Churn", based_on=["crm.customers.id"]),
+            idea("Wrong column", based_on=["public.accounts.balance"]),
+            idea("No columns"),
         ],
         system_id=system,
     )
@@ -97,9 +98,13 @@ def test_a_suggestion_based_on_tables_outside_the_system_is_dropped(roles, model
     result = payload(seen)
     assert [k["name"] for k in result["created"]] == ["Accounts opened"]
     assert result["created"][0]["link"].endswith("/kpis&tab=suggested")
-    assert result["dropped"] == ["Churn", "No tables"]
+    assert [(d["name"], d["reason"]) for d in result["dropped"]] == [
+        ("Churn", "crm.customers.id is not a column of this Source System."),
+        ("Wrong column", "public.accounts.balance is not a column of this Source System."),
+        ("No columns", "It names no column: give every column its formula reads."),
+    ]
     [kpi] = kpis(roles)
-    assert kpi["based_on"] == ["public.accounts"]
+    assert kpi["based_on"] == ["public.accounts.id"]
 
 
 def test_called_first_without_suggestions_it_lists_every_kpi_of_the_scope(roles, model, fake_llm):
@@ -201,3 +206,17 @@ def test_a_source_system_outside_the_workspace_is_refused(roles, model, fake_llm
     )
 
     assert status == "error" and kpis(roles) == []
+
+
+def test_both_kinds_are_told_to_use_profiled_values_and_no_before_and_after() -> None:
+    """Columns that exist can still give a wrong number: a value cased differently from the
+    data, or a before-and-after on a column that holds only today's value (#703)."""
+    from dawam.modules.assistant.internal.tools import (
+        CROSS_SYSTEM_KPI_RULES,
+        KPI_SUGGESTION_RULES,
+    )
+
+    for rules in (KPI_SUGGESTION_RULES, CROSS_SYSTEM_KPI_RULES):
+        assert "spelled and cased as there" in rules
+        assert "unless a date or history column records each change" in rules
+        assert "their profiles first" in rules

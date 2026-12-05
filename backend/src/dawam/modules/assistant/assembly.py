@@ -14,7 +14,7 @@ from dawam.modules.changesets import ChangeSetService, ObjectHandlers
 from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService
 from dawam.modules.jobs import JobRunner, JobService
-from dawam.modules.kpis import KpiService, kpis_for_score
+from dawam.modules.kpis import KpiLinkSuggestionService, KpiService, kpis_for_score
 from dawam.modules.lineage import LineageService
 from dawam.modules.llm import AdapterFactory, ProviderService, RoleService, WorkspaceAiService
 from dawam.modules.memory import MemoryService
@@ -42,6 +42,7 @@ from dawam.modules.warehouse import (
     MappingSuggestionService,
     ModelService,
     ScoreService,
+    SkippedActionService,
     StagingMappingsService,
     ValidationService,
 )
@@ -53,6 +54,7 @@ from dawam.platform.storage import FileStorage
 
 from .dw_generation import DwGenerationJobs
 from .internal.tools import ToolRegistry, ToolServices
+from .kpi_auto_link import KpiAutoLinkJobs
 from .mapping_drafts import MappingDraftJobs
 from .service import AssistantService, readable_conversations
 
@@ -210,6 +212,10 @@ def build_assistant_service(
                 suggestions=DwSuggestionService(engine, workspaces=workspaces, clock=clock),
                 kpis=kpis,
                 users=users,
+                link_suggestions=KpiLinkSuggestionService(
+                    engine, workspaces=workspaces, kpis=kpis, clock=clock
+                ),
+                skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
             ),
             mapping_draft_jobs=MappingDraftJobs(
                 engine,
@@ -220,6 +226,19 @@ def build_assistant_service(
                 drafts=MappingDraftService(engine, workspaces=workspaces),
                 suggestions=MappingSuggestionService(engine, workspaces=workspaces, clock=clock),
                 users=users,
+                skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
+            ),
+            kpi_auto_link_jobs=KpiAutoLinkJobs(
+                engine,
+                workspaces=workspaces,
+                roles=roles,
+                ai=ai,
+                jobs=jobs_service,
+                suggestions=KpiLinkSuggestionService(
+                    engine, workspaces=workspaces, kpis=kpis, clock=clock
+                ),
+                users=users,
+                skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
             ),
         ),
         source_query_seconds=settings.assistant_source_query_seconds,
