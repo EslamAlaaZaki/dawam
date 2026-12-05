@@ -448,6 +448,18 @@ describe("the Core and Mart Mappings page", () => {
     expect(screen.queryByRole("region", { name: /^Mappings of/ })).not.toBeInTheDocument();
   });
 
+  it("searches the tree by column name as well as table name", async () => {
+    renderApp(backend(), core());
+
+    const tree = await screen.findByRole("list", { name: "Core tables" });
+    const search = screen.getByLabelText("Search by name");
+    expect(search).toHaveAttribute("placeholder", "A table or column");
+    fireEvent.change(search, { target: { value: "full_name" } });
+    expect(await within(tree).findByRole("button", { name: "dim_customer" })).toBeInTheDocument();
+    expect(within(tree).getByRole("button", { name: "fact_sales" })).toBeInTheDocument();
+    expect(within(tree).queryByRole("button", { name: "dim_date" })).not.toBeInTheDocument();
+  });
+
   it("selects a table and shows its columns, validation and the unmapped state", async () => {
     renderApp(backend(), core());
 

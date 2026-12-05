@@ -38,6 +38,7 @@ import {
   type DwTable,
   type DwTableSummary,
 } from "../api/dwModel";
+import { useTablesWithColumn } from "../api/dwDiagram";
 import { useMe } from "../api/queries";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
@@ -230,6 +231,11 @@ export function ModelPanel({
   const [view, setView] = useState<"tables" | "diagram">("tables");
   const [chosen, setChosen] = useState<string | null>(params.get("table"));
   const [search, setSearch] = useState("");
+  const withColumn = useTablesWithColumn(
+    workspace.id,
+    tables.data ?? [],
+    search.trim().toLowerCase(),
+  );
   const [leftLink, setLeftLink] = useState(false);
   const [suggestedSearch, setSuggestedSearch] = useState("");
   const [filter, setFilter] = useState<SuggestedFilter>("all");
@@ -543,7 +549,9 @@ export function ModelPanel({
   );
 
   const needle = search.trim().toLowerCase();
-  const visible = list.filter((t) => !needle || t.name.toLowerCase().includes(needle));
+  const visible = list.filter(
+    (t) => !needle || t.name.toLowerCase().includes(needle) || withColumn.has(t.id),
+  );
   const selected = visible.find((t) => t.id === chosen) ?? visible[0] ?? null;
   // The Checks link's `column` and `rename` open a dialog once: leaving its table ends them.
   if (selected && !leftLink && selected.id !== params.get("table")) {

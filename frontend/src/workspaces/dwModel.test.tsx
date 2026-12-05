@@ -211,6 +211,17 @@ describe("the model folders", () => {
     expect(screen.getByText("Only owners and editors can edit the model.")).toBeInTheDocument();
   });
 
+  it("searches the tree by column name as well as table name", async () => {
+    renderApp(backend("viewer", [CUSTOMER, SALES]), `${PATH}?folder=dw/core/model`);
+
+    const tree = await screen.findByRole("list", { name: "Core tables by kind" });
+    const search = screen.getByLabelText("Search by name");
+    expect(search).toHaveAttribute("placeholder", "A table or column");
+    fireEvent.change(search, { target: { value: "ROW_HASH" } });
+    expect(await within(tree).findByRole("button", { name: "dim_customer" })).toBeInTheDocument();
+    expect(within(tree).queryByRole("button", { name: "fact_sales" })).not.toBeInTheDocument();
+  });
+
   it("asks only for the Layer it is in", async () => {
     const requests = renderApp(
       backend("viewer", [{ ...SALES, layer: "mart" }]),

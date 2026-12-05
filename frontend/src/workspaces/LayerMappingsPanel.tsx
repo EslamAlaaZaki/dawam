@@ -16,6 +16,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
+import { useTablesWithColumn } from "../api/dwDiagram";
 import { useDwTable, useDwTables, type DwTableSummary } from "../api/dwModel";
 import {
   isDrafting,
@@ -178,6 +179,11 @@ export function LayerMappingsPanel({
       ? params.get("column")
       : null;
   const [search, setSearch] = useState("");
+  const withColumn = useTablesWithColumn(
+    workspace.id,
+    tables.data ?? [],
+    search.trim().toLowerCase(),
+  );
   const [leftLink, setLeftLink] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<"mappings" | "suggested">(
@@ -365,7 +371,9 @@ export function LayerMappingsPanel({
 
   const needle = search.trim().toLowerCase();
   const searching = needle !== "";
-  const shown = list.filter((t) => t.name.toLowerCase().includes(needle));
+  const shown = list.filter(
+    (t) => t.name.toLowerCase().includes(needle) || withColumn.has(t.id),
+  );
   // The chosen table, or the first one the search leaves.
   const selected = shown.find((t) => t.id === chosen) ?? shown[0] ?? null;
   // The Checks link's `column` opens a row once: leaving its table ends it.
@@ -562,7 +570,7 @@ export function LayerMappingsPanel({
       ) : (
         <MappingsExplorer
           idPrefix={`${layer}-mappings`}
-          placeholder="A table"
+          placeholder="A table or column"
           treeLabel={`${copy.name} tables`}
           search={search}
           onSearch={setSearch}
