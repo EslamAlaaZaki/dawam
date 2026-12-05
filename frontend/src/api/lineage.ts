@@ -1,4 +1,4 @@
-// The lineage graph and impact report (spec §6.14, stories 79, 110, 111, 112).
+// The lineage graph (spec §6.14, stories 79, 110, 111, 112).
 import { useQuery } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
@@ -8,7 +8,6 @@ import type { components } from "./schema";
 export type NodeLineage = components["schemas"]["NodeLineage"];
 export type LineageNode = components["schemas"]["LineageNode"];
 export type LineageEdge = components["schemas"]["LineageGraphEdge"];
-export type ImpactReport = components["schemas"]["ImpactReport"];
 export type LineageDirection = "upstream" | "downstream" | "both";
 
 export const LAYER_LABELS: Record<LineageNode["layer"], string> = {
@@ -33,7 +32,7 @@ export interface LineageRequest {
   depth?: number;
 }
 
-/** A function that fetches a node's lineage (for expanding the graph on demand). */
+/** A function that fetches a node's lineage. */
 export function useFetchLineage(workspaceId: string) {
   const client = useApiClient();
   return async ({ node, direction, depth }: LineageRequest): Promise<NodeLineage> => {
@@ -63,21 +62,3 @@ export function useLineage(workspaceId: string, request: LineageRequest | null) 
   });
 }
 
-/** The DW columns, DW tables and KPIs downstream of a node; `null` fetches nothing. */
-export function useImpact(workspaceId: string, node: string | null) {
-  const client = useApiClient();
-  return useQuery({
-    queryKey: ["workspace", workspaceId, "lineage-impact", node],
-    enabled: node !== null,
-    queryFn: async () => {
-      const { data, error, response } = await client.GET(
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/impact",
-        { params: { path: { workspace_id: workspaceId }, query: { node: node as string } } },
-      );
-      if (error) {
-        throw new ApiError(response.status, error.error);
-      }
-      return data;
-    },
-  });
-}

@@ -1,4 +1,4 @@
-"""The lineage graph and impact report over the stored lineage edges (spec §6.14, stories
+"""The lineage graph over the stored lineage edges (spec §6.14, stories
 79, 110, 111, 112).
 
 The ``warehouse`` module stores the edges and walks them; this module puts a name on every
@@ -70,16 +70,6 @@ class Graph:
 
 
 @dataclass(frozen=True)
-class Impact:
-    start: Node
-    columns: list[Node]
-    """DW columns its values reach, and those of the tables it steers that feed further."""
-    tables: list[Node]
-    """DW tables steered by it: a join, filter or GROUP BY (``uses``) or a lookup."""
-    kpis: list[Node]
-
-
-@dataclass(frozen=True)
 class PiiColumn:
     id: uuid.UUID
     type: NodeType
@@ -144,18 +134,6 @@ class LineageService:
         ]
         shown.sort(key=lambda e: (e.kind, nodes[e.from_id].label, nodes[e.to_id].label))
         return Graph(start, sorted(nodes.values(), key=_order), shown)
-
-    def impact(self, user: User, workspace_id: uuid.UUID, node_id: uuid.UUID) -> Impact:
-        """Everything downstream of a node (typically a source column): the DW columns its
-        values reach, the DW tables it steers and the KPIs that depend on it."""
-        graph = self.graph(user, workspace_id, node_id, "downstream")
-        unique = [n for n in graph.nodes if n.id != node_id]
-        return Impact(
-            start=graph.start,
-            columns=sorted((n for n in unique if n.type == "dw_column"), key=_order),
-            tables=sorted((n for n in unique if n.type == "dw_table"), key=_order),
-            kpis=sorted((n for n in unique if n.type == "kpi"), key=_order),
-        )
 
     def pii_view(self, user: User, workspace_id: uuid.UUID) -> PiiView:
         """The PII-derived DW columns (each marked pseudonymised or not, with its handling
