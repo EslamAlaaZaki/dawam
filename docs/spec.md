@@ -324,8 +324,8 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 ### Epic L: Lineage & Change Propagation
 
 110. As a member, I want a column-level lineage graph from source column through staging, core and mart to KPI, so that dependencies are visible.
-111. As a member, I want to start the lineage graph from any node and expand upstream or downstream, so that I can explore impact.
-112. As a member, I want an impact report for a source column (all DW columns and KPIs that depend on it), so that I can assess changes.
+111. As a member, I want to pick any KPI or column (source or DW) and see its whole lineage, everything it comes from and everything that depends on it, and right-click another column or KPI in the graph to switch to its lineage, so that I can explore dependencies.
+112. As a member, I want the lineage graph of a source column to show every DW column, DW table and KPI that depends on it, so that I can assess the impact of changing it.
 113. As an editor, I want every structural change to an Asset (by me, the AI, regeneration or Snapshot sync) to raise an alert naming the impacted Assets across all Layers and offer one Change Set that propagates the change to them, which I accept in full or in part, so that nothing is left broken. Description and documentation edits never raise alerts.
 113a. As an editor, I want a **"Fix impacts"** action that recomputes the propagation Change Set from whatever is currently broken, so that impacts I skipped earlier can still be fixed later.
 
@@ -699,6 +699,7 @@ Disabled checks are excluded from the formula and listed separately with their r
 - An expression that can't be parsed is saved with `validation.unparsed = true`, produces no edges, and fails the "parses" check (§6.11).
 - Graph queries use recursive CTEs over the stored edges, with a cycle guard (e.g. self-referencing hierarchies such as employee → manager).
 - Lineage drives impact analysis for change propagation (§6.10) and PII propagation (§6.12).
+- **The Lineage page** (Data Warehouse › Lineage) shows the whole lineage of one KPI or column, picked in the filters or by right-clicking a column or KPI in the graph: a card per table with the lineage's columns as rows, in a box per Layer (Source, Staging, Core, Mart, KPI). Clicking a card opens its details: each column's Comes from and Feeds into, linked to the page where that table lives.
 
 ### 6.15 Import / export formats
 
@@ -1139,7 +1140,7 @@ GET    /jobs/{id}              POST /jobs/{id}/cancel   POST /jobs/{id}/answer
 
 **Phase 4: KPIs, DW Modeling & Mapping model** (Epics H, I, J, R, and the mapping data model and editor from K). KPIs with AI suggestions; "Set up Data Warehouse"; staging generation and sync; table mappings, branches, lookups and the mapping editor (AI generation of Core and Mart needs them); stored lineage edges; AI generation of Core and Mart; model editor & diagrams; DDL export with seeds; file areas.
 
-**Phase 5: Mapping workflow, Lineage & Propagation** (rest of Epic K, Epics L, N, P propagation and hashing). AI mapping drafts, validation, coverage, XLSX import/export, lineage graph and impact report, change propagation, audit trail, PII propagation and hashing, comments and mentions.
+**Phase 5: Mapping workflow, Lineage & Propagation** (rest of Epic K, Epics L, N, P propagation and hashing). AI mapping drafts, validation, coverage, XLSX import/export, lineage graph (whose view from a source column is its impact), change propagation, audit trail, PII propagation and hashing, comments and mentions.
 
 **Phase 6: Scoring, Evaluation & Exports** (Epics M, O, H rule-based suggestions). Per-Layer scoring with trend, AI evaluation, rule-based KPI suggestions, PII inventory, score report, documentation pack.
 

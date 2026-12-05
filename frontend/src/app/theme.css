@@ -254,7 +254,7 @@
   }
 }
 
-/* React Flow diagrams (star, lineage, source ER) in the theme tokens. Every colour is a
+/* React Flow diagrams (star) in the theme tokens. Every colour is a
    `var(--token)`, so a theme switch restyles an open diagram with no re-render. React Flow
    reads the `--xy-*` variables (set here on the wrapper) and its own classes (restyled
    below, one class deeper to beat its stylesheet). Text pairs are the tokens' AA pairs:
@@ -334,49 +334,6 @@
 .dawam-flow .react-flow__minimap {
   border: 1px solid var(--border);
   border-radius: 8px;
-}
-
-/* Lineage: the start node and the selected one stand out by more than colour (a heavier
-   edge, a marker and bold text). */
-.dawam-flow .lineage-node {
-  padding: 0;
-  overflow: hidden;
-}
-
-.dawam-flow .lineage-node-button {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-  cursor: pointer;
-}
-
-.dawam-flow .lineage-node-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
-}
-
-.dawam-flow .lineage-start {
-  border-color: var(--primary);
-  border-width: 2px;
-}
-
-.dawam-flow .lineage-selected {
-  background: var(--primary-subtle);
-  border-color: var(--primary);
-}
-
-.dawam-flow .lineage-selected .lineage-node-button {
-  color: var(--primary);
-  font-weight: 600;
 }
 
 /* Star: a table card as the Model diagram draws it: a header (icon, mono name, Fact or Layer
@@ -489,7 +446,8 @@
 /* The PII marker (a shield icon with a label) in diagrams: danger-strong reads on background, primary-subtle
    and the dark grounds. */
 .dawam-flow .pii-marker,
-.er-diagram .pii-marker {
+.er-diagram .pii-marker,
+.lineage-diagram .pii-marker {
   display: inline-flex;
   flex: none;
   margin-left: 4px;
@@ -497,7 +455,8 @@
 }
 
 .dawam-flow .pii-marker svg,
-.er-diagram .pii-marker svg {
+.er-diagram .pii-marker svg,
+.lineage-diagram .pii-marker svg {
   width: 12px;
   height: 12px;
 }
@@ -568,3 +527,50 @@
   stroke-width: 1.4;
 }
 
+/* The lineage graph (after the ER diagram): a dotted canvas, a dashed box per Layer, table
+   cards with the lineage's columns as rows. A link's wide invisible twin takes the hover;
+   the hovered link's label names its ends (mono, primary) and its kind (in its colour). */
+.lineage-canvas {
+  background-color: var(--surface);
+  background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1px);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.lineage-canvas[data-panning] {
+  cursor: grabbing;
+}
+
+.lineage-box {
+  box-sizing: border-box;
+  border: 1px dashed color-mix(in srgb, var(--primary) 32%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
+}
+
+.lineage-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.lineage-edge-label,
+.lineage-edge-kind {
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 5;
+}
+
+.lineage-edge-label {
+  fill: var(--primary);
+  font-family: var(--font-mono);
+}
+
+.lineage-edge-kind {
+  font-family: var(--font-sans);
+}
