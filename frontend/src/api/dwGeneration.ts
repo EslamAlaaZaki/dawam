@@ -93,6 +93,66 @@ export function useDwSuggestions(workspaceId: string, layer: ModelLayer, enabled
   });
 }
 
+export type SkippedAction = components["schemas"]["SkippedActionOut"];
+
+const skippedKey = (workspaceId: string, layer: ModelLayer) =>
+  ["workspace", workspaceId, "skipped-actions", "dw_generation", layer] as const;
+
+/** What the Layer's latest run skipped; empty once a member dismissed it (owners and
+ * editors). `run` is the latest run's id or end, so a new run refetches it. */
+export function useSkippedActions(
+  workspaceId: string,
+  layer: ModelLayer,
+  run: string | null,
+  enabled = true,
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...skippedKey(workspaceId, layer), run],
+    enabled,
+    queryFn: async (): Promise<SkippedAction[]> => {
+      const { data, error, response } = await client.GET(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions",
+        {
+          params: {
+            path: { workspace_id: workspaceId },
+            query: { source: "dw_generation", layer },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** Hide the Layer's Skipped list for every member, until a later run skips something. */
+export function useDismissSkippedActions(workspaceId: string, layer: ModelLayer) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  const key = skippedKey(workspaceId, layer);
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/skipped-actions/dismiss",
+        {
+          params: {
+            path: { workspace_id: workspaceId },
+            query: { source: "dw_generation", layer },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+    },
+    onSuccess: () => queryClient.setQueriesData<SkippedAction[]>({ queryKey: key }, []),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
 /** Anything accepted changes the model too: refetch the suggestions and the model. */
 function useRefresh(workspaceId: string) {
   const queryClient = useQueryClient();

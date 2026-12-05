@@ -1,11 +1,22 @@
 "use client";
 
-import { ArrowRight, CalendarDays, Check, ChevronRight, Search, Table2, X } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  Check,
+  ChevronRight,
+  Search,
+  Table2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
 import {
   useAcceptDwSuggestion,
+  useDismissSkippedActions,
   useRejectDwSuggestion,
+  useSkippedActions,
   type DwSuggestion,
   type ModelLayer,
   type SuggestedColumn,
@@ -31,18 +42,31 @@ import { LAYER_LABELS } from "./ModelDialogs";
 import { EmptyState, ErrorText, monoClasses } from "./parts";
 
 type Kind = DwSuggestion["kind"];
-export type SuggestedFilter = "all" | "new" | "column" | "index" | "change" | "conflict";
+export type SuggestedFilter = "all" | "new" | "column" | "index" | "change" | "remove";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-const TYPES: Record<Kind, [string, "success" | "neutral" | "warning" | "info"]> = {
-  table: ["New table", "success"],
-  date: ["New table", "success"],
-  column: ["New column", "success"],
-  index: ["New index", "info"],
+type TypeVariant = "success" | "neutral" | "warning" | "danger" | "accent";
+
+const TYPES: Record<Kind, [string, TypeVariant]> = {
+  table: ["Add", "success"],
+  date: ["Add", "success"],
+  column: ["Add", "success"],
+  index: ["Add", "success"],
   change: ["Change", "neutral"],
-  conflict: ["Conflict", "warning"],
+  remove: ["Remove", "danger"],
 };
+
+/** The Change cell's badge: Add, Change, Rename, Rename + Change, Remove, or Out of date. */
+function typeOf(s: DwSuggestion): [string, TypeVariant] {
+  if (s.out_of_date) {
+    return ["Out of date", "warning"];
+  }
+  if (s.kind === "change" && s.changes.some((c) => c.field === "name")) {
+    return [s.changes.length > 1 ? "Rename + Change" : "Rename", "accent"];
+  }
+  return TYPES[s.kind];
+}
 
 const FILTERS: [SuggestedFilter, string][] = [
   ["all", "All"],
@@ -50,7 +74,7 @@ const FILTERS: [SuggestedFilter, string][] = [
   ["column", "New columns"],
   ["index", "Indexes"],
   ["change", "Changes"],
-  ["conflict", "Conflicts"],
+  ["remove", "Removals"],
 ];
 
 const KINDS: Record<string, string> = {
@@ -117,13 +141,13 @@ export function suggestionCounts(list: DwSuggestion[]): Record<Kind, number> {
     column: 0,
     index: 0,
     change: 0,
-    conflict: 0,
+    remove: 0,
   };
   list.forEach((s) => (counts[s.kind] += 1));
   return counts;
 }
 
-/** "2 new tables, the date dimension, 1 change, 1 conflict with your edits". */
+/** "2 new tables, the date dimension, 1 change, 1 removal". */
 export function suggestionSummary(k: Record<Kind, number>): string {
   return (
     [
@@ -132,7 +156,7 @@ export function suggestionSummary(k: Record<Kind, number>): string {
       k.column > 0 && plural(k.column, "new column", "new columns"),
       k.index > 0 && plural(k.index, "new index", "new indexes"),
       k.change > 0 && plural(k.change, "change", "changes"),
-      k.conflict > 0 && `${plural(k.conflict, "conflict", "conflicts")} with your edits`,
+      k.remove > 0 && plural(k.remove, "removal", "removals"),
     ]
       .filter(Boolean)
       .join(", ") || "nothing new"
@@ -156,6 +180,7 @@ function rowTitle(s: DwSuggestion): string {
   if (s.kind === "date") return `Create ${objectName(s)} (built-in date dimension)`;
   if (s.kind === "column") return `Add ${objectName(s)}`;
   if (s.kind === "index") return `Add index ${objectName(s)}`;
+  if (s.kind === "remove") return `Remove ${objectName(s)}`;
   return `${changeLabel(s)} of ${objectName(s)}`;
 }
 
@@ -249,6 +274,9 @@ export function DwSuggestedTab({
   const reject = useRejectDwSuggestion(workspaceId);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<DwSuggestion | null>(null);
+  const skipped = (
+    <SkippedSection workspaceId={workspaceId} layer={layer} run={lastRun} canDismiss={canDecide} />
+  );
 
   if (suggestions.isPending) {
     return <Loading label="Loading suggestions…" className="p-0" />;
@@ -259,11 +287,14 @@ export function DwSuggestedTab({
   const all = suggestions.data ?? [];
   if (all.length === 0) {
     return (
-      <EmptyState icon={<Check />} title="No suggestions waiting">
-        {lastRun
-          ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
-          : `Press Generate ${LAYER_LABELS[layer]} layer. The AI's design lands here, one row per change, for you to accept or reject.`}
-      </EmptyState>
+      <div className="flex flex-col gap-3">
+        {skipped}
+        <EmptyState icon={<Check />} title="No suggestions waiting">
+          {lastRun
+            ? `Everything from the run at ${time(lastRun)} was accepted or rejected. Rejected suggestions are not kept: a later run may suggest them again.`
+            : `Press Generate ${LAYER_LABELS[layer]} layer. The AI's design lands here, one row per change, for you to accept or reject.`}
+        </EmptyState>
+      </div>
     );
   }
   const byId = new Map(all.map((s) => [s.id, s]));
@@ -309,6 +340,7 @@ export function DwSuggestedTab({
 
   return (
     <div className="flex flex-col gap-3">
+      {skipped}
       <p className="m-0 text-sm text-muted-foreground">
         From the{" "}
         run at {lastRun ? time(lastRun) : "—"} · {all.length} waiting · accepted rows apply at
@@ -374,7 +406,9 @@ export function DwSuggestedTab({
                       .map((d) => byId.get(d))
                       .filter((d): d is DwSuggestion => d !== undefined);
                     const isOpen = open.has(s.id);
-                    const [typeLabel, typeVariant] = TYPES[s.kind];
+                    const [typeLabel, typeVariant] = typeOf(s);
+                    const stale = Boolean(s.out_of_date);
+                    const cascade = s.removal?.also_removes.length ?? 0;
                     const acceptButton = (
                       <Button
                         type="button"
@@ -390,7 +424,7 @@ export function DwSuggestedTab({
                         }}
                       >
                         <Check aria-hidden />
-                        Accept
+                        {cascade > 0 ? `Accept all ${cascade + 1}` : "Accept"}
                       </Button>
                     );
                     return (
@@ -419,7 +453,13 @@ export function DwSuggestedTab({
                           className={cn(
                             gridCols,
                             "min-h-11 cursor-pointer border-b border-muted px-5 py-1.5 text-sm",
-                            isOpen ? "bg-primary-subtle" : "hover:bg-muted",
+                            isOpen
+                              ? "bg-primary-subtle"
+                              : stale
+                                ? "bg-surface hover:bg-muted"
+                                : s.kind === "remove"
+                                  ? "bg-danger-subtle hover:bg-muted"
+                                  : "hover:bg-muted",
                           )}
                         >
                           <span role="cell" className="flex items-center gap-1.5">
@@ -433,16 +473,33 @@ export function DwSuggestedTab({
                             <Badge variant={typeVariant}>{typeLabel}</Badge>
                           </span>
                           <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                            <span className={cn(monoClasses, "break-all")}>{shortName(s)}</span>
-                            {s.kind === "conflict" && (
-                              <Badge variant="accent">You edited this</Badge>
-                            )}
+                            <span
+                              className={cn(
+                                monoClasses,
+                                "break-all",
+                                stale && "text-muted-foreground",
+                              )}
+                            >
+                              {shortName(s)}
+                            </span>
+                            {s.overwrites && <Overwrites text={s.overwrites} />}
                           </span>
                           <span role="cell" className="min-w-0 text-muted-foreground">
-                            <WhatChanges s={s} dateLine={dateLine} />
+                            {stale ? (
+                              <span className="flex flex-col gap-1">
+                                <span>
+                                  Was: <WhatChanges s={s} dateLine={dateLine} />
+                                </span>
+                                <span className="text-xs text-subtle-foreground">
+                                  {s.out_of_date} Reject it, or generate again.
+                                </span>
+                              </span>
+                            ) : (
+                              <WhatChanges s={s} dateLine={dateLine} />
+                            )}
                           </span>
                           <span role="cell" className="min-w-0">
-                            {blocked.length > 0 ? (
+                            {blocked.length > 0 && !stale ? (
                               blocked.map((b, i) => (
                                 <span key={b.id}>
                                   {i > 0 && ", "}
@@ -456,7 +513,7 @@ export function DwSuggestedTab({
                             )}
                           </span>
                           <span role="cell" data-decision className="flex justify-end gap-1.5">
-                            {blocked.length > 0 ? (
+                            {stale ? null : blocked.length > 0 ? (
                               <Tooltip>
                                 <TooltipTrigger asChild>{acceptButton}</TooltipTrigger>
                                 <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
@@ -471,7 +528,7 @@ export function DwSuggestedTab({
                             <Button
                               type="button"
                               size="sm"
-                              variant="ghost"
+                              variant={stale ? "secondary" : "ghost"}
                               disabled={!canDecide || reject.isPending}
                               onClick={() => onReject(s)}
                             >
@@ -558,7 +615,163 @@ function value(field: string, v: unknown): ReactNode {
   return <span className={monoClasses}>{String(v)}</span>;
 }
 
+const CASCADE = /^(Column|Index|Foreign key|Mapping of|KPI link) (.+)$/;
+
+/** One "Also removes" line: its kind in words, the object in mono. */
+function AlsoChip({ line }: { line: string }) {
+  const match = CASCADE.exec(line);
+  const kpi = match?.[1] === "KPI link";
+  let body: ReactNode = line;
+  if (match && match[2] !== "the table") {
+    const [what, column] = kpi ? match[2]!.split(" → ") : [null, match[2]];
+    body = (
+      <>
+        {match[1]} {what && `${what} → `}
+        <span className={monoClasses}>{column}</span>
+      </>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "rounded-md px-1.5 py-0.5 text-xs",
+        kpi ? "bg-danger-subtle text-danger-strong" : "border border-border bg-surface-raised",
+      )}
+    >
+      {body}
+    </span>
+  );
+}
+
+function Removal({ s }: { s: DwSuggestion }) {
+  const removal = s.removal;
+  if (!removal) {
+    return null;
+  }
+  return (
+    <span className="flex flex-col gap-1.5">
+      {removal.reason && <span>Why: {removal.reason}</span>}
+      {removal.also_removes.length > 0 && (
+        <>
+          <span className="font-medium text-foreground">Also removes</span>
+          <span className="flex flex-wrap gap-1.5">
+            {removal.also_removes.map((line) => (
+              <AlsoChip key={line} line={line} />
+            ))}
+          </span>
+        </>
+      )}
+      {!s.column_name && !s.index && (
+        <span className="text-xs text-subtle-foreground">
+          The table goes to the Deleted list for you to confirm.
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The ⚠ after an object's name: what accepting overwrites, on hover. */
+function Overwrites({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${text}. Accepting overwrites it.`}
+          className="inline-flex cursor-help text-warning-strong [&_svg]:size-3.5"
+        >
+          <TriangleAlert aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
+        {text}. Accepting overwrites it.
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Skipped (N): what the Layer's latest run wanted but failed DAWAM's checks, collapsed at the
+ * top of the tab. Nothing to accept; the X hides it for every member until a later run skips
+ * something.
+ */
+function SkippedSection({
+  workspaceId,
+  layer,
+  run,
+  canDismiss,
+}: {
+  workspaceId: string;
+  layer: ModelLayer;
+  run: string | null;
+  canDismiss: boolean;
+}) {
+  const skipped = useSkippedActions(workspaceId, layer, run);
+  const dismiss = useDismissSkippedActions(workspaceId, layer);
+  const [open, setOpen] = useState(false);
+  const items = skipped.data ?? [];
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <section
+      aria-label="Skipped"
+      className="rounded-pill border border-warning bg-warning-subtle text-sm"
+    >
+      <div className="flex items-center gap-2.5 px-3.5 py-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
+        >
+          <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning-strong" />
+          <span className="font-semibold">Skipped ({items.length})</span>
+          <span className="text-muted-foreground">
+            The AI wanted these, but they failed DAWAM&apos;s checks. Nothing to accept.
+          </span>
+          <span className="ms-auto text-xs text-muted-foreground">{open ? "Hide" : "Show"}</span>
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Dismiss skipped"
+          title="Hide this list for everyone"
+          disabled={!canDismiss || dismiss.isPending}
+          onClick={() => dismiss.mutate()}
+        >
+          <X aria-hidden />
+        </Button>
+      </div>
+      {open && (
+        <ul className="m-0 flex list-none flex-col border-t border-warning p-0">
+          {items.map((item, i) => (
+            <li
+              key={i}
+              className={cn(
+                "grid grid-cols-[7.5rem_16rem_minmax(0,1fr)] items-start gap-3 px-3.5 py-3 text-sm",
+                i > 0 && "border-t border-warning",
+              )}
+            >
+              <span className={cn(monoClasses, "justify-self-start rounded-md bg-muted px-1.5")}>
+                {item.action}
+              </span>
+              <span className={cn(monoClasses, "break-all")}>{item.target}</span>
+              <span className="text-muted-foreground">{item.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dismiss.isError && <ErrorText>{dismiss.error.message}</ErrorText>}
+    </section>
+  );
+}
+
 function WhatChanges({ s, dateLine }: { s: DwSuggestion; dateLine: string }) {
+  if (s.kind === "remove") {
+    return <Removal s={s} />;
+  }
   if (s.kind === "date") {
     return <>{dateLine}</>;
   }
@@ -807,7 +1020,17 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
       </>
     );
   }
-  const mine = s.kind === "conflict";
+  if (s.kind === "remove") {
+    return (
+      <p className="m-0 text-xs text-subtle-foreground">
+        {s.out_of_date
+          ? `${s.out_of_date} Reject it, or generate again.`
+          : "Accepting removes it and everything listed with it, as the model is then. Mappings and KPI links that use them go too."}
+      </p>
+    );
+  }
+  const mine = Boolean(s.overwrites);
+  const byHand = s.overwrites === "Made by hand";
   const mono = s.changes.some((c) => ["name", "data_type"].includes(c.field));
   const shown = (field: string, v: unknown) =>
     field === "scd_type" ? SCD[v as number] ?? String(v) : value(field, v);
@@ -821,7 +1044,7 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
           )}
         >
           <span className="text-xs font-medium text-subtle-foreground">
-            {mine ? "Your value · edited by you" : "Current value"}
+            {mine ? `Your value · ${byHand ? "made by hand" : "edited by you"}` : "Current value"}
           </span>
           {s.changes.map((c) => (
             <span key={c.field} className={cn(mono && monoClasses)}>
@@ -844,9 +1067,11 @@ function Detail({ s, blocked }: { s: DwSuggestion; blocked: DwSuggestion[] }) {
         </div>
       </div>
       <p className="m-0 text-xs text-subtle-foreground">
-        {mine
-          ? "Accepting replaces your edit. Rejecting keeps it; this row is simply removed."
-          : "You never edited this field, so the AI may change it, but only if you accept."}
+        {s.out_of_date
+          ? `${s.out_of_date} Reject it, or generate again.`
+          : mine
+            ? `${s.overwrites}. Accepting replaces your value. Rejecting keeps it; this row is simply removed.`
+            : "You never edited this field, so the AI may change it, but only if you accept."}
         {s.changes.some((c) => c.field === "name") &&
           " Mappings that read this column follow the rename."}
       </p>

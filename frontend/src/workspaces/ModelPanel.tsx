@@ -701,8 +701,8 @@ export function ModelPanel({
             <DialogTitle>Generate the {label} layer again?</DialogTitle>
             <DialogDescription>
               The new run&apos;s suggestions replace the {pending.length} still waiting in
-              Suggested. What you already accepted stays in the model, and your edits come back
-              only as conflicts.
+              Suggested. What you already accepted stays in the model, and a suggestion that
+              would overwrite your edits is marked ⚠.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -877,8 +877,17 @@ function ResultStrip({
     >
       <Badge variant="success">Generated</Badge>
       <div className="min-w-0">
-        {plural(n, "suggestion", "suggestions")}
-        : {suggestionSummary(suggestionCounts(made))}. Nothing changes until you accept them.
+        {job.outcome ? (
+          <>
+            {job.outcome}
+            {n > 0 && " Nothing changes until you accept them."}
+          </>
+        ) : (
+          <>
+            {plural(n, "suggestion", "suggestions")}
+            : {suggestionSummary(suggestionCounts(made))}. Nothing changes until you accept them.
+          </>
+        )}
         {n > 0 && (
           <>
             {" "}
