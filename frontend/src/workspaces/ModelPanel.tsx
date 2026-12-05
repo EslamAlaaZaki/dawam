@@ -217,7 +217,8 @@ export function ModelPanel({
   const me = useMe();
   const editable = allows(workspace, "dw_schema.edit");
   const active = workspace.status === "active";
-  const canDelete = allows(workspace, "objects.delete");
+  // Owners and editors soft-delete a table; the permanent delete stays an owner's.
+  const canDelete = allows(workspace, "dw_schema.edit");
   const generation = useDwGeneration(workspace.id, layer, editable);
   const suggestions = useDwSuggestions(workspace.id, layer, editable);
   const start = useStartDwGeneration(workspace.id, layer);

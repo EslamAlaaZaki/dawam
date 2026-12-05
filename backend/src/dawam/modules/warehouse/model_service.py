@@ -813,13 +813,13 @@ class ModelService:
         return view
 
     def delete_table(self, user: User, workspace_id: uuid.UUID, table_id: uuid.UUID) -> None:
-        """Soft-delete a table (owners only; spec §7 "Soft deletes"): only the table is
+        """Soft-delete a table (owners and editors; spec §7 "Soft deletes"): only the table is
         marked ``deleted``, hidden from the model and the score, and listed as deleted until
         an owner confirms the permanent delete. Its columns stay with it; what read it shows
         validation errors. Nothing remembers it: once it is gone, sync, generation and the
         AI's runs may bring it back.
         409 ``table_referenced`` while another table's foreign key points at it."""
-        self._workspaces.authorize(user, Action.DELETE_OBJECTS, workspace_id)
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db, db.begin():
             warehouse = self._warehouse(db, workspace_id)
             assert warehouse is not None

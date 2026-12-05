@@ -174,12 +174,12 @@ def test_purging_a_system_takes_what_exists_only_because_of_it(warehouse: RoleCl
     assert "source_system.deleted" in verbs and "source_system.purged" in verbs
 
 
-def test_only_an_owner_soft_deletes_a_dw_table_and_it_leaves_the_model(warehouse: RoleClients):
+def test_an_editor_soft_deletes_a_dw_table_and_it_leaves_the_model(warehouse: RoleClients):
     customer = table(warehouse, "dim_customer")
     path = f"{base(warehouse)}/tables/{customer['id']}"
 
-    assert warehouse.client("editor").delete(path).status_code == 403
-    assert warehouse.client("owner").delete(path).status_code == 204
+    assert warehouse.client("viewer").delete(path).status_code == 403
+    assert warehouse.client("editor").delete(path).status_code == 204
 
     viewer = warehouse.client("viewer")
     assert viewer.get(path).status_code == 404

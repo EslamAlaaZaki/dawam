@@ -952,8 +952,8 @@ ROWS: list[Row] = [
     Row(
         "DELETE",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
-        "Delete Source Systems or DW tables (soft, then confirm): soft-delete a table",
-        workspace(admin=False, owner=True, editor=False, viewer=False),
+        "Soft-delete DW tables (an owner confirms the permanent delete)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
     ),
     Row(
         "POST",

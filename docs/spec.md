@@ -127,7 +127,8 @@ Roles apply to the whole Workspace (all Source Systems and the Data Warehouse). 
 | Transfer ownership | ❌ | ✅ | ❌ | ❌ |
 | Reassign ownership of an orphaned Workspace (no active owner) | ✅ | ❌ | ❌ | ❌ |
 | Create Source Systems | ❌ | ✅ | ✅ | ❌ |
-| Delete Source Systems or DW tables (soft, then confirm) | ❌ | ✅ | ❌ | ❌ |
+| Delete Source Systems (soft, then confirm) | ❌ | ✅ | ❌ | ❌ |
+| Soft-delete DW tables (an owner confirms the permanent delete) | ❌ | ✅ | ✅ | ❌ |
 | Change a System Code or the target platform after creation | ❌ | ✅ | ❌ | ❌ |
 | Create Connection, edit credentials, see Connection host/user in audit | ❌ | ✅ | ❌ | ❌ |
 | Run extraction / Schema Import / profiling | ❌ | ✅ | ✅ | ❌ |
@@ -587,7 +588,7 @@ See [ADR 0001](./adr/0001-forward-only-changes-no-revert.md).
 - `deleted`: a user soft-deleted it. It is hidden from the model and the score, shown in a "deleted" list, and permanently removed only when an owner confirms. Its System Code (for a Source System) can't be reused until then.
 - (`out_of_scope` is a third state for source objects outside the allowed schemas, §6.3.)
 
-**Soft deletes.** Deleting a Source System or a DW table is owner-only and marks **only that object** `deleted`; it never cascades. Dependents keep existing and show validation errors, exactly like any other delete in the propagation table. When a Source System is deleted, the things that exist only because of it go with it: its Source Objects, Snapshots, Staging Tables, staging mappings, documents and files. Its KPIs that are already linked to DW columns are **re-homed** to the Data Warehouse (`source_system_id = null`); its KPIs with no DW links are deleted with it. Mapping branches that read its Staging Tables become broken branches, so a table fed by another system keeps its other branches. The owner sees all of these lists before confirming.
+**Soft deletes.** Deleting a Source System is owner-only; deleting a DW table is for owners and editors (the permanent delete stays owner-only). Either marks **only that object** `deleted`; it never cascades. Dependents keep existing and show validation errors, exactly like any other delete in the propagation table. When a Source System is deleted, the things that exist only because of it go with it: its Source Objects, Snapshots, Staging Tables, staging mappings, documents and files. Its KPIs that are already linked to DW columns are **re-homed** to the Data Warehouse (`source_system_id = null`); its KPIs with no DW links are deleted with it. Mapping branches that read its Staging Tables become broken branches, so a table fed by another system keeps its other branches. The owner sees all of these lists before confirming.
 
 **Audit.** Audit tables record who, when, how (`user`, `ai`, `regeneration`, `sync`, `propagation`, `import`, `platform_change`, `system_code_change`) and old vs new values for critical entities: Source Schema enhancements (descriptions, tags, classifications, SCD hints) and relationships, DW Schema tables and columns, mappings, KPIs, PII decisions, members and roles, Connections. Connection entries never contain secrets or ciphertext; host and username are visible to owners only. The audit view shows old values so a user can re-enter them as a new change.
 

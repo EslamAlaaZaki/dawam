@@ -88,9 +88,10 @@ class Action(StrEnum):
     """Delete staging tables and columns whose source is gone, through a "drop removed"
     Change Set (owners only; spec §6.7). An editor may propose it; its items need an owner."""
     DELETE_OBJECTS = "objects.delete"
-    """Soft-delete a Source System or a DW table, see what goes with it and confirm the
-    permanent delete (owners only; spec §4.3 "Delete Source Systems or DW tables (soft, then
-    confirm)", §7 "Soft deletes"). Seeing the "deleted" list needs only ``VIEW_WORKSPACE``."""
+    """Soft-delete a Source System, see what goes with it and confirm the permanent delete
+    of a system or a DW table (owners only; spec §4.3, §7 "Soft deletes"). Soft-deleting a DW
+    table needs only ``EDIT_DW_SCHEMA``. Seeing the "deleted" list needs only
+    ``VIEW_WORKSPACE``."""
     CREATE_SOURCE_SYSTEM = "source_system.create"
     """Add a Source System to the Workspace (owners and editors; spec story 39)."""
     EDIT_SOURCE_SYSTEM = "source_system.edit"
