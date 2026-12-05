@@ -337,7 +337,7 @@ class MappingSuggestionService:
                     .order_by(MappingSuggestionRecord.position, MappingSuggestionRecord.id)
                 )
             )
-            return _Views(db, rows, _Checks(db, warehouse, self._mappings)).all()
+            return _Views(rows, _Checks(db, warehouse, self._mappings, rows)).all()
 
     # -- deciding -------------------------------------------------------------------
 
@@ -378,7 +378,7 @@ class MappingSuggestionService:
             ).first()
             if table is None:
                 raise _stale(row.table_name)
-            reason = _Checks(db, warehouse, self._mappings).out_of_date(row)
+            reason = _Checks(db, warehouse, self._mappings, [row]).out_of_date(row)
             if reason is not None:
                 raise _stale(table.name, reason)
             apply = _Apply(self._mappings, db, warehouse, table, user, at)
@@ -641,34 +641,101 @@ def _you_edited(fields: Sequence[str]) -> str:
 
 
 class _Checks:
-    """A waiting row against the mappings as they are now: whether it still applies, and
-    whether accepting it overwrites a member's work. Read-only; checked as a save checks."""
+    """Waiting rows against the mappings as they are now: whether each still applies, and
+    whether accepting it overwrites a member's work. Read-only; checked as a save checks.
+
+    What the rows touch (their tables, columns, branches, table mappings and column
+    mappings) is read once, in five queries; a check repeated within one read (the same
+    mapping, branch or match keys) runs once. Rows name their objects by id, so a rename is
+    no change: only a removal, a changed value or an input the SQL can no longer read is."""
 
     def __init__(
-        self, db: Session, warehouse: DataWarehouseRecord, helpers: MappingService
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        helpers: MappingService,
+        rows: Sequence[MappingSuggestionRecord],
     ) -> None:
         self._db = db
         self._warehouse = warehouse
         self._helpers = helpers
+        self._memo: dict[Any, str | None] = {}
+        table_ids = list({r.table_id for r in rows})
+        self.tables: dict[uuid.UUID, DwTableRecord] = {}
+        self.columns: dict[uuid.UUID, DwColumnRecord] = {}
+        self.branches: dict[uuid.UUID, list[MappingBranchRecord]] = {}
+        self._mappings: dict[uuid.UUID, TableMappingRecord] = {}
+        self._records: dict[tuple[uuid.UUID, uuid.UUID], ColumnMappingRecord] = {}
+        if not table_ids:
+            return
+        for t in db.scalars(sa.select(DwTableRecord).where(DwTableRecord.id.in_(table_ids))):
+            self.tables[t.id] = t
+        for c in db.scalars(
+            sa.select(DwColumnRecord).where(DwColumnRecord.table_id.in_(table_ids))
+        ):
+            self.columns[c.id] = c
+        for m in db.scalars(
+            sa.select(TableMappingRecord).where(TableMappingRecord.dw_table_id.in_(table_ids))
+        ):
+            self._mappings[m.dw_table_id] = m
+        by_mapping = {m.id: m.dw_table_id for m in self._mappings.values()}
+        if by_mapping:
+            for b in db.scalars(
+                sa.select(MappingBranchRecord)
+                .where(MappingBranchRecord.table_mapping_id.in_(list(by_mapping)))
+                .order_by(MappingBranchRecord.ordinal)
+            ):
+                self.branches.setdefault(by_mapping[b.table_mapping_id], []).append(b)
+        branch_ids = [b.id for bs in self.branches.values() for b in bs]
+        if branch_ids:
+            for r in db.scalars(
+                sa.select(ColumnMappingRecord).where(ColumnMappingRecord.branch_id.in_(branch_ids))
+            ):
+                self._records[(r.branch_id, r.dw_column_id)] = r
 
-    def _column(
-        self, table: DwTableRecord, column_id: str, name: str | None
-    ) -> tuple[DwColumnRecord | None, str | None]:
-        column = self._db.get(DwColumnRecord, uuid.UUID(column_id))
+    def _once(self, key: Any, check: Any) -> str | None:
+        if key not in self._memo:
+            self._memo[key] = check()
+        return self._memo[key]
+
+    def _branch(self, row: MappingSuggestionRecord) -> MappingBranchRecord | None:
+        wanted = str(row.payload.get("branch_id"))
+        return next((b for b in self.branches.get(row.table_id, []) if str(b.id) == wanted), None)
+
+    def _column(self, table: DwTableRecord, column_id: Any) -> DwColumnRecord | None:
+        column = self.columns.get(uuid.UUID(str(column_id)))
         if column is None or column.table_id != table.id or column.status == DELETED:
-            return None, f"The column {name} was removed since."
-        if name is not None and column.name != name:
-            return None, f"The column {name} was renamed to {column.name} since."
-        return column, None
+            return None
+        return column
 
     def _derives(
         self, table: DwTableRecord, column: DwColumnRecord, entry: Mapping[str, Any]
     ) -> str | None:
-        try:
-            self._helpers.derive_mapping(self._db, self._warehouse, table, column, entry)
-        except ApiError as exc:
-            return f"{column.name}: {exc.message}"
-        return None
+        def check() -> str | None:
+            try:
+                self._helpers.derive_mapping(self._db, self._warehouse, table, column, entry)
+            except ApiError as exc:
+                return f"{column.name}: {exc.message}"
+            return None
+
+        key = ("map", column.id, *(repr(entry.get(f)) for f in MAPPING_FIELDS))
+        return self._once(key, check)
+
+    def names(self, row: MappingSuggestionRecord) -> tuple[str, str | None, str | None]:
+        """The row's table, branch and column as they are called now."""
+        table = self.tables.get(row.table_id)
+        branch = self._branch(row) if row.kind != "branch" and row.column_name else None
+        column = None
+        if row.column_name is not None and table is not None:
+            try:
+                column = self._column(table, row.payload["column_id"])
+            except (KeyError, ValueError):
+                column = None
+        return (
+            table.name if table is not None else row.table_name,
+            branch.name if branch is not None else row.branch_name,
+            column.name if column is not None else row.column_name,
+        )
 
     def out_of_date(self, row: MappingSuggestionRecord) -> str | None:
         """Why the row no longer applies, or None."""
@@ -681,7 +748,7 @@ class _Checks:
 
     def _out_of_date(self, row: MappingSuggestionRecord) -> str | None:
         db = self._db
-        table = db.get(DwTableRecord, row.table_id)
+        table = self.tables.get(row.table_id)
         if (
             table is None
             or table.data_warehouse_id != self._warehouse.id
@@ -690,55 +757,57 @@ class _Checks:
             return "The table is no longer in the model."
         if table.status == DELETED:
             return f"The table {table.layer}.{table.name} was deleted."
-        if table.name != row.table_name:
-            return f"The table {row.table_name} was renamed to {table.name} since."
         payload = row.payload
         if row.kind == "branch":
             spec = payload["branch"]
-            if any(b.name.lower() == str(spec["name"]).lower() for b in _branches(db, table.id)):
-                return f"A branch called {spec['name']} was added since."
-            try:
-                _, parts = self._helpers.checked_branch(db, self._warehouse, table, spec)
-                self._helpers._resolve(
-                    db,
-                    self._warehouse,
-                    table,
-                    ParsedExpression(value=(), uses=parts.refs, is_column=False),
-                )
-            except ApiError as exc:
-                return f"Branch {spec['name']}: {exc.message}"
+            name = str(spec["name"])
+            if any(b.name.lower() == name.lower() for b in self.branches.get(table.id, [])):
+                return f"A branch called {name} was added since."
+
+            def branch_check() -> str | None:
+                try:
+                    _, parts = self._helpers.checked_branch(db, self._warehouse, table, spec)
+                    self._helpers._resolve(
+                        db,
+                        self._warehouse,
+                        table,
+                        ParsedExpression(value=(), uses=parts.refs, is_column=False),
+                    )
+                except ApiError as exc:
+                    return f"Branch {name}: {exc.message}"
+                return None
+
+            why = self._once(("branch", table.id, repr(spec)), branch_check)
+            if why:
+                return why
             for entry in payload["columns"]:
-                column, why = self._column(table, entry["column_id"], entry["column_name"])
-                why = why or (column and self._derives(table, column, entry))
+                column = self._column(table, entry["column_id"])
+                if column is None:
+                    return f"The column {entry['column_name']} was removed since."
+                why = self._derives(table, column, entry)
                 if why:
                     return why
             return None
-        mapping = _table_mapping(db, table.id)
         if row.column_name is None:  # the table rule
-            if _rule_of(mapping) != row.base_values:
+            if _rule_of(self._mappings.get(table.id)) != row.base_values:
                 return "The table rule changed since."
-            try:
-                self._helpers.checked_match_keys(db, table, list(payload["match_keys"]))
-            except ApiError as exc:
-                return f"Match keys: {exc.message}"
-            return None
-        branch = next(
-            (b for b in _branches(db, table.id) if str(b.id) == payload["branch_id"]), None
-        )
+            keys = list(payload["match_keys"])
+
+            def keys_check() -> str | None:
+                try:
+                    self._helpers.checked_match_keys(db, table, keys)
+                except ApiError as exc:
+                    return f"Match keys: {exc.message}"
+                return None
+
+            return self._once(("keys", table.id, tuple(keys)), keys_check)
+        branch = self._branch(row)
         if branch is None:
             return f"The branch {row.branch_name} was removed since."
-        if branch.name != row.branch_name:
-            return f"The branch {row.branch_name} was renamed to {branch.name} since."
-        column, why = self._column(table, payload["column_id"], row.column_name)
+        column = self._column(table, payload["column_id"])
         if column is None:
-            return why
-        record = db.scalars(
-            sa.select(ColumnMappingRecord).where(
-                ColumnMappingRecord.dw_column_id == column.id,
-                ColumnMappingRecord.branch_id == branch.id,
-            )
-        ).first()
-        if _snapshot(record) != row.base_values:
+            return f"The column {row.column_name} was removed since."
+        if _snapshot(self._records.get((branch.id, column.id))) != row.base_values:
             return (
                 f"{column.name} was mapped since."
                 if row.kind == "mapping"
@@ -746,24 +815,30 @@ class _Checks:
             )
         return self._derives(table, column, payload["mapping"])
 
+    def current(self, row: MappingSuggestionRecord) -> dict[str, Any] | None:
+        """A column change's mapping as it is now."""
+        branch = self._branch(row)
+        if branch is None:
+            return row.base_values
+        record = self._records.get((branch.id, uuid.UUID(str(row.payload["column_id"]))))
+        return _snapshot(record) if record is not None else row.base_values
+
     def overwrites(self, row: MappingSuggestionRecord) -> str | None:
         """What accepting a change overwrites: a member's edit, or a value made by hand."""
         if row.kind not in ("change", "conflict"):
             return None
-        db = self._db
+        record: ColumnMappingRecord | TableMappingRecord | None
         if row.column_name is None:
-            record: ColumnMappingRecord | TableMappingRecord | None = _table_mapping(
-                db, row.table_id
-            )
-            now = _rule_of(record if isinstance(record, TableMappingRecord) else None)
+            record = self._mappings.get(row.table_id)
+            now = _rule_of(record)
             differ = [f for f in RULE_FIELDS if now[f] != row.payload.get(f)]
         else:
-            record = db.scalars(
-                sa.select(ColumnMappingRecord).where(
-                    ColumnMappingRecord.branch_id == uuid.UUID(row.payload["branch_id"]),
-                    ColumnMappingRecord.dw_column_id == uuid.UUID(row.payload["column_id"]),
-                )
-            ).first()
+            branch = self._branch(row)
+            record = (
+                self._records.get((branch.id, uuid.UUID(str(row.payload["column_id"]))))
+                if branch is not None
+                else None
+            )
             wanted = row.payload["mapping"]
             differ = [f for f in COMPARED if record and getattr(record, f) != wanted.get(f)]
         if record is None:
@@ -776,51 +851,17 @@ class _Checks:
 
 class _Views:
     """Rows as the Suggested tab shows them: a new branch with every mappable column of its
-    table, a change with the value now, each checked against the mappings as they are."""
+    table, a change with the value now, each checked against the mappings as they are and
+    named as its objects are called now."""
 
-    def __init__(
-        self, db: Session, rows: Sequence[MappingSuggestionRecord], checks: _Checks
-    ) -> None:
+    def __init__(self, rows: Sequence[MappingSuggestionRecord], checks: _Checks) -> None:
         self._checks = checks
         self._rows = rows
         self._pending = {str(r.id) for r in rows}
-        table_ids = {r.table_id for r in rows}
-        self._kinds: dict[uuid.UUID, str] = {}
-        self._branches: dict[uuid.UUID, int] = {}
         self._columns: dict[uuid.UUID, list[DwColumnRecord]] = {}
-        self._current: dict[tuple[str, str], dict[str, Any] | None] = {}
-        if not table_ids:
-            return
-        for table in db.scalars(sa.select(DwTableRecord).where(DwTableRecord.id.in_(table_ids))):
-            self._kinds[table.id] = table.kind
-        for table_id, count in db.execute(
-            sa.select(TableMappingRecord.dw_table_id, sa.func.count(MappingBranchRecord.id))
-            .join(
-                MappingBranchRecord, MappingBranchRecord.table_mapping_id == TableMappingRecord.id
-            )
-            .where(TableMappingRecord.dw_table_id.in_(table_ids))
-            .group_by(TableMappingRecord.dw_table_id)
-        ):
-            self._branches[table_id] = count
-        for column in db.scalars(
-            sa.select(DwColumnRecord)
-            .where(DwColumnRecord.table_id.in_(table_ids))
-            .order_by(DwColumnRecord.ordinal, DwColumnRecord.id)
-        ):
-            if not is_system_column(column):
+        for column in sorted(checks.columns.values(), key=lambda c: (c.ordinal, str(c.id))):
+            if not is_system_column(column) and column.status != DELETED:
                 self._columns.setdefault(column.table_id, []).append(column)
-        for record in db.scalars(
-            sa.select(ColumnMappingRecord).where(
-                ColumnMappingRecord.branch_id.in_(
-                    [
-                        uuid.UUID(r.payload["branch_id"])
-                        for r in rows
-                        if r.kind in ("change", "conflict") and r.column_name is not None
-                    ]
-                )
-            )
-        ):
-            self._current[(str(record.branch_id), str(record.dw_column_id))] = _snapshot(record)
 
     def all(self) -> list[MappingSuggestion]:
         return [self._view(r) for r in self._rows]
@@ -851,21 +892,21 @@ class _Views:
         else:
             mapping = dict(payload["mapping"])
             if row.kind != "mapping":
-                current = self._current.get(
-                    (payload["branch_id"], payload["column_id"]), row.base_values
-                )
+                current = self._checks.current(row)
         out_of_date = self._checks.out_of_date(row)
+        table_name, branch_name, column_name = self._checks.names(row)
+        table = self._checks.tables.get(row.table_id)
         return MappingSuggestion(
             id=row.id,
             layer=row.layer,
             kind="change" if row.kind == "conflict" else row.kind,  # one stored before #702
             position=row.position,
             table_id=row.table_id,
-            table_name=row.table_name,
-            table_kind=self._kinds.get(row.table_id, "other"),
-            branch_count=self._branches.get(row.table_id, 0),
-            branch_name=row.branch_name,
-            column_name=row.column_name,
+            table_name=table_name,
+            table_kind=table.kind if table is not None else "other",
+            branch_count=len(self._checks.branches.get(row.table_id, [])),
+            branch_name=branch_name,
+            column_name=column_name,
             depends_on=[uuid.UUID(d) for d in row.depends_on if d in self._pending],
             branch=branch,
             mapping=mapping,

@@ -5,12 +5,17 @@ suggestions are re-checked on read (Out of date), and a change over a member's e
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
-from dawam.modules.assistant.mapping_drafts import ScopedMappingTools
+import sqlalchemy as sa
+
+from dawam.modules.assistant.mapping_drafts import NO_NAME, ScopedMappingTools
+from dawam.modules.llm import LlmError, Reply
 from dawam.modules.warehouse import MappingDraftService
 from dawam.modules.warehouse.mapping_draft import DraftBranch, DraftColumn, DraftTable
 from dawam.modules.workspaces import WorkspaceService
+from tests.assistant.test_chat import tool
 from tests.assistant.test_draft_mappings import (
     CUSTOMER,
     CUSTOMERS,
@@ -19,11 +24,12 @@ from tests.assistant.test_draft_mappings import (
     customer_draft,
     mapping,
     run,
+    sales_draft,
     status,
     suggested,
     two_systems,
 )
-from tests.assistant.test_generate_dw import dw, generate_first
+from tests.assistant.test_generate_dw import ORDERS, dw, generate_first
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
 from tests.assistant.test_jobs import model as model
 
@@ -217,7 +223,7 @@ def test_a_malformed_field_skips_only_what_it_belongs_to(staged, model, fake_llm
     shown = {(s.action, s.target): s.reason for s in t.skips}
     assert shown[("branch", "core.dim_customer: Web")].startswith("Malformed:")
     assert shown[("rule", "core.dim_customer")].startswith("Malformed:")
-    assert shown[("table", "")].startswith("Malformed:")
+    assert shown[("table", NO_NAME)].startswith("Malformed:")
     assert shown[("table", "dim_nowhere")] == "Not a table of this run."
     [table] = t.planned.values()
     assert [b.values["name"] for b in table.branches] == ["Shop"]
@@ -260,3 +266,136 @@ def test_a_waiting_row_goes_out_of_date_when_its_branch_is_removed(staged, model
     error = accept(staged, row["id"], 409).json()["error"]
     assert error["code"] == "suggestion_stale"
     assert status(staged)["job"]["outcome"] == "1 suggestion."
+
+
+def test_a_malformed_head_is_cleared_once_its_table_is_drafted(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    t = tools(staged)
+
+    send(t, {"table": "dim_customer", "branches": "Shop"})
+    assert [(k.target, k.reason[:10]) for k in t.skips] == [("dim_customer", "Malformed:")]
+
+    send(t, customer_draft())
+
+    assert t.skips == []
+
+
+def test_an_empty_fix_answer_keeps_a_gap_of_the_table(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    t = tools(staged)
+
+    send(t, {"table": "dim_customer", "branches": []})
+    send(t, {"table": "dim_customer", "branches": []})
+
+    assert [k.reason for k in t.skips] == ["The table has no branch yet: draft one."]
+    assert t.planned == {}  # not drafted
+
+
+def test_drafting_a_table_twice_uses_no_fix_round(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    t = tools(staged)
+
+    answer = send(t, customer_draft(), customer_draft())
+
+    assert "Drafted twice in one answer" in answer and t.planned == {}
+    for n in range(4):  # still the answer and three fix rounds
+        assert '"finished"' not in send(t, bad_city(f"{CUSTOMERS}.missing_{n}"))
+    assert '"finished"' in send(t, bad_city())
+
+
+def failing(roles, fake_llm, *drafts: list[dict[str, Any]]) -> dict[str, Any]:
+    """A run whose model sends ``drafts``, then fails."""
+    fake_llm.script(
+        *(
+            Reply(tool_calls=(tool("draft_mappings", f"d{n}", drafts=d),))
+            for n, d in enumerate(drafts)
+        ),
+        LlmError("auth", "The provider refused the API key."),
+    )
+    roles.app.state.services.clock.advance(timedelta(seconds=1))
+    response = roles.client("editor").post(f"{dw(roles)}/mapping-drafts/core")
+    assert response.status_code == 202, response.text
+    return status(roles)["job"]
+
+
+def test_a_failed_job_keeps_what_it_collected(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    assert failing(staged, fake_llm)["status"] == "failed"
+
+    job = failing(staged, fake_llm, [customer_draft(), bad_city() | {"table": "fact_sales"}])
+
+    assert job["status"] == "succeeded", job["error"]
+    assert [r["table_name"] for r in suggested(staged)] == ["dim_customer"]
+    assert [t for _, t, _ in skipped(staged)] == ["core.fact_sales: Shop"]
+
+
+def test_a_one_table_run_keeps_the_other_tables_skips(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    sales = sales_draft()
+    sales["branches"][0]["columns"][2]["sql_expression"] = f"{ORDERS}.no_amount"
+    run(staged, fake_llm, [bad_city(), sales])
+    assert {t for _, t, _ in skipped(staged)} == {
+        "core.dim_customer: Shop",
+        "core.fact_sales: Shop",
+    }
+
+    run(staged, fake_llm, [customer_draft()], tables=["dim_customer"])
+
+    assert [t for _, t, _ in skipped(staged)] == ["core.fact_sales: Shop"]
+
+
+def edited_change(roles, fake_llm, core) -> dict[str, Any]:
+    """A waiting change to dim_customer.city, which a member edited by hand."""
+    run(roles, fake_llm, [customer_draft()])
+    accept_all(roles)
+    [branch] = mapping(roles, core[CUSTOMER]["id"])["branches"]
+    city = next(c for c in branch["columns"] if c["column_name"] == "city")
+    response = roles.client("editor").put(
+        f"{dw(roles)}/tables/{core[CUSTOMER]['id']}/mapping/branches/{branch['id']}"
+        f"/columns/{city['column_id']}",
+        json={
+            "mapping_type": "derived",
+            "sql_expression": f"UPPER({CUSTOMERS}.city)",
+            "version": city["version"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    run(roles, fake_llm, [customer_draft()])
+    [row] = suggested(roles)
+    return row
+
+
+def test_a_legacy_conflict_row_reads_as_a_change_with_what_it_overwrites(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+    row = edited_change(staged, fake_llm, core)
+    with staged.app.state.engine.begin() as connection:  # a row stored before #702
+        connection.execute(
+            sa.text("update mapping_suggestions set kind = 'conflict' where id = :id"),
+            {"id": row["id"]},
+        )
+
+    [legacy] = suggested(staged)
+
+    assert legacy["kind"] == "change"
+    assert legacy["overwrites"] == (
+        "You edited the mapping type and SQL expression after the last run"
+    )
+    accept(staged, legacy["id"])
+
+
+def test_a_rename_does_not_put_a_row_out_of_date(staged, model, fake_llm):
+    core = generate_first(staged, fake_llm)
+    row = edited_change(staged, fake_llm, core)
+    [branch] = mapping(staged, core[CUSTOMER]["id"])["branches"]
+    response = staged.client("editor").patch(
+        f"{dw(staged)}/tables/{core[CUSTOMER]['id']}/mapping/branches/{branch['id']}",
+        json={"version": branch["version"], "name": "Store"},
+    )
+    assert response.status_code == 200, response.text
+
+    [now] = suggested(staged)
+
+    assert now["id"] == row["id"] and now["out_of_date"] is None
+    assert now["branch_name"] == "Store"
+    accept(staged, now["id"])

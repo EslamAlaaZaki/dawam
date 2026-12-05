@@ -68,6 +68,8 @@ MAPPING_DRAFT_JOB = "mapping_draft"
 LAYER_LABELS = {"core": "Core", "mart": "Mart"}
 MAX_TOOL_CALLS = 60
 MAX_FIX_ROUNDS = 3
+DRAFTED_TWICE = "Drafted twice in one answer; send it once."
+NO_NAME = "(no table name)"
 STOP_POLL_SECONDS = 1.0
 DRAFT = "draft_mappings"
 LOOKUPS = frozenset(
@@ -335,12 +337,15 @@ class ScopedMappingTools:
         self._allowed = {t.lower() for t in tables}
         self._on_drafted = on_drafted
         self._state: dict[str, _TableState] = {}  # by the run's `layer.name`
-        self._stray: dict[str, SkippedAction] = {}  # drafts of no table of this run
+        # Drafts DAWAM could not tie to a drafted table: a malformed head (cleared once its
+        # table, or for one without a name any table, is drafted), or no table of this run.
+        self._stray: dict[str, SkippedAction] = {}
         self.last_result = ""  # the job log's line for the last draft the model sent
 
     @property
     def planned(self) -> dict[uuid.UUID, PlannedTable]:
-        """The tables answered so far, with what of them is kept."""
+        """The tables answered so far, with what of them is kept; a table whose answer left
+        it with gaps (not fully mapped) is not drafted."""
         return {s.planned.table_id: s.planned for s in self._state.values() if s.planned}
 
     @property
@@ -418,35 +423,36 @@ class ScopedMappingTools:
             try:
                 head = _DraftHead.model_validate(raw)
             except ValidationError as exc:
-                target = str(raw.get("table") or "") if isinstance(raw, Mapping) else ""
-                stray.append(SkippedAction("table", target[:400], _malformed(exc)))
+                target = raw.get("table") if isinstance(raw, Mapping) else None
+                name = str(target).strip()[:400] if isinstance(target, str) else ""
+                stray.append(SkippedAction("table", name or NO_NAME, _malformed(exc)))
                 continue
             table = self._canonical(head.table)
             if table is None:
                 stray.append(SkippedAction("table", head.table[:400], "Not a table of this run."))
                 continue
             answers.setdefault(table, []).append(_answer(head))
-        for skip in stray:
-            self._stray[f"{skip.target}|{skip.reason}"] = skip
         finished: list[str] = []
         if not raws:  # an empty answer withdraws every skipped branch
             for state in self._state.values():
                 if not state.done and state.skips:
-                    state.skips, state.done = [], True
+                    _withdraw(state)
         for table, given in answers.items():
             state = self._state.setdefault(table, _TableState())
             if state.done:
                 finished.append(table)
                 continue
-            if len(given) > 1:
-                self._round(
-                    table,
-                    state,
-                    None,
-                    [SkippedAction("table", table, "Drafted twice in one answer; send it once.")],
-                )
-            else:
-                self._round(table, state, given[0], None)
+            if len(given) > 1:  # a contradiction, not a round
+                state.skips = [SkippedAction("table", table, DRAFTED_TWICE)]
+                continue
+            self._round(table, state, given[0])
+            if state.planned is not None:  # its malformed drafts of earlier answers
+                for key, skip in list(self._stray.items()):
+                    mine = skip.target == NO_NAME or self._canonical(skip.target) == table
+                    if mine and skip.reason.startswith("Malformed"):
+                        del self._stray[key]
+        for skip in stray:  # after: only a later answer clears a malformed draft
+            self._stray[f"{skip.target}|{skip.reason}"] = skip
         self._on_drafted(len(self.planned), len(self._tables))
         mine = [t for t in answers if t not in finished]
         skipped = [
@@ -489,53 +495,57 @@ class ScopedMappingTools:
         out["note"] = " ".join(parts)
         return out
 
-    def _round(
-        self,
-        table: str,
-        state: _TableState,
-        answer: _Answer | None,
-        skips: list[SkippedAction] | None,
-    ) -> None:
+    def _round(self, table: str, state: _TableState, answer: _Answer) -> None:
         """One round of a table: its answer merged with what is kept, checked, and whether
         the table is done (nothing skipped, the same skips again, or the last fix round)."""
         fix = state.rounds  # 0: the first answer
         state.rounds += 1
         before = {(k.action, k.target, k.reason) for k in state.skips}
-        if answer is not None and fix > 0 and answer.empty:
-            state.skips, state.done = [], True  # withdrawn
+        if fix > 0 and answer.empty:
+            _withdraw(state)
             return
-        if answer is not None:
-            kept = {b.name.strip().lower() for b in state.branches}
-            # A kept branch sent again stays as it was kept.
-            new = [b for b in answer.branches if b.name.strip().lower() not in kept]
-            unreadable = [u for u in answer.unreadable if u[0].strip().lower() not in kept]
-            rule = state.rule or answer.rule or state.waiting_rule
-            draft = DraftTable(
-                table,
-                [*state.branches, *new],
-                integration_rule=rule[0] if rule else None,
-                match_keys=rule[1] if rule else (),
-                unreadable=unreadable,
-                rule_unreadable=None if state.rule else answer.rule_unreadable,
-            )
-            plan = self._drafts.plan(self._user, self._workspace_id, [draft])
-            skips = list(plan.skipped)
-            if plan.tables:
-                planned = plan.tables[0]
-                skips += planned.skipped
+        skips: list[SkippedAction] = []
+        kept = {b.name.strip().lower() for b in state.branches}
+        # A kept branch sent again stays as it was kept.
+        new = [b for b in answer.branches if b.name.strip().lower() not in kept]
+        unreadable = [u for u in answer.unreadable if u[0].strip().lower() not in kept]
+        rule = state.rule or answer.rule or state.waiting_rule
+        draft = DraftTable(
+            table,
+            [*state.branches, *new],
+            integration_rule=rule[0] if rule else None,
+            match_keys=rule[1] if rule else (),
+            unreadable=unreadable,
+            rule_unreadable=None if state.rule else answer.rule_unreadable,
+        )
+        plan = self._drafts.plan(self._user, self._workspace_id, [draft])
+        skips = list(plan.skipped)
+        if plan.tables:
+            planned = plan.tables[0]
+            skips += planned.skipped
+            # A table left with gaps (an empty answer while it isn't fully mapped) is
+            # not drafted: what was kept of it before stays.
+            if not any(k.action == "table" for k in planned.skipped):
                 state.planned = planned
-                state.notes = list(plan.notes)
-                names = {str(b.values["name"]).strip().lower() for b in planned.branches}
-                state.branches = [b for b in draft.branches if b.name.strip().lower() in names]
-                state.rule = rule if planned.rule is not None else None
-                state.waiting_rule = (
-                    rule
-                    if rule and any(k.action == "rule" and "Depends on" in k.reason for k in skips)
-                    else None
-                )
-        state.skips = list(skips or [])
+            state.notes = list(plan.notes)
+            names = {str(b.values["name"]).strip().lower() for b in planned.branches}
+            state.branches = [b for b in draft.branches if b.name.strip().lower() in names]
+            state.rule = rule if planned.rule is not None else None
+            state.waiting_rule = (
+                rule
+                if rule and any(k.action == "rule" and "Depends on" in k.reason for k in skips)
+                else None
+            )
+        state.skips = skips
         same = {(k.action, k.target, k.reason) for k in state.skips} == before
         state.done = not state.skips or (fix > 0 and same) or fix >= MAX_FIX_ROUNDS
+
+
+def _withdraw(state: _TableState) -> None:
+    """An empty fix answer: the skipped branches and rule are withdrawn and the table is
+    done. A gap of the table itself (not fully mapped) stays skipped."""
+    state.skips = [k for k in state.skips if k.action == "table" and k.reason != DRAFTED_TWICE]
+    state.done = True
 
 
 class MappingDraftJobs:
