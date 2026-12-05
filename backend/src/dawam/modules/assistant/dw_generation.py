@@ -118,6 +118,12 @@ class _JobGenerate(BaseModel):
     )
 
 
+def _problem_line(problems: Sequence[Any]) -> str:
+    """The job log's line for a design that was not collected."""
+    first = "; ".join(str(p) for p in problems[:2])[:300]
+    return f"not collected: {len(problems)} problems: {first}"
+
+
 def _spec() -> ToolSpec:
     schema = _JobGenerate.model_json_schema()
     _drop_titles(schema)
@@ -173,6 +179,7 @@ class ScopedDwTools:
         self._layer = layer
         self._table = table
         self.plan: GenerationPlan | None = None
+        self.last_result = ""  # the job log's line for the last design the model sent
 
     def specs(self) -> Sequence[ToolSpec]:
         return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
@@ -274,12 +281,15 @@ class ScopedDwTools:
         except ApiError as exc:
             if exc.code != "invalid_generation":
                 raise
+            problems = (exc.details or {}).get("problems", [])
+            self.last_result = _problem_line(problems)
             return {
                 "status": "not_collected",
-                "problems": (exc.details or {}).get("problems", []),
+                "problems": problems,
                 "note": f"{exc.message} Nothing was collected; call again with the whole design.",
             }
         self.plan = plan
+        self.last_result = f"collected ({len(plan.items)} changes)"
         return {
             "status": "collected",
             "changes": len(plan.items),
@@ -489,6 +499,9 @@ class DwGenerationJobs:
                 if isinstance(event, ToolFinished):
                     calls += 1
                     ctx.log(f"{event.call.name} {event.call.status}")
+                    if event.call.name == GENERATE and tools.last_result:
+                        ctx.log(f"{GENERATE}: {tools.last_result}")
+                        tools.last_result = ""
                     ctx.progress(min(95, calls * 100 // self._cap))
                 elif isinstance(event, Finished):
                     finished = event
@@ -498,8 +511,13 @@ class DwGenerationJobs:
         if finished.status == "cancelled":
             raise JobCancelledError
         if finished.status == "failed":
-            raise RuntimeError(
-                redact_text(finished.error_message or "The assistant could not finish.")
+            if tools.plan is None:
+                raise RuntimeError(
+                    redact_text(finished.error_message or "The assistant could not finish.")
+                )
+            error = redact_text(finished.error_message or "The assistant could not finish.")
+            ctx.log(
+                f"The AI stopped early ({error}); kept the last design it sent without problems."
             )
         if tools.plan is None:
             raise RuntimeError("The AI ended without a design that DAWAM could check.")

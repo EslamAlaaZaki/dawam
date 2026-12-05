@@ -761,6 +761,26 @@ class _Planner:
                     claimed.add(found.id)
             matched.append((spec, record))
 
+        # A table without a usable handle whose name is an unclaimed table of its Layer is
+        # that table.
+        for index, (spec, record) in enumerate(matched):
+            if record is not None:
+                continue
+            same = next(
+                (
+                    t
+                    for t in self._model.tables
+                    if t.layer == spec.layer
+                    and t.kind == spec.kind
+                    and t.name.lower() == spec.name.lower()
+                    and t.id not in claimed
+                ),
+                None,
+            )
+            if same is not None:
+                claimed.add(same.id)
+                matched[index] = (spec, same)
+
         creates = self._creates(matched)
         targets = self._targets(matched, creates)
         self._conform(matched, creates, targets)
@@ -1852,11 +1872,24 @@ class _Planner:
         seen: set[uuid.UUID] = set()
         matched: dict[str, DwColumnRecord] = {}  # the model's name -> the column it keeps
         added: dict[str, tuple[str, str]] = {}  # name -> (the new column's name, its item)
-        for column in spec.columns:
+        # Handle matches first, so a name match never takes a column a handle names.
+        by_handle_hit: dict[int, DwColumnRecord] = {}
+        for index, column in enumerate(spec.columns):
+            hit = own.get(column.handle or "")
+            if hit is not None and hit.id not in seen:
+                seen.add(hit.id)
+                by_handle_hit[index] = hit
+        by_name = {c.name.lower(): c for c in own.values()}
+        for index, column in enumerate(spec.columns):
             col_where = f"{where}.{column.name}"
-            existing = own.get(column.handle or "")
-            if existing is not None and existing.id not in seen and not existing.is_system:
-                seen.add(existing.id)
+            existing = by_handle_hit.get(index)
+            if existing is None:
+                # No usable handle: the exact name of an unmatched column is that column.
+                named = by_name.get(column.name.lower())
+                if named is not None and named.id not in seen:
+                    seen.add(named.id)
+                    existing = named
+            if existing is not None:
                 matched[column.name.lower()] = existing
                 items += self._update_column(col_where, spec, record, existing, column, targets)
                 continue

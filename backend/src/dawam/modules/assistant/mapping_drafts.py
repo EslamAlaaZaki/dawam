@@ -182,6 +182,12 @@ def _draft_table(table: _DraftTableMappings) -> DraftTable:
     )
 
 
+def _problem_line(problems: Sequence[Any]) -> str:
+    """The job log's line for a design that was not collected."""
+    first = "; ".join(str(p) for p in problems[:2])[:300]
+    return f"not collected: {len(problems)} problems: {first}"
+
+
 def _spec() -> ToolSpec:
     schema = _JobDraft.model_json_schema()
     _drop_titles(schema)
@@ -235,6 +241,7 @@ class ScopedMappingTools:
         self._on_drafted = on_drafted
         self.planned: dict[uuid.UUID, PlannedTable] = {}
         self.notes: list[DraftNote] = []
+        self.last_result = ""  # the job log's line for the last draft the model sent
 
     def specs(self) -> Sequence[ToolSpec]:
         return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
@@ -297,14 +304,17 @@ class ScopedMappingTools:
         except ApiError as exc:
             if exc.code != "invalid_mapping_draft":
                 raise
+            problems = (exc.details or {}).get("problems", [])
+            self.last_result = _problem_line(problems)
             return {
                 "status": "not_collected",
-                "problems": (exc.details or {}).get("problems", []),
+                "problems": problems,
                 "note": f"{exc.message} Call again with the whole draft of these tables.",
             }
         for table in plan.tables:
             self.planned[table.table_id] = table
         self.notes.extend(plan.notes)
+        self.last_result = f"collected ({len(plan.tables)} tables)"
         self._on_drafted(len(self.planned), len(self._tables))
         left = len(self._tables) - len(self.planned)
         return {
@@ -527,6 +537,9 @@ class MappingDraftJobs:
                 if isinstance(event, ToolFinished):
                     calls += 1
                     ctx.log(f"{event.call.name} {event.call.status}")
+                    if event.call.name == DRAFT and tools.last_result:
+                        ctx.log(f"{DRAFT}: {tools.last_result}")
+                        tools.last_result = ""
                     ctx.progress(min(95, calls * 100 // self._cap))
                 elif isinstance(event, Finished):
                     finished = event
@@ -536,9 +549,10 @@ class MappingDraftJobs:
         if finished.status == "cancelled":
             raise JobCancelledError
         if finished.status == "failed":
-            raise RuntimeError(
-                redact_text(finished.error_message or "The assistant could not finish.")
-            )
+            error = redact_text(finished.error_message or "The assistant could not finish.")
+            if not tools.planned:
+                raise RuntimeError(error)
+            ctx.log(f"The AI stopped early ({error}); kept the drafts it sent without problems.")
         if not tools.planned:
             raise RuntimeError("The AI ended without a draft that DAWAM could check.")
         plan = MappingDraftPlan(list(tools.planned.values()), tools.notes)

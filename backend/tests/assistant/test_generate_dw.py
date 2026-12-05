@@ -473,6 +473,19 @@ def test_a_problem_is_reported_to_the_model_which_fixes_it(staged, model, fake_l
     assert len(suggested(staged)) == 3
 
 
+def test_a_job_that_fails_after_a_valid_design_keeps_it(staged, model, fake_llm):
+    fake_llm.script(
+        Reply(tool_calls=(tool("generate_dw_schema", "r"),)),
+        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer(), sales()]),)),
+        LlmError("bad_request", "The model returned nothing."),
+    )
+    staged.app.state.services.clock.advance(timedelta(seconds=1))
+    staged.client("editor").post(f"{dw(staged)}/generation/core")
+
+    assert status(staged)["job"]["status"] == "succeeded"
+    assert len(suggested(staged)) == 3
+
+
 # -- regeneration --------------------------------------------------------------------------
 
 
@@ -660,28 +673,42 @@ def test_a_suggestion_whose_field_changed_since_is_stale(staged, model, fake_llm
 
 
 @pytest.mark.parametrize("handle", [None, "tgarbled"])
-def test_a_new_table_named_like_an_existing_one_is_a_problem(staged, model, fake_llm, handle):
+def test_a_table_sent_without_a_handle_is_the_one_of_that_name(staged, model, fake_llm, handle):
+    generate_first(staged, fake_llm)
+
+    planned = plan(staged, [customer(handle=handle, description="A buyer.")])
+
+    assert not any(i.operation == "create" and i.object_type == "dw_table" for i in planned.items)
+    assert not any(str(i.payload.get("name", "")).endswith("_2") for i in planned.items)
+    assert any(i.label == "core.dim_customer" for i in planned.items if i.operation == "update")
+
+
+def test_a_table_named_like_one_another_entry_holds_by_handle_is_a_problem(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    found = problems(staged, [again(staged), customer(handle=None)])
+
+    assert has_problem(found, "core.dim_customer", "name of another table in this plan")
+
+
+def test_a_column_sent_without_a_handle_is_the_column_of_that_name(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
 
-    found = problems(staged, [customer(handle=handle)])
+    planned = plan(staged, [customer(handle=existing["handle"])])
 
-    assert has_problem(found, "core.dim_customer", f"already exists (handle {existing['handle']})")
+    assert not any(i.operation == "create" and i.object_type == "dw_column" for i in planned.items)
+    assert not any(str(i.payload.get("name", "")).endswith("_2") for i in planned.items)
 
 
-def test_a_new_column_named_like_an_existing_one_is_a_problem(staged, model, fake_llm):
+def test_a_column_named_like_one_already_matched_by_handle_is_a_problem(staged, model, fake_llm):
     generate_first(staged, fake_llm)
-    existing = next(t for t in inputs(staged)["existing"] if t["name"] == "dim_customer")
-    handles = {c["name"]: c["handle"] for c in existing["columns"]}
+    table = again(staged)
+    city = next(c for c in table["columns"] if c["name"] == "city")
+    table["columns"].append({**city, "handle": None})
 
-    # The table by its handle, its existing columns without theirs.
-    found = problems(staged, [customer(handle=existing["handle"])])
+    found = problems(staged, [table])
 
-    assert has_problem(
-        found,
-        "core.dim_customer.city",
-        f"Column city exists on dim_customer (handle {handles['city']})",
-    )
+    assert has_problem(found, "core.dim_customer.city", "Column city exists on dim_customer")
 
 
 def test_kpis_no_fact_measures_come_back_as_notes_not_problems(staged, model, fake_llm):
@@ -783,10 +810,11 @@ def test_core_inputs_leave_out_the_mart_layer(staged, model, fake_llm):
 # -- abort paths ---------------------------------------------------------------------------
 
 
-def test_a_provider_failure_after_generating_leaves_no_suggestion(staged, model, fake_llm):
+def test_a_provider_failure_before_a_design_is_collected_leaves_no_suggestion(
+    staged, model, fake_llm
+):
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),
-        Reply(tool_calls=(tool("generate_dw_schema", "g", tables=[customer()]),)),
         LlmError("auth", "The provider refused the API key."),
     )
 
