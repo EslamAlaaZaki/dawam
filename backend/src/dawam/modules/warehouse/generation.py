@@ -1880,6 +1880,13 @@ class _Planner:
                 seen.add(hit.id)
                 by_handle_hit[index] = hit
         by_name = {c.name.lower(): c for c in own.values()}
+        # A column renamed by handle frees its old name and takes its new one.
+        renames = {
+            hit.name.lower(): spec.columns[i].name.lower()
+            for i, hit in by_handle_hit.items()
+            if spec.columns[i].name.lower() != hit.name.lower()
+        }
+        names = (names - set(renames)) | set(renames.values())
         for index, column in enumerate(spec.columns):
             col_where = f"{where}.{column.name}"
             existing = by_handle_hit.get(index)
@@ -1915,8 +1922,16 @@ class _Planner:
             if column.role == "fk" and fields["name"].lower() in names | set(reserved):
                 self._problem(col_where, _fk_collision(fields["name"]))
                 continue
+            if fields["name"].lower() in set(renames.values()):
+                self._problem(col_where, f"Another column of {record.name} is renamed to it.")
+                continue
             clash = next(
-                (c for c in existing_columns if c.name.lower() == fields["name"].lower()), None
+                (
+                    c
+                    for c in existing_columns
+                    if c.name.lower() == fields["name"].lower() and c.name.lower() not in renames
+                ),
+                None,
             )
             if clash is not None:
                 handle = self._model.handle_of.get(clash.id)

@@ -573,6 +573,24 @@ def test_a_renamed_table_may_reference_a_table_created_in_the_same_plan(staged, 
     assert any(i.payload.get("name") == "dim_shopper" for i in planned.items)
 
 
+def test_a_new_column_may_take_the_name_a_rename_frees(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    table = again(staged)
+    city = next(c for c in table["columns"] if c["name"] == "city")
+    table["columns"] = [c for c in table["columns"] if c is not city]
+    table["columns"] += [{**city, "name": "town"}, {**column_of("city"), "handle": None}]
+
+    planned = plan(staged, [table])
+
+    assert not any(str(i.payload.get("name", "")).endswith("_2") for i in planned.items)
+    assert any(
+        c.get("name") == "city"
+        for i in planned.items
+        for c in [i.payload, *i.payload.get("columns", [])]
+        if isinstance(c, dict)
+    ), [i.payload for i in planned.items]
+
+
 def test_two_new_columns_with_one_name_are_a_problem(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     twin = {"name": "region", "data_type": {"type": "string", "length": 50}, "role": "attribute"}
