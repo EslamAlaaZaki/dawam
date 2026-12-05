@@ -356,8 +356,20 @@ class KpiLinkSuggestionService:
             row = db.get(KpiLinkSuggestionRecord, kpi_id)
             if row is None or row.workspace_id != workspace_id:
                 raise _no_suggestion()
-            stale = _out_of_date(
-                row, db.get(KpiRecord, kpi_id), _Columns.read(db, workspace_id, [row])
+            read = (list(row.columns), row.cannot_compute_note, row.cannot_compute_reason)
+            tables = list(row.staging_tables or [])
+
+        def check(db: Session, kpi: KpiRecord) -> None:
+            """Out of date, re-checked with the KPI and the suggestion locked in the save's
+            transaction, so nothing changes between the check and the write."""
+            locked = db.get(KpiLinkSuggestionRecord, kpi_id, with_for_update=True)
+            if locked is None:
+                raise _no_suggestion()
+            now = (list(locked.columns), locked.cannot_compute_note, locked.cannot_compute_reason)
+            stale = (
+                "A newer Auto-link run replaced it."
+                if now != read
+                else _out_of_date(locked, kpi, _Columns.read(db, workspace_id, [locked]))
             )
             if stale is not None:
                 raise ApiError(
@@ -365,10 +377,8 @@ class KpiLinkSuggestionService:
                     "suggestion_stale",
                     f"{stale} Reject this suggestion, or run Auto-link again.",
                 )
-            columns = [uuid.UUID(c) for c in row.columns]
-            note = row.cannot_compute_note
-            reason = row.cannot_compute_reason
-            tables = list(row.staging_tables or [])
+
+        columns = [uuid.UUID(c) for c in read[0]]
         self._kpis.set_links(
             user,
             workspace_id,
@@ -376,9 +386,10 @@ class KpiLinkSuggestionService:
             version=version,
             dw_column_ids=columns,
             not_computable=not columns,
-            not_computable_note=note,
-            not_computable_reason=reason or "not_in_sources",
+            not_computable_note=read[1],
+            not_computable_reason=read[2] or "not_in_sources",
             not_computable_tables=tables,
+            check=check,
             decision="accepted",
         )
 

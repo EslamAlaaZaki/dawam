@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -1205,6 +1205,7 @@ class KpiService:
         not_computable_reason: str | None = None,
         not_computable_tables: Sequence[str] = (),
         decision: str = "edited",
+        check: Callable[[Session, KpiRecord], None] | None = None,
     ) -> KpiLinks:
         """Replace the DW columns a KPI uses (owners and editors); each is a Core or Mart
         column, at the highest Layer that holds the measure, and becomes a ``kpi`` lineage
@@ -1214,7 +1215,9 @@ class KpiService:
         is 422 ``invalid_kpi_link``. A stale ``version`` is 409
         ``version_conflict``; 404 ``not_set_up`` without a Data Warehouse; 422
         ``invalid_kpi_link``. Saving settles the KPI's waiting Auto-link suggestion, audited as
-        ``decision`` (``accepted`` when the suggestion itself was saved)."""
+        ``decision`` (``accepted`` when the suggestion itself was saved). ``check`` runs in
+        the save's transaction once the KPI is locked, before anything else: it may refuse
+        with an ``ApiError``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         if not_computable and dw_column_ids:
             raise ApiError(
@@ -1231,6 +1234,8 @@ class KpiService:
             )
         with Session(self._engine) as db, db.begin():
             record = self._load(db, workspace_id, kpi_id, lock=True)
+            if check is not None:
+                check(db, record)
             if record.version != version:
                 raise ApiError(
                     409,
