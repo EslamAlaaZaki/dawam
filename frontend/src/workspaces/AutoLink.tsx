@@ -473,12 +473,15 @@ export function LinkSuggestionsTab({
   systemId = null,
   suggestions,
   systems,
+  canEdit,
   onEdit,
   onDelete,
 }: {
   workspaceId: string;
   /** On a Source System's KPIs page: Accept all accepts only that system's suggestions. */
   systemId?: string | null;
+  /** The member edits KPIs: only then is the Skipped list read and shown. */
+  canEdit: boolean;
   suggestions: readonly LinkSuggestion[];
   systems: readonly SourceSystem[];
   onEdit: (kpiId: string) => void;
@@ -486,9 +489,8 @@ export function LinkSuggestionsTab({
   onDelete?: (kpiId: string) => void;
 }) {
   const acceptAll = useAcceptAllLinkSuggestions(workspaceId);
-  // The tab shows only for members who edit KPIs, so the Skipped list is theirs to read.
-  const job = useAutoLinkJob(workspaceId, true).data ?? null;
-  const skipped = (
+  const job = useAutoLinkJob(workspaceId, canEdit).data ?? null;
+  const skipped = canEdit && (
     <AutoLinkSkipped
       workspaceId={workspaceId}
       run={job ? `${job.job_id}:${job.finished_at ?? ""}` : null}
@@ -586,7 +588,8 @@ export function LinkSuggestionsTab({
   );
 }
 
-/** The Link suggestions tab's Skipped section: what the latest Auto-link run skipped. */
+/** The Link suggestions tab's Skipped section: what the latest Auto-link run skipped
+ * (rendered only for members who edit KPIs). */
 function AutoLinkSkipped({
   workspaceId,
   run,

@@ -551,6 +551,7 @@ export function LayerMappingsPanel({
           lastRun={lastRun}
           lastTable={lastTable}
           canDecide={active}
+          editable={editable}
         />
       ) : list.length === 0 ? (
         <EmptyState title={`No ${copy.name} tables yet`}>

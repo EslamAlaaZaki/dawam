@@ -197,6 +197,7 @@ export function MappingSuggestedTab({
   lastRun,
   lastTable,
   canDecide,
+  editable,
 }: {
   workspaceId: string;
   layer: ModelLayer;
@@ -213,6 +214,8 @@ export function MappingSuggestedTab({
   lastTable: string | null;
   /** False in an archived Workspace: the rows show but cannot be decided. */
   canDecide: boolean;
+  /** The member may edit the DW schema: only then is the Skipped list read. */
+  editable: boolean;
 }) {
   const accept = useAcceptMappingSuggestion(workspaceId);
   const reject = useRejectMappingSuggestion(workspaceId);
@@ -224,6 +227,7 @@ export function MappingSuggestedTab({
       layer={layer}
       source="mapping"
       run={lastRun}
+      enabled={editable}
       canDismiss={canDecide}
     />
   );

@@ -736,6 +736,7 @@ export function KpiCatalog({
         <LinkSuggestionsTab
           workspaceId={workspace.id}
           systemId={workspaceWide ? null : (scope.systemId ?? null)}
+          canEdit={canEdit}
           suggestions={linkSuggestions}
           onDelete={setDeletingId}
           systems={systems}
