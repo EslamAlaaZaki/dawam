@@ -584,6 +584,27 @@ describe("the KPIs folders", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("says Needs mapping in the list when a linked column isn't mapped yet", async () => {
+    renderApp(
+      backend("viewer", {
+        system: [
+          {
+            ...NIM,
+            link_count: 2,
+            link_status: "supported",
+            feasibility: "needs_mapping",
+          },
+        ],
+        dw: [],
+      }),
+      SYSTEM_FOLDER,
+    );
+
+    const row = await screen.findByRole("row", { name: /Net interest margin/ });
+    expect(row).toHaveTextContent("Needs mapping");
+    expect(row).not.toHaveTextContent("Supported");
+  });
+
   it("explains the Links column with one line per badge", async () => {
     renderApp(backend("editor", { system: [NIM], dw: [] }), SYSTEM_FOLDER);
 
@@ -593,6 +614,7 @@ describe("the KPIs folders", () => {
 
     for (const line of [
       "Linked to at least one measure in Core or Mart.",
+      "Linked, but a column it reads isn't mapped yet.",
       "Marked: the data is in a Source System, but Core or Mart needs a redesign to model it.",
       "Marked: no Source System has the data.",
       "No links to the model yet. Use Edit links in the KPI's panel.",

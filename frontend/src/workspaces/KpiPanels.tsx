@@ -286,6 +286,13 @@ const TIPS = {
             "Linked to at least one measure in Core or Mart.",
           ],
           [
+            <LinkStatusBadge
+              key="m"
+              kpi={{ link_status: "supported", feasibility: "needs_mapping" }}
+            />,
+            "Linked, but a column it reads isn't mapped yet.",
+          ],
+          [
             <LinkStatusBadge key="r" kpi={{ link_status: "needs_redesign" }} />,
             "Marked: the data is in a Source System, but Core or Mart needs a redesign to model it.",
           ],
@@ -949,10 +956,7 @@ export function KpiCatalog({
                   </TableCell>
                   {kpisTab && (
                     <TableCell className="align-top">
-                      <LinkStatusBadge
-                        kpi={{ link_status: kpi.link_status }}
-                        noModel={noModel}
-                      />
+                      <LinkStatusBadge kpi={kpi} noModel={noModel} />
                     </TableCell>
                   )}
                   <TableCell className="align-top">

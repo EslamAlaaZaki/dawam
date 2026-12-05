@@ -247,8 +247,8 @@ class MappingState:
     value_edges: tuple[tuple[uuid.UUID, uuid.UUID], ...]
     """``(from column, to column)`` for every ``value`` edge into a Core or Mart column."""
     mapped: frozenset[uuid.UUID]
-    """Core and Mart columns with a mapping that fills them, and every column of a Generated
-    Table (DAWAM fills those itself)."""
+    """Core and Mart columns with a mapping that fills them, plus the ones the load fills
+    itself: every column of a Generated Table, surrogate keys and DAWAM's system columns."""
 
 
 def read_mapping_state(db: Session, workspace_id: uuid.UUID) -> MappingState:
@@ -281,6 +281,8 @@ def read_mapping_state(db: Session, workspace_id: uuid.UUID) -> MappingState:
             in_scope,
             sa.or_(
                 DwTableRecord.kind == "generated",
+                DwColumnRecord.role == "sk",
+                DwColumnRecord.is_system,
                 ColumnMappingRecord.mapping_type.not_in(UNMAPPED_TYPES),
             ),
         )

@@ -49,10 +49,11 @@ def model(roles: RoleClients) -> dict:
     response = roles.client("editor").post(dw(roles), json={"target_platform": "postgresql"})
     assert response.status_code == 201, response.text
     customer = table(roles, "dim_customer", "core")
-    column(roles, customer["id"], "customer_key", "sk", data_type=INTEGER)
+    customer_sk = column(roles, customer["id"], "customer_key", "sk", data_type=INTEGER)
     core = table(roles, "fact_loan", "core", "fact")
     mart = table(roles, "mart_loan", "mart", "fact")
     return {
+        "customer_sk": customer_sk,
         "core": core,
         "mart": mart,
         "customer_key": column(
@@ -250,6 +251,14 @@ def test_a_kpi_over_unmapped_columns_needs_mapping_until_they_are_mapped(roles: 
     }
 
     map_mart_amount(roles, model)
+
+    assert feasibility(roles, kpi) == {"feasibility": "computable", "unmapped": []}
+
+
+def test_a_surrogate_key_needs_no_mapping_as_the_load_fills_it(roles: RoleClients, model):
+    map_mart_amount(roles, model)
+    kpi = created(roles, name="Loan volume per customer")
+    put_links(roles, kpi, [model["amount_m"]["id"], model["customer_sk"]["id"]])
 
     assert feasibility(roles, kpi) == {"feasibility": "computable", "unmapped": []}
 
