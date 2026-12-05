@@ -405,32 +405,6 @@ def dimension_has_scd_type(table: DesignTable, design: Design) -> Outcome:
     return PASS
 
 
-def _snowflake_depth(table: DesignTable, design: Design, seen: frozenset = frozenset()) -> int:
-    """How many dimensions deep the table's foreign keys go (cycles stop the walk)."""
-    seen = seen | {table.id}
-    deeper = [
-        1 + _snowflake_depth(target, design, seen)
-        for target in _foreign_keys(table, design)
-        if target.kind == "dimension" and target.id not in seen
-    ]
-    return max(deeper, default=0)
-
-
-@registry.table_check(
-    "no_deep_snowflake",
-    category=DIMENSIONAL,
-    severity="info",
-    layers=MODEL,
-    kinds=("dimension",),
-    hint="Flatten the outer dimension's attributes into this one.",
-    title="Snowflaking deeper than one level",
-)
-def no_deep_snowflake(table: DesignTable, design: Design) -> Outcome:
-    if _snowflake_depth(table, design) > 1:
-        return fail(f"{table.name} reaches a dimension more than one level away.")
-    return PASS
-
-
 @registry.column_check(
     "fact_fk_is_lookup",
     category=DIMENSIONAL,

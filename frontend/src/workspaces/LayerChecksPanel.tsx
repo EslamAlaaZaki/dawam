@@ -142,13 +142,6 @@ const CHECKS: Check[] = [
     fix: EDIT_MODEL,
   },
   {
-    code: "no_deep_snowflake",
-    category: "Dimensional modeling",
-    title: "No snowflaking deeper than one level",
-    hint: "Fold the outer dimension's attributes into the one the fact references.",
-    fix: PROPOSE,
-  },
-  {
     code: "fact_fk_is_lookup",
     category: "Dimensional modeling",
     title: "Every Core fact foreign key is mapped as a lookup",

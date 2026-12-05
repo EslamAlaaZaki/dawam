@@ -455,30 +455,6 @@ def test_every_dimension_declares_an_scd_type():
     assert result(run(dim(scd_type=0)), "dimension_has_scd_type").passed
 
 
-def test_snowflaking_deeper_than_one_level_is_flagged():
-    country = dim("dim_country", columns=(col("country_key", "sk"), col("country_code", "nk")))
-    region = dim(
-        "dim_region",
-        columns=(
-            col("region_key", "sk"),
-            col("region_code", "nk"),
-            col("country_key", "fk", references_table_id=country.id),
-        ),
-    )
-    customer = dim(
-        "dim_customer",
-        columns=(
-            col("customer_key", "sk"),
-            col("customer_code", "nk"),
-            col("region_key", "fk", references_table_id=region.id),
-        ),
-    )
-    report = run(country, region, customer)
-    assert result(report, "no_deep_snowflake", name="dim_customer").passed is False
-    assert result(report, "no_deep_snowflake", name="dim_region").passed  # one level is allowed
-    assert result(report, "no_deep_snowflake", name="dim_country").passed
-
-
 def test_snowflake_walk_survives_a_cycle():
     a_id, b_id = uuid.uuid4(), uuid.uuid4()
     a = replace(dim("dim_a", columns=(col("a_key", "sk"), col("a_code", "nk"))), id=a_id)
