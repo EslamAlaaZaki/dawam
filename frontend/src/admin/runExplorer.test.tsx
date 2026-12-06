@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AiJob, AiJobDetail } from "../api/adminAiJobs";
@@ -236,6 +236,7 @@ const JOB: AiJob = {
   member_count: null,
   started_at: "2026-10-05T09:00:00Z",
   status: "partial",
+  error: null,
   calls: 4,
   failed_calls: 1,
   duration_ms: 8400,
@@ -376,5 +377,83 @@ describe("the Jobs & search tab", () => {
 
     expect(await screen.findByText(/grouped per Workspace per day/)).toBeInTheDocument();
     expect(seenKeys.length).toBeGreaterThan(0);
+  });
+});
+
+describe("jobs with no model call, and the refresh button", () => {
+  const QUEUED: AiJob = {
+    ...JOB,
+    key: "dddddddd-0000-4000-8000-0000000000bb",
+    job_id: "dddddddd-0000-4000-8000-0000000000bb",
+    status: "failed",
+    error: "No model is set for the agent.",
+    calls: 0,
+    failed_calls: 0,
+    duration_ms: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    models: [],
+  };
+
+  function backendWith(seen: ApiRequest[], detail = false) {
+    const base = jobsBackend(seen);
+    return (r: ApiRequest) => {
+      const route = `${r.method} ${r.path}`;
+      if (route === "GET /api/v1/admin/ai/jobs") {
+        seen.push(r);
+        return json({ items: [QUEUED] });
+      }
+      if (detail && route === `GET /api/v1/admin/ai/jobs/${QUEUED.key}`) {
+        seen.push(r);
+        return json({ job: QUEUED, models: [], failed_calls: [] });
+      }
+      return base(r);
+    };
+  }
+
+  it("shows a job with 0 calls and the details page says there were no model calls", async () => {
+    renderApp(backendWith([], true), "/admin/ai-runs");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+
+    const row = await screen.findByRole("row", { name: `Job ${QUEUED.key}` });
+    expect(row).toHaveTextContent("failed");
+    expect(row).toHaveTextContent("0");
+    fireEvent.click(row);
+
+    expect(await screen.findByText("No model calls.")).toBeInTheDocument();
+    expect(screen.getByText("No model is set for the agent.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Calls by model" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list in place and keeps the filters", async () => {
+    const seen: ApiRequest[] = [];
+    renderApp(backendWith(seen), "/admin/ai-runs");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    await screen.findByRole("row", { name: `Job ${QUEUED.key}` });
+    const form = screen.getByRole("form", { name: "Filter jobs" });
+    fireEvent.change(within(form).getByLabelText("Status"), { target: { value: "failed" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Filter" }));
+    await waitFor(() => expect(seen.some((r) => r.query.status === "failed")).toBe(true));
+    const before = seen.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(seen.length).toBeGreaterThan(before));
+    expect(seen[seen.length - 1]!.query.status).toBe("failed");
+  });
+
+  it("refreshes the job on its details page", async () => {
+    const seen: ApiRequest[] = [];
+    renderApp(backendWith(seen, true), "/admin/ai-runs");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    fireEvent.click(await screen.findByRole("row", { name: `Job ${QUEUED.key}` }));
+    await screen.findByText("No model calls.");
+    const detailCalls = () => seen.filter((r) => r.path.endsWith(QUEUED.key)).length;
+    const before = detailCalls();
+
+    const sheet = screen.getByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(detailCalls()).toBeGreaterThan(before));
   });
 });

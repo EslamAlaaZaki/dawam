@@ -17791,7 +17791,7 @@
           "llm"
         ],
         "summary": "List Ai Jobs",
-        "description": "Model calls made outside the assistant, newest first, at most 100 (admins only): one\nrow per background job, and one per Workspace per day of document searches. A time\nwithout a time zone is UTC.",
+        "description": "Model calls made outside the assistant, newest first, at most 100 (admins only): one\nrow per background AI job (from the moment it is queued, with no calls until its first\none ends), and one per Workspace per day of document searches. A time\nwithout a time zone is UTC.",
         "operationId": "listAiJobs",
         "parameters": [
           {
@@ -17926,7 +17926,7 @@
           "llm"
         ],
         "summary": "Get Ai Job",
-        "description": "One job (or day of searches) with its calls per role and model and its failed calls\n(admins only); 404 if it made no model call.",
+        "description": "One job (or day of searches) with its calls per role and model and its failed calls\n(admins only). A background AI job that made no call has no models; 404 for anything else\nthat made none.",
         "operationId": "getAiJob",
         "parameters": [
           {
@@ -21096,6 +21096,18 @@
             "title": "Status",
             "description": "`running`, `completed`, `partial` (some calls failed) or `failed`."
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the job failed; null for searches and other jobs."
+          },
           "calls": {
             "type": "integer",
             "title": "Calls"
@@ -21147,6 +21159,7 @@
           "member_count",
           "started_at",
           "status",
+          "error",
           "calls",
           "failed_calls",
           "duration_ms",

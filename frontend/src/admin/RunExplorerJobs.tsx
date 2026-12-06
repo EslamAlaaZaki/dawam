@@ -27,6 +27,7 @@ import { EmptyState, ErrorText, NativeSelect, TableCard, labelClasses } from "./
 import {
   Cost,
   Details,
+  RefreshButton,
   SheetHeader,
   SummaryStats,
   count,
@@ -121,10 +122,13 @@ export function JobsAndSearch() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        Model calls made outside the assistant. One row per job; document searches are one row per
-        Workspace per day.
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="flex-1 text-sm text-muted-foreground">
+          Model calls made outside the assistant. One row per background AI job, from the moment
+          it is queued; document searches are one row per Workspace per day.
+        </p>
+        <RefreshButton fetching={jobs.isFetching} onClick={() => void jobs.refetch()} />
+      </div>
       {jobs.data && <SummaryStats stats={summarise(jobs.data)} />}
       <form className="flex flex-wrap items-end gap-3" aria-label="Filter jobs" onSubmit={onFilter}>
         <label className={labelClasses}>
@@ -288,6 +292,7 @@ function JobSheet({ jobKey }: { jobKey: string }) {
           )
         }
         id={jobKey}
+        actions={<RefreshButton fetching={job.isFetching} onClick={() => void job.refetch()} />}
       />
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         {job.isPending ? (
@@ -338,102 +343,111 @@ function JobDetailView({ detail }: { detail: AiJobDetail }) {
       </span>,
     ],
   ];
+  if (job.error) {
+    details.push(["Error", <span className="text-danger">{job.error}</span>]);
+  }
   return (
     <>
       <Details items={details} />
-      <section aria-label="Calls by model" className="flex flex-col gap-2.5">
-        <h3 className="text-sm font-semibold">Calls by model</h3>
-        <TableCard>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">Role</TableHead>
-                <TableHead scope="col">Model</TableHead>
-                <TableHead scope="col" className="text-right">Calls</TableHead>
-                <TableHead scope="col" className="text-right">Failed</TableHead>
-                <TableHead scope="col" className="text-right">Avg latency</TableHead>
-                <TableHead scope="col" className="text-right">Tokens in / out</TableHead>
-                <TableHead scope="col" className="text-right">Cost</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {detail.models.map((m) => (
-                <TableRow key={`${m.role}/${m.model_name}`}>
-                  <TableCell>
-                    <Badge>{m.role}</Badge>
-                  </TableCell>
-                  <TableCell mono>{m.model_name}</TableCell>
-                  <TableCell numeric>{m.calls}</TableCell>
-                  <TableCell numeric>
-                    <span className={m.failed_calls ? "text-danger" : undefined}>
-                      {m.failed_calls}
-                    </span>
-                  </TableCell>
-                  <TableCell numeric>
-                    {m.avg_latency_ms === null ? "—" : duration(m.avg_latency_ms)}
-                  </TableCell>
-                  <TableCell numeric mono>
-                    {count(m.input_tokens)} / {count(m.output_tokens)}
-                  </TableCell>
-                  <TableCell numeric mono>
-                    <Cost cost={m.cost} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableCard>
-      </section>
-      <section aria-label="Token share" className="flex flex-col gap-2.5">
-        <h3 className="text-sm font-semibold">Token share</h3>
-        <ul className="flex flex-col gap-2">
-          {detail.models.map((m) => {
-            const share = ((m.input_tokens + m.output_tokens) / totalTokens) * 100;
-            return (
-              <li key={`${m.role}/${m.model_name}`} className="flex flex-col gap-1 text-xs">
-                <div className="flex justify-between gap-2 text-subtle-foreground">
-                  <span className="font-mono">{m.model_name}</span>
-                  <span className="font-mono">{Math.round(share)}%</span>
-                </div>
-                <div aria-hidden className="h-1 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full bg-primary" style={{ width: `${Math.max(2, share)}%` }} />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-      <section aria-label="Errors" className="flex flex-col gap-2.5">
-        <h3 className="text-sm font-semibold">Errors</h3>
-        {detail.failed_calls.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No failed calls.</p>
-        ) : (
-          <TableCard>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col">Time</TableHead>
-                  <TableHead scope="col">Error</TableHead>
-                  <TableHead scope="col">Model</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {detail.failed_calls.map((f, index) => (
-                  <TableRow key={index}>
-                    <TableCell className="text-muted-foreground">{when(f.at)}</TableCell>
-                    <TableCell>
-                      <Badge variant="danger" className="font-mono">
-                        {f.error_code ?? "unknown"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell mono>{f.model_name}</TableCell>
+      {detail.models.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No model calls.</p>
+      ) : (
+        <>
+          <section aria-label="Calls by model" className="flex flex-col gap-2.5">
+            <h3 className="text-sm font-semibold">Calls by model</h3>
+            <TableCard>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Role</TableHead>
+                    <TableHead scope="col">Model</TableHead>
+                    <TableHead scope="col" className="text-right">Calls</TableHead>
+                    <TableHead scope="col" className="text-right">Failed</TableHead>
+                    <TableHead scope="col" className="text-right">Avg latency</TableHead>
+                    <TableHead scope="col" className="text-right">Tokens in / out</TableHead>
+                    <TableHead scope="col" className="text-right">Cost</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableCard>
-        )}
-      </section>
+                </TableHeader>
+                <TableBody>
+                  {detail.models.map((m) => (
+                    <TableRow key={`${m.role}/${m.model_name}`}>
+                      <TableCell>
+                        <Badge>{m.role}</Badge>
+                      </TableCell>
+                      <TableCell mono>{m.model_name}</TableCell>
+                      <TableCell numeric>{m.calls}</TableCell>
+                      <TableCell numeric>
+                        <span className={m.failed_calls ? "text-danger" : undefined}>
+                          {m.failed_calls}
+                        </span>
+                      </TableCell>
+                      <TableCell numeric>
+                        {m.avg_latency_ms === null ? "—" : duration(m.avg_latency_ms)}
+                      </TableCell>
+                      <TableCell numeric mono>
+                        {count(m.input_tokens)} / {count(m.output_tokens)}
+                      </TableCell>
+                      <TableCell numeric mono>
+                        <Cost cost={m.cost} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableCard>
+          </section>
+          <section aria-label="Token share" className="flex flex-col gap-2.5">
+            <h3 className="text-sm font-semibold">Token share</h3>
+            <ul className="flex flex-col gap-2">
+              {detail.models.map((m) => {
+                const share = ((m.input_tokens + m.output_tokens) / totalTokens) * 100;
+                return (
+                  <li key={`${m.role}/${m.model_name}`} className="flex flex-col gap-1 text-xs">
+                    <div className="flex justify-between gap-2 text-subtle-foreground">
+                      <span className="font-mono">{m.model_name}</span>
+                      <span className="font-mono">{Math.round(share)}%</span>
+                    </div>
+                    <div aria-hidden className="h-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full bg-primary" style={{ width: `${Math.max(2, share)}%` }} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <section aria-label="Errors" className="flex flex-col gap-2.5">
+            <h3 className="text-sm font-semibold">Errors</h3>
+            {detail.failed_calls.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No failed calls.</p>
+            ) : (
+              <TableCard>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead scope="col">Time</TableHead>
+                      <TableHead scope="col">Error</TableHead>
+                      <TableHead scope="col">Model</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detail.failed_calls.map((f, index) => (
+                      <TableRow key={index}>
+                        <TableCell className="text-muted-foreground">{when(f.at)}</TableCell>
+                        <TableCell>
+                          <Badge variant="danger" className="font-mono">
+                            {f.error_code ?? "unknown"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell mono>{f.model_name}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableCard>
+            )}
+          </section>
+        </>
+      )}
       <p className="text-xs text-subtle-foreground">
         Prompts and outputs are not stored for these calls.
         {isSearch && " Searches are grouped per Workspace per day (UTC)."}

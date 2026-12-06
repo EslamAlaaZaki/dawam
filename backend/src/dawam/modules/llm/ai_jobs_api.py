@@ -43,14 +43,19 @@ def ai_job_explorer(request: Request) -> AiJobExplorer:
         clock=clock,
         **({"adapters": factory} if factory else {}),
     )
+    from dawam.job_handlers import AI_FEATURES  # late: it imports the modules that import this
+
     runner: JobRunner = state.services.jobs
+    job_service = JobService(state.engine, runner=runner, clock=clock)
     return AiJobExplorer(
         state.engine,
         workspaces=WorkspaceService(state.engine, clock=clock),
         roles=RoleService(state.engine, providers=providers, clock=clock),
-        jobs=JobService(state.engine, runner=runner, clock=clock).by_ids,
+        jobs=job_service.by_ids,
+        job_finder=job_service.of_types,
         users=AuthService(state.engine, state.settings, clock=clock).get_user,
         clock=clock,
+        job_features=AI_FEATURES,
     )
 
 
@@ -83,6 +88,7 @@ class AiJobOut(BaseModel):
     status: str = Field(
         description="`running`, `completed`, `partial` (some calls failed) or `failed`."
     )
+    error: str | None = Field(description="Why the job failed; null for searches and other jobs.")
     calls: int
     failed_calls: int
     duration_ms: int
@@ -160,7 +166,8 @@ def list_ai_jobs(
     ] = None,
 ) -> AiJobListOut:
     """Model calls made outside the assistant, newest first, at most 100 (admins only): one
-    row per background job, and one per Workspace per day of document searches. A time
+    row per background AI job (from the moment it is queued, with no calls until its first
+    one ends), and one per Workspace per day of document searches. A time
     without a time zone is UTC."""
     jobs = explorer.list_jobs(
         admin,
@@ -176,7 +183,8 @@ def list_ai_jobs(
 @router.get("/jobs/{key}", operation_id="getAiJob")
 def get_ai_job(key: str, admin: AiReviewer, explorer: AiJobExplorerDep) -> AiJobDetailOut:
     """One job (or day of searches) with its calls per role and model and its failed calls
-    (admins only); 404 if it made no model call."""
+    (admins only). A background AI job that made no call has no models; 404 for anything else
+    that made none."""
     detail = explorer.get_job(admin, key)
     return AiJobDetailOut(
         job=_job(detail.summary),
