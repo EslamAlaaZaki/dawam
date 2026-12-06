@@ -77,6 +77,7 @@ from .deletion import KpiRef, SystemKpis, kpis_linked_to, release_system_kpis, s
 from .link_changes import KpiLinkHandler
 from .link_suggestion_api import router as link_suggestion_router
 from .link_suggestions import (
+    SCOPES,
     AutoLinkAnswer,
     AutoLinkTargets,
     KpiLinkSuggestionService,
@@ -107,6 +108,7 @@ router.include_router(kpis_router)
 router.include_router(link_suggestion_router)
 
 __all__ = [
+    "SCOPES",
     "AutoLinkAnswer",
     "AutoLinkTargets",
     "CrossSystemReadiness",

@@ -40,8 +40,7 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
 from dawam.modules.jobs import PRIORITY_NORMAL, Job, JobCancelledError, JobContext, JobService
-from dawam.modules.kpis import AutoLinkAnswer, Kpi, KpiLinkSuggestionService
-from dawam.modules.kpis.link_suggestions import SCOPES
+from dawam.modules.kpis import SCOPES, AutoLinkAnswer, Kpi, KpiLinkSuggestionService
 from dawam.modules.llm import (
     Done,
     Gateway,

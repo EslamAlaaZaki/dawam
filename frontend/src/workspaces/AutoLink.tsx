@@ -1,6 +1,6 @@
 // Auto-link (spec §6.13): the split button that starts the AI job for a scope of KPIs or for
 // one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
-// or reject: links with their Formula SQL (#706). Nothing changes until a suggestion is accepted.
+// or reject: links with their Formula SQL. Nothing changes until a suggestion is accepted.
 import {
   ChevronDown,
   ChevronRight,
@@ -66,7 +66,7 @@ export const AUTO_LINK_TIP =
   "Starts an AI job that reads the KPI, its links and Formula SQL, and the model, and suggests links and SQL. Nothing changes until you accept.";
 const AUTO_LINK_ALL_TIP =
   "Auto-link all KPIs. Nothing changes until you accept.";
-/** Row 15 of #706: new links without SQL while the KPI's own SQL reads the old columns. */
+/** Row 15 of the Auto-link case table: new links without SQL while the KPI's own SQL reads the old columns. */
 export const SQL_FIX_TEXT =
   "Your current Formula SQL reads the old columns; update it after accepting. Accept opens the editor.";
 export const BUSY_TIP = "Another Auto-link job is running. One runs at a time.";
