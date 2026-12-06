@@ -212,11 +212,7 @@ describe("the Staging overview", () => {
         "Not started",
       ),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByText(/4 tables · 18 columns · 2 Source Systems · /),
-    ).toBeInTheDocument();
-
-    const mappings = screen.getByRole("link", {
+    const mappings = await screen.findByRole("link", {
       name: /^Mappings: 4 Staging Tables, 18 columns/,
     });
     expect(

@@ -188,9 +188,8 @@ describe("the KPI Checks page", () => {
 
     const heading = await screen.findByRole("heading", { name: /KPI checks/ });
     expect(heading).toHaveTextContent("Grade C");
-    expect(
-      screen.getByText(/Every KPI is scored by 3 fixed rules, not by AI/),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/fixed rules, not by AI/)).toBeNull();
+    expect(screen.getByText(/Scored .*, updates after every change/)).toBeInTheDocument();
     const score = screen.getByRole("region", { name: "KPIs score" });
     expect(score).toHaveTextContent("72");
     const coverage = screen.getByRole("region", { name: "Coverage" });

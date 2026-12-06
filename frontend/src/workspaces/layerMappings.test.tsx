@@ -773,7 +773,7 @@ describe("the Core and Mart Mappings page", () => {
     renderApp(backend(), `${PATH}?folder=dw/mart/mappings`);
 
     expect(await screen.findByRole("heading", { name: /Mart mappings/ })).toBeInTheDocument();
-    expect(screen.getByText(/How every Mart column is built from the Core Layer/)).toBeInTheDocument();
+    expect(screen.queryByText(/How every Mart column is built/)).toBeNull();
   });
 
   it("links from the Model page to the Mappings page with the table selected", async () => {

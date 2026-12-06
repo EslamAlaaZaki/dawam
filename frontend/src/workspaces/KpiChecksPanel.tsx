@@ -157,7 +157,6 @@ export function KpiChecksPanel({
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
     facts?: ReactNode,
-    description?: string,
   ) => (
     <header className="flex flex-col gap-2 border-b border-border pb-5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -175,11 +174,6 @@ export function KpiChecksPanel({
         </h3>
         {canRun && <RunChecksButton run={run} layerName="the KPIs" />}
       </div>
-      {description && (
-        <p className="max-w-prose text-sm text-muted-foreground">
-          {description}
-        </p>
-      )}
       {facts && (
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
       )}
@@ -201,12 +195,11 @@ export function KpiChecksPanel({
     (score.data?.disabled_checks ?? []).map((d) => d.check_code),
   );
   const applicable = CHECKS.filter((c) => !disabledCodes.has(c.code));
-  const description = `Every KPI is scored by ${applicable.length} fixed rules, not by AI. The KPIs score is one of the four areas in the Data Warehouse's Checks score.`;
   if (score.isError || coverage.isError) {
     const message = score.error?.message ?? coverage.error?.message;
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-        {header(null, null, description)}
+        {header(null, null)}
         <ErrorText>Could not load the KPI checks: {message}</ErrorText>
       </section>
     );
@@ -258,7 +251,6 @@ export function KpiChecksPanel({
       {header(
         grade,
         <>
-          {plural(total, "KPI", "KPIs")} ·{" "}
           <span className="inline-flex items-center gap-1.5">
             <i
               aria-hidden
@@ -271,7 +263,6 @@ export function KpiChecksPanel({
             {failedAt ? "" : ", updates after every change"}
           </span>
         </>,
-        description,
       )}
 
       {failedAt && (

@@ -177,29 +177,6 @@ export function DataWarehouseOverviewPanel({
       issues: tables.filter((t) => t.naming_violation_count > 0).length,
     };
   });
-  const totalTables = rows.reduce((sum, r) => sum + r.tables, 0);
-  const totalColumns = rows.reduce((sum, r) => sum + r.columns, 0);
-  const percent = coverage.data?.coverage.percent;
-  const setUpAt = dw?.set_up_at
-    ? new Date(dw.set_up_at).toLocaleDateString("en-GB", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
-    : null;
-  const summary = [
-    platform,
-    "3 Layers",
-    plural(totalTables, "table", "tables"),
-    plural(totalColumns, "column", "columns"),
-    percent !== undefined
-      ? `${Math.round(percent)}% of Core and Mart columns mapped`
-      : null,
-    setUpAt ? `set up ${setUpAt}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
   const scoreOf = (layer: Area) => {
     const l = score.data?.layers.find((x) => x.layer === layer);
     return l?.scored && l.score != null ? l : null;
@@ -258,13 +235,6 @@ export function DataWarehouseOverviewPanel({
           <h3 id="folder-title" className={h3Classes}>
             Data Warehouse
           </h3>
-          <p className="text-sm text-muted-foreground">
-            The target model for every Source System: Staging, then Core, then
-            Mart.
-          </p>
-          <p className="text-sm text-muted-foreground tabular-nums">
-            {summary}
-          </p>
         </div>
         <Button type="button" onClick={onEdit}>
           <Settings aria-hidden />

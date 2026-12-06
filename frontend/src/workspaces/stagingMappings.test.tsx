@@ -485,9 +485,7 @@ describe("the Staging Mappings page", () => {
     const region = await screen.findByRole("region", {
       name: "Mappings of stg_cbs_customers",
     });
-    expect(
-      screen.getByText("2 tables · 6 columns · 1 Source System · PostgreSQL"),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/1 Source System · PostgreSQL/)).toBeNull();
     expect(within(region).getByText("string(40) not null")).toBeInTheDocument();
     expect(within(region).getByText("Edited")).toBeInTheDocument();
     expect(within(region).getByText("No stg_ prefix")).toBeInTheDocument();

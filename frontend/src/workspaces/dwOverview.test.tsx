@@ -222,22 +222,14 @@ const cells = (row: HTMLElement) =>
     .map((c) => c.textContent);
 
 describe("the Data Warehouse overview", () => {
-  it("shows the header and the summary line", async () => {
+  it("shows the header with only the title", async () => {
     renderApp(backend(), PATH);
 
     expect(
       await screen.findByRole("heading", { name: "Data Warehouse" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "The target model for every Source System: Staging, then Core, then Mart.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText(
-        "PostgreSQL · 3 Layers · 5 tables · 45 columns · 87% of Core and Mart columns mapped · set up 12 Oct 2026",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/The target model for every Source System/)).toBeNull();
+    expect(screen.queryByText(/3 Layers ·/)).toBeNull();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

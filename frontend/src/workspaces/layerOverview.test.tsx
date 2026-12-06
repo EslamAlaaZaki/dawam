@@ -243,23 +243,14 @@ const cells = (row: HTMLElement) =>
 const all = { core: CORE_TABLES, mart: MART_TABLES };
 
 describe("the Core overview", () => {
-  it("sums up the Layer in the header", async () => {
+  it("shows only the title and status in the header", async () => {
     renderApp(backend(all), CORE);
 
     const heading = await screen.findByRole("heading", { name: /Core Layer/ });
     expect(within(heading).getByText("In progress")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "The integrated model: conformed dimensions and facts built from the Staging Tables.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText(
-        (_, el) =>
-          el?.tagName === "P" &&
-          el.textContent === "5 tables · 77 columns · schema core · PostgreSQL",
-      ),
-    ).toBeInTheDocument();
+    await screen.findByRole("link", { name: /^Model: 5 tables/ });
+    expect(screen.queryByText(/The integrated model/)).toBeNull();
+    expect(screen.queryByText(/77 columns · schema/)).toBeNull();
   });
 
   it("shows the Model card with the kind split and naming issues", async () => {
@@ -408,9 +399,7 @@ describe("the Mart overview", () => {
     expect(
       await screen.findByRole("heading", { name: /Mart Layer/ }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Facts and aggregates shaped for reporting and KPIs/),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/Facts and aggregates shaped/)).toBeNull();
     expect(screen.queryByRole("table", { name: "Dimensions" })).toBeNull();
 
     const model = await screen.findByRole("link", { name: /^Model: 2 tables/ });

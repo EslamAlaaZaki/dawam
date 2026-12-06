@@ -94,16 +94,14 @@ interface Counts {
   percent: number;
 }
 
-const COPY: Record<Layer, { name: string; title: string; text: string }> = {
+const COPY: Record<Layer, { name: string; title: string }> = {
   core: {
     name: "Core",
     title: "Core mappings",
-    text: "How every Core column is built from the Staging Layer: its inputs, joins and SQL. Tables fed by several systems have one branch per system, combined with UNION ALL.",
   },
   mart: {
     name: "Mart",
     title: "Mart mappings",
-    text: "How every Mart column is built from the Core Layer: aggregates, groupings and snapshots. Mart tables point at Core dimensions directly, so no dimension is copied here.",
   },
 };
 
@@ -316,7 +314,6 @@ export function LayerMappingsPanel({
             </Badge>
           )}
         </h3>
-        <p className="text-sm text-muted-foreground">{copy.text}</p>
         <ExportSheetMenu
           url={(format) => layerMappingSheetUrl(workspace.id, layer, format)}
         />

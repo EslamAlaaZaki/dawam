@@ -10,8 +10,10 @@ import {
   Waves,
   type LucideIcon,
 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { useAreaFiles } from "../api/files";
 import { useSourceSummary, type SourceSummary } from "../api/sourceSummary";
 import type { SourceSystem } from "../api/systems";
 import type { Workspace } from "../api/workspaces";
@@ -39,7 +41,7 @@ const sectionLabelClasses =
 
 /**
  * A Source System's root page: its details, then how complete its analysis is (spec
- * story 63). Every number tile links to the folder where that work happens.
+ * story 63). Every number tile links to the page where that work happens.
  */
 export function SourceSummaryPanel({
   workspace,
@@ -54,8 +56,12 @@ export function SourceSummaryPanel({
   onOpen: (folder: string) => void;
 }) {
   const summary = useSourceSummary(workspace.id, system.id);
-  const folderHref = (folder: string) =>
-    `?${new URLSearchParams({ folder: `systems/${system.id}/${folder}` })}`;
+  const files = useAreaFiles(workspace.id, { systemId: system.id });
+  const folderHref = (folder: string, tab?: string) =>
+    `?${new URLSearchParams({
+      folder: `systems/${system.id}/${folder}`,
+      ...(tab ? { tab } : {}),
+    })}`;
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
@@ -94,6 +100,7 @@ export function SourceSummaryPanel({
           (summary.data.has_snapshot ? (
             <SummaryTiles
               data={summary.data}
+              documents={files.data?.length}
               folderHref={folderHref}
               onOpen={onOpen}
             />
@@ -129,13 +136,18 @@ export function SourceSummaryPanel({
 
 function SummaryTiles({
   data,
+  documents,
   folderHref,
   onOpen,
 }: {
   data: SourceSummary;
-  folderHref: (folder: string) => string;
+  /** How many files the Documents folder lists; undefined until they load. */
+  documents: number | undefined;
+  folderHref: (folder: string, tab?: string) => string;
   onOpen: (folder: string) => void;
 }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const total = data.table_count;
   const tile = (
     folder: string,
@@ -144,10 +156,13 @@ function SummaryTiles({
     name: string,
     icon: LucideIcon,
     body: ReactNode,
+    tab?: string,
   ) => (
     <Tile
-      href={folderHref(folder)}
-      onOpen={() => onOpen(folder)}
+      href={folderHref(folder, tab)}
+      onOpen={() =>
+        tab ? router.push(`${pathname}${folderHref(folder, tab)}`) : onOpen(folder)
+      }
       folderName={folderName}
       label={label}
       name={name}
@@ -166,28 +181,28 @@ function SummaryTiles({
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {tile(
             "source-schema",
-            "Source Schema",
+            "Source schema",
             "Tables",
-            `Tables: ${total}`,
+            `Tables: ${total}, ${data.documented_tables} of ${total} documented`,
             Table2,
             <>
               <Big value={String(total)} unit="tables and views" />
-              <Bar percent={100} />
+              <Bar percent={data.documented_pct} />
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {data.documented_tables} of {total} tables documented
+              </span>
             </>,
           )}
           {tile(
-            "source-schema",
-            "Source Schema",
-            "Documented",
-            `Documented: ${data.documented_pct}%, ${data.documented_tables} of ${total} tables`,
+            "documents",
+            "Documents",
+            "Documents",
+            `Documents: ${documents ?? "loading"}`,
             FileText,
-            <>
-              <Big
-                value={`${data.documented_pct}%`}
-                unit={`${data.documented_tables} of ${total} tables`}
-              />
-              <Bar percent={data.documented_pct} />
-            </>,
+            <Big
+              value={documents === undefined ? "—" : String(documents)}
+              unit={documents === 1 ? "document" : "documents"}
+            />,
           )}
           {tile(
             "profiling",
@@ -211,16 +226,16 @@ function SummaryTiles({
         </h2>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {tile(
-            "er-diagram",
-            "ER diagram",
+            "source-schema",
+            "Source schema",
             "Relationships found",
             `Relationships found: ${data.relationships_found} found, ${data.relationships_to_review} to review`,
             Link2,
             <Finding
               found={data.relationships_found}
               toReview={data.relationships_to_review}
-              reviewedClass="bg-success"
             />,
+            "relationships",
           )}
           {tile(
             "pii",
@@ -228,17 +243,11 @@ function SummaryTiles({
             "PII found",
             `PII found: ${data.pii_found} found, ${data.pii_to_review} to review`,
             ShieldAlert,
-            <Finding
-              found={data.pii_found}
-              toReview={data.pii_to_review}
-              reviewedClass="bg-danger"
-              pii
-            />,
+            <Finding found={data.pii_found} toReview={data.pii_to_review} />,
           )}
         </div>
         <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-subtle-foreground">
-          <Legend swatch="bg-success">Reviewed (relationships)</Legend>
-          <Legend swatch="bg-danger">Reviewed (PII)</Legend>
+          <Legend swatch="bg-success">Reviewed</Legend>
           <Legend swatch="bg-warning">To review</Legend>
         </ul>
       </section>
@@ -288,19 +297,10 @@ function Tile({
   );
 }
 
-function Big({
-  value,
-  unit,
-  children,
-}: {
-  value: string;
-  unit: string;
-  children?: ReactNode;
-}) {
+function Big({ value, unit }: { value: string; unit: string }) {
   return (
     <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
       {value}
-      {children}
       <small className="text-sm font-normal text-muted-foreground">{unit}</small>
     </span>
   );
@@ -323,29 +323,17 @@ function Bar({ percent }: { percent: number }) {
   );
 }
 
-function Finding({
-  found,
-  toReview,
-  reviewedClass,
-  pii = false,
-}: {
-  found: number;
-  toReview: number;
-  reviewedClass: string;
-  pii?: boolean;
-}) {
+function Finding({ found, toReview }: { found: number; toReview: number }) {
   const reviewed = found - toReview;
   return (
     <>
-      <Big value={String(found)} unit="found">
-        {pii && <Badge variant="pii">PII</Badge>}
-      </Big>
+      <Big value={String(found)} unit="found" />
       {found === 0 ? (
         <Bar percent={0} />
       ) : (
         <span aria-hidden className="flex h-1.5 gap-1">
           <span
-            className={cn("rounded-full", reviewedClass)}
+            className="rounded-full bg-success"
             style={{ flex: reviewed }}
           />
           <span className="rounded-full bg-warning" style={{ flex: toReview }} />

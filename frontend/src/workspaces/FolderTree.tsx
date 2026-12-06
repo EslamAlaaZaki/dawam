@@ -70,21 +70,21 @@ interface Row {
   parent: Row | undefined;
 }
 
-/** The rows that are showing: a collapsed folder hides what is below it. */
+/** The rows that are showing: a folder that is not open hides what is below it. */
 function visibleRows(
   folder: Folder,
-  collapsed: ReadonlySet<string>,
+  expanded: ReadonlySet<string>,
   level = 1,
   parent?: Row,
 ): Row[] {
   const row: Row = { folder, level, parent };
-  if (collapsed.has(folder.id)) {
+  if (!expanded.has(folder.id)) {
     return [row];
   }
   return [
     row,
     ...folder.children.flatMap((child) =>
-      visibleRows(child, collapsed, level + 1, row),
+      visibleRows(child, expanded, level + 1, row),
     ),
   ];
 }
@@ -115,12 +115,23 @@ export function FolderTree({
 }) {
   const prefix = useId();
   const treeRef = useRef<HTMLUListElement>(null);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // Every folder below the Workspace starts closed except those leading to the selected
+  // one, and selecting a folder elsewhere (a link, the URL) opens the folders leading to it.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(["", ...withAncestors(selected).slice(1)]),
+  );
+  const [openedFor, setOpenedFor] = useState(selected);
+  if (openedFor !== selected) {
+    setOpenedFor(selected);
+    setExpanded(
+      (current) => new Set([...current, ...withAncestors(selected).slice(1)]),
+    );
+  }
   const [focused, setFocused] = useState(selected);
   // Set when a key moves focus: DOM focus follows once the new tab stop has rendered.
   const moveFocus = useRef(false);
 
-  const rows = visibleRows(root, collapsed);
+  const rows = visibleRows(root, expanded);
   // The focused folder, else the selected one, else the nearest ancestor of either that
   // is showing (a collapse can hide both); the tree always keeps one tab stop.
   const shown = new Set(rows.map((r) => r.folder.id));
@@ -150,12 +161,12 @@ export function FolderTree({
   }
 
   function setOpen(id: string, open: boolean) {
-    setCollapsed((current) => {
+    setExpanded((current) => {
       const next = new Set(current);
       if (open) {
-        next.delete(id);
-      } else {
         next.add(id);
+      } else {
+        next.delete(id);
       }
       return next;
     });
@@ -171,7 +182,7 @@ export function FolderTree({
     }
     const row = rows[index]!;
     const hasChildren = row.folder.children.length > 0;
-    const open = !collapsed.has(row.folder.id);
+    const open = expanded.has(row.folder.id);
     let handled = true;
     switch (event.key) {
       case "ArrowDown":
@@ -217,7 +228,7 @@ export function FolderTree({
     const { folder, level } = row;
     const Icon = iconOf(folder.id);
     const hasChildren = folder.children.length > 0;
-    const open = !collapsed.has(folder.id);
+    const open = expanded.has(folder.id);
     const labelId = `${prefix}-${folder.id.replaceAll("/", "-") || "root"}`;
     return (
       <li

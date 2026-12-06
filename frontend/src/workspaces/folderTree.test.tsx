@@ -111,10 +111,47 @@ function press(name: string, key: string) {
   fireEvent.keyDown(item(name), { key });
 }
 
+const closedItems = () =>
+  screen
+    .getAllByRole("treeitem")
+    .filter((n) => n.getAttribute("aria-expanded") === "false");
+
+/** Opens every folder, as a user would one by one (the tree starts closed). */
+function openAll() {
+  for (let closed = closedItems(); closed.length > 0; closed = closedItems()) {
+    for (const node of closed) {
+      fireEvent.keyDown(node, { key: "ArrowRight" });
+    }
+  }
+}
+
 describe("the folder tree", () => {
+  it("starts with every folder closed but the Workspace", async () => {
+    open("owner");
+    await tree();
+
+    expect(
+      screen.getAllByRole("treeitem").map((n) => n.getAttribute("aria-expanded")),
+    ).toEqual(["true", null, "false", null]);
+    expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("treeitem", { name: "Staging" })).toBeNull();
+  });
+
+  it("opens only the folders leading to the folder in the URL", async () => {
+    open("owner", "?folder=dw/core/mappings");
+    await tree();
+
+    expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "true");
+    expect(item("Core")).toHaveAttribute("aria-expanded", "true");
+    expect(item("Staging")).toHaveAttribute("aria-expanded", "false");
+    expect(item("Mart")).toHaveAttribute("aria-expanded", "false");
+    expect(item("KPIs")).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("shows the spec's structure", async () => {
     open("owner");
     const root = await tree();
+    openAll();
 
     const names = within(root)
       .getAllByRole("treeitem")
@@ -150,6 +187,7 @@ describe("the folder tree", () => {
   it("is the same tree for viewers and for owners", async () => {
     open("viewer");
     await tree();
+    openAll();
 
     expect(screen.getAllByRole("treeitem")).toHaveLength(20);
     expect(
@@ -171,6 +209,7 @@ describe("the folder tree", () => {
   it("moves focus with the arrow keys, Home and End", async () => {
     open("owner");
     await tree();
+    openAll();
     item("Retail DW").focus();
 
     press("Retail DW", "ArrowDown");
@@ -193,18 +232,21 @@ describe("the folder tree", () => {
     open("owner");
     await tree();
     item("Data Warehouse").focus();
-
-    press("Data Warehouse", "ArrowLeft");
     expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.queryByRole("treeitem", { name: "Staging" }),
-    ).not.toBeInTheDocument();
 
     press("Data Warehouse", "ArrowRight");
     expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "true");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "ArrowRight");
     expect(item("KPIs")).toHaveFocus();
+
+    press("KPIs", "ArrowLeft");
+    expect(item("Data Warehouse")).toHaveFocus();
+    press("Data Warehouse", "ArrowLeft");
+    expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("treeitem", { name: "Staging" }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps a tab stop and focus when a mouse collapse hides the selected folder", async () => {
@@ -224,7 +266,7 @@ describe("the folder tree", () => {
   });
 
   it("moves to the parent with Left from a leaf", async () => {
-    open("owner");
+    open("owner", "?folder=dw/lineage");
     await tree();
     item("Lineage").focus();
 
@@ -253,6 +295,7 @@ describe("the folder tree", () => {
   it("selects a folder on click", async () => {
     open("owner");
     await tree();
+    openAll();
 
     // The second "Mappings" is the Core Layer's.
     fireEvent.click(screen.getAllByRole("treeitem", { name: "Mappings" })[1]!);
@@ -291,6 +334,7 @@ describe("the folder tree", () => {
   it("shows an empty state for folders whose features are not built yet", async () => {
     open("owner");
     await tree();
+    openAll();
 
     fireEvent.click(item("Systems"));
     expect(
