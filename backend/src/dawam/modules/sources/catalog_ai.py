@@ -46,7 +46,7 @@ from .enhancement_service import SCD_CLASSES
 from .tables import CLASSIFICATIONS, DESCRIPTION_MAX_LENGTH, SCD_HINT_MAX_LENGTH
 
 TABLES_PER_BATCH = 10
-MAX_TOOL_CALLS = 6
+MAX_TOOL_CALLS = 10
 """Document searches and source queries one batch may make before it must answer."""
 SCD_CLASSIFICATIONS = SCD_CLASSES
 """The classifications an SCD hint is suggested for."""

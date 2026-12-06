@@ -53,8 +53,10 @@ from .internal.tools import (
 )
 
 KPI_SUGGEST_JOB = "kpi_suggest"
-MAX_TOOL_CALLS = 40
-"""A suggestion job reads a few tables and suggests once: far below an assistant job's cap."""
+MAX_TOOL_CALLS = 60
+"""A per-system suggestion job reads a few tables and suggests once: below a job cap."""
+DW_MAX_TOOL_CALLS = 80
+"""A cross-system job reads several systems and their profiles first, so it gets more."""
 MAX_LISTED_TABLES = 300
 """Tables named in the task; the model finds the others with ``search_workspace``."""
 ACTIVE = ("queued", "running", "paused")
@@ -68,11 +70,13 @@ DW_LOOKUPS = frozenset(
         "workspace_overview",
         "search_workspace",
         "get_object",
+        "get_profile",
         "get_relationships",
         "search_documents",
     }
 )
-"""At Data Warehouse scope: a summary of each Source System (no profiles), any system."""
+"""At Data Warehouse scope: a summary of each Source System and its column profiles, for any
+system (the model names it)."""
 SUGGEST = "suggest_kpis"
 MAX_FIX_ROUNDS = 2
 """Calls of ``suggest_kpis`` after the first that may correct dropped suggestions."""
@@ -85,7 +89,8 @@ KPI_JOB_PROMPT = """\
 Background job, KPI suggestions:
 - You suggest KPIs for one Source System, named in the task. Your tools read that system \
 only, and suggest_kpis documents KPIs under it.
-- Read what you need (tables, columns, profiles, relationships, documents), then call \
+- Read what you need (tables, columns, relationships, documents), and the profiles of all the \
+tables you need in one get_profile call, then call \
 suggest_kpis once with your suggestions, each with a short rationale and every column its \
 formula reads. Suggest a KPI only when those columns exist and hold data.
 - If some are dropped, send corrected versions of those only (at most twice), or leave \
@@ -103,6 +108,9 @@ or the DW model. suggest_kpis documents them under the Data Warehouse.
 - Read a summary of each Source System named in the task (search_workspace with a system_id, and \
 get_object for a table's description and classification; not every column) and the \
 relationships within and between them (get_relationships; shared keys such as a customer id).
+- Read the profiles of all the tables you need in one get_profile call per system, and \
+compare a column only with values its profile shows, spelled and cased as there: \
+never guess a value.
 - Then call suggest_kpis once with your suggestions, each with a short rationale and every \
 column its formula reads (and formula_sql when the task shows a DW model). Suggest a KPI only \
 when those columns exist and hold data.
@@ -240,7 +248,7 @@ class KpiSuggestionJobs:
         tools: ToolRegistry,
         users: Callable[[uuid.UUID], User | None],
         timer: Callable[[], float] = time.monotonic,
-        max_tool_calls: int = MAX_TOOL_CALLS,
+        max_tool_calls: int | None = None,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
@@ -250,7 +258,7 @@ class KpiSuggestionJobs:
         self._services = tools.services
         self._users = users
         self._timer = timer
-        self._cap = max_tool_calls
+        self._cap = max_tool_calls  # ``None``: the scope's own cap
 
     def start(self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID) -> Job:
         """Queue a job that suggests KPIs for one Source System (owners and editors who may
@@ -362,13 +370,14 @@ class KpiSuggestionJobs:
         tools = ScopedKpiTools(bound, system_id)
         finished = Finished("completed", "", [], 0, 0)
         calls = 0
+        cap = self._cap or (DW_MAX_TOOL_CALLS if dw else MAX_TOOL_CALLS)
         try:
             for event in run_agent(
                 gateway,
                 tools,
                 system=SYSTEM_PROMPT + prompt + today_line(),
                 history=[Message("user", task)],
-                max_tool_calls=self._cap,
+                max_tool_calls=cap,
                 is_cancelled=lambda: ctx.cancelled,
                 timer=self._timer,
                 delta_poll_seconds=STOP_POLL_SECONDS,
@@ -376,7 +385,7 @@ class KpiSuggestionJobs:
                 if isinstance(event, ToolFinished):
                     calls += 1
                     ctx.log(call_line(event.call))
-                    ctx.progress(min(95, calls * 100 // self._cap))
+                    ctx.progress(min(95, calls * 100 // cap))
                 elif isinstance(event, Finished):
                     finished = event
                     break

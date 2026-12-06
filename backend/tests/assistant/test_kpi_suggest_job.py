@@ -16,7 +16,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dawam.modules.assistant import KPI_SUGGEST_JOB
+from dawam.modules.assistant import KPI_SUGGEST_JOB, kpi_suggestions
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.kpis import KpiService, KpiSuggestion
 from dawam.modules.llm import FakeAdapter, Reply
@@ -111,6 +111,23 @@ def test_the_scope_is_pinned_and_out_of_scope_suggestions_are_dropped_and_counte
     lookups = {"search_workspace", "get_object", "get_relationships", "suggest_kpis"}
     assert lookups <= set(offered) <= lookups | {"get_profile", "search_documents"}
     assert all("system_id" not in t.parameters["properties"] for t in offered.values())
+
+
+def test_the_per_system_job_gets_60_tool_calls(roles, model, fake_llm: FakeAdapter, monkeypatch):
+    system = scoped_system(roles)
+    caps: list[int] = []
+    real = kpi_suggestions.run_agent
+
+    def run_agent(*args: Any, **kwargs: Any) -> Any:
+        caps.append(kwargs["max_tool_calls"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(kpi_suggestions, "run_agent", run_agent)
+    fake_llm.script(Reply(text="Nothing new fits."))
+
+    run(roles, system)
+
+    assert caps == [60]
 
 
 def test_a_lookup_reads_the_jobs_system_whatever_the_model_names(

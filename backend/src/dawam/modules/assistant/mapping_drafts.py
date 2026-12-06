@@ -66,7 +66,7 @@ from .internal.tools import ToolRegistry, _drop_titles, _json
 
 MAPPING_DRAFT_JOB = "mapping_draft"
 LAYER_LABELS = {"core": "Core", "mart": "Mart"}
-MAX_TOOL_CALLS = 60
+MAX_TOOL_CALLS = 100
 MAX_FIX_ROUNDS = 2
 DRAFTED_TWICE = "Drafted twice in one answer; send it once."
 NO_NAME = "(no table name)"

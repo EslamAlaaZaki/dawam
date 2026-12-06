@@ -90,8 +90,8 @@ def test_source_only_tools_given_a_dw_id_name_get_object(roles, model, fake_llm,
     dw_table, dw_column, kpi = graph["core"], graph["amount_c"], graph["kpi"]
     level(roles, "profiles")
     for tool, arguments in [
-        ("get_profile", {"system_id": str(graph["system"]), "table_id": dw_table}),
-        ("get_profile", {"system_id": dw_table, "table_id": dw_table}),
+        ("get_profile", {"system_id": str(graph["system"]), "table_ids": [dw_table]}),
+        ("get_profile", {"system_id": dw_table, "table_ids": [dw_table]}),
         ("get_relationships", {"system_id": dw_table}),
         ("get_pii_findings", {"system_id": dw_column}),
         ("get_relationships", {"system_id": kpi}),

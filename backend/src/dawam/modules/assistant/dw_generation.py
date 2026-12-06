@@ -78,7 +78,7 @@ from .internal.tools import (
 
 DW_GENERATE_JOB = "dw_generate"
 LAYER_LABELS = {"core": "Core", "mart": "Mart"}
-MAX_TOOL_CALLS = 40
+MAX_TOOL_CALLS = 80
 STOP_POLL_SECONDS = 1.0
 GENERATE = "generate_dw_schema"
 LOOKUPS = frozenset(
