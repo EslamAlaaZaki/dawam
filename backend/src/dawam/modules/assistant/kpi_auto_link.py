@@ -40,7 +40,13 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
 from dawam.modules.jobs import PRIORITY_NORMAL, Job, JobCancelledError, JobContext, JobService
-from dawam.modules.kpis import SCOPES, AutoLinkAnswer, Kpi, KpiLinkSuggestionService
+from dawam.modules.kpis import (
+    NO_SQL,
+    SCOPES,
+    AutoLinkAnswer,
+    Kpi,
+    KpiLinkSuggestionService,
+)
 from dawam.modules.llm import (
     Done,
     Gateway,
@@ -85,9 +91,12 @@ the member's SQL rather than rewriting it for style.
 - Answer with one entry per KPI: `columns`, the ids of the columns to link (a measure and, \
 when the KPI needs them, the columns it is filtered or grouped by), with `formula_sql`: one \
 SELECT that computes the KPI in the task's SQL dialect, naming tables as schema.table \
-(core.x or mart.x) and reading exactly the linked columns, no more and none missing. Use only \
-ids from the DW Schema. Any Core column is a valid link, so never answer `cannot_compute` \
-just because Mart lacks a breakdown.
+(core.x or mart.x) and reading exactly the linked columns, no more and none missing: a \
+column it filters or groups by, a date key too, is a link. An answer with columns always has \
+`formula_sql`. The SQL runs as written: no bind parameters \
+(`:name`, `?`, `@p`, `$1`); a KPI over time groups by its date key instead of filtering on a \
+parameter. Use only ids from the DW Schema. Any Core column is a valid link, so never answer \
+`cannot_compute` just because Mart lacks a breakdown.
 - If the KPI's current value is right (links and Formula SQL, or its can't-compute mark), \
 answer `keep: true` instead. Only then: a KPI without links, or with links but no Formula \
 SQL, needs an answer.
@@ -387,6 +396,7 @@ class KpiAutoLinkJobs:
             asked = list(batch)
             task = _task(asked, schema, found.staging, found.links)
             skips: list[_Skip] = []
+            rounds = 0  # the fix rounds that got an answer
             for fix in range(MAX_FIX_ROUNDS + 1):
                 if fix > 0 and ctx.cancelled:
                     raise JobCancelledError
@@ -397,6 +407,7 @@ class KpiAutoLinkJobs:
                         raise RuntimeError(redact_text(exc.message)) from exc
                     ctx.log(f"Fix round {fix}: the model failed; the skipped KPIs stay skipped.")
                     break
+                rounds = fix
                 answers = parse_auto_link(reply)
                 ids = {k.id for k in asked}
                 if answers is None:
@@ -429,7 +440,7 @@ class KpiAutoLinkJobs:
                 again = {s.kpi_id for s in skips}
                 asked = [k for k in batch if k.id in again]
                 task = _fix_task(asked, skips, schema, found.staging, found.links, fix + 1)
-            skipped += skips
+            skipped += [_after_fixes(s, outcomes, rounds) for s in skips]
         skipped = list(dict.fromkeys(skipped))  # an unknown id sent again in a fix round
         rows = [SkippedAction(SKIP_ACTION, s.target, s.reason, object_id=s.kpi_id) for s in skipped]
         if kpi_id is None and scope == "all":
@@ -450,6 +461,23 @@ class KpiAutoLinkJobs:
                 "unchanged": unchanged,
             }
         )
+
+
+def _after_fixes(skip: _Skip, outcomes: Mapping[uuid.UUID, str], rounds: int) -> _Skip:
+    """A KPI whose links an earlier round stored without SQL, while a later round's answer
+    failed for another reason: the row says the waiting suggestion lacks its Formula SQL."""
+    if (
+        rounds == 0
+        or skip.kpi_id is None
+        or outcomes.get(skip.kpi_id) != "linked"
+        or skip.reason.startswith(("The Formula SQL", NO_SQL))
+    ):
+        return skip
+    why = skip.reason[:1].lower() + skip.reason[1:]
+    plural = "round" if rounds == 1 else "rounds"
+    return _Skip(
+        skip.kpi_id, skip.target, f"Formula SQL not drafted after {rounds} fix {plural}: {why}"
+    )
 
 
 def _ask(gateway: Gateway, task: str) -> str:

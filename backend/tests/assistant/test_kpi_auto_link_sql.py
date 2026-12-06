@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.assistant.internal.structured import parse_auto_link
+from dawam.modules.assistant.kpi_auto_link import AUTO_LINK_PROMPT
 from dawam.modules.kpis import KpiLinkSuggestionService
 from dawam.modules.kpis.tables import KpiLinkSuggestionRecord, KpiRecord
 from dawam.modules.llm import FakeAdapter
@@ -33,6 +34,7 @@ OTHER_AMOUNT_SQL = "SELECT SUM(amount) / 1000 AS total_k FROM fact_loan"
 RATE_SQL = "SELECT AVG(rate) AS avg_rate FROM fact_loan"
 READS_BOTH = "SELECT SUM(amount * rate) AS weighted FROM fact_loan"  # rate isn't linked
 LEFT_OUT = "The Formula SQL was left out"
+NO_SQL = "No Formula SQL drafted."
 
 
 def run(roles: RoleClients, fake_llm: FakeAdapter, kpi: dict, entry: dict, rounds: int = 1):
@@ -72,8 +74,9 @@ CASES = [
     ("2", "none", None, {"columns": ["amount"], "formula_sql": AMOUNT_SQL}, 1,
      {"columns": ["amount"], "sql": AMOUNT_SQL}, 0, None),
     # 3: new links and no SQL: links only.
-    ("3", "none", None, {"columns": ["amount"]}, 1, {"columns": ["amount"], "sql": None}, 0,
-     None),
+    # An answer with links but no SQL goes back in a fix round, then is a Skipped row.
+    ("3", "none", None, {"columns": ["amount"]}, 2, {"columns": ["amount"], "sql": None}, 0,
+     NO_SQL),
     # 3: new links and SQL that fails its checks: links only, and a skip.
     ("3-failed", "none", None, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2,
      {"columns": ["amount"], "sql": None}, 0, f"{LEFT_OUT}: it reads fact_loan.rate"),
@@ -89,7 +92,7 @@ CASES = [
     ("7", "amount", None, {"columns": ["amount"], "formula_sql": AMOUNT_SQL}, 1,
      {"columns": ["amount"], "current": ["amount"], "sql": AMOUNT_SQL}, 0, None),
     # 8: linked, no SQL, the same links without SQL: nothing.
-    ("8", "amount", None, {"columns": ["amount"]}, 1, None, 1, None),
+    ("8", "amount", None, {"columns": ["amount"]}, 2, None, 1, NO_SQL),
     # 8: the same links with SQL that fails: nothing, and a skip.
     ("8-failed", "amount", None, {"columns": ["amount"], "formula_sql": "SELEC amount FRM"}, 2,
      None, 1, LEFT_OUT),
@@ -113,8 +116,8 @@ CASES = [
     ("14", "amount", AMOUNT_SQL, {"columns": ["rate"], "formula_sql": RATE_SQL}, 1,
      {"columns": ["rate"], "sql": RATE_SQL, "current_sql": AMOUNT_SQL, "fix": False}, 0, None),
     # 15: linked, has SQL, other links without SQL: change links with the SQL-fix warning.
-    ("15", "amount", AMOUNT_SQL, {"columns": ["rate"]}, 1,
-     {"columns": ["rate"], "sql": None, "current_sql": AMOUNT_SQL, "fix": True}, 0, None),
+    ("15", "amount", AMOUNT_SQL, {"columns": ["rate"]}, 2,
+     {"columns": ["rate"], "sql": None, "current_sql": AMOUNT_SQL, "fix": True}, 0, NO_SQL),
     # 16: marked, can't compute for the same reason: nothing.
     ("16", "mark", None, {"cannot_compute": "Still none", "reason": "not_in_sources"}, 1, None,
      1, None),
@@ -355,7 +358,10 @@ def test_a_scoped_run_replaces_only_its_kpis_skipped_rows(roles, model, warehous
     start(roles, {"scope": "all"})
     assert {t for t, _ in skipped(roles)} == {"Linked", "Unlinked"}
 
-    answer(fake_llm, {"kpi_id": unlinked["id"], "columns": [warehouse["rate"]["id"]]})
+    answer(
+        fake_llm,
+        {"kpi_id": unlinked["id"], "columns": [warehouse["rate"]["id"]], "formula_sql": RATE_SQL},
+    )
     start(roles, {"scope": "unlinked"})
 
     assert [t for t, _ in skipped(roles)] == ["Linked"]
@@ -501,3 +507,76 @@ def test_the_migration_keeps_the_kpi_s_sql_on_older_suggestions(
         db.execute(sa.text(migration.BACKFILL))
 
     assert waiting(roles)["Total loans"]["out_of_date"] is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > :min_amount",
+        "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > ?",
+        "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > $1",
+    ],
+    ids=["colon", "question-mark", "dollar"],
+)
+def test_sql_with_a_bind_parameter_goes_back_in_the_fix_rounds(
+    roles, model, warehouse, fake_llm, sql
+):
+    kpi = kpi_with(roles, warehouse, "none", None)
+
+    run(roles, fake_llm, kpi, {"columns": [warehouse["amount"]["id"]], "formula_sql": sql}, 2)
+
+    assert len(fake_llm.calls) == 2
+    assert "bind parameter" in (fake_llm.calls[1].messages[-1].content or "")
+    [(_, reason)] = skipped(roles)
+    assert reason.startswith(f"{LEFT_OUT}: it uses the bind parameter")
+    assert waiting(roles)["Total loans"]["formula_sql"] is None
+
+
+def test_a_bind_parameter_like_text_inside_a_string_is_fine(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "none", None)
+    sql = "SELECT SUM(amount) AS total, ':x ? $1' AS note FROM fact_loan"
+
+    run(roles, fake_llm, kpi, {"columns": [warehouse["amount"]["id"]], "formula_sql": sql})
+
+    assert waiting(roles)["Total loans"]["formula_sql"] == sql
+
+
+def test_a_missing_sql_can_be_drafted_in_a_fix_round(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "none", None)
+    amount = warehouse["amount"]["id"]
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount]})
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": AMOUNT_SQL})
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert NO_SQL in (fake_llm.calls[1].messages[-1].content or "")
+    assert waiting(roles)["Total loans"]["formula_sql"] == AMOUNT_SQL
+    assert skipped(roles) == []
+
+
+def test_a_waiting_links_suggestion_names_its_missing_sql_after_a_failed_fix_round(
+    roles, model, warehouse, fake_llm
+):
+    kpi = kpi_with(roles, warehouse, "none", None)
+    amount = warehouse["amount"]["id"]
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": READS_BOTH})
+    for _ in range(2):
+        answer(fake_llm, {"kpi_id": kpi["id"]})  # neither columns nor a note
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert [c["column_name"] for c in waiting(roles)["Total loans"]["columns"]] == ["amount"]
+    assert skipped(roles) == [
+        (
+            "Total loans",
+            "Formula SQL not drafted after 2 fix rounds: the answer has neither columns nor "
+            "a note.",
+        )
+    ]
+
+
+def test_the_prompt_asks_for_sql_that_runs_as_written():
+    assert "An answer with columns always has `formula_sql`" in AUTO_LINK_PROMPT
+    assert "a date key too, is a link" in AUTO_LINK_PROMPT
+    assert "no bind parameters" in AUTO_LINK_PROMPT
+    assert "groups by its date key instead of filtering on a" in AUTO_LINK_PROMPT

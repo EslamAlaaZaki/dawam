@@ -37,6 +37,10 @@ model = test_chat.model  # the assistant's model (a fixture)
 warehouse = test_kpi_links.model  # a Data Warehouse with Core and Mart tables (a fixture)
 
 
+AMOUNT_SQL = "SELECT SUM(amount) AS total FROM fact_loan"
+AMOUNT_M_SQL = "SELECT SUM(amount_m) AS total FROM mart_loan"
+
+
 def base(roles: RoleClients) -> str:
     return f"/api/v1/workspaces/{roles.workspace_id}"
 
@@ -119,7 +123,11 @@ def test_unlinked_picks_kpis_without_links_and_invalid_answers_are_dropped(
     core_amount = warehouse["amount"]["id"]
     answer(
         fake_llm,
-        {"kpi_id": total["id"], "columns": [warehouse["amount_m"]["id"]]},
+        {
+            "kpi_id": total["id"],
+            "columns": [warehouse["amount_m"]["id"]],
+            "formula_sql": AMOUNT_M_SQL,
+        },
         {
             "kpi_id": mix["id"],
             "cannot_compute": "Needs the write-off amount",
@@ -244,7 +252,10 @@ def test_one_kpi_run_replaces_only_its_skipped_row(roles, model, warehouse, fake
     start(roles)
     assert {t for t, _ in skipped(roles)} == {"Total loans", "Loan mix"}
 
-    answer(fake_llm, {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]})
+    answer(
+        fake_llm,
+        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]], "formula_sql": AMOUNT_SQL},
+    )
     assert start(roles, {"kpi_id": total["id"]}).status_code == 202
 
     assert list(waiting(roles)) == ["Total loans"]
@@ -288,7 +299,10 @@ def test_all_overwrites_every_waiting_suggestion(roles, model, warehouse, fake_l
     answer(fake_llm, {"kpi_id": mix["id"], "cannot_compute": "Needs the write-off amount"})
     start(roles)
 
-    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
+    answer(
+        fake_llm,
+        {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]], "formula_sql": AMOUNT_SQL},
+    )
     start(roles)  # the suggestion is current, and is read again anyway
 
     assert len(fake_llm.calls) == 2
@@ -473,7 +487,7 @@ def test_a_core_column_a_mart_column_reads_is_still_a_valid_link(
     total = created(roles, name="Total loans")
     mix = created(roles, name="Loan mix")
     amount = warehouse["amount"]["id"]
-    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount]})
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount], "formula_sql": AMOUNT_SQL})
     start(roles)
     with Session(app.state.engine) as db, db.begin():  # a Mart column now reads Core's amount
         db.add(
@@ -488,7 +502,7 @@ def test_a_core_column_a_mart_column_reads_is_still_a_valid_link(
 
     # The Mart total may lack the KPI's breakdown, so the Core link stays valid.
     assert waiting(roles)["Total loans"]["out_of_date"] is None
-    answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount]})
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount], "formula_sql": AMOUNT_SQL})
     assert start(roles, {"kpi_id": mix["id"]}).status_code == 202
     assert skipped(roles) == []
     assert set(waiting(roles)) == {"Total loans", "Loan mix"}

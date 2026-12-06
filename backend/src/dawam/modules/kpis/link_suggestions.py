@@ -26,11 +26,15 @@ from datetime import datetime
 from types import EllipsisType
 
 import sqlalchemy as sa
+import sqlglot
 from sqlalchemy.orm import Session
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.warehouse import (
+    SQL_DIALECTS,
     DwSchema,
     SchemaColumn,
     column_layers,
@@ -137,6 +141,7 @@ def _no_suggestion() -> ApiError:
 
 
 NOT_IN_TAB = "The KPI isn't in the KPIs tab."
+NO_SQL = "No Formula SQL drafted."
 SQL_CHANGED = "The KPI's Formula SQL changed since this was suggested."
 KEPT_WITHOUT_LINKS = "Kept the current value, but the KPI has no links."
 KEPT_WITHOUT_SQL = "Kept the current value, but the KPI has no Formula SQL."
@@ -151,15 +156,36 @@ def same_sql(a: str | None, b: str | None) -> bool:
     return plain(a) == plain(b)
 
 
+def _bind_parameter(schema: DwSchema | None, sql: str) -> str | None:
+    """The first bind parameter the SQL uses (``:name``, ``?``, ``@p``, ``$1``), or ``None``;
+    text inside string literals is not one."""
+    dialect = SQL_DIALECTS.get(schema.platform) if schema is not None else None
+    try:
+        trees = sqlglot.parse(sql, read=dialect)
+    except SqlglotError:
+        return None  # validate_formula says why
+    for tree in trees:
+        found = tree.find(exp.Placeholder, exp.Parameter) if tree is not None else None
+        if found is not None:
+            return found.sql(dialect=dialect)
+    return None
+
+
 def _sql_problem(schema: DwSchema | None, sql: str, columns: Sequence[SchemaColumn]) -> str | None:
     """Why a suggested Formula SQL can't be kept, or ``None``: it must be one SELECT that
-    parses in the target platform's dialect, reads only Core and Mart columns, and reads
-    exactly the ``columns`` linked with it."""
+    parses in the target platform's dialect, runs as written (no bind parameter), reads only
+    Core and Mart columns, and reads exactly the ``columns`` linked with it."""
     left_out = "The Formula SQL was left out"
     try:
         validate_formula(schema, sql)
     except ApiError as exc:
         return f"{left_out}: {exc.message}"
+    parameter = _bind_parameter(schema, sql)
+    if parameter is not None:
+        return (
+            f"{left_out}: it uses the bind parameter {parameter}; write SQL that runs as "
+            "written, grouping by the date key instead of filtering on a parameter."
+        )
     read = formula_columns(schema, sql) if schema is not None else None
     if read is None:
         return f"{left_out}: it reads a table or column that isn't in Core or Mart."
@@ -367,6 +393,9 @@ class KpiLinkSuggestionService:
                     except ApiError as exc:
                         sql = None
                         skipped.append((record.id, f"The Formula SQL was left out: {exc.message}"))
+                    else:
+                        if sql is None:  # links need their SQL: sent back like failed SQL
+                            skipped.append((record.id, NO_SQL))
                     if sql is not None:
                         problem = _sql_problem(schema, sql, described)
                         if problem is not None:
