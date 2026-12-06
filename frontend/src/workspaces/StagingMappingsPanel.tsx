@@ -12,7 +12,6 @@ import {
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
-import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
 import {
   useDropRemovedStaging,
   useGenerateStaging,
@@ -111,7 +110,6 @@ export function StagingMappingsPanel({
   initialRename?: boolean;
 }) {
   const mappings = useStagingMappings(workspace.id);
-  const warehouse = useDataWarehouse(workspace.id);
   const generate = useGenerateStaging(workspace.id);
   const [result, setResult] = useState<StagingResult | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -136,7 +134,7 @@ export function StagingMappingsPanel({
     </Button>
   );
 
-  const head = (full: boolean, extra?: ReactNode, facts?: string) => (
+  const head = (full: boolean, extra?: ReactNode) => (
     <header className="flex flex-col gap-3 border-b border-border pb-5 xl:flex-row xl:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <h3
@@ -153,15 +151,6 @@ export function StagingMappingsPanel({
             </Badge>
           )}
         </h3>
-        <p className="text-sm text-muted-foreground">
-          One Staging Table per source table, each column copied 1:1 from its
-          source column. DAWAM generates them. Review the columns flagged on the
-          way and fix their name or type here; your edits are kept when the
-          source changes.
-        </p>
-        {facts && (
-          <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
-        )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <LayerStrip active={["Source", "Staging"]} />
@@ -231,18 +220,6 @@ export function StagingMappingsPanel({
   );
 
   const all = tables.flatMap((t) => t.columns);
-  const systemCount = new Set(tables.map((t) => t.system_id ?? "none")).size;
-  const platform = warehouse.data?.target_platform
-    ? PLATFORM_LABELS[warehouse.data.target_platform]
-    : null;
-  const facts = [
-    plural(tables.length, "table", "tables"),
-    plural(all.length, "column", "columns"),
-    plural(systemCount, "Source System", "Source Systems"),
-    platform,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const counts: Record<Filter, number> = {
     all: all.length,
     hashed: all.filter((c) => matches(c, "hashed")).length,
@@ -288,7 +265,7 @@ export function StagingMappingsPanel({
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
-      {head(true, exportMenu, facts)}
+      {head(true, exportMenu)}
       {outcome}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Coverage">

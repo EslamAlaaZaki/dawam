@@ -108,7 +108,13 @@ describe("Source Systems in the folder tree", () => {
   it("shows each Source System under Systems with its sub-folders", async () => {
     renderApp(backend("viewer", [CBS]), PATH);
 
-    await screen.findByRole("treeitem", { name: "Core Banking" });
+    // The tree starts closed: open Systems, then the system.
+    fireEvent.keyDown(await screen.findByRole("treeitem", { name: "Systems" }), {
+      key: "ArrowRight",
+    });
+    fireEvent.keyDown(await screen.findByRole("treeitem", { name: "Core Banking" }), {
+      key: "ArrowRight",
+    });
 
     const all = names();
     const start = all.indexOf("Core Banking");

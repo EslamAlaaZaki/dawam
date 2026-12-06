@@ -215,10 +215,6 @@ export function StagingChecksPanel({
         </h3>
         {facts && canRun && <RunChecksButton run={run} layerName="Staging" />}
       </div>
-      <p className="max-w-prose text-sm text-muted-foreground">
-        Staging is scored on naming and traceability only. Its score counts
-        toward the Data Warehouse score.
-      </p>
       {facts && (
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
       )}
@@ -267,8 +263,6 @@ export function StagingChecksPanel({
   });
   const previous = runs.length > 1 ? runs[runs.length - 2] : undefined;
   const delta = previous === undefined ? null : Math.floor(value) - Math.floor(previous);
-  const tableCount = layer.table_count;
-  const columnCount = mappings.data?.totals.columns;
   const failedAt = score.data.last_failure_at;
   const tablesById = new Map<string, StagingMappingTable>(
     (mappings.data?.tables ?? []).map((t) => [t.table_id, t]),
@@ -301,10 +295,6 @@ export function StagingChecksPanel({
       {header(
         grade,
         <>
-          {plural(tableCount, "table", "tables")}
-          {columnCount !== undefined &&
-            ` · ${plural(columnCount, "column", "columns")}`}{" "}
-          · 4 checks ·{" "}
           <span className="inline-flex items-center gap-1.5">
             <i
               aria-hidden
@@ -379,7 +369,7 @@ export function StagingChecksPanel({
               key={check.code}
               check={check}
               items={items}
-              tableCount={tableCount}
+              tableCount={layer.table_count}
               tables={tablesById}
               canImpacts={canImpacts}
               canAsk={canAsk}

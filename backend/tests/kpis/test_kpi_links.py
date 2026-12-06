@@ -414,17 +414,12 @@ def test_formula_sql_that_fits_the_dw_schema_is_accepted(roles: RoleClients, mod
 @pytest.mark.parametrize(
     ("sql", "fragment"),
     [
-        ("SELECT SUM(amount) FROM fact_nope", "fact_nope"),
-        ("SELECT SUM(nope) FROM fact_loan", "nope"),
-        ("SELECT SUM(l.nope) FROM fact_loan l", "nope"),
-        ("SELECT SUM(x.amount) FROM fact_loan l", "x"),
         ("SELECT SUM( FROM", "SQL"),
         ("DELETE FROM fact_loan", "SELECT"),
         ("SELECT 1; SELECT 2", "one"),
-        ("SELECT amount_m FROM fact_loan", "amount_m"),
     ],
 )
-def test_formula_sql_that_does_not_fit_the_dw_schema_is_refused(
+def test_formula_sql_that_does_not_parse_or_is_not_one_select_is_refused(
     roles: RoleClients, model, sql, fragment
 ):
     kpi = created(roles)
@@ -468,6 +463,25 @@ def test_formula_sql_is_one_read_only_select(roles: RoleClients, request, sql, w
     for refused in (response, on_create):
         assert refused.status_code == 422, sql
         assert error_code(refused) == "invalid_kpi"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(amount) FROM fact_nope",
+        "SELECT SUM(nope) FROM fact_loan",
+        "SELECT SUM(x.amount) FROM fact_loan l",
+        "WITH t AS (SELECT SUM(amount) AS total FROM fact_loan) SELECT x.total FROM t x",
+        "SELECT SUM(amount) FROM fact_loan WHERE amount > :min_amount",
+    ],
+    ids=["unknown-table", "unknown-column", "unknown-alias", "aliased-cte", "bind-parameter"],
+)
+def test_formula_sql_is_not_checked_against_the_dw_schema(roles: RoleClients, model, sql):
+    kpi = created(roles)
+
+    response = patch_formula(roles, kpi, sql)
+
+    assert response.status_code == 200, response.text
 
 
 def test_before_the_dw_exists_formula_sql_is_only_parsed(roles: RoleClients):
@@ -585,7 +599,7 @@ def test_a_proposal_the_dw_schema_cannot_satisfy_is_refused_at_once(roles: RoleC
     kpi = created(roles)
 
     with pytest.raises(ApiError) as bad_sql:
-        propose(roles, kpi, formula_sql="SELECT SUM(nope) FROM fact_loan")
+        propose(roles, kpi, formula_sql="SELECT SUM( FROM")
     with pytest.raises(ApiError) as bad_link:
         propose(roles, kpi, links=[str(uuid.uuid4())])
     with pytest.raises(ApiError) as bad_field:

@@ -519,15 +519,12 @@ export function KpiCatalog({
   workspace,
   scope,
   title,
-  description,
   hideTitle = false,
   systemName = "Data Warehouse",
 }: {
   workspace: Workspace;
   scope: KpiScope;
   title: string;
-  /** One line under the title, e.g. what the KPIs are based on. */
-  description?: string;
   /** Keep the title for screen readers only: the breadcrumb already names the page. */
   hideTitle?: boolean;
   /** The Source System the KPIs are documented under; "Data Warehouse" when omitted. */
@@ -692,9 +689,6 @@ export function KpiCatalog({
           <h3 id="folder-title" className={hideTitle ? "sr-only" : h3Classes}>
             {title}
           </h3>
-          {description && (
-            <p className="m-0 text-sm text-muted-foreground">{description}</p>
-          )}
         </div>
         {autoLinkOn && (
           // The job reads the whole Workspace: only the Data Warehouse page lists every KPI.

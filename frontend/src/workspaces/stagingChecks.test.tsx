@@ -316,14 +316,9 @@ describe("the Staging Checks page", () => {
     expect(
       await screen.findByRole("heading", { name: /Staging checks/ }),
     ).toHaveTextContent("Grade B");
-    expect(
-      screen.getByText(
-        "Staging is scored on naming and traceability only. Its score counts toward the Data Warehouse score.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/2 tables · 3 columns · 4 checks ·/),
-    ).toHaveTextContent(
+    expect(screen.queryByText(/scored on naming and traceability/)).toBeNull();
+    expect(screen.queryByText(/2 tables · 3 columns · 4 checks/)).toBeNull();
+    expect(screen.getByText(/updates after every change/)).toHaveTextContent(
       `Scored ${at("2026-11-30T09:42:00Z")}, updates after every change`,
     );
     const band = screen.getByRole("region", { name: "Checks score" });

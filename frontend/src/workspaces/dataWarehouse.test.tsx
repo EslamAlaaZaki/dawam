@@ -175,6 +175,11 @@ describe("the Data Warehouse folder before setup", () => {
       name: "Workspace folders",
       hidden: true,
     });
+    // The tree starts closed: open the Data Warehouse folder.
+    fireEvent.keyDown(
+      screen.getByRole("treeitem", { name: "Data Warehouse", hidden: true }),
+      { key: "ArrowRight" },
+    );
 
     expect(names()).toEqual([
       "Retail DW",
@@ -233,6 +238,10 @@ describe("the Data Warehouse folder after setup", () => {
       name: "Workspace folders",
       hidden: true,
     });
+    fireEvent.keyDown(
+      screen.getByRole("treeitem", { name: "Data Warehouse", hidden: true }),
+      { key: "ArrowRight" },
+    );
 
     await waitFor(() => expect(names()).toContain("Staging"));
     expect(names()).not.toContain("Set up Data Warehouse");

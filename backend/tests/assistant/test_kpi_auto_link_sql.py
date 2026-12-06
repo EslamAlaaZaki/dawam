@@ -17,10 +17,8 @@ from sqlalchemy.orm import Session
 from dawam.modules.assistant.internal.structured import parse_auto_link
 from dawam.modules.assistant.kpi_auto_link import AUTO_LINK_PROMPT
 from dawam.modules.kpis import KpiLinkSuggestionService
-from dawam.modules.kpis.link_suggestions import _bind_parameter
 from dawam.modules.kpis.tables import KpiLinkSuggestionRecord, KpiRecord
 from dawam.modules.llm import FakeAdapter
-from dawam.modules.warehouse import DwSchema
 from tests.assistant import test_chat
 from tests.assistant.test_kpi_auto_link import answer, base, job, skipped, staging_table, waiting
 from tests.kpis import test_kpi_links
@@ -35,6 +33,7 @@ AMOUNT_SQL_SPACED = "select  sum(amount) as TOTAL\nfrom FACT_LOAN"  # the same, 
 OTHER_AMOUNT_SQL = "SELECT SUM(amount) / 1000 AS total_k FROM fact_loan"
 RATE_SQL = "SELECT AVG(rate) AS avg_rate FROM fact_loan"
 READS_BOTH = "SELECT SUM(amount * rate) AS weighted FROM fact_loan"  # rate isn't linked
+MISSES_AMOUNT = RATE_SQL  # with amount linked: a linked column the SQL doesn't read
 LEFT_OUT = "The Formula SQL was left out"
 NO_SQL = "No Formula SQL drafted."
 AFTER_1 = "Formula SQL not drafted after 1 fix round: "  # a links suggestion waits
@@ -81,9 +80,9 @@ CASES = [
     ("3", "none", None, {"columns": ["amount"]}, 2, {"columns": ["amount"], "sql": None}, 0,
      f"{AFTER_1}no Formula SQL drafted."),
     # 3: new links and SQL that fails its checks: links only, and a skip.
-    ("3-failed", "none", None, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2,
+    ("3-failed", "none", None, {"columns": ["amount"], "formula_sql": MISSES_AMOUNT}, 2,
      {"columns": ["amount"], "sql": None}, 0,
-     f"{AFTER_1}the Formula SQL was left out: it reads fact_loan.rate"),
+     f"{AFTER_1}the Formula SQL was left out: it doesn't read fact_loan.amount"),
     # 4: no links, has SQL, new links and other SQL: links, current and proposed SQL.
     ("4", "none", RATE_SQL, {"columns": ["amount"], "formula_sql": AMOUNT_SQL}, 1,
      {"columns": ["amount"], "sql": AMOUNT_SQL, "current_sql": RATE_SQL}, 0, None),
@@ -107,7 +106,7 @@ CASES = [
     ("10", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": OTHER_AMOUNT_SQL}, 1,
      {"columns": ["amount"], "sql": OTHER_AMOUNT_SQL, "current_sql": AMOUNT_SQL}, 0, None),
     # 11: linked, has SQL, the same links, SQL that fails: nothing, the SQL stays, a skip.
-    ("11", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2, None, 0,
+    ("11", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": MISSES_AMOUNT}, 2, None, 0,
      LEFT_OUT),
     # 12: linked, no SQL, other links with valid SQL: change links and proposed SQL.
     ("12", "amount", None, {"columns": ["rate"], "formula_sql": RATE_SQL}, 1,
@@ -115,7 +114,7 @@ CASES = [
     # 13: linked, no SQL, other links, SQL that fails: change links only, a skip.
     ("13", "amount", None, {"columns": ["rate"], "formula_sql": AMOUNT_SQL}, 2,
      {"columns": ["rate"], "current": ["amount"], "sql": None, "fix": False}, 0,
-     f"{AFTER_1}the Formula SQL was left out: it reads fact_loan.amount"),
+     f"{AFTER_1}the Formula SQL was left out: it doesn't read fact_loan.rate"),
     # 14: linked, has SQL, other links with valid SQL: change links, current and proposed SQL.
     ("14", "amount", AMOUNT_SQL, {"columns": ["rate"], "formula_sql": RATE_SQL}, 1,
      {"columns": ["rate"], "sql": RATE_SQL, "current_sql": AMOUNT_SQL, "fix": False}, 0, None),
@@ -220,13 +219,13 @@ def test_a_can_t_compute_answer_never_carries_sql(roles, model, warehouse, fake_
 def test_a_fix_round_can_mend_the_sql(roles, model, warehouse, fake_llm):
     kpi = kpi_with(roles, warehouse, "none", None)
     amount = warehouse["amount"]["id"]
-    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": READS_BOTH})
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": MISSES_AMOUNT})
     answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": AMOUNT_SQL})
 
     start(roles, {"kpi_id": kpi["id"]})
 
     fix = fake_llm.calls[1].messages[-1].content or ""
-    assert "Fix round 1 of 2" in fix and "fact_loan.rate, which aren't linked" in fix
+    assert "Fix round 1 of 2" in fix and "doesn't read fact_loan.amount, which is linked" in fix
     assert waiting(roles)["Total loans"]["formula_sql"] == AMOUNT_SQL
     assert skipped(roles) == []
     assert (job(roles)["linked"], job(roles)["unchanged"]) == (1, 0)  # counted once
@@ -236,7 +235,7 @@ def test_a_kpi_counts_once_by_its_last_answer(roles, model, warehouse, fake_llm)
     kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
     amount = warehouse["amount"]["id"]
     # Row 11 in round 0 (unchanged, SQL skipped), then row 10 in the fix round.
-    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": READS_BOTH})
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": MISSES_AMOUNT})
     answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": OTHER_AMOUNT_SQL})
 
     start(roles, {"kpi_id": kpi["id"]})
@@ -430,7 +429,7 @@ def test_edit_saves_links_and_sql_and_settles_the_suggestion(roles, model, wareh
     version = waiting(roles)["Total loans"]["version"]
     body = {"version": version, "dw_column_ids": [warehouse["rate"]["id"]]}
 
-    refused = editor.put(links, json=body | {"formula_sql": "SELECT nope FROM nowhere"})
+    refused = editor.put(links, json=body | {"formula_sql": "SELECT SUM( FROM"})
     saved = editor.put(links, json=body | {"formula_sql": RATE_SQL})
 
     assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid_kpi"
@@ -514,36 +513,33 @@ def test_the_migration_keeps_the_kpi_s_sql_on_older_suggestions(
     assert waiting(roles)["Total loans"]["out_of_date"] is None
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > :min_amount",
-        "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > ?",
-        "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > $1",
-    ],
-    ids=["colon", "question-mark", "dollar"],
-)
-def test_sql_with_a_bind_parameter_goes_back_in_the_fix_rounds(
-    roles, model, warehouse, fake_llm, sql
-):
+def test_sql_with_a_bind_parameter_is_kept(roles, model, warehouse, fake_llm):
     kpi = kpi_with(roles, warehouse, "none", None)
-
-    run(roles, fake_llm, kpi, {"columns": [warehouse["amount"]["id"]], "formula_sql": sql}, 2)
-
-    assert len(fake_llm.calls) == 2
-    assert "bind parameter" in (fake_llm.calls[1].messages[-1].content or "")
-    [(_, reason)] = skipped(roles)
-    assert reason.startswith(f"{AFTER_1}the Formula SQL was left out: it uses the bind parameter")
-    assert waiting(roles)["Total loans"]["formula_sql"] is None
-
-
-def test_a_bind_parameter_like_text_inside_a_string_is_fine(roles, model, warehouse, fake_llm):
-    kpi = kpi_with(roles, warehouse, "none", None)
-    sql = "SELECT SUM(amount) AS total, ':x ? $1' AS note FROM fact_loan"
+    sql = "SELECT SUM(amount) AS total FROM fact_loan WHERE amount > :min_amount"
 
     run(roles, fake_llm, kpi, {"columns": [warehouse["amount"]["id"]], "formula_sql": sql})
 
     assert waiting(roles)["Total loans"]["formula_sql"] == sql
+    assert skipped(roles) == []
+
+
+def test_sql_may_read_columns_it_does_not_link(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "none", None)
+
+    run(roles, fake_llm, kpi, {"columns": [warehouse["amount"]["id"]], "formula_sql": READS_BOTH})
+
+    assert waiting(roles)["Total loans"]["formula_sql"] == READS_BOTH
+    assert skipped(roles) == []
+
+
+def test_sql_that_aliases_a_cte_is_kept(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "none", None)
+    sql = "WITH t AS (SELECT SUM(amount) AS total FROM fact_loan) SELECT x.total FROM t x"
+
+    run(roles, fake_llm, kpi, {"columns": [warehouse["amount"]["id"]], "formula_sql": sql})
+
+    assert waiting(roles)["Total loans"]["formula_sql"] == sql
+    assert skipped(roles) == []
 
 
 def test_a_missing_sql_can_be_drafted_in_a_fix_round(roles, model, warehouse, fake_llm):
@@ -564,7 +560,7 @@ def test_a_waiting_links_suggestion_names_its_missing_sql_after_a_failed_fix_rou
 ):
     kpi = kpi_with(roles, warehouse, "none", None)
     amount = warehouse["amount"]["id"]
-    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": READS_BOTH})
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": MISSES_AMOUNT})
     for _ in range(2):
         answer(fake_llm, {"kpi_id": kpi["id"]})  # neither columns nor a note
 
@@ -611,36 +607,100 @@ def test_links_without_sql_left_out_of_a_fix_round_still_get_a_skipped_row(
     assert waiting(roles)["Total loans"]["formula_sql"] is None
 
 
-def _schema(platform: str) -> DwSchema:
-    return DwSchema(platform, {"core": "core", "mart": "mart"}, ())
+# -- a KPI's measures are never swapped for row counts (#714) ---------------------------------
+
+COUNT_SQL = "SELECT COUNT(DISTINCT contact_id) AS n FROM dim_contact"
+DROPS = "The suggestion drops every measure the KPI links."
 
 
-@pytest.mark.parametrize(
-    ("platform", "sql", "found"),
-    [
-        ("postgresql", "SELECT a FROM t WHERE k >= :start_key", ":start_key"),
-        ("postgresql", "SELECT a FROM t WHERE k = ?", "?"),
-        ("sqlserver", "SELECT a FROM t WHERE k = @p", "@p"),
-        ("postgresql", "SELECT a FROM t WHERE k = $1", "$1"),
-        ("postgresql", "SELECT a::int FROM t", None),
-        ("postgresql", "SELECT a FROM t WHERE at = '12:30'", None),
-        ("postgresql", "SELECT $$a :b ? @c $1$$ AS x FROM t", None),
-        ("sqlserver", "SELECT @@ROWCOUNT AS n FROM t", None),
-        ("postgresql", "SELECT a FROM t WHERE d ? 'key'", None),
-    ],
-    ids=[
-        "colon",
-        "question-mark",
-        "at",
-        "dollar",
-        "cast",
-        "time-literal",
-        "dollar-quoted",
-        "system-variable",
-        "json-operator",
-    ],
-)
-def test_only_real_bind_parameters_are_flagged(platform, sql, found):
-    flagged = _bind_parameter(_schema(platform), sql)
+def contact_id(roles: RoleClients) -> str:
+    """A Core dimension's key column: a link that is no measure."""
+    dim = test_kpi_links.table(roles, "dim_contact", "core")
+    return test_kpi_links.column(roles, dim["id"], "contact_id", "attribute")["id"]
 
-    assert (flagged is not None) == (found is not None), flagged
+
+def test_links_without_a_measure_for_a_kpi_that_links_one_are_sent_back_then_skipped(
+    roles, model, warehouse, fake_llm
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+
+    run(roles, fake_llm, kpi, {"columns": [contact_id(roles)], "formula_sql": COUNT_SQL}, rounds=2)
+
+    assert waiting(roles) == {}
+    assert skipped(roles) == [("Total loans", DROPS)]
+    assert "Fix round 1 of 2" in (fake_llm.calls[1].messages[-1].content or "")
+    assert DROPS in (fake_llm.calls[1].messages[-1].content or "")
+    kept = roles.client("editor").get(f"{kpis_path(roles)}/{kpi['id']}").json()
+    assert kept["formula_sql"] == AMOUNT_SQL
+    links = roles.client("editor").get(test_kpi_links.links_path(roles, kpi)).json()["items"]
+    assert [c["column_name"] for c in links] == ["amount"]
+
+
+def test_a_fix_round_can_bring_the_measure_back(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+    answer(
+        fake_llm,
+        {"kpi_id": kpi["id"], "columns": [contact_id(roles)], "formula_sql": COUNT_SQL},
+    )
+    answer(
+        fake_llm,
+        {"kpi_id": kpi["id"], "columns": [warehouse["rate"]["id"]], "formula_sql": RATE_SQL},
+    )
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert [c["column_name"] for c in waiting(roles)["Total loans"]["columns"]] == ["rate"]
+    assert skipped(roles) == []
+
+
+def test_a_kpi_with_no_measure_today_may_get_links_without_one(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "none", None)
+    dim = contact_id(roles)
+    test_kpi_links.put_links(roles, kpi, [dim])
+
+    run(roles, fake_llm, kpi, {"columns": [dim], "formula_sql": COUNT_SQL})
+
+    assert waiting(roles)["Total loans"]["formula_sql"] == COUNT_SQL
+    assert skipped(roles) == []
+
+
+def test_the_prompt_prefers_existing_measures_over_row_counts():
+    prompt = " ".join(AUTO_LINK_PROMPT.split())
+    assert "Prefer a measure that already holds the number, a Mart measure first" in prompt
+    assert "Count rows only when no measure holds the number" in AUTO_LINK_PROMPT
+
+
+def test_a_fix_round_that_drops_the_measure_keeps_the_earlier_suggestion_and_counts_once(
+    roles, model, warehouse, fake_llm
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+    rate = warehouse["rate"]["id"]
+    drop = {"kpi_id": kpi["id"], "columns": [contact_id(roles)], "formula_sql": COUNT_SQL}
+    # Round 0: a measure but no SQL (stored, sent back); the fix rounds drop the measure.
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [rate]})
+    answer(fake_llm, drop)
+    answer(fake_llm, drop)
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert [c["column_name"] for c in waiting(roles)["Total loans"]["columns"]] == ["rate"]
+    assert skipped(roles) == [
+        (
+            "Total loans",
+            "Formula SQL not drafted after 2 fix rounds: "
+            "the answer dropped every measure the KPI links.",
+        )
+    ]
+    assert (job(roles)["linked"], job(roles)["skipped"]) == (0, 1)  # counted once, as skipped
+
+
+@pytest.mark.parametrize("entry", [{"keep": True}, {"cannot_compute": "Needs write-offs"}])
+def test_keep_and_can_t_compute_answers_are_not_checked_for_measures(
+    roles, model, warehouse, fake_llm, entry
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+
+    run(roles, fake_llm, kpi, entry)
+
+    assert waiting(roles) == {} and skipped(roles) == []
+    assert job(roles)["unchanged"] == 1

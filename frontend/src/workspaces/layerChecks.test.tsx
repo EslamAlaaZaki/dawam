@@ -292,20 +292,16 @@ const params = () =>
   new URL(currentLocation(), "http://x").searchParams as URLSearchParams;
 
 describe("the Core Checks page: header and score", () => {
-  it("shows the title, the grade, the description, the facts and the trend", async () => {
+  it("shows the title, the grade, when it was scored and the trend", async () => {
     renderApp(backend(score(CORE_SCORED)), core);
 
     const heading = await screen.findByRole("heading", { name: /Core checks/ });
     expect(heading).toHaveTextContent("Grade C");
-    // 25 checks apply to Core (pii_in_mart is Mart only).
-    expect(
-      screen.getByText(
-        "Core is scored by 24 fixed rules, not by AI. The score counts toward the Data Warehouse score.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/10 tables · 112 columns/)).toHaveTextContent(
-      `10 tables · 112 columns · Scored ${at("2026-12-03T10:14:00Z")}, updates after every change`,
+    expect(screen.queryByText(/fixed rules, not by AI/)).toBeNull();
+    expect(screen.getByText(/updates after every change/)).toHaveTextContent(
+      `Scored ${at("2026-12-03T10:14:00Z")}, updates after every change`,
     );
+    expect(screen.queryByText(/10 tables · 112 columns/)).toBeNull();
     expect(screen.getByText("Checks score")).toBeInTheDocument();
     expect(screen.getByText("85")).toBeInTheDocument();
     expect(
@@ -554,7 +550,6 @@ describe("the results", () => {
     expect(passes).toHaveTextContent(
       `Kept for the regulator's branch hierarchy. Eslam Zaki, 28 Nov 2026.`,
     );
-    expect(screen.getByText(/is scored by 23 fixed rules/)).toBeInTheDocument();
   });
 });
 
@@ -714,18 +709,6 @@ describe("edge cases", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the page without the columns count when the tables fail to load", async () => {
-    const fake = backend(score(CORE_SCORED));
-    renderApp((r) => {
-      if (r.path === `${API}/data-warehouse/tables`) {
-        return json({ error: { code: "boom", message: "Down." } }, 500);
-      }
-      return fake(r);
-    }, core);
-
-    const facts = await screen.findByText(/10 tables/);
-    expect(facts).not.toHaveTextContent("columns");
-  });
 });
 
 describe("a Layer with no tables", () => {

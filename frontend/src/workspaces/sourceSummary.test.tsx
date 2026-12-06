@@ -81,6 +81,11 @@ function backend(summary: () => Response) {
         return json({ items: [CBS], next_cursor: null });
       case `GET ${API}/systems/${CBS.id}/summary`:
         return summary();
+      case `GET ${API}/systems/${CBS.id}/files`:
+        return json({
+          items: [{ id: "f1", index_status: "indexed" }, { id: "f2", index_status: "indexed" }],
+          next_cursor: null,
+        });
       default:
         return undefined;
     }
@@ -96,14 +101,16 @@ afterEach(() => clearCookie());
 const FOLDER = `/workspaces/${WORKSPACE_ID}?folder=systems/${CBS.id}`;
 
 describe("the Source System dashboard", () => {
-  it("shows the table count, documented and profiled shares, relationships and PII", async () => {
+  it("shows the table count with its documented share, the documents, profiling, relationships and PII", async () => {
     renderApp(backend(() => json(SUMMARY)), FOLDER);
 
     const dashboard = await screen.findByRole("region", { name: "Source summary" });
     const tile = (name: RegExp) => within(dashboard).findByRole("link", { name });
 
-    expect(await tile(/^Tables: 40/)).toHaveTextContent("40tables and views");
-    expect(await tile(/^Documented: 25%, 10 of 40 tables/)).toHaveTextContent("10 of 40 tables");
+    expect(await tile(/^Tables: 40, 10 of 40 documented/)).toHaveTextContent(
+      "40tables and views10 of 40 tables documented",
+    );
+    expect(await tile(/^Documents: 2/)).toHaveTextContent("2documents");
     expect(await tile(/^Profiled: 75%, 30 of 40 tables/)).toHaveTextContent("75%");
     expect(await tile(/^Relationships found: 12 found, 7 to review/)).toHaveTextContent(
       "7 to review5 reviewed",
@@ -119,9 +126,8 @@ describe("the Source System dashboard", () => {
     const dashboard = await screen.findByRole("region", { name: "Source summary" });
     const cases: [RegExp, string, string][] = [
       [/^Tables:/, "systems/" + CBS.id + "/source-schema", "Source schema"],
-      [/^Documented:/, "systems/" + CBS.id + "/source-schema", "Source schema"],
+      [/^Documents:/, "systems/" + CBS.id + "/documents", "Documents"],
       [/^Profiled:/, "systems/" + CBS.id + "/profiling", "Profiling"],
-      [/^Relationships found:/, "systems/" + CBS.id + "/er-diagram", "ER diagram"],
       [/^PII found:/, "systems/" + CBS.id + "/pii", "PII"],
     ];
     for (const [name, folder] of cases) {
@@ -130,6 +136,16 @@ describe("the Source System dashboard", () => {
         "?" + new URLSearchParams({ folder }),
       );
     }
+    expect(
+      await within(dashboard).findByRole("link", { name: /^Relationships found:/ }),
+    ).toHaveAttribute(
+      "href",
+      "?" +
+        new URLSearchParams({
+          folder: "systems/" + CBS.id + "/source-schema",
+          tab: "relationships",
+        }),
+    );
 
     fireEvent.click(await within(dashboard).findByRole("link", { name: /^Profiled:/ }));
 

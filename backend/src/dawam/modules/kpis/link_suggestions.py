@@ -4,8 +4,8 @@
 The Auto-link job (the assistant module) asks the AI, per KPI, for the DW columns to link
 with the Formula SQL that reads them, for what the model lacks to compute it, or to keep what
 the KPI has; ``store`` validates each answer like a save would (``check_links``, the
-highest-Layer rule; the SQL must parse, read only Core and Mart columns and read exactly the
-linked ones) and keeps what changes something, one suggestion per KPI, replacing the KPI's
+highest-Layer rule; the SQL must parse as one read-only SELECT and name every linked column)
+and keeps what changes something, one suggestion per KPI, replacing the KPI's
 earlier one (#706's case table). Nothing about the KPI changes until a user accepts it (the
 same save as ``PUT .../links``, links and SQL together, or #695's not-computable mark), edits
 it (the Edit links form saves it) or rejects it. An answer it can't keep is skipped with the
@@ -20,21 +20,17 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import EllipsisType
 
 import sqlalchemy as sa
-import sqlglot
 from sqlalchemy.orm import Session
-from sqlglot import exp
-from sqlglot.errors import SqlglotError
 
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.warehouse import (
-    SQL_DIALECTS,
     DwSchema,
     SchemaColumn,
     column_layers,
@@ -49,7 +45,6 @@ from dawam.platform.pii_validators import redact_text
 
 from .links import check_links, described_many, link_ids, schema_version, validate_formula
 from .service import Kpi, KpiLink, KpiService, _clean_sql, _link_view, _view
-from .suggestions import formula_columns
 from .tables import (
     CATALOG_STATES,
     NOT_COMPUTABLE_NOTE_MAX_LENGTH,
@@ -88,6 +83,8 @@ class AutoLinkTargets:
     """The Staging tables with their column names."""
     links: dict[uuid.UUID, list[str]] = field(default_factory=dict)
     """Each linked KPI's columns now, as ``table.column``."""
+    measures: set[uuid.UUID] = field(default_factory=set)
+    """The KPIs that link at least one measure now."""
 
 
 @dataclass(frozen=True)
@@ -124,8 +121,8 @@ class LinkSuggestion:
     current_formula_sql: str | None
     """The KPI's Formula SQL now."""
     sql_fix_needed: bool
-    """New links without SQL, while the KPI's own Formula SQL doesn't read exactly them: it
-    needs updating after accepting, so Accept all leaves it."""
+    """New links without SQL, while the KPI's own Formula SQL doesn't name every one of them:
+    it needs updating after accepting, so Accept all leaves it."""
     out_of_date: str | None
     """Why it no longer applies, re-checked on read; ``None`` while it does."""
     created_at: datetime
@@ -149,6 +146,7 @@ NO_SQL = "No Formula SQL drafted."
 SQL_CHANGED = "The KPI's Formula SQL changed since this was suggested."
 KEPT_WITHOUT_LINKS = "Kept the current value, but the KPI has no links."
 KEPT_WITHOUT_SQL = "Kept the current value, but the KPI has no Formula SQL."
+DROPS_MEASURES = "The suggestion drops every measure the KPI links."
 
 
 def same_sql(a: str | None, b: str | None) -> bool:
@@ -160,52 +158,24 @@ def same_sql(a: str | None, b: str | None) -> bool:
     return plain(a) == plain(b)
 
 
-def _bind_parameter(schema: DwSchema | None, sql: str) -> str | None:
-    """The first bind parameter the SQL uses (``:name``, ``?``, ``@p``, ``$1``), or ``None``;
-    text inside string literals is not one, nor a system variable (``@@ROWCOUNT``)."""
-    dialect = SQL_DIALECTS.get(schema.platform) if schema is not None else None
-    try:
-        trees = sqlglot.parse(sql, read=dialect)
-    except SqlglotError:
-        return None  # validate_formula says why
-    for tree in trees:
-        for found in tree.find_all(exp.Placeholder, exp.Parameter) if tree is not None else ():
-            text = found.sql(dialect=dialect)
-            inside = found.parent
-            if text.startswith("@@") or (
-                isinstance(inside, exp.Parameter) and inside.sql(dialect=dialect).startswith("@@")
-            ):
-                continue  # a system variable
-            return text
-    return None
+def _unread(sql: str, names: Sequence[str]) -> list[str]:
+    """The ``table.column`` names whose column the SQL doesn't name as a whole word."""
+    return [n for n in names if not re.search(rf"\b{re.escape(n.split('.')[-1])}\b", sql, re.I)]
 
 
 def _sql_problem(schema: DwSchema | None, sql: str, columns: Sequence[SchemaColumn]) -> str | None:
-    """Why a suggested Formula SQL can't be kept, or ``None``: it must be one SELECT that
-    parses in the target platform's dialect, runs as written (no bind parameter), reads only
-    Core and Mart columns, and reads exactly the ``columns`` linked with it."""
+    """Why a suggested Formula SQL can't be kept, or ``None``: it must parse in the target
+    platform's dialect as one read-only SELECT and name every column linked with it (it may
+    read others, such as join keys)."""
     left_out = "The Formula SQL was left out"
     try:
         validate_formula(schema, sql)
     except ApiError as exc:
         return f"{left_out}: {exc.message}"
-    parameter = _bind_parameter(schema, sql)
-    if parameter is not None:
-        return (
-            f"{left_out}: it uses the bind parameter {parameter}; write SQL that runs as "
-            "written, grouping by the date key instead of filtering on a parameter."
-        )
-    read = formula_columns(schema, sql) if schema is not None else None
-    if read is None:
-        return f"{left_out}: it reads a table or column that isn't in Core or Mart."
-    names = {c.id: _name(c) for t in schema.tables for c in t.columns} if schema else {}
-    linked = {c.id for c in columns}
-    extra = sorted(names.get(i, str(i)) for i in read - linked)
-    missing = sorted(names.get(i, str(i)) for i in linked - read)
-    if extra:
-        return f"{left_out}: it reads {', '.join(extra)}, which aren't linked."
+    missing = _unread(sql, sorted(_name(c) for c in columns))
     if missing:
-        return f"{left_out}: it doesn't read the linked {', '.join(missing)}."
+        verb = "is" if len(missing) == 1 else "are"
+        return f"{left_out}: it doesn't read {', '.join(missing)}, which {verb} linked."
     return None
 
 
@@ -246,13 +216,12 @@ class _Columns:
         return cls({c.id: c for c in describe_columns(db, workspace_id, ids)})
 
 
-def _sql_fix_needed(schema: DwSchema | None, row: KpiLinkSuggestionRecord, kpi: KpiRecord) -> bool:
-    """Row 15 of #706's case table: new links with no SQL, while the KPI's Formula SQL does
-    not read exactly them."""
+def _sql_fix_needed(row: KpiLinkSuggestionRecord, kpi: KpiRecord) -> bool:
+    """Row 15 of #706's case table: new links with no SQL, while the KPI's Formula SQL doesn't
+    name every one of them."""
     if not row.columns or row.formula_sql is not None or not kpi.formula_sql:
         return False
-    read = formula_columns(schema, kpi.formula_sql) if schema is not None else None
-    return read != {uuid.UUID(c) for c in row.columns}
+    return bool(_unread(kpi.formula_sql, list((row.column_names or {}).values())))
 
 
 def _out_of_date(
@@ -324,6 +293,7 @@ class KpiLinkSuggestionService:
                 schema,
                 read_staging_tables(db, workspace_id),
                 {kpi: [_name(c) for c in cols] for kpi, cols in current.items()},
+                {kpi for kpi, cols in current.items() if any(c.role == "measure" for c in cols)},
             )
 
     def store(
@@ -333,6 +303,7 @@ class KpiLinkSuggestionService:
         job_id: uuid.UUID,
         answers: list[AutoLinkAnswer],
         kpi_sql: Mapping[uuid.UUID, str | None] | None = None,
+        kpi_measures: Collection[uuid.UUID] | None = None,
     ) -> StoredSuggestions:
         """Keep the answers that change something as waiting suggestions, one per KPI,
         replacing earlier ones (#706's case table). An answer is skipped, with the reason, for
@@ -346,7 +317,10 @@ class KpiLinkSuggestionService:
         only real Staging table names; with none left its reason is ``not_in_sources``.
         ``kpi_sql`` is each KPI's Formula SQL when the job started (what the AI saw): it is
         compared and stored, so an edit made meanwhile makes the suggestion out of date;
-        without it the KPI's SQL now is used."""
+        without it the KPI's SQL now is used. A KPI that links a measure (``kpi_measures``: the
+        KPIs that did when the job started, else the links now) is skipped, with
+        ``DROPS_MEASURES``, for links with no measure (#714); a KPI with no measure may get any
+        links."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         outcomes: dict[uuid.UUID, str] = {}
         without_sql: set[uuid.UUID] = set()
@@ -394,6 +368,19 @@ class KpiLinkSuggestionService:
                         continue
                 elif not note:
                     skipped.append((record.id, "The answer has neither columns nor a note."))
+                    continue
+                if (
+                    described
+                    and not any(c.role == "measure" for c in described)
+                    and (
+                        record.id in kpi_measures
+                        if kpi_measures is not None
+                        else any(
+                            c.role == "measure" for c in describe_columns(db, workspace_id, current)
+                        )
+                    )
+                ):
+                    skipped.append((record.id, DROPS_MEASURES))
                     continue
                 columns = [c.id for c in described]
                 reason = None
@@ -480,7 +467,6 @@ class KpiLinkSuggestionService:
             checked = _Columns.read(db, workspace_id, [s for s, _ in rows])
             described = checked.found
             current_links = described_many(db, workspace_id, [k.id for _, k in rows])
-            schema = read_schema(db, workspace_id) if rows else None
             result = []
             for suggestion, kpi in rows:
                 columns = [
@@ -501,7 +487,7 @@ class KpiLinkSuggestionService:
                         [_link_view(c) for c in current_links.get(kpi.id, [])],
                         suggestion.formula_sql,
                         kpi.formula_sql,
-                        _sql_fix_needed(schema, suggestion, kpi),
+                        _sql_fix_needed(suggestion, kpi),
                         _out_of_date(suggestion, kpi, checked),
                         suggestion.created_at,
                     )

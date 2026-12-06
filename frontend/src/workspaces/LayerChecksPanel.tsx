@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import { type ReactNode } from "react";
 
-import { useDwTables } from "../api/dwModel";
 import {
   useRecalculateScore,
   useScore,
@@ -320,7 +319,6 @@ export function LayerChecksPanel({
   const name = LAYER_NAMES[layer];
   const score = useScore(workspace.id);
   const history = useScoreHistory(workspace.id);
-  const tables = useDwTables(workspace.id, layer);
   const run = useRecalculateScore(workspace.id);
   const active = workspace.status !== "archived";
   const canRun = allows(workspace, "dw_schema.edit") && active;
@@ -332,7 +330,6 @@ export function LayerChecksPanel({
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
     facts?: ReactNode,
-    description?: string,
     showRun = Boolean(facts),
   ) => (
     <header className="flex flex-col gap-2 border-b border-border pb-5">
@@ -351,11 +348,6 @@ export function LayerChecksPanel({
         </h3>
         {showRun && canRun && <RunChecksButton run={run} layerName={name} />}
       </div>
-      {description && (
-        <p className="max-w-prose text-sm text-muted-foreground">
-          {description}
-        </p>
-      )}
       {facts && (
         <p className="text-sm text-muted-foreground tabular-nums">{facts}</p>
       )}
@@ -371,12 +363,11 @@ export function LayerChecksPanel({
     (score.data?.disabled_checks ?? []).map((d) => d.check_code),
   );
   const applicable = checks.filter((c) => !disabledCodes.has(c.code));
-  const description = `${name} is scored by ${applicable.length} fixed rules, not by AI. The score counts toward the Data Warehouse score.`;
 
   if (score.isError) {
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-        {header(null, null, description, true)}
+        {header(null, null, true)}
         <ErrorText>Could not load the score: {score.error.message}</ErrorText>
       </section>
     );
@@ -385,7 +376,7 @@ export function LayerChecksPanel({
   if (!scored?.scored || scored.score == null) {
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-        {header(null, null, description)}
+        {header(null, null)}
         <EmptyState title="Not scored">
           {name} has no tables yet.{" "}
           {layer === "core"
@@ -414,7 +405,6 @@ export function LayerChecksPanel({
   });
   const previous = runs.length > 1 ? runs[runs.length - 2] : undefined;
   const delta = previous === undefined ? null : Math.floor(value) - Math.floor(previous);
-  const columnCount = tables.data?.reduce((n, t) => n + t.column_count, 0);
   const failedAt = score.data.last_failure_at;
 
   // Failing checks first, errors then warnings then info; a stable sort keeps the list's order.
@@ -444,10 +434,6 @@ export function LayerChecksPanel({
       {header(
         grade,
         <>
-          {plural(scored.table_count, "table", "tables")}
-          {columnCount !== undefined &&
-            ` · ${plural(columnCount, "column", "columns")}`}{" "}
-          ·{" "}
           <span className="inline-flex items-center gap-1.5">
             <i
               aria-hidden
@@ -460,7 +446,6 @@ export function LayerChecksPanel({
             {failedAt ? "" : ", updates after every change"}
           </span>
         </>,
-        description,
       )}
 
       {failedAt && (

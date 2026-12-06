@@ -3,7 +3,6 @@
 import { ArrowLeftRight, ArrowRight, CircleCheck } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
 import {
   FACT_TYPE_LABELS,
   useDwTables,
@@ -40,11 +39,6 @@ import {
 type Layer = "core" | "mart";
 
 const LAYER_NAMES: Record<Layer, string> = { core: "Core", mart: "Mart" };
-
-const DESCRIPTIONS: Record<Layer, string> = {
-  core: "The integrated model: conformed dimensions and facts built from the Staging Tables.",
-  mart: "Facts and aggregates shaped for reporting and KPIs, built from Core. They use the Core dimensions directly.",
-};
 
 const STATUS_LABELS: Record<StageStatus, string> = {
   not_started: "Not started",
@@ -98,7 +92,6 @@ export function LayerOverviewPanel({
 }) {
   const name = LAYER_NAMES[layer];
   const tables = useDwTables(workspace.id, layer);
-  const warehouse = useDataWarehouse(workspace.id);
   const progress = useStageProgress(workspace.id);
   const score = useScore(workspace.id);
   const coverage = useCoverage(workspace.id);
@@ -106,7 +99,7 @@ export function LayerOverviewPanel({
   const status = progress.data?.dw_modeling.find((l) => l.layer === layer)
     ?.status;
 
-  const header = (summary?: ReactNode) => (
+  const header = () => (
     <header className="flex flex-col gap-2 border-b border-border pb-5 sm:flex-row sm:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <h3
@@ -120,12 +113,6 @@ export function LayerOverviewPanel({
             </Badge>
           )}
         </h3>
-        <p className="text-sm text-muted-foreground">{DESCRIPTIONS[layer]}</p>
-        {summary && (
-          <p className="text-sm text-muted-foreground tabular-nums">
-            {summary}
-          </p>
-        )}
       </div>
     </header>
   );
@@ -163,33 +150,13 @@ export function LayerOverviewPanel({
     );
   }
 
-  const columns = tableData.reduce((sum, t) => sum + t.column_count, 0);
   const withIssues = tableData.filter(
     (t) => t.naming_violation_count > 0,
   ).length;
   const aggregates = tableData.filter(
     (t) => t.kind === "fact" && t.is_aggregate,
   ).length;
-  const platform = warehouse.data?.target_platform
-    ? PLATFORM_LABELS[warehouse.data.target_platform]
-    : null;
-  const schema = warehouse.data?.layer_schemas?.[layer];
 
-  const summary = (
-    <>
-      {[
-        plural(tableData.length, "table", "tables"),
-        plural(columns, "column", "columns"),
-      ].join(" · ")}
-      {schema && (
-        <>
-          {" · schema "}
-          <span className={monoClasses}>{schema}</span>
-        </>
-      )}
-      {platform && ` · ${platform}`}
-    </>
-  );
 
   const layerCoverage = coverage.data?.layers.find((l) => l.layer === layer);
   const mapped = layerCoverage?.coverage;
@@ -223,7 +190,7 @@ export function LayerOverviewPanel({
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
-      {header(summary)}
+      {header()}
       {tables.isError && (
         <ErrorText>
           Could not refresh the {name} Layer: {tables.error.message}
