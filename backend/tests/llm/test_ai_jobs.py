@@ -23,23 +23,37 @@ from tests.roles import RoleClients
 JOBS = "/api/v1/admin/ai/jobs"
 
 
-def a_job(app, clock, workspace_id, *, status="succeeded", created_by=None, **params) -> uuid.UUID:
+def a_job(
+    app,
+    clock,
+    workspace_id,
+    *,
+    status="succeeded",
+    created_by=None,
+    type="pii_ai",
+    error=None,
+    started=True,
+    **params,
+) -> uuid.UUID:
     job_id = uuid.uuid4()
     with Session(app.state.engine) as db, db.begin():
         db.add(
             JobRecord(
                 id=job_id,
                 workspace_id=workspace_id,
-                type="pii_ai",
+                type=type,
                 title="AI PII detection: crm",
                 params={k: v for k, v in params.items()},
                 status=status,
                 progress=0,
                 log="",
                 created_by=created_by,
+                error=error,
                 created_at=clock(),
-                started_at=clock(),
-                finished_at=clock() + timedelta(seconds=90) if status != "running" else None,
+                started_at=clock() if started else None,
+                finished_at=clock() + timedelta(seconds=90)
+                if status not in ("running", "queued")
+                else None,
             )
         )
     return job_id
@@ -257,3 +271,79 @@ def test_a_status_filter_looks_at_the_newest_candidates_only(
 
     assert listed(admin, status="completed") == []
     assert [r["key"] for r in listed(admin, status="running")] == [str(new)]
+
+
+def test_a_queued_job_is_listed_before_its_first_call_and_fills_in(
+    app, clock, roles: RoleClients, role_service, setup, fake_llm
+):
+    job = a_job(app, clock, setup, status="queued", type="kpi_auto_link", started=False)
+    admin = roles.client("admin")
+
+    [row] = listed(admin)
+
+    assert row["key"] == str(job)
+    assert (row["feature"], row["status"], row["calls"], row["cost"]) == (
+        "kpi_suggestions",
+        "running",
+        0,
+        None,
+    )
+    assert row["workspace_name"] and row["error"] is None
+    assert admin.get(f"{JOBS}/{job}").json()["models"] == []
+
+    with ai_call_context("kpi_suggestions", job_id=job):
+        call(role_service, setup, fake_llm)
+
+    [row] = listed(admin)
+    assert (row["calls"], row["models"]) == (1, ["big-model"])
+
+
+def test_a_job_that_ended_without_a_call_is_listed_with_its_error(
+    app, clock, roles: RoleClients, setup
+):
+    failed = a_job(
+        app,
+        clock,
+        setup,
+        type="pii_ai_detect",
+        status="failed",
+        error="No model is set for the agent.",
+    )
+    cancelled = a_job(app, clock, setup, type="pii_ai_detect", status="cancelled")
+    a_job(app, clock, setup, type="profile")  # not an AI job
+    a_job(app, clock, setup, type="assistant_task")  # the assistant's runs are in the run explorer
+    admin = roles.client("admin")
+
+    rows = {r["key"]: r for r in listed(admin)}
+
+    assert set(rows) == {str(failed), str(cancelled)}
+    assert (rows[str(failed)]["status"], rows[str(failed)]["calls"]) == ("failed", 0)
+    assert rows[str(failed)]["error"] == "No model is set for the agent."
+    assert rows[str(cancelled)]["status"] == "failed"
+    detail = admin.get(f"{JOBS}/{failed}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["models"] == [] and detail.json()["failed_calls"] == []
+    assert detail.json()["job"]["error"] == "No model is set for the agent."
+    assert admin.get(f"{JOBS}/{uuid.uuid4()}").status_code == 404
+
+
+def test_filters_include_jobs_without_calls(app, clock, roles: RoleClients, setup):
+    pii = a_job(app, clock, setup, status="queued", type="pii_scan", started=False)
+    infer = a_job(app, clock, setup, status="failed", type="infer_relationships")
+    admin = roles.client("admin")
+
+    def keys(**params):
+        return {r["key"] for r in listed(admin, **params)}
+
+    assert keys() == {str(pii), str(infer)}
+    assert keys(feature="pii_scan") == {str(pii)}
+    assert keys(feature="relationships") == {str(infer)}
+    assert keys(feature="search") == set()
+    assert keys(workspace_id=setup) == {str(pii), str(infer)}
+    assert keys(workspace_id=str(uuid.uuid4())) == set()
+    assert keys(status="running") == {str(pii)}
+    assert keys(status="failed") == {str(infer)}
+    assert keys(started_from=clock().isoformat()) == {str(pii), str(infer)}
+    assert keys(started_from="2999-01-01T00:00:00Z") == set()
+    assert keys(started_to=clock().isoformat()) == set()
+    assert keys(started_to="2999-01-01T00:00:00Z") == {str(pii), str(infer)}

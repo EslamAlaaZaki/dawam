@@ -27,6 +27,7 @@ import { EmptyState, ErrorText, NativeSelect, TableCard, labelClasses } from "./
 import {
   Cost,
   Details,
+  RefreshButton,
   SheetHeader,
   SummaryStats,
   count,
@@ -121,10 +122,13 @@ export function JobsAndSearch() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        Model calls made outside the assistant. One row per job; document searches are one row per
-        Workspace per day.
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="flex-1 text-sm text-muted-foreground">
+          Model calls made outside the assistant. One row per background AI job, from the moment
+          it is queued; document searches are one row per Workspace per day.
+        </p>
+        <RefreshButton fetching={jobs.isFetching} onClick={() => void jobs.refetch()} />
+      </div>
       {jobs.data && <SummaryStats stats={summarise(jobs.data)} />}
       <form className="flex flex-wrap items-end gap-3" aria-label="Filter jobs" onSubmit={onFilter}>
         <label className={labelClasses}>
@@ -288,6 +292,7 @@ function JobSheet({ jobKey }: { jobKey: string }) {
           )
         }
         id={jobKey}
+        actions={<RefreshButton fetching={job.isFetching} onClick={() => void job.refetch()} />}
       />
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         {job.isPending ? (
@@ -313,6 +318,7 @@ function JobDetailView({ detail }: { detail: AiJobDetail }) {
     ["Target", job.target ? <span className="font-mono">{job.target}</span> : "—"],
     ["Workspace", job.workspace_name ?? "—"],
     ["Started by", job.started_by],
+    ...(job.error ? ([["Error", <span className="text-danger">{job.error}</span>]] as [string, ReactNode][]) : []),
     ["Started", when(job.started_at)],
     ["Duration", job.status === "running" ? "—" : duration(job.duration_ms)],
     [
@@ -341,6 +347,10 @@ function JobDetailView({ detail }: { detail: AiJobDetail }) {
   return (
     <>
       <Details items={details} />
+      {detail.models.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No model calls.</p>
+      ) : (
+        <>
       <section aria-label="Calls by model" className="flex flex-col gap-2.5">
         <h3 className="text-sm font-semibold">Calls by model</h3>
         <TableCard>
@@ -434,6 +444,8 @@ function JobDetailView({ detail }: { detail: AiJobDetail }) {
           </TableCard>
         )}
       </section>
+        </>
+      )}
       <p className="text-xs text-subtle-foreground">
         Prompts and outputs are not stored for these calls.
         {isSearch && " Searches are grouped per Workspace per day (UTC)."}

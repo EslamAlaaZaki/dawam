@@ -1,10 +1,12 @@
 "use client";
 
-import { X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "../components/ui/button";
 import { SheetClose, SheetDescription, SheetTitle } from "../components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import { cn } from "../lib/utils";
 
 /** Pieces the "Assistant runs" and "Jobs & search" tabs of the AI runs page share. */
 
@@ -123,14 +125,36 @@ export const rowClasses =
   "cursor-pointer outline-none focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset data-[state=selected]:bg-primary-subtle";
 
 /** The sheet's header: the title with a badge, the id under it, and a close button. */
+/** A ghost icon button that refetches in place; the icon spins while it fetches. */
+export function RefreshButton({
+  fetching,
+  onClick,
+}: {
+  fetching: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" aria-label="Refresh" onClick={onClick}>
+          <RefreshCw aria-hidden className={cn(fetching && "motion-safe:animate-spin")} />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>Refresh</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function SheetHeader({
   title,
   badge,
   id,
+  actions,
 }: {
   title: ReactNode;
   badge: ReactNode;
   id: string;
+  actions?: ReactNode;
 }) {
   return (
     <header className="flex items-start gap-3 border-b border-border px-5 py-4">
@@ -143,6 +167,7 @@ export function SheetHeader({
           {id}
         </SheetDescription>
       </div>
+      {actions}
       <SheetClose asChild>
         <Button type="button" variant="ghost" size="icon" aria-label="Close">
           <X aria-hidden />

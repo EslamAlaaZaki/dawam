@@ -4,8 +4,10 @@ document searches (admins only).
 
 Everything comes from the ``llm_usage`` rows the calls left (their feature, job, model, tokens,
 duration and outcome) and from the job they were made for; no prompt or output is stored, so
-none is shown. A cost is the calls' tokens at their models' prices, unknown (not zero) when a
-model has no price, the same rule as the assistant's run explorer.
+none is shown. A background AI job is listed from the moment it is queued (#713), with no
+calls until its first one ends, and stays listed if it ends without any.
+A cost is the calls' tokens at their models' prices,
+unknown (not zero) when a model has no price, the same rule as the assistant's run explorer.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
 from dawam.modules.jobs import Job
+from dawam.modules.jobs.tables import JobRecord
 from dawam.modules.workspaces import INSTALLATION, Action, WorkspaceService, can
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -66,6 +69,8 @@ class AiJobSummary:
     started_at: datetime
     status: str
     """``running``, ``completed``, ``partial`` (some calls failed) or ``failed``."""
+    error: str | None
+    """Why the job failed, from the job itself; null for searches and jobs that did not fail."""
     calls: int
     failed_calls: int
     duration_ms: int
@@ -140,6 +145,7 @@ class AiJobExplorer:
         jobs: JobLookup,
         users: UserLookup,
         clock: Clock,
+        job_features: Mapping[str, str] | None = None,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
@@ -147,6 +153,8 @@ class AiJobExplorer:
         self._jobs = jobs
         self._users = users
         self._clock = clock
+        # the job types listed before (or without) a model call, and each one's feature
+        self._job_features = {t: f for t, f in (job_features or {}).items() if f != "assistant"}
 
     def list_jobs(
         self,
@@ -172,7 +180,7 @@ class AiJobExplorer:
         calls = _calls(*where)
         started = sa.func.min(calls.c.created_at)
         query = (
-            sa.select(calls.c.job_id, calls.c.group_workspace_id, calls.c.day)
+            sa.select(calls.c.job_id, calls.c.group_workspace_id, calls.c.day, started)
             .group_by(calls.c.job_id, calls.c.group_workspace_id, calls.c.day)
             .order_by(started.desc(), calls.c.job_id, calls.c.group_workspace_id, calls.c.day)
         )
@@ -182,17 +190,53 @@ class AiJobExplorer:
             query = query.having(started < started_to)
         # The status is known only once the job is read: with one, it filters the newest
         # ``STATUS_CANDIDATES`` rows.
-        query = query.limit(JOB_LIST_LIMIT if status is None else STATUS_CANDIDATES)
+        limit = JOB_LIST_LIMIT if status is None else STATUS_CANDIDATES
+        query = query.limit(limit)
         with Session(self._engine) as db:
-            keys = [_Key.of(*row) for row in db.execute(query)]
+            found = [(row[3], _Key.of(*row[:3])) for row in db.execute(query)]
+            found += self._callless(db, workspace_id, feature, started_from, started_to, limit)
+            found.sort(key=lambda f: (-f[0].timestamp(), f[1].job_id is None, f[1].text()))
+            keys = [k for _, k in found[:limit]]
             summaries = [s for s, _ in self._read(db, keys)]
         if status is not None:
             summaries = [s for s in summaries if s.status == status]
         return summaries[:JOB_LIST_LIMIT]
 
+    def _callless(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID | None,
+        feature: str | None,
+        started_from: datetime | None,
+        started_to: datetime | None,
+        limit: int,
+    ) -> list[tuple[datetime, _Key]]:
+        """The background AI jobs that have made no call (yet), by creation time, which
+        stands in for the first call's."""
+        types = [t for t, f in self._job_features.items() if feature is None or f == feature]
+        if not types:
+            return []
+        query = (
+            sa.select(JobRecord.id, JobRecord.created_at)
+            .where(
+                JobRecord.type.in_(types),
+                ~sa.exists().where(UsageRecord.job_id == JobRecord.id),
+            )
+            .order_by(JobRecord.created_at.desc(), JobRecord.id)
+            .limit(limit)
+        )
+        if workspace_id is not None:
+            query = query.where(JobRecord.workspace_id == workspace_id)
+        if started_from is not None:
+            query = query.where(JobRecord.created_at >= started_from)
+        if started_to is not None:
+            query = query.where(JobRecord.created_at < started_to)
+        return [(created, _Key.of(job_id, None, None)) for job_id, created in db.execute(query)]
+
     def get_job(self, user: User, key: str) -> AiJobDetail:
         """The job (or day of searches) with its calls per role and model and its failed
-        calls; 404 if it made no model call."""
+        calls; a background AI job without calls has none; 404 for anything else that made
+        no model call."""
         _require_admin(user)
         parsed = _Key.parse(key)
         with Session(self._engine) as db:
@@ -215,7 +259,7 @@ class AiJobExplorer:
 
     def _read(self, db: Session, keys: list[_Key]) -> list[tuple[AiJobSummary, list[ModelCalls]]]:
         """Each key's summary and calls per role and model, in the order of ``keys``; a key
-        without calls is left out."""
+        without calls is left out unless it is a background AI job."""
         if not keys:
             return []
         calls = _calls()
@@ -255,12 +299,14 @@ class AiJobExplorer:
         names = self._workspaces.names_by_id(w for w in workspace_ids if w is not None)
         out = []
         for key in keys:
-            if key not in by_key:
-                continue
             job = jobs.get(key.job_id) if key.job_id is not None else None
-            models = [_model_calls(r, prices.get(r.model_name)) for r in by_key[key]]
+            if key not in by_key and (job is None or job.type not in self._job_features):
+                continue
+            models = [_model_calls(r, prices.get(r.model_name)) for r in by_key.get(key, [])]
             models.sort(key=lambda m: (-m.calls, m.role, m.model_name))
-            summary = self._summary(key, job, by_key[key], models, members.get(key, 0), names)
+            summary = self._summary(
+                key, job, by_key.get(key, []), models, members.get(key, 0), names
+            )
             out.append((summary, models))
         return out
 
@@ -275,20 +321,26 @@ class AiJobExplorer:
     ) -> AiJobSummary:
         calls = sum(r.calls for r in rows)
         failed = sum(r.failed for r in rows)
-        first_call = min(r.started for r in rows)
+        first_call = min((r.started for r in rows), default=None)
         workspace_id = job.workspace_id if job is not None else key.workspace_id
         if job is not None and job.started_at is not None:
             ended = job.finished_at or self._clock()
             duration = round((ended - job.started_at) / timedelta(milliseconds=1))
         else:
             duration = int(sum(r.duration for r in rows))
+        if first_call is None and job is not None:
+            first_call = job.created_at
         if key.job_id is None:
             started_by = f"{members} member" + ("" if members == 1 else "s")
         else:
             started_by = self._started_by(job)
         return AiJobSummary(
             key=key.text(),
-            feature=max(rows, key=lambda r: r.calls).feature,
+            feature=(
+                max(rows, key=lambda r: r.calls).feature
+                if rows
+                else self._job_features.get(job.type if job else "", UNKNOWN_FEATURE)
+            ),
             target=_target(job),
             job_id=key.job_id,
             workspace_id=workspace_id,
@@ -297,6 +349,7 @@ class AiJobExplorer:
             member_count=members if key.job_id is None else None,
             started_at=job.started_at if job is not None and job.started_at else first_call,
             status=_status(job, calls, failed),
+            error=job.error if job is not None else None,
             calls=calls,
             failed_calls=failed,
             duration_ms=max(duration, 0),

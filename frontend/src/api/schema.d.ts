@@ -4871,7 +4871,8 @@ export interface paths {
         /**
          * List Ai Jobs
          * @description Model calls made outside the assistant, newest first, at most 100 (admins only): one
-         *     row per background job, and one per Workspace per day of document searches. A time
+         *     row per background AI job (from the moment it is queued, with no calls until its first
+         *     one ends), and one per Workspace per day of document searches. A time
          *     without a time zone is UTC.
          */
         get: operations["listAiJobs"];
@@ -4893,7 +4894,8 @@ export interface paths {
         /**
          * Get Ai Job
          * @description One job (or day of searches) with its calls per role and model and its failed calls
-         *     (admins only); 404 if it made no model call.
+         *     (admins only). A background AI job that made no call has no models; 404 for anything else
+         *     that made none.
          */
         get: operations["getAiJob"];
         put?: never;
@@ -5867,6 +5869,11 @@ export interface components {
              * @description `running`, `completed`, `partial` (some calls failed) or `failed`.
              */
             status: string;
+            /**
+             * Error
+             * @description Why the job failed; null for searches and other jobs.
+             */
+            error: string | null;
             /** Calls */
             calls: number;
             /** Failed Calls */
@@ -6012,7 +6019,6 @@ export interface components {
         Body_importMappingSheet: {
             /**
              * File
-             * Format: binary
              * @description The mapping sheet (.xlsx).
              */
             file: string;
@@ -6021,7 +6027,6 @@ export interface components {
         Body_replaceFile: {
             /**
              * File
-             * Format: binary
              * @description The new content, of the same type.
              */
             file: string;
@@ -6030,7 +6035,6 @@ export interface components {
         Body_uploadDataWarehouseFile: {
             /**
              * File
-             * Format: binary
              * @description The file to upload.
              */
             file: string;
@@ -6058,7 +6062,6 @@ export interface components {
         Body_uploadSourceSystemFile: {
             /**
              * File
-             * Format: binary
              * @description The document to upload.
              */
             file: string;
