@@ -182,9 +182,9 @@ test("the main path: sign in to lineage", async ({ page }) => {
 
     await page.goto(`/workspaces/${workspaceId}?folder=dw/lineage&node=${column.id}`);
     await expect(page.getByRole("heading", { name: "Lineage", exact: true })).toBeVisible();
-    await page.getByText("Edges as a list").click();
-    await expect(page.getByRole("list", { name: "Lineage edges" })).toContainText(
-      `${STAGING_CUSTOMERS}.name`,
+    // The staging table the column is mapped from shows as a card on the graph.
+    await expect(page.getByRole("group", { name: "Lineage canvas" })).toContainText(
+      STAGING_CUSTOMERS,
     );
   });
 });
