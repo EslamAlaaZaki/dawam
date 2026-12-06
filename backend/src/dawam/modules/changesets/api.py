@@ -127,9 +127,6 @@ def list_change_sets(
     user: CurrentUser,
     change_sets: ChangeSetServiceDep,
     status: Annotated[ChangeSetStatus | None, Query(description="Only this status.")] = None,
-    conversation_id: Annotated[
-        uuid.UUID | None, Query(description="Only those the assistant proposed in this chat.")
-    ] = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     cursor: PageCursor = None,
 ) -> ChangeSetPage:
@@ -139,7 +136,6 @@ def list_change_sets(
             user,
             workspace_id,
             status=status,
-            conversation_id=conversation_id,
             limit=limit,
             cursor=cursor,
         ),

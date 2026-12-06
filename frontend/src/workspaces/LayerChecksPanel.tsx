@@ -7,7 +7,6 @@ import {
   Gauge,
   MessageCircle,
   Pencil,
-  Wand,
 } from "lucide-react";
 import { type ReactNode } from "react";
 
@@ -25,7 +24,6 @@ import { Loading } from "../shell/Loading";
 import {
   explainPrompt,
   failedCheckContext,
-  fixPrompt,
   type AssistantRequest,
 } from "./assistantRequests";
 import {
@@ -48,12 +46,11 @@ import type { MappingsTarget } from "./StagingChecksPanel";
 type Layer = "core" | "mart";
 type Severity = "error" | "warning" | "info";
 
-/** What a failed object offers to fix it: a page it opens, Fix impacts, or the Assistant. */
+/** What a failed object offers to fix it: a page it opens, or Fix impacts. */
 type Fix =
   | { kind: "model"; label: string }
   | { kind: "mappings"; label: string }
   | { kind: "impacts" }
-  | { kind: "propose" }
   /** No action but Explain: a check this page has no entry for. */
   | { kind: "none" };
 
@@ -62,7 +59,6 @@ const RENAME_MODEL: Fix = { kind: "model", label: "Rename in Model" };
 const EDIT_MAPPINGS: Fix = { kind: "mappings", label: "Edit in Mappings" };
 const REVIEW_MAPPINGS: Fix = { kind: "mappings", label: "Review in Mappings" };
 const IMPACTS: Fix = { kind: "impacts" };
-const PROPOSE: Fix = { kind: "propose" };
 const NONE: Fix = { kind: "none" };
 
 interface Check {
@@ -110,21 +106,21 @@ const CHECKS: Check[] = [
     category: "Dimensional modeling",
     title: "Every fact has at least one dimension foreign key",
     hint: "The fact needs a key column to a dimension and a lookup that fills it.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "no_fact_to_fact_fk",
     category: "Dimensional modeling",
     title: "No fact-to-fact foreign keys",
     hint: "Point the key at a shared dimension instead of another fact.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "time_fact_has_date_dimension",
     category: "Dimensional modeling",
     title: "Facts with time-based measures link to a date dimension",
     hint: "The fact needs a date key to the date dimension and a lookup that fills it.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "measure_has_additivity",
@@ -153,7 +149,7 @@ const CHECKS: Check[] = [
     category: "Dimensional modeling",
     title: "Every bridge table has a group key and two foreign keys",
     hint: "Give the bridge a group key and keys to both sides.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "naming_conventions",
@@ -181,7 +177,7 @@ const CHECKS: Check[] = [
     category: "Consistency",
     title: "Conformed dimensions are used by at least two facts",
     hint: "Reuse the shared dimension in the facts that describe the same thing.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "mapping_parses",
@@ -237,14 +233,14 @@ const CHECKS: Check[] = [
     category: "Performance readiness",
     title: "No free-text columns on fact tables",
     hint: "Move the text to a dimension, or keep it as a degenerate dimension.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "fact_width",
     category: "Performance readiness",
     title: "Fact tables are no wider than 60 columns",
     hint: "Split the fact, or move descriptive columns to dimensions.",
-    fix: PROPOSE,
+    fix: NONE,
   },
   {
     code: "pii_in_mart",
@@ -297,8 +293,7 @@ const rowClasses = "grid items-center gap-x-3 gap-y-1 px-4 py-3";
 /**
  * The Core or Mart Layer's Checks page: its rule-based score, the trend and
  * the checks it is scored on. Each failing check lists the objects at fault, with Explain and
- * either the button that opens Model or Mappings ready to fix it or, for a design change,
- * Propose fix. Run checks scores again (owners and editors).
+ * the button that opens Model or Mappings ready to fix it where there is one. Run checks scores again (owners and editors).
  */
 export function LayerChecksPanel({
   workspace,
@@ -325,7 +320,6 @@ export function LayerChecksPanel({
   const canEdit = canRun;
   const canAsk = allows(workspace, "assistant.ask") && active;
   const canReview = allows(workspace, "change_set.review") && active;
-  const canPropose = canAsk && canReview;
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
@@ -512,7 +506,6 @@ export function LayerChecksPanel({
               workspace={workspace}
               canEdit={canEdit}
               canAsk={canAsk}
-              canPropose={canPropose}
               canImpacts={canReview}
               onOpenModel={onOpenModel}
               onOpenMappings={onOpenMappings}
@@ -538,7 +531,6 @@ function FailingRow({
   workspace,
   canEdit,
   canAsk,
-  canPropose,
   canImpacts,
   onOpenModel,
   onOpenMappings,
@@ -550,7 +542,6 @@ function FailingRow({
   workspace: Workspace;
   canEdit: boolean;
   canAsk: boolean;
-  canPropose: boolean;
   canImpacts: boolean;
   onOpenModel: (tableId?: string, open?: MappingsTarget) => void;
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
@@ -602,8 +593,6 @@ function FailingRow({
       <div className="border-t border-border bg-surface">
         <p className="py-2.5 ps-4 pe-4 text-sm text-muted-foreground sm:ps-12">
           {check.hint}
-          {fix.kind === "propose" &&
-            " This needs a design change: Propose fix asks the Assistant to draft it."}
         </p>
         <ul>
           {items.map((item, index) => {
@@ -637,17 +626,6 @@ function FailingRow({
                     >
                       <MessageCircle aria-hidden />
                       Explain
-                    </Button>
-                  )}
-                  {fix.kind === "propose" && canPropose && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      title="Asks the Assistant for a Change Set that fixes it"
-                      onClick={() => ask(item, fixPrompt(item))}
-                    >
-                      <Wand aria-hidden />
-                      Propose fix
                     </Button>
                   )}
                   {fix.kind === "impacts" && canImpacts && (

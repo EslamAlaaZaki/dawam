@@ -715,7 +715,6 @@ def test_each_role_is_offered_the_tools_its_policy_and_the_level_allow(
             "suggest_catalog_entries",
             "find_relationships",
             "start_kpi_auto_link",
-            "propose_check_fix",
             "generate_dw_schema",
             "draft_core_mappings",
             "draft_mart_mappings",

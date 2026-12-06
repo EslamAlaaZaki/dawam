@@ -566,7 +566,7 @@ describe("the Staging Checks page", () => {
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
   });
 
-  it("offers Explain on every failed object, before its fix, and never Propose fix", async () => {
+  it("offers Explain on every failed object, before its fix", async () => {
     const failed = [
       FAILURES[0]!,
       failure(
@@ -588,7 +588,6 @@ describe("the Staging Checks page", () => {
     expect(explains[0]!.nextElementSibling).toHaveTextContent(
       "Not fixable here",
     );
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
   });
 
   it("hides Explain from a viewer without the Assistant", async () => {

@@ -76,7 +76,6 @@ import {
 } from "../api/workspaceAi";
 import { allows, type Workspace } from "../api/workspaces";
 import { cn } from "../lib/utils";
-import { ConversationChangeSets } from "./ChangeSetReview";
 import { Avatar, Markdown, MessageTime } from "./chatParts";
 import {
   ConversationSearchBox,
@@ -1347,16 +1346,6 @@ export function AssistantPanel({
               </>
             )}
           </ol>
-          {selected &&
-            messages.some((m) =>
-              m.run?.tool_calls.some((t) => t.name === "propose_check_fix"),
-            ) && (
-              <ConversationChangeSets
-                workspace={workspace}
-                conversationId={selected}
-                messageCount={messages.length}
-              />
-            )}
           {failed &&
             !draft &&
             turns.every(({ message }) => message.run?.id !== failed.id) && (

@@ -10,11 +10,7 @@ export interface AssistantRequest {
 }
 
 export function explainPrompt(check: FailedCheck): string {
-  return `Explain the failed check "${check.title}" on ${check.object_name}: what it measures and why it failed.`;
-}
-
-export function fixPrompt(check: FailedCheck): string {
-  return `Propose a fix for the failed check "${check.title}" on ${check.object_name} as a Change Set.`;
+  return `Explain the failed check "${check.title}" on ${check.object_name}: what it measures, why it failed and the steps to fix it.`;
 }
 
 /** The page context a failed check hands the assistant: the check and the object at fault. */

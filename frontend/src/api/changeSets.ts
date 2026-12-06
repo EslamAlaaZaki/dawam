@@ -23,39 +23,6 @@ export const ITEM_STATUS_LABELS: Record<ItemStatus, string> = {
 const changeSetsKey = (workspaceId: string) =>
   ["workspace", workspaceId, "change-sets"] as const;
 
-/** The Change Sets the assistant proposed in one conversation, newest first. */
-export function useConversationChangeSets(
-  workspaceId: string,
-  conversationId: string | null,
-  messageCount = 0,
-) {
-  const client = useApiClient();
-  return useQuery({
-    queryKey: [
-      ...changeSetsKey(workspaceId),
-      "conversation",
-      conversationId,
-      messageCount,
-    ],
-    enabled: conversationId !== null,
-    queryFn: async () => {
-      const { data, error, response } = await client.GET(
-        "/api/v1/workspaces/{workspace_id}/change-sets",
-        {
-          params: {
-            path: { workspace_id: workspaceId },
-            query: { conversation_id: conversationId ?? undefined, limit: 20 },
-          },
-        },
-      );
-      if (error) {
-        throw new ApiError(response.status, error.error);
-      }
-      return data.items;
-    },
-  });
-}
-
 /** One Change Set with its items. */
 export function useChangeSet(workspaceId: string, changeSetId: string) {
   const client = useApiClient();

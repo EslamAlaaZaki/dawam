@@ -17,7 +17,7 @@ item the user accepts. Nothing remembers a generated object a user deleted: a la
 propose it again. Every fact can rely on a date dimension: when there is none, the plan
 creates the built-in one. A Layer run changes that Layer only; a Mart run reads the Core Layer
 as it is. Only an accepted suggestion applies as the generator's (``GENERATOR``); an item of
-any Change Set, e.g. from ``propose_check_fix``, is a user edit.
+any Change Set is a user edit.
 
 A plan that is collected always applies (#617): planning checks the rules the handlers
 enforce, then dry-runs the items through the handlers in a savepoint it always rolls back.
@@ -2145,8 +2145,7 @@ def _take_generated(
 ) -> None:
     """Provenance after an accepted update: the generator's value is the last generated one
     and no longer an override; anyone else's change to a generated object is a user edit,
-    including an item of any Change Set (e.g. a check fix the assistant proposed with
-    ``propose_check_fix``), whatever its payload claims."""
+    including an item of any Change Set, whatever its payload claims."""
     generating = (scope or {}).get("kind") == GENERATOR["kind"]
     if payload.get(PROVENANCE) != GENERATION or not generating:
         mark_edited(record, before, after, fields)
