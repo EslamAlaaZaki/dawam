@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import EllipsisType
@@ -94,6 +94,8 @@ class StoredSuggestions:
     """Each answer not kept: its KPI and the reason."""
     unchanged: int = 0
     """Answers that change nothing about the KPI: nothing is stored."""
+    outcomes: dict[uuid.UUID, str] = field(default_factory=dict)
+    """Each KPI whose answer was kept: ``linked``, ``cannot_compute`` or ``unchanged``."""
 
 
 @dataclass(frozen=True)
@@ -295,6 +297,7 @@ class KpiLinkSuggestionService:
         workspace_id: uuid.UUID,
         job_id: uuid.UUID,
         answers: list[AutoLinkAnswer],
+        kpi_sql: Mapping[uuid.UUID, str | None] | None = None,
     ) -> StoredSuggestions:
         """Keep the answers that change something as waiting suggestions, one per KPI,
         replacing earlier ones (#706's case table). An answer is skipped, with the reason, for
@@ -305,9 +308,12 @@ class KpiLinkSuggestionService:
         changes nothing stores nothing and removes the KPI's waiting suggestion
         (``unchanged``): a ``keep``, the current links with no new SQL, a can't-compute answer
         for a linked KPI, or the same reason as the KPI's mark. A can't-compute answer keeps
-        only real Staging table names; with none left its reason is ``not_in_sources``."""
+        only real Staging table names; with none left its reason is ``not_in_sources``.
+        ``kpi_sql`` is each KPI's Formula SQL when the job started (what the AI saw): it is
+        compared and stored, so an edit made meanwhile makes the suggestion out of date;
+        without it the KPI's SQL now is used."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
-        linked = cannot = unchanged = 0
+        outcomes: dict[uuid.UUID, str] = {}
         skipped: list[tuple[uuid.UUID, str]] = []
         now = self._clock()
         with Session(self._engine) as db, db.begin():
@@ -325,15 +331,20 @@ class KpiLinkSuggestionService:
                     continue
                 current = set(link_ids(db, record.id))
                 marked = record.not_computable_at is not None
+                had_sql = (
+                    kpi_sql[record.id]
+                    if kpi_sql is not None and record.id in kpi_sql
+                    else record.formula_sql
+                )
                 if answer.keep and not answer.columns:
                     if not current and not marked:
                         skipped.append((record.id, KEPT_WITHOUT_LINKS))
                         continue
-                    if current and record.formula_sql is None:
+                    if current and had_sql is None:
                         skipped.append((record.id, KEPT_WITHOUT_SQL))
                         continue
                     self._drop_waiting(db, record.id)
-                    unchanged += 1
+                    outcomes[record.id] = "unchanged"
                     continue
                 note = redact_text((answer.cannot_compute or "").strip())
                 note = note[:NOT_COMPUTABLE_NOTE_MAX_LENGTH].strip()
@@ -361,7 +372,7 @@ class KpiLinkSuggestionService:
                         if problem is not None:
                             skipped.append((record.id, problem))
                             sql = None
-                    if sql is not None and same_sql(sql, record.formula_sql):
+                    if sql is not None and same_sql(sql, had_sql):
                         sql = None  # the KPI's own SQL: no change
                 else:
                     named = [t for t in dict.fromkeys(answer.staging_tables) if t in staging]
@@ -370,10 +381,10 @@ class KpiLinkSuggestionService:
                     tables = named if redesign else []
                 self._drop_waiting(db, record.id)
                 if columns and set(columns) == current and sql is None:
-                    unchanged += 1  # the links still fit, and no new SQL
+                    outcomes[record.id] = "unchanged"  # the links still fit, and no new SQL
                     continue
                 if not columns and (current or (marked and reason == record.not_computable_reason)):
-                    unchanged += 1  # the links or the mark stay
+                    outcomes[record.id] = "unchanged"  # the links or the mark stay
                     continue
                 db.add(
                     KpiLinkSuggestionRecord(
@@ -385,17 +396,21 @@ class KpiLinkSuggestionService:
                         cannot_compute_reason=reason,
                         staging_tables=tables,
                         formula_sql=sql,
-                        kpi_formula_sql=record.formula_sql,
+                        kpi_formula_sql=had_sql,
                         job_id=job_id,
                         schema_version=version,
                         created_at=now,
                     )
                 )
-                if columns:
-                    linked += 1
-                else:
-                    cannot += 1
-        return StoredSuggestions(linked, cannot, skipped, unchanged)
+                outcomes[record.id] = "linked" if columns else "cannot_compute"
+        counts = list(outcomes.values())
+        return StoredSuggestions(
+            counts.count("linked"),
+            counts.count("cannot_compute"),
+            skipped,
+            counts.count("unchanged"),
+            outcomes,
+        )
 
     @staticmethod
     def _drop_waiting(db: Session, kpi_id: uuid.UUID) -> None:

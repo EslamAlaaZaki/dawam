@@ -15,7 +15,8 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.assistant.internal.structured import parse_auto_link
-from dawam.modules.kpis.tables import KpiLinkSuggestionRecord
+from dawam.modules.kpis import KpiLinkSuggestionService
+from dawam.modules.kpis.tables import KpiLinkSuggestionRecord, KpiRecord
 from dawam.modules.llm import FakeAdapter
 from tests.assistant import test_chat
 from tests.assistant.test_kpi_auto_link import answer, base, job, skipped, staging_table, waiting
@@ -91,7 +92,7 @@ CASES = [
     ("8", "amount", None, {"columns": ["amount"]}, 1, None, 1, None),
     # 8: the same links with SQL that fails: nothing, and a skip.
     ("8-failed", "amount", None, {"columns": ["amount"], "formula_sql": "SELEC amount FRM"}, 2,
-     None, 2, LEFT_OUT),
+     None, 1, LEFT_OUT),
     # 9: linked, has SQL, the same links and the same SQL: nothing.
     ("9", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": AMOUNT_SQL_SPACED}, 1,
      None, 1, None),
@@ -99,7 +100,7 @@ CASES = [
     ("10", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": OTHER_AMOUNT_SQL}, 1,
      {"columns": ["amount"], "sql": OTHER_AMOUNT_SQL, "current_sql": AMOUNT_SQL}, 0, None),
     # 11: linked, has SQL, the same links, SQL that fails: nothing, the SQL stays, a skip.
-    ("11", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2, None, 2,
+    ("11", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2, None, 1,
      LEFT_OUT),
     # 12: linked, no SQL, other links with valid SQL: change links and proposed SQL.
     ("12", "amount", None, {"columns": ["rate"], "formula_sql": RATE_SQL}, 1,
@@ -220,6 +221,50 @@ def test_a_fix_round_can_mend_the_sql(roles, model, warehouse, fake_llm):
     assert "Fix round 1 of 2" in fix and "fact_loan.rate, which aren't linked" in fix
     assert waiting(roles)["Total loans"]["formula_sql"] == AMOUNT_SQL
     assert skipped(roles) == []
+    assert (job(roles)["linked"], job(roles)["unchanged"]) == (1, 0)  # counted once
+
+
+def test_a_kpi_counts_once_by_its_last_answer(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+    amount = warehouse["amount"]["id"]
+    # Row 11 in round 0 (unchanged, SQL skipped), then row 10 in the fix round.
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": READS_BOTH})
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [amount], "formula_sql": OTHER_AMOUNT_SQL})
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert (job(roles)["linked"], job(roles)["unchanged"], job(roles)["skipped"]) == (1, 0, 0)
+    assert waiting(roles)["Total loans"]["formula_sql"] == OTHER_AMOUNT_SQL
+
+
+def test_an_sql_edit_made_while_the_job_runs_makes_the_suggestion_out_of_date(
+    roles, model, warehouse, fake_llm, monkeypatch
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+    original = KpiLinkSuggestionService.targets
+
+    calls: list[int] = []
+
+    def then_edited(self, *args, **kwargs):  # the member edits the SQL once the job has read it
+        found = original(self, *args, **kwargs)
+        calls.append(1)
+        if len(calls) < 2:  # the start's check, then the job's read
+            return found
+        with Session(roles.app.state.engine) as db, db.begin():
+            db.execute(sa.update(KpiRecord).values(formula_sql=RATE_SQL))
+        return found
+
+    monkeypatch.setattr(KpiLinkSuggestionService, "targets", then_edited)
+
+    run(
+        roles,
+        fake_llm,
+        kpi,
+        {"columns": [warehouse["amount"]["id"]], "formula_sql": OTHER_AMOUNT_SQL},
+    )
+
+    shown = waiting(roles)["Total loans"]
+    assert shown["out_of_date"] == "The KPI's Formula SQL changed since this was suggested."
 
 
 @pytest.mark.parametrize(

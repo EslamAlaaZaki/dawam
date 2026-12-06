@@ -595,6 +595,32 @@ describe("Auto-link on the KPIs page", () => {
     ).toBeInTheDocument();
   });
 
+  it("leaves the scope counts out on a Source System page, which lists only its KPIs", async () => {
+    const SYS = "33333333-3333-4333-8333-333333333333";
+    renderApp(
+      backend({
+        job: null,
+        suggestions: [],
+        systems: [
+          {
+            id: SYS,
+            workspace_id: WORKSPACE_ID,
+            name: "Core Banking",
+            code: "cbs",
+          },
+        ],
+        kpis: [KPI(TOTAL.id, TOTAL.name, { source_system_id: SYS })],
+      }),
+      `/workspaces/${WORKSPACE_ID}?folder=systems/${SYS}/kpis`,
+    );
+
+    openMenu(await screen.findByRole("button", { name: "Auto-link options" }));
+    const item = await screen.findByRole("menuitem", { name: /All KPIs/ });
+    expect(item).toHaveTextContent(
+      /^All KPIsRe-checks every KPI: links, marks and Formula SQL. Slowest.$/,
+    );
+  });
+
   it("shows Change SQL with the whole current SQL, then the whole proposed SQL", async () => {
     renderApp(
       backend({

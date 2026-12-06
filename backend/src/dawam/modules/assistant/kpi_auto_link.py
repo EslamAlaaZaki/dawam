@@ -375,7 +375,9 @@ class KpiAutoLinkJobs:
             raise RuntimeError(_unavailable("no_tables").message)
         schema = found.schema
         ctx.log(f"Started: {len(found.kpis)} KPIs, {len(schema.tables)} DW tables.")
-        linked = cannot = unchanged = 0
+        # Each KPI counts once, by its last kept answer (a fix round may replace round 0's).
+        outcomes: dict[uuid.UUID, str] = {}
+        sql_then = {k.id: k.formula_sql for k in found.kpis}  # what the AI is shown
         skipped: list[_Skip] = []
         for start in range(0, len(found.kpis), BATCH):
             if ctx.cancelled:
@@ -402,12 +404,15 @@ class KpiAutoLinkJobs:
                     found_skips = [_Skip(k.id, k.name, UNREADABLE) for k in asked]
                 else:
                     valid, found_skips = _read(answers, names, ids)
-                    stored = self._suggestions.store(user, workspace_id, ctx.job_id, valid)
-                    linked += stored.linked
-                    cannot += stored.cannot_compute
-                    unchanged += stored.unchanged
+                    stored = self._suggestions.store(
+                        user, workspace_id, ctx.job_id, valid, sql_then
+                    )
+                    outcomes |= stored.outcomes
                     found_skips += [_Skip(i, names[i], why) for i, why in stored.skipped]
-                    if fix == 0:  # a KPI left out of a fix round is withdrawn
+                    # Leaving a KPI out of round 0 is a skip. Leaving it out of a fix round
+                    # withdraws its skip: no Skipped row, and what round 0 stored (such as
+                    # links without SQL) stays. A fix-round `keep` drops that suggestion.
+                    if fix == 0:
                         answered = {_uuid(a.get("kpi_id")) for a in answers}
                         found_skips += [
                             _Skip(k.id, k.name, NOT_ANSWERED) for k in asked if k.id not in answered
@@ -434,6 +439,9 @@ class KpiAutoLinkJobs:
             self._skips.replace_objects(
                 workspace_id, "auto_link", "kpi", [k.id for k in found.kpis], rows
             )
+        counts = list(outcomes.values())
+        linked, cannot = counts.count("linked"), counts.count("cannot_compute")
+        unchanged = counts.count("unchanged")
         ctx.log(f"Done: {linked} linked, {cannot} can't be computed, {len(skipped)} skipped.")
         ctx.set_result(
             {

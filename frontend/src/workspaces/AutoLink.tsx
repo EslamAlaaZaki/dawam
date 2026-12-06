@@ -158,8 +158,9 @@ export function AutoLinkKpisButton({
   kpis,
 }: {
   auto: AutoLink;
-  /** The KPIs of the KPIs tab, to count each scope. */
-  kpis: readonly Kpi[];
+  /** Every KPI of the Workspace's KPIs tab, to count each scope (the job reads them all);
+   * `null` on a page that lists only some of them, which shows no counts. */
+  kpis: readonly Kpi[] | null;
 }) {
   const mine = auto.running && auto.job?.scope !== "kpi";
   const tip = auto.noModel
@@ -208,9 +209,11 @@ export function AutoLinkKpisButton({
             >
               <span className="flex w-full justify-between gap-2">
                 <span className="font-medium">{label}</span>
-                <span className="text-subtle-foreground tabular-nums">
-                  {kpis.filter((k) => inScope(k, scope)).length}
-                </span>
+                {kpis && (
+                  <span className="text-subtle-foreground tabular-nums">
+                    {kpis.filter((k) => inScope(k, scope)).length}
+                  </span>
+                )}
               </span>
               <span className="text-xs text-muted-foreground">{help}</span>
             </DropdownMenuItem>

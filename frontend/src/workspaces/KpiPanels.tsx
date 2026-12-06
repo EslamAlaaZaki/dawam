@@ -696,7 +696,13 @@ export function KpiCatalog({
             <p className="m-0 text-sm text-muted-foreground">{description}</p>
           )}
         </div>
-        {autoLinkOn && <AutoLinkKpisButton auto={auto} kpis={catalog} />}
+        {autoLinkOn && (
+          // The job reads the whole Workspace: only the Data Warehouse page lists every KPI.
+          <AutoLinkKpisButton
+            auto={auto}
+            kpis={workspaceWide ? catalog : null}
+          />
+        )}
         {canEdit && canSee && (scope.systemId || workspaceWide) && (
           <KpiSuggestJob
             workspaceId={workspace.id}
