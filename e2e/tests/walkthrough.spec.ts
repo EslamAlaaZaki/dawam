@@ -90,6 +90,7 @@ test("the core flows by keyboard alone", async ({ page }) => {
   await test.step("browse folders in the tree with the arrow keys", async () => {
     await tabTo(page, "", "treeitem");
     await page.keyboard.press("ArrowDown"); // Systems
+    await page.keyboard.press("ArrowRight"); // open it: folders start closed
     await page.keyboard.press("ArrowDown"); // the Source System
     await page.keyboard.press("ArrowRight"); // open it
     await page.keyboard.press("ArrowDown"); // its first folder
