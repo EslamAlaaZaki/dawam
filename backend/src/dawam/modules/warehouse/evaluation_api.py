@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from dawam.modules.auth import CurrentUser
-from dawam.modules.changesets import ChangeSetService, change_set_service
 from dawam.modules.workspaces import WorkspaceService
 
 from .evaluation_service import EvaluationService
@@ -38,15 +37,6 @@ def evaluation_service(request: Request) -> EvaluationService:
 
 
 EvaluationServiceDep = Annotated[EvaluationService, Depends(evaluation_service)]
-ChangeSetServiceDep = Annotated[ChangeSetService, Depends(change_set_service)]
-
-
-class FindingItem(BaseModel):
-    object_type: str
-    operation: Literal["create", "update", "delete"]
-    object_id: uuid.UUID | None
-    payload: dict[str, Any]
-    label: str
 
 
 class Finding(BaseModel):
@@ -62,9 +52,6 @@ class Finding(BaseModel):
     severity: Literal["high", "medium", "low"]
     table_id: uuid.UUID | None
     suggestion: str
-    items: list[FindingItem] = Field(
-        description="Concrete changes the finding proposes; empty: advice only."
-    )
 
 
 class AiEvaluation(BaseModel):
@@ -77,12 +64,6 @@ class AiEvaluation(BaseModel):
 
 class AiEvaluationList(BaseModel):
     items: list[AiEvaluation] = Field(description="Newest first.")
-
-
-class FindingChangeSet(BaseModel):
-    change_set_id: uuid.UUID
-    title: str
-    item_count: int
 
 
 @router.get("", operation_id="listAiEvaluations", response_model=AiEvaluationList)
@@ -100,30 +81,4 @@ def list_evaluations(
             AiEvaluation.model_validate(e, from_attributes=True)
             for e in evaluations.list(user, workspace_id, layer=layer, limit=limit)
         ]
-    )
-
-
-@router.post(
-    "/{evaluation_id}/findings/{index}/change-set",
-    operation_id="createChangeSetFromFinding",
-    response_model=FindingChangeSet,
-    status_code=201,
-)
-def create_change_set(
-    workspace_id: uuid.UUID,
-    evaluation_id: uuid.UUID,
-    index: int,
-    user: CurrentUser,
-    evaluations: EvaluationServiceDep,
-    change_sets: ChangeSetServiceDep,
-) -> FindingChangeSet:
-    """Turn a finding's concrete changes into a pending Change Set (owners and editors).
-    404 for an unknown evaluation or finding; 422 `no_changes` for advice only."""
-    detail = evaluations.propose_change_set(
-        user, workspace_id, evaluation_id, index, change_sets=change_sets
-    )
-    return FindingChangeSet(
-        change_set_id=detail.change_set.id,
-        title=detail.change_set.title,
-        item_count=len(detail.items),
     )

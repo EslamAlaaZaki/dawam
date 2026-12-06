@@ -83,9 +83,9 @@ Public interface. Other modules import only what is re-exported here:
 - ``calendar`` (pure): the generated date dimension (Gregorian, optional Umm al-Qura Hijri and
   fiscal attributes, configurable weekend) and time dimension. ``POST .../tables/generated``
   adds them as ``generated`` tables.
-- ``EvaluationService`` (``review``, ``store``, ``list``, ``propose_change_set``): the advisory AI
+- ``EvaluationService`` (``review``, ``store``, ``list``): the advisory AI
   evaluation of a Layer behind the assistant's ``evaluate_dw`` tool (spec §6.11, story 122);
-  ``GET .../data-warehouse/evaluations`` and ``POST .../evaluations/{id}/findings/{n}/change-set``.
+  ``GET .../data-warehouse/evaluations``.
 - ``GenerationService`` (``inputs``, ``plan``): the AI generation of the Core and Mart Layers
   behind the DW generation jobs (spec §6.9, story 88): one per Layer (``layer``) or one table
   (``table``). The model names existing objects by short opaque handles; DAWAM issues a
@@ -187,7 +187,7 @@ from .dw_changes import (
     manual_item,
 )
 from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
-from .evaluation_service import AiEvaluation, EvaluationService, Finding, FindingItem
+from .evaluation_service import AiEvaluation, EvaluationService, Finding
 from .fix_impacts import RENAMED_ENTITY_TYPES, open_impacts
 from .generation import (
     DwColumnHandler,
@@ -327,7 +327,6 @@ __all__ = [
     "DwTableRef",
     "EvaluationService",
     "Finding",
-    "FindingItem",
     "GeneratedColumn",
     "GeneratedIndex",
     "GeneratedTable",

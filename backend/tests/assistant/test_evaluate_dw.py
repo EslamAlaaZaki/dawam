@@ -1,6 +1,6 @@
 """AI evaluation of a Layer (spec §6.11, story 122): the ``evaluate_dw`` tool stores advisory
-findings, any member can read them, editors can turn them into Change Sets, and they never
-touch the score. The model is the scripted fake provider."""
+findings (advice only, no change list), any member can read them, and they never touch
+the score. The model is the scripted fake provider."""
 
 from __future__ import annotations
 
@@ -30,27 +30,6 @@ def stored(roles: RoleClients, role="viewer", layer: str | None = None) -> list[
     )
     assert response.status_code == 200, response.text
     return response.json()["items"]
-
-
-def finding_with_change(roles: RoleClients, warehouse: dict) -> dict:
-    kpi = created(roles, name="Total loans")
-    return {
-        "title": "Total loans has no formula",
-        "detail": "The KPI is not linked to any column.",
-        "category": "uncomputable_kpi",
-        "changes": [
-            {
-                "object_type": "kpi",
-                "operation": "update",
-                "object_id": kpi["id"],
-                "payload": {
-                    "formula_sql": "SELECT SUM(amount) FROM fact_loan",
-                    "links": [warehouse["amount"]["id"]],
-                },
-                "label": "Total loans",
-            }
-        ],
-    }
 
 
 def test_reading_a_layer_gives_the_model_its_tables_grain_and_kpis(
@@ -89,11 +68,12 @@ def test_a_viewer_stores_findings_and_every_member_reads_them(
     )
 
     assert status == "ok"
-    assert payload(seen)["finding_count"] == 1
+    reply = payload(seen)
+    assert reply["finding_count"] == 1 and "Change Set" not in reply["note"]
     for role in ("viewer", "editor", "owner"):
         [evaluation] = stored(roles, role, layer="core")
         [finding] = evaluation["findings"]
-        assert finding["category"] == "ambiguous_grain" and finding["items"] == []
+        assert finding["category"] == "ambiguous_grain" and "items" not in finding
     assert stored(roles, layer="mart") == []
 
 
@@ -146,33 +126,7 @@ def test_before_set_up_the_tool_reports_an_error(roles: RoleClients, model, fake
     assert status == "error"
 
 
-def test_an_editor_turns_a_finding_into_a_change_set_and_a_viewer_cannot(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    use(
-        roles,
-        fake_llm,
-        "evaluate_dw",
-        layer="core",
-        findings=[finding_with_change(roles, warehouse)],
-    )
-    [evaluation] = stored(roles)
-    url = f"{dw(roles)}/evaluations/{evaluation['id']}/findings/0/change-set"
-
-    assert roles.client("viewer").post(url).status_code == 403
-    response = roles.client("editor").post(url)
-
-    assert response.status_code == 201, response.text
-    created_set = response.json()
-    assert created_set["item_count"] == 1
-    detail = roles.client("editor").get(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{created_set['change_set_id']}"
-    )
-    assert detail.json()["change_set"]["origin"] == "ai"
-    assert detail.json()["change_set"]["status"] == "pending"
-
-
-def test_an_advice_only_finding_has_no_change_set(roles: RoleClients, model, warehouse, fake_llm):
+def test_the_finding_change_set_route_is_gone(roles: RoleClients, model, warehouse, fake_llm):
     use(
         roles,
         fake_llm,
@@ -181,10 +135,9 @@ def test_an_advice_only_finding_has_no_change_set(roles: RoleClients, model, war
         findings=[{"title": "Rename it", "detail": "A clearer name would help."}],
     )
     [evaluation] = stored(roles)
-    base = f"{dw(roles)}/evaluations/{evaluation['id']}/findings"
 
-    advice = roles.client("editor").post(f"{base}/0/change-set")
-    missing = roles.client("editor").post(f"{base}/5/change-set")
+    response = roles.client("editor").post(
+        f"{dw(roles)}/evaluations/{evaluation['id']}/findings/0/change-set"
+    )
 
-    assert advice.status_code == 422 and advice.json()["error"]["code"] == "no_changes"
-    assert missing.status_code == 404
+    assert response.status_code == 404

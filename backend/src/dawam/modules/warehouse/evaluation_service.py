@@ -3,14 +3,14 @@
 The assistant's ``evaluate_dw`` tool reads a Layer's design with ``review`` and stores what it
 found with ``store``: findings about things the rules cannot judge (an ambiguous grain, a
 dimension that looks like it needs SCD2, a missing conformed dimension, a KPI the model cannot
-compute). Any member may run and read one; a finding that names concrete changes becomes a
-Change Set through ``propose_change_set`` (editors). Findings never feed the score.
+compute). Any member may run and read one; findings are advice only and never feed the
+score.
 """
 
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -18,7 +18,6 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
-from dawam.modules.changesets import ChangeSetDetail, ChangeSetService, ProposedItem
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -37,19 +36,7 @@ CATEGORIES = (
 SEVERITIES = ("high", "medium", "low")
 MAX_FINDINGS = 50
 MAX_REVIEW_TABLES = 200
-MAX_ITEMS_PER_FINDING = 50
 TEXT_MAX_LENGTH = 2000
-
-
-@dataclass(frozen=True)
-class FindingItem:
-    """One concrete change a finding proposes (what a Change Set item needs)."""
-
-    object_type: str
-    operation: str
-    payload: dict[str, Any]
-    object_id: uuid.UUID | None = None
-    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -60,8 +47,6 @@ class Finding:
     severity: str = "medium"
     table_id: uuid.UUID | None = None
     suggestion: str = ""
-    items: list[FindingItem] = field(default_factory=list)
-    """Concrete changes, when the finding has them; empty: advice only."""
 
 
 @dataclass(frozen=True)
@@ -99,8 +84,6 @@ def _finding_json(finding: Finding) -> dict[str, Any]:
         raise _invalid(f"A finding's category is one of {', '.join(CATEGORIES)}.")
     if finding.severity not in SEVERITIES:
         raise _invalid(f"A finding's severity is one of {', '.join(SEVERITIES)}.")
-    if len(finding.items) > MAX_ITEMS_PER_FINDING:
-        raise _invalid(f"A finding proposes at most {MAX_ITEMS_PER_FINDING} changes.")
     return {
         "title": finding.title.strip()[:200],
         "detail": finding.detail.strip()[:TEXT_MAX_LENGTH],
@@ -108,16 +91,6 @@ def _finding_json(finding: Finding) -> dict[str, Any]:
         "severity": finding.severity,
         "table_id": str(finding.table_id) if finding.table_id else None,
         "suggestion": finding.suggestion.strip()[:TEXT_MAX_LENGTH],
-        "items": [
-            {
-                "object_type": i.object_type,
-                "operation": i.operation,
-                "object_id": str(i.object_id) if i.object_id else None,
-                "payload": i.payload,
-                "label": i.label[:200],
-            }
-            for i in finding.items
-        ],
     }
 
 
@@ -230,60 +203,6 @@ class EvaluationService:
             if layer is not None:
                 query = query.where(AiEvaluationRecord.layer == layer)
             return [_view(r) for r in db.scalars(query)]
-
-    def propose_change_set(
-        self,
-        user: User,
-        workspace_id: uuid.UUID,
-        evaluation_id: uuid.UUID,
-        index: int,
-        *,
-        change_sets: ChangeSetService,
-    ) -> ChangeSetDetail:
-        """Turn a finding's concrete changes into a pending Change Set (owners and editors;
-        a viewer is refused). 404 for an unknown evaluation or finding; 422
-        ``no_changes`` for a finding that is advice only."""
-        self._workspaces.authorize(user, Action.REVIEW_CHANGE_SETS, workspace_id)
-        with Session(self._engine) as db:
-            record = db.scalars(
-                sa.select(AiEvaluationRecord)
-                .join(
-                    DataWarehouseRecord,
-                    DataWarehouseRecord.id == AiEvaluationRecord.data_warehouse_id,
-                )
-                .where(
-                    AiEvaluationRecord.id == evaluation_id,
-                    DataWarehouseRecord.workspace_id == workspace_id,
-                )
-            ).first()
-            if record is None or not 0 <= index < len(record.findings):
-                raise ApiError(404, "not_found", "That finding does not exist.")
-            finding = record.findings[index]
-        if not finding["items"]:
-            raise ApiError(
-                422,
-                "no_changes",
-                "This finding is advice only; it names no concrete change to propose.",
-            )
-        items = [
-            ProposedItem(
-                key=f"f{n}",
-                object_type=i["object_type"],
-                operation=i["operation"],
-                payload=i["payload"],
-                object_id=uuid.UUID(i["object_id"]) if i["object_id"] else None,
-                label=i["label"],
-            )
-            for n, i in enumerate(finding["items"])
-        ]
-        return change_sets.propose(
-            user,
-            workspace_id,
-            origin="ai",
-            scope={"evaluation_id": str(evaluation_id), "finding": index},
-            title=f"AI evaluation: {finding['title']}",
-            items=items,
-        )
 
     @staticmethod
     def _warehouse_id(db: Session, workspace_id: uuid.UUID) -> uuid.UUID | None:
