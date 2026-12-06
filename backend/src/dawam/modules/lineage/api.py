@@ -1,6 +1,5 @@
-"""The lineage graph and impact report (spec §6.14, stories 79, 110, 111, 112):
-``GET /workspaces/{id}/data-warehouse/lineage?node=&direction=&depth=`` and
-``GET /workspaces/{id}/data-warehouse/impact?node=``.
+"""The lineage graph (spec §6.14, stories 79, 110, 111, 112):
+``GET /workspaces/{id}/data-warehouse/lineage?node=&direction=&depth=``.
 
 Handlers only translate HTTP to ``LineageService`` calls; the service authorizes every
 call through the workspaces policy, so no handler looks at roles.
@@ -59,17 +58,6 @@ class NodeLineage(BaseModel):
     edges: list[LineageGraphEdge]
 
 
-class ImpactReport(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    start: LineageNode
-    columns: list[LineageNode]
-    """DW columns its values reach."""
-    tables: list[LineageNode]
-    """DW tables it steers through a join, filter or GROUP BY (`uses`) or a lookup."""
-    kpis: list[LineageNode]
-
-
 Node = Annotated[uuid.UUID, Query(description="A source or DW column, a DW table or a KPI.")]
 
 
@@ -86,15 +74,6 @@ def get_lineage(
     most `depth` edges to it (`upstream`), from it (`downstream`) or both. `uses` and
     `lookup` edges point at the table they steer."""
     return NodeLineage.model_validate(lineage.graph(user, workspace_id, node, direction, depth))
-
-
-@router.get("/impact", operation_id="getLineageImpact")
-def get_impact(
-    workspace_id: uuid.UUID, user: CurrentUser, lineage: LineageServiceDep, node: Node
-) -> ImpactReport:
-    """What depends on a node, typically a source column (any member): the DW columns,
-    DW tables and KPIs downstream of it."""
-    return ImpactReport.model_validate(lineage.impact(user, workspace_id, node))
 
 
 class PiiColumn(LineageNode):

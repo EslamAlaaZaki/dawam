@@ -1,4 +1,4 @@
-"""The lineage graph and impact report (spec §6.14, stories 79, 110, 111, 112).
+"""The lineage graph (spec §6.14, stories 79, 110, 111, 112).
 
 One hand-built Workspace with a known graph: source ``crm.dbo.orders`` (amount, status) is
 staged, Core ``fact_orders.amount_c`` reads the staged amount and is filtered on the staged
@@ -181,26 +181,18 @@ def test_both_directions_from_a_middle_node(graph, roles):
     assert "Revenue" not in labels(body)
 
 
-def test_the_impact_of_a_source_column_lists_dw_columns_and_kpis(graph, roles):
-    amount = ok(
-        roles.client("viewer").get(f"{dw(roles)}/impact", params={"node": graph["src_amount"]})
-    )
-    status = ok(
-        roles.client("viewer").get(f"{dw(roles)}/impact", params={"node": graph["src_status"]})
-    )
+def test_a_source_columns_graph_shows_everything_that_depends_on_it(graph, roles):
+    amount = lineage(roles, graph["src_amount"])
+    status = lineage(roles, graph["src_status"])
 
     stg = graph["stg"]["name"]
-    assert [c["label"] for c in amount["columns"]] == [
-        f"{stg}.amount",
-        "fact_orders.amount_c",
-        "mart_orders.amount_m",
-    ]
-    assert amount["tables"] == []
-    assert [k["label"] for k in amount["kpis"]] == ["Revenue"]
+    assert {f"{stg}.amount", "fact_orders.amount_c", "mart_orders.amount_m", "Revenue"} <= (
+        labels(amount)
+    )
+    assert "fact_orders" not in labels(amount)
     # A filter column steers the whole table it filters, and so everything downstream.
-    assert [t["label"] for t in status["tables"]] == ["fact_orders"]
-    assert "mart_orders.amount_m" in [c["label"] for c in status["columns"]]
-    assert [k["label"] for k in status["kpis"]] == ["Revenue"]
+    assert ("uses", f"{stg}.status", "fact_orders") in pairs(status)
+    assert {"mart_orders.amount_m", "Revenue"} <= labels(status)
 
 
 def test_a_cycle_terminates(graph, roles):

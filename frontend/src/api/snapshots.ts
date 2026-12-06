@@ -67,9 +67,17 @@ export function useSourceSchema(
   enabled: boolean,
 ) {
   const client = useApiClient();
-  return useQuery({
+  return useQuery({ ...sourceSchemaQuery(client, workspaceId, systemId), enabled });
+}
+
+/** The Source Schema request, for asking for several systems' at once (`useQueries`). */
+export function sourceSchemaQuery(
+  client: ReturnType<typeof useApiClient>,
+  workspaceId: string,
+  systemId: string,
+) {
+  return {
     queryKey: sourceSchemaKey(workspaceId, systemId),
-    enabled,
     queryFn: async () => {
       const { data, error, response } = await client.GET(
         "/api/v1/workspaces/{workspace_id}/systems/{system_id}/schema",
@@ -82,7 +90,7 @@ export function useSourceSchema(
       }
       return data;
     },
-  });
+  };
 }
 
 /** Names containing `query`, in the latest Snapshot; nothing is asked for an empty query. */

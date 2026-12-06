@@ -13201,72 +13201,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/impact": {
-      "get": {
-        "tags": [
-          "lineage"
-        ],
-        "summary": "Get Impact",
-        "description": "What depends on a node, typically a source column (any member): the DW columns,\nDW tables and KPIs downstream of it.",
-        "operationId": "getLineageImpact",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "node",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "A source or DW column, a DW table or a KPI.",
-              "title": "Node"
-            },
-            "description": "A source or DW column, a DW table or a KPI."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImpactReport"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/pii": {
       "get": {
         "tags": [
@@ -27047,42 +26981,6 @@
           "label"
         ],
         "title": "ImpactOut"
-      },
-      "ImpactReport": {
-        "properties": {
-          "start": {
-            "$ref": "#/components/schemas/LineageNode"
-          },
-          "columns": {
-            "items": {
-              "$ref": "#/components/schemas/LineageNode"
-            },
-            "type": "array",
-            "title": "Columns"
-          },
-          "tables": {
-            "items": {
-              "$ref": "#/components/schemas/LineageNode"
-            },
-            "type": "array",
-            "title": "Tables"
-          },
-          "kpis": {
-            "items": {
-              "$ref": "#/components/schemas/LineageNode"
-            },
-            "type": "array",
-            "title": "Kpis"
-          }
-        },
-        "type": "object",
-        "required": [
-          "start",
-          "columns",
-          "tables",
-          "kpis"
-        ],
-        "title": "ImpactReport"
       },
       "ImportIssue": {
         "properties": {
