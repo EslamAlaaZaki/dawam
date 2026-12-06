@@ -513,7 +513,7 @@ There are 45 tools: 43 offered in chat and 2 only in jobs (`reindex_documents`, 
 | Tool | What it does | Needs |
 |---|---|---|
 | `get_object` | Read any object by `id`, or up to 20 at once with `ids` (a list in that order, each with its own `error` when not found); the kind is found from the id, so `kind` and `system_id` are optional (old `kind` + `system_id` calls still work; `system_id` narrows the source lookup); a given `kind` returns only that kind (`table`: source or DW), otherwise `not_found` naming what the id is. Each result names its `object`: `source_table`, `source_column`, `source_routine`, `dw_table`, `dw_column` or `kpi`. A DW table (any Layer, found with `ModelService.find_table`) gives grain, kind, fact type, SCD type, conformed, description, review flags, status, the source table (Staging) and every column with type, nullability, role, references, `mapping_type`, `sql_expression`, source column (Staging), PII note and review flags, from `StagingMappingsService` (Staging) or `MappingService.get_mapping` (Core, Mart). `include_mapping` (default true) adds a Core or Mart table's full mapping: integration rule, match keys, notes and each branch (driving input, joins, filters, GROUP BY, HAVING, errors), a clause over 2,000 characters cut with a note. A DW column comes with its table. A source table or column adds PII category, the Staging table or column built from it, and its pending catalog suggestions beside the current value (only for members who review them; never on a Protected Column). Every object adds its open comment threads (author, date, text redacted, replies) and resolved ones as a count (`CommentService.threads`). Mapping expressions are metadata, always shared; view and routine definitions still need `samples` (#664). Errors name the fix (#666): the source-only tools `get_profile`, `get_relationships` and `get_pii_findings` (`_source_only`) given a DW table, DW column or KPI id answer `not_a_source_object` naming `get_object` (and `explore_graph`); `system_required` says a DW object needs no `system_id` | view |
-| `get_profile` | Profile statistics; top values and min/max only at `samples`; Protected Columns by name and PII category only | `profiles` |
+| `get_profile` | Profile statistics of whole tables, never per column: `table_ids` (1 to 20, one Source System) in one call gives a list in that order, each table's columns with its own `error` when not found; top values and min/max only at `samples`; Protected Columns by name and PII category only | `profiles` |
 | `get_snapshot_diff` | What changed between two Snapshots of a Source System | view |
 | `get_relationships` | Inferred relationships with confidence and evidence | view |
 | `get_pii_findings` | Columns that look personal, with category and status; never values | review PII |
@@ -1005,7 +1005,7 @@ The frontend (`frontend/src/api/assistant.ts`, `frontend/src/workspaces/Assistan
 
 | Setting (`platform/config.py`) | Default | Meaning |
 |---|---|---|
-| `DAWAM_ASSISTANT_MAX_TOOL_CALLS` | 25 | tool calls per chat answer |
+| `DAWAM_ASSISTANT_MAX_TOOL_CALLS` | 40 | tool calls per chat answer |
 | `DAWAM_ASSISTANT_JOB_MAX_TOOL_CALLS` | 150 | tool calls per background job |
 | `DAWAM_ASSISTANT_SOURCE_QUERY_SECONDS` | 120 | total source-query seconds per run |
 | `DAWAM_REQUEST_THREADS` | 200 | request thread pool; each streaming answer holds one thread |

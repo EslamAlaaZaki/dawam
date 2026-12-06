@@ -200,7 +200,7 @@ def test_get_profile_is_refused_below_the_profiles_level(roles, model, fake_llm,
     customers = table_of(roles, profiled)
 
     status, seen = use(
-        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_id=customers["id"]
+        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_ids=[customers["id"]]
     )
 
     assert status == "refused" and "profile statistics" in seen
@@ -224,7 +224,7 @@ def test_get_profile_is_refused_with_samples_shared_but_profiles_not(
     customers = table_of(roles, profiled)
 
     status, seen = use(
-        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_id=customers["id"]
+        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_ids=[customers["id"]]
     )
 
     assert status == "refused" and "profile statistics" in seen
@@ -238,11 +238,11 @@ def test_get_profile_gives_statistics_but_no_values_at_the_profiles_level(
     customers = table_of(roles, profiled)
 
     status, seen = use(
-        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_id=customers["id"]
+        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_ids=[customers["id"]]
     )
 
     assert status == "ok"
-    columns = {c["name"]: c for c in payload(seen)["columns"]}
+    columns = {c["name"]: c for c in payload(seen)[0]["columns"]}
     assert columns["cust_no"]["distinct_count"] == 3 and columns["cust_no"]["row_count"] == 3
     assert columns["branch_code"]["null_pct"] == 0
     for column in columns.values():
@@ -257,11 +257,11 @@ def test_get_profile_gives_top_values_min_and_max_only_at_the_samples_level(
     customers = table_of(roles, profiled)
 
     status, seen = use(
-        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_id=customers["id"]
+        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_ids=[customers["id"]]
     )
 
     assert status == "ok"
-    columns = {c["name"]: c for c in payload(seen)["columns"]}
+    columns = {c["name"]: c for c in payload(seen)[0]["columns"]}
     assert (columns["cust_no"]["min"], columns["cust_no"]["max"]) == ("1", "3")
     assert columns["branch_code"]["top_values"] == [
         {"value": "CAI", "count": 2},
@@ -277,11 +277,11 @@ def test_get_profile_never_sends_a_protected_column_beyond_its_name_and_category
     customers = table_of(roles, profiled)
 
     status, seen = use(
-        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_id=customers["id"]
+        roles, fake_llm, "get_profile", system_id=system_id(profiled), table_ids=[customers["id"]]
     )
 
     assert status == "ok"
-    columns = {c["name"]: c for c in payload(seen)["columns"]}
+    columns = {c["name"]: c for c in payload(seen)[0]["columns"]}
     for name in ("national_id", "full_name", "email", "phone"):
         assert set(columns[name]) == {"id", "name", "is_protected", "pii_category", "link"}
     assert columns["national_id"]["pii_category"] == "direct_identifier"
@@ -290,31 +290,22 @@ def test_get_profile_never_sends_a_protected_column_beyond_its_name_and_category
     assert "amira.hassan" not in everything
 
 
-def test_get_profile_of_one_column(roles, model, fake_llm, profiled):
-    level(roles, "samples")
+def test_get_profile_reads_several_tables_in_one_call(roles, model, fake_llm, profiled):
+    level(roles, "profiles")
     customers = table_of(roles, profiled)
-    columns = {c["name"]: c for c in customers["columns"]}
+    missing = str(uuid.uuid4())
 
-    _, seen = use(
+    status, seen = use(
         roles,
         fake_llm,
         "get_profile",
         system_id=system_id(profiled),
-        table_id=customers["id"],
-        column_id=columns["branch_code"]["id"],
-    )
-    _, protected = use(
-        roles,
-        fake_llm,
-        "get_profile",
-        system_id=system_id(profiled),
-        table_id=customers["id"],
-        column_id=columns["national_id"]["id"],
+        table_ids=[customers["id"], missing],
     )
 
-    assert [c["name"] for c in payload(seen)["columns"]] == ["branch_code"]
-    assert NATIONAL_ID not in protected
-    assert payload(protected)["columns"][0]["is_protected"] is True
+    first, second = payload(seen)
+    assert status == "ok" and first["table_id"] == customers["id"] and first["columns"]
+    assert second["table_id"] == missing and second["error"]["code"]
 
 
 # -- get_snapshot_diff ---------------------------------------------------------------------

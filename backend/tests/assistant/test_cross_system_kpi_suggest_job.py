@@ -245,7 +245,7 @@ def test_a_profile_call_reads_the_named_systems_profile(roles, model, fake_llm: 
         if t["name"] == "accounts"
     ]
     fake_llm.script(
-        Reply(tool_calls=(tool("get_profile", system_id=other, table_id=accounts["id"]),)),
+        Reply(tool_calls=(tool("get_profile", system_id=other, table_ids=[accounts["id"]]),)),
         Reply(text="Nothing new fits."),
     )
 

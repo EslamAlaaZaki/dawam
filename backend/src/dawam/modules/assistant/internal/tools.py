@@ -338,9 +338,12 @@ class _CompareObjects(BaseModel):
 
 class _GetProfile(BaseModel):
     system_id: uuid.UUID = Field(description=SYSTEM_ID)
-    table_id: uuid.UUID
-    column_id: uuid.UUID | None = Field(
-        default=None, description="Only this column; leave out for the whole table."
+    table_ids: list[uuid.UUID] = Field(
+        min_length=1,
+        max_length=GET_OBJECT_MAX,
+        description="The tables of this Source System to read, whole: one call for all the "
+        "tables you need. The result is a list in this order, each with its own error when "
+        "not found.",
     )
 
 
@@ -1174,8 +1177,9 @@ def _source_only(read: Any) -> Any:
         except ApiError as exc:
             if exc.status_code not in (404, 422):
                 raise
-            for name in ("system_id", "table_id", "column_id"):
-                given = getattr(args, name, None)
+            named = [(n, getattr(args, n, None)) for n in ("system_id", "table_id", "column_id")]
+            named += [("table_ids", given) for given in getattr(args, "table_ids", [])]
+            for name, given in named:
                 found = given and _ObjectReader(ctx, _GetObject(id=given))._find(
                     given, kpi_first=False
                 )
@@ -1802,18 +1806,37 @@ def _protected_categories(ctx: ToolContext, system_id: uuid.UUID) -> dict[uuid.U
 
 @_source_only
 def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
-    services = ctx.services
-    table = services.profiling.table_profile(
-        ctx.user, ctx.workspace_id, args.system_id, args.table_id
-    )
-    if args.column_id is not None and all(c.column_id != args.column_id for c in table.columns):
-        raise _not_found("Column")
+    """The whole profile of each table, in the order asked, each failure in place."""
     protected = _protected_categories(ctx, args.system_id)
+    results: list[Any] = []
+    for table_id in args.table_ids:
+        try:
+            table = ctx.services.profiling.table_profile(
+                ctx.user, ctx.workspace_id, args.system_id, table_id
+            )
+            results.append(_table_profile_view(ctx, args.system_id, table, protected))
+        except ApiError as exc:
+            message = exc.message
+            found = _ObjectReader(ctx, _GetObject(id=table_id))._find(table_id, kpi_first=False)
+            if found and found["object"] in _NOT_SOURCE:
+                message = (
+                    f"This is {_NOT_SOURCE[found['object']]}, not a Source System object. "
+                    "This tool reads source tables only: read it with get_object."
+                )
+            results.append({"table_id": table_id, "error": {"code": exc.code, "message": message}})
+        except Exception:  # one bad table never costs the others their answer
+            logger.exception("get_profile could not read %s", table_id)
+            failed = {"code": "read_failed", "message": "This table could not be read."}
+            results.append({"table_id": table_id, "error": failed})
+    return results
+
+
+def _table_profile_view(
+    ctx: ToolContext, system_id: uuid.UUID, table: Any, protected: dict[uuid.UUID, Any]
+) -> dict[str, Any]:
     values = ctx.policy.allows(DataSharingLevel.SAMPLES)
     columns: list[dict[str, Any]] = []
     for column in table.columns:
-        if args.column_id is not None and column.column_id != args.column_id:
-            continue
         if column.is_protected:
             found = protected.get(column.column_id)
             columns.append(
@@ -1822,7 +1845,7 @@ def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
                     "name": column.name,
                     "is_protected": True,
                     "pii_category": found.pii_category if found else None,
-                    "link": _link(args.system_id, "column", column.column_id, table.table_id),
+                    "link": _link(system_id, "column", column.column_id, table.table_id),
                 }
             )
             continue
@@ -1833,7 +1856,7 @@ def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
             "data_type": column.data_type,
             "is_protected": False,
             "profiled": profile is not None,
-            "link": _link(args.system_id, "column", column.column_id, table.table_id),
+            "link": _link(system_id, "column", column.column_id, table.table_id),
         }
         if profile is not None:
             view.update(
@@ -1855,7 +1878,7 @@ def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
         "name": table.name,
         "row_count": table.row_count,
         "profiled_at": table.profiled_at.isoformat() if table.profiled_at else None,
-        "link": _link(args.system_id, "table", table.table_id),
+        "link": _link(system_id, "table", table.table_id),
         "columns": columns,
     }
 
@@ -3849,9 +3872,9 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_profile",
-        "Read a source table's or column's profile statistics (source objects only; get_object "
-        "reads Data Warehouse objects) (null share, distinct count, lengths, "
-        "patterns). Most frequent values, min and max come only when the Workspace shares "
+        "Read the profile statistics of one or more source tables, whole, in one call (source "
+        "objects only; get_object reads Data Warehouse objects) (null share, distinct count, "
+        "lengths, patterns). Most frequent values, min and max come only when the Workspace shares "
         "samples. A Protected Column is given by name and PII category only.",
         _GetProfile,
         "read",

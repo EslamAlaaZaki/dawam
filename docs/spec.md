@@ -719,7 +719,7 @@ Disabled checks are excluded from the formula and listed separately with their r
 |---|---|---|
 | `search_workspace` | read | Find source and DW tables, columns and routines by name, tag or description |
 | `get_object` | read | Read a table, column, routine, KPI, mapping or file with its details |
-| `get_profile` | read | Profile statistics for a table or column; top-N values and min/max only at the *sample rows* level, never for protected columns |
+| `get_profile` | read | Profile statistics for one or more tables of a Source System in one call (whole tables, not single columns); top-N values and min/max only at the *sample rows* level, never for protected columns |
 | `explore_graph` | read | Upstream/downstream lineage for a node |
 | `get_snapshot_diff` | read | Changes between Snapshots |
 | `get_score` | read | Current score, failed checks and fix hints |
