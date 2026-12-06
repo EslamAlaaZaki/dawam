@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import EllipsisType
 from typing import Any
 
 import sqlalchemy as sa
@@ -44,7 +45,6 @@ from .links import (
     drop_links,
     link_ids,
     restore_links,
-    schema_version,
     validate_formula,
     write_links,
 )
@@ -1214,6 +1214,7 @@ class KpiService:
         not_computable_note: str | None = None,
         not_computable_reason: str | None = None,
         not_computable_tables: Sequence[str] = (),
+        formula_sql: str | EllipsisType | None = ...,
         decision: str = "edited",
         check: Callable[[Session, KpiRecord], None] | None = None,
     ) -> KpiLinks:
@@ -1225,7 +1226,9 @@ class KpiService:
         columns or without a reason is 422 ``invalid_kpi_link``. A stale ``version`` is 409
         ``version_conflict``; 404 ``not_set_up`` without a Data Warehouse; 422
         ``invalid_kpi_link``. Saving settles the KPI's waiting Auto-link suggestion, audited as
-        ``decision`` (``accepted`` when the suggestion itself was saved). ``check`` runs in
+        ``decision`` (``accepted`` when the suggestion itself was saved). A ``formula_sql``
+        (``...``: left as it is; ``None`` or empty clears it) is saved in the same
+        transaction, checked as ``PATCH`` checks it (422 ``invalid_kpi``). ``check`` runs in
         the save's transaction once the KPI is locked, before anything else: it may refuse
         with an ``ApiError``."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
@@ -1259,9 +1262,13 @@ class KpiService:
             note = (not_computable_note or "").strip() or None if not_computable else None
             reason = not_computable_reason if not_computable else None
             tables = list(not_computable_tables) if reason == "needs_redesign" else []
-            fingerprint = schema_version(read_schema(db, workspace_id))
+            sql: str | EllipsisType | None = ...
+            if formula_sql is not ...:
+                sql = _clean_sql(formula_sql)
+                if sql is not None:
+                    validate_formula(read_schema(db, workspace_id), sql)
             change = self._apply_links(
-                db, user, record, columns, not_computable, note, reason, tables, fingerprint
+                db, user, record, columns, not_computable, note, reason, tables, sql
             )
             self._settle_link_suggestion(db, user, record, decision)
             return KpiLinks(
@@ -1456,10 +1463,10 @@ class KpiService:
         note: str | None = None,
         reason: str | None = None,
         tables: Sequence[str] = (),
-        fingerprint: str | None = None,
+        sql: str | EllipsisType | None = ...,
     ) -> bool:
-        """Store the links, or the mark that replaces them, on the locked ``record`` and
-        audit the change; ``False`` if there was none."""
+        """Store the links, or the mark that replaces them, and the Formula SQL unless it is
+        ``...``, on the locked ``record`` and audit the change; ``False`` if there was none."""
         old = sorted(str(i) for i in link_ids(db, record.id))
         new = sorted(str(c.id) for c in columns)
         was_marked = record.not_computable_at is not None
@@ -1478,8 +1485,10 @@ class KpiService:
                 "not_computable_reason": reason,
                 "not_computable_tables": list(tables),
             }
+        if sql is not ... and sql != record.formula_sql:
+            old_fields["formula_sql"] = record.formula_sql
+            new_fields["formula_sql"] = sql
         if old_fields == new_fields:
-            record.checked_fingerprint = fingerprint  # saved again against the current model
             return False
         if old != new:
             write_links(db, record.id, [c.id for c in columns])
@@ -1491,7 +1500,8 @@ class KpiService:
         record.not_computable_note = note
         record.not_computable_reason = reason
         record.not_computable_tables = list(tables)
-        record.checked_fingerprint = fingerprint
+        if "formula_sql" in new_fields:
+            record.formula_sql = new_fields["formula_sql"]
         record.version += 1
         record.updated_at = now
         db.flush()
@@ -1505,7 +1515,8 @@ class KpiService:
             new=new_fields,
             at=now,
         )
-        self._record_activity(db, user, "kpi.edited", record, details={"fields": ["links"]})
+        fields = ["links"] + (["formula_sql"] if "formula_sql" in new_fields else [])
+        self._record_activity(db, user, "kpi.edited", record, details={"fields": fields})
         return True
 
     def _load_visible(

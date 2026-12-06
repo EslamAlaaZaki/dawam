@@ -524,6 +524,11 @@ class SetKpiLinksRequest(BaseModel):
         "System; Core or Mart needs a redesign) or `not_in_sources`. Required with "
         "`not_computable` (422).",
     )
+    formula_sql: FormulaSql | None = Field(
+        default=None,
+        description="The KPI's Formula SQL, saved with the links in one transaction (null or "
+        "empty clears it); leave out to keep it as it is. Checked as `PATCH` checks it.",
+    )
 
 
 @router.get("/{kpi_id}/links", operation_id="getKpiLinks")
@@ -557,6 +562,7 @@ def set_links(
             not_computable=body.not_computable,
             not_computable_note=body.not_computable_note,
             not_computable_reason=body.not_computable_reason,
+            formula_sql=body.formula_sql if "formula_sql" in body.model_fields_set else ...,
         )
     )
 

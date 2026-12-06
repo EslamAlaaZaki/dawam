@@ -37,6 +37,10 @@ model = test_chat.model  # the assistant's model (a fixture)
 warehouse = test_kpi_links.model  # a Data Warehouse with Core and Mart tables (a fixture)
 
 
+AMOUNT_SQL = "SELECT SUM(amount) AS total FROM fact_loan"
+AMOUNT_M_SQL = "SELECT SUM(amount_m) AS total FROM mart_loan"
+
+
 def base(roles: RoleClients) -> str:
     return f"/api/v1/workspaces/{roles.workspace_id}"
 
@@ -108,7 +112,7 @@ def job(roles: RoleClients) -> dict[str, Any]:
     return roles.client("editor").get(f"{base(roles)}/kpi-auto-link").json()["job"]
 
 
-def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
+def test_unlinked_picks_kpis_without_links_and_invalid_answers_are_dropped(
     roles, model, warehouse, fake_llm: FakeAdapter, app
 ):
     total = created(roles, name="Total loans", definition="Sum of loan amounts")
@@ -119,7 +123,11 @@ def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
     core_amount = warehouse["amount"]["id"]
     answer(
         fake_llm,
-        {"kpi_id": total["id"], "columns": [warehouse["amount_m"]["id"]]},
+        {
+            "kpi_id": total["id"],
+            "columns": [warehouse["amount_m"]["id"]],
+            "formula_sql": AMOUNT_M_SQL,
+        },
         {
             "kpi_id": mix["id"],
             "cannot_compute": "Needs the write-off amount",
@@ -130,7 +138,7 @@ def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
         {"kpi_id": str(uuid.uuid4()), "columns": [core_amount]},
     )
 
-    started = start(roles)
+    started = start(roles, {"scope": "unlinked"})
 
     assert started.status_code == 202, started.text
     prompt = " ".join(m.content or "" for m in fake_llm.calls[-1].messages)
@@ -140,7 +148,7 @@ def test_all_picks_kpis_without_links_and_invalid_answers_are_dropped(
     system = fake_llm.calls[-1].messages[0].content or ""
     assert "never answer `cannot_compute` just because Mart lacks a" in system
     job = roles.client("editor").get(f"{base(roles)}/kpi-auto-link").json()["job"]
-    assert job["status"] == "succeeded" and job["scope"] == "all"
+    assert job["status"] == "succeeded" and job["scope"] == "unlinked"
     assert (job["linked"], job["cannot_compute"], job["skipped"]) == (1, 1, 2)
     assert len(fake_llm.calls) == 1  # unknown ids can't be sent back: no fix round
     shown = waiting(roles)
@@ -219,7 +227,7 @@ def test_a_fix_round_can_link_and_an_empty_one_withdraws_and_a_clean_run_clears(
     answer(fake_llm)  # neither KPI answered
     answer(
         fake_llm,
-        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]},
+        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]], "formula_sql": AMOUNT_SQL},
         {"kpi_id": mix["id"], "columns": ["bad"]},
     )
     answer(fake_llm, {"kpi_id": mix["id"], "columns": ["bad"]})  # the same: skipped for good
@@ -244,7 +252,10 @@ def test_one_kpi_run_replaces_only_its_skipped_row(roles, model, warehouse, fake
     start(roles)
     assert {t for t, _ in skipped(roles)} == {"Total loans", "Loan mix"}
 
-    answer(fake_llm, {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]})
+    answer(
+        fake_llm,
+        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]], "formula_sql": AMOUNT_SQL},
+    )
     assert start(roles, {"kpi_id": total["id"]}).status_code == 202
 
     assert list(waiting(roles)) == ["Total loans"]
@@ -288,63 +299,14 @@ def test_all_overwrites_every_waiting_suggestion(roles, model, warehouse, fake_l
     answer(fake_llm, {"kpi_id": mix["id"], "cannot_compute": "Needs the write-off amount"})
     start(roles)
 
-    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
+    answer(
+        fake_llm,
+        {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]], "formula_sql": AMOUNT_SQL},
+    )
     start(roles)  # the suggestion is current, and is read again anyway
 
     assert len(fake_llm.calls) == 2
     assert [c["column_name"] for c in waiting(roles)["Loan mix"]["columns"]] == ["amount"]
-
-
-def test_all_reads_a_linked_kpi_again_after_a_model_change_and_stores_only_changes(
-    roles, model, warehouse, fake_llm: FakeAdapter
-):
-    total = created(roles, name="Total loans")
-    amount = warehouse["amount"]["id"]
-    assert test_kpi_links.put_links(roles, total, [amount]).status_code == 200
-    start(roles)
-    assert fake_llm.calls == []  # linked against the current model
-
-    test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
-    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount]})
-    start(roles)
-
-    assert len(fake_llm.calls) == 1
-    assert waiting(roles) == {}  # same columns: nothing stored
-    start(roles)
-    assert len(fake_llm.calls) == 1  # and checked against this model
-
-    test_kpi_links.column(roles, warehouse["core"]["id"], "fee2", "measure", additivity="additive")
-    answer(fake_llm, {"kpi_id": total["id"], "columns": [warehouse["amount_m"]["id"]]})
-    start(roles)
-
-    shown = waiting(roles)["Total loans"]
-    assert [c["column_name"] for c in shown["columns"]] == ["amount_m"]
-    assert [c["column_name"] for c in shown["current_columns"]] == ["amount"]
-
-
-def test_all_reads_a_marked_kpi_again_once_the_model_changed(
-    roles, model, warehouse, fake_llm: FakeAdapter
-):
-    mix = created(roles, name="Loan mix")
-    assert (
-        test_kpi_links.put_mark(roles, mix, "No data", reason="not_in_sources").status_code == 200
-    )
-    start(roles)
-    assert fake_llm.calls == []  # marked against the current model
-
-    test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
-    answer(fake_llm, {"kpi_id": mix["id"], "columns": [warehouse["amount"]["id"]]})
-    start(roles)
-
-    assert len(fake_llm.calls) == 1
-    marked = roles.client("editor").get(f"{kpis_path(roles)}/{mix['id']}/links").json()
-    assert marked["not_computable"] is True  # the mark stays until the suggestion is accepted
-    assert list(waiting(roles)) == ["Loan mix"]
-    # rejected: not asked again until the model changes once more
-    rejected = roles.client("editor").delete(f"{base(roles)}/kpi-link-suggestions/{mix['id']}")
-    assert rejected.status_code == 204
-    start(roles)
-    assert len(fake_llm.calls) == 1
 
 
 def test_accept_saves_links_or_the_mark_and_accept_all_skips_out_of_date_ones(
@@ -372,7 +334,11 @@ def test_accept_saves_links_or_the_mark_and_accept_all_skips_out_of_date_ones(
     # an unrelated model change leaves it as it is
     test_kpi_links.column(roles, warehouse["core"]["id"], "fee", "measure", additivity="additive")
     assert waiting(roles)["Loan mix"]["out_of_date"] is None
-    assert editor.post(f"{path}/accept-all").json() == {"accepted": 1, "skipped": 0}
+    assert editor.post(f"{path}/accept-all").json() == {
+        "accepted": 1,
+        "skipped": 0,
+        "needs_sql_fix": 0,
+    }
 
 
 def test_a_suggestion_goes_out_of_date_on_read_and_accepting_it_is_409(
@@ -415,7 +381,11 @@ def test_a_suggestion_goes_out_of_date_on_read_and_accepting_it_is_409(
         refused = editor.post(f"{path}/{kpi['id']}/accept", json={"version": kpi["version"]})
         assert refused.status_code == 409
         assert refused.json()["error"]["code"] == "suggestion_stale"
-    assert editor.post(f"{path}/accept-all").json() == {"accepted": 0, "skipped": 3}
+    assert editor.post(f"{path}/accept-all").json() == {
+        "accepted": 0,
+        "skipped": 3,
+        "needs_sql_fix": 0,
+    }
     assert editor.delete(f"{path}/{deleted['id']}").status_code == 204
 
 
@@ -438,7 +408,7 @@ def test_accept_all_and_the_mark(roles, model, warehouse, fake_llm: FakeAdapter,
 
     done = editor.post(f"{base(roles)}/kpi-link-suggestions/accept-all")
 
-    assert done.json() == {"accepted": 2, "skipped": 0}
+    assert done.json() == {"accepted": 2, "skipped": 0, "needs_sql_fix": 0}
     marked = editor.get(f"{kpis_path(roles)}/{mix['id']}/links").json()
     assert marked["not_computable"] is True
     assert marked["not_computable_note"] == "Needs the write-off amount"
@@ -463,7 +433,7 @@ def test_accept_all_for_one_source_system(roles, model, warehouse, fake_llm: Fak
         f"{base(roles)}/kpi-link-suggestions/accept-all", params={"source_system_id": cbs}
     )
 
-    assert done.json() == {"accepted": 1, "skipped": 0}
+    assert done.json() == {"accepted": 1, "skipped": 0, "needs_sql_fix": 0}
     assert list(waiting(roles)) == ["Loan mix"]
 
 
@@ -517,7 +487,7 @@ def test_a_core_column_a_mart_column_reads_is_still_a_valid_link(
     total = created(roles, name="Total loans")
     mix = created(roles, name="Loan mix")
     amount = warehouse["amount"]["id"]
-    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount]})
+    answer(fake_llm, {"kpi_id": total["id"], "columns": [amount], "formula_sql": AMOUNT_SQL})
     start(roles)
     with Session(app.state.engine) as db, db.begin():  # a Mart column now reads Core's amount
         db.add(
@@ -532,7 +502,7 @@ def test_a_core_column_a_mart_column_reads_is_still_a_valid_link(
 
     # The Mart total may lack the KPI's breakdown, so the Core link stays valid.
     assert waiting(roles)["Total loans"]["out_of_date"] is None
-    answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount]})
+    answer(fake_llm, {"kpi_id": mix["id"], "columns": [amount], "formula_sql": AMOUNT_SQL})
     assert start(roles, {"kpi_id": mix["id"]}).status_code == 202
     assert skipped(roles) == []
     assert set(waiting(roles)) == {"Total loans", "Loan mix"}

@@ -8,9 +8,9 @@ off drops the cards and the Markdown answer stands alone. The cards travel in th
 a fenced ``dawam-kpis`` block, which the web app draws.
 
 The Auto-link job asks for one JSON answer per KPI under ``AUTO_LINK_SCHEMA`` (the columns to
-link, or what the model lacks to compute it); ``parse_auto_link`` validates it the same way,
-except that ids are only strings there: the job skips one KPI for a malformed id instead of
-losing the whole reply.
+link with the Formula SQL that reads them, what the model lacks to compute it, or ``keep``);
+``parse_auto_link`` validates it the same way, except that ids are only strings there: the
+job skips one KPI for a malformed id instead of losing the whole reply.
 """
 
 from __future__ import annotations
@@ -113,6 +113,8 @@ AUTO_LINK_SCHEMA: dict[str, Any] = {
                         "maxItems": 50,
                         "items": {"type": "string", "maxLength": 200},
                     },
+                    "formula_sql": {"type": "string", "maxLength": 20000},
+                    "keep": {"type": "boolean"},
                 },
                 "required": ["kpi_id"],
                 "additionalProperties": False,
@@ -134,8 +136,9 @@ _AUTO_LINK_READ = _without_formats(AUTO_LINK_SCHEMA)
 
 
 def parse_auto_link(reply: str) -> list[dict[str, Any]] | None:
-    """The answers in a model's JSON ``reply`` (each with ``kpi_id`` and ``columns`` or
-    ``cannot_compute`` with ``reason``), or ``None`` when it is not valid."""
+    """The answers in a model's JSON ``reply`` (each with ``kpi_id`` and ``columns`` with
+    ``formula_sql``, ``cannot_compute`` with ``reason``, or ``keep``), or ``None`` when it is
+    not valid."""
     if len(reply) > MAX_REPLY_CHARS:
         return None
     try:

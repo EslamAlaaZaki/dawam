@@ -106,10 +106,6 @@ class KpiRecord(Base):
         JSONB, default=list, server_default=sa.text("'[]'")
     )
     """The Staging table names that hold the data, with ``needs_redesign``."""
-    checked_fingerprint: Mapped[str | None] = mapped_column(sa.String(64))
-    """The DW Schema's fingerprint (``schema_version``) when the KPI's links or mark were saved
-    (or a re-check suggestion was rejected); Auto-link reads a linked or marked KPI again once
-    the schema differs. ``None`` on an older row: read as changed."""
     not_computable_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     """When someone marked the KPI as one the model can't compute yet; ``None``: not marked.
     A marked KPI has no links, and saving links clears the mark."""
@@ -183,9 +179,14 @@ class KpiLinkSuggestionRecord(Base):
         JSONB, default=list, server_default=sa.text("'[]'")
     )
     """The Staging table names that hold the data, with ``needs_redesign``."""
+    formula_sql: Mapped[str | None] = mapped_column(sa.Text)
+    """The Formula SQL to save with the links, checked against them; ``None`` keeps the KPI's
+    own (none was suggested, it failed its checks, or it is the same)."""
+    kpi_formula_sql: Mapped[str | None] = mapped_column(sa.Text)
+    """The KPI's Formula SQL when it was suggested: a change makes the suggestion out of
+    date."""
     job_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
     """The Auto-link job that made the suggestion."""
     schema_version: Mapped[str] = mapped_column(sa.String(64))
-    """A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made;
-    rejecting it marks the KPI as checked against that schema."""
+    """A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "f2b6d8a4c917"
+  "a3c7e9b2d518"
  ],
  "modules": [
   {
@@ -9048,7 +9048,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "schema_version",
      "app_default": null,
-     "description": "A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made;\nrejecting it marks the KPI as checked against that schema.",
+     "description": "A fingerprint of the DW Schema (Core and Mart tables and columns) when it was made.",
      "pk": false,
      "fk": []
     },
@@ -9109,6 +9109,36 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "column_names",
      "app_default": "dict()",
      "description": "Each linked column's ``table.column`` when it was suggested: a renamed one makes the\nsuggestion out of date.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "formula_sql",
+     "type": "text",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "formula_sql",
+     "app_default": null,
+     "description": "The Formula SQL to save with the links, checked against them; ``None`` keeps the KPI's\nown (none was suggested, it failed its checks, or it is the same).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "kpi_formula_sql",
+     "type": "text",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "kpi_formula_sql",
+     "app_default": null,
+     "description": "The KPI's Formula SQL when it was suggested: a change makes the suggestion out of\ndate.",
      "pk": false,
      "fk": []
     }
@@ -9939,21 +9969,6 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "not_computable_tables",
      "app_default": "list()",
      "description": "The Staging table names that hold the data, with ``needs_redesign``.",
-     "pk": false,
-     "fk": []
-    },
-    {
-     "name": "checked_fingerprint",
-     "type": "character varying(64)",
-     "nullable": true,
-     "default": null,
-     "identity": null,
-     "generated": null,
-     "enum": null,
-     "in_orm": true,
-     "attribute": "checked_fingerprint",
-     "app_default": null,
-     "description": "The DW Schema's fingerprint (``schema_version``) when the KPI's links or mark were saved\n(or a re-check suggestion was rejected); Auto-link reads a linked or marked KPI again once\nthe schema differs. ``None`` on an older row: read as changed.",
      "pk": false,
      "fk": []
     }

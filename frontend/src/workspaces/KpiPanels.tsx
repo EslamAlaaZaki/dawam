@@ -74,6 +74,7 @@ import {
 } from "./KpiLinksPanel";
 import {
   AutoLinkButton,
+  AutoLinkKpisButton,
   AutoLinkStatusBar,
   LinkSuggestionsTab,
   SuggestionBlock,
@@ -696,11 +697,10 @@ export function KpiCatalog({
           )}
         </div>
         {autoLinkOn && (
-          <AutoLinkButton
+          // The job reads the whole Workspace: only the Data Warehouse page lists every KPI.
+          <AutoLinkKpisButton
             auto={auto}
-            kpiId={null}
-            label="Auto-link KPIs"
-            onOpenSuggestions={openSuggestions}
+            kpis={workspaceWide ? catalog : null}
           />
         )}
         {canEdit && canSee && (scope.systemId || workspaceWide) && (
@@ -729,6 +729,7 @@ export function KpiCatalog({
           <AutoLinkStatusBar
             auto={auto}
             kpis={catalog}
+            wholeWorkspace={workspaceWide}
             onOpenSuggestions={openSuggestions}
           />
         )}

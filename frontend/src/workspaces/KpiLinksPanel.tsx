@@ -12,6 +12,7 @@ import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { toast } from "../components/ui/sonner";
+import { Textarea } from "../components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { ErrorText, monoClasses } from "./parts";
@@ -168,7 +169,8 @@ export function LinkedColumns({
   );
 }
 
-/** Edit links mode: the body (tick box and picker) and the footer (count, Cancel, Save). */
+/** Edit links mode: the body (tick box, picker and Formula SQL box) and the footer (count,
+ * Cancel, Save). The links and the SQL save together. */
 export function EditLinks({
   workspaceId,
   kpi,
@@ -200,6 +202,7 @@ export function EditLinks({
     () => new Set(links.map((link) => link.dw_column_id)),
   );
   const [query, setQuery] = useState("");
+  const [sql, setSql] = useState(suggestion?.formula_sql ?? kpi.formula_sql ?? "");
 
   // Links the picker does not list (a system column, a Core column behind a Mart one) stay
   // on save unless unticked here.
@@ -239,6 +242,10 @@ export function EditLinks({
         not_computable: marked,
         not_computable_note: marked ? note.trim() || null : null,
         not_computable_reason: marked ? reason : null,
+        // Sent only when changed: the KPI's own SQL stays otherwise.
+        ...(!marked && sql.trim() !== (kpi.formula_sql ?? "").trim()
+          ? { formula_sql: sql.trim() || null }
+          : {}),
       },
       {
         onSuccess: () => {
@@ -257,6 +264,17 @@ export function EditLinks({
   return (
     <>
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+        {suggestion && (
+          <p className="m-0 text-sm text-muted-foreground">
+            Pre-filled from the suggestion. Saving settles it.
+          </p>
+        )}
+        {suggestion?.sql_fix_needed && (
+          <p className="m-0 rounded-md bg-warning-subtle px-2.5 py-2 text-sm text-warning-strong">
+            The current Formula SQL reads the old columns. Update it to read the new links before
+            you save.
+          </p>
+        )}
         <div className="flex items-center gap-2">
           <Checkbox
             id="kpi-not-computable"
@@ -363,6 +381,25 @@ export function EditLinks({
             </div>
           )}
         </fieldset>
+        {!marked && (
+          <section className="flex flex-col gap-1.5">
+            <Label htmlFor="kpi-formula-sql" className="text-xs font-medium text-subtle-foreground">
+              Formula SQL
+            </Label>
+            <Textarea
+              id="kpi-formula-sql"
+              rows={7}
+              spellCheck={false}
+              className={cn(monoClasses, "resize-y text-xs")}
+              value={sql}
+              onChange={(event) => setSql(event.target.value)}
+            />
+            <p className="m-0 text-xs text-subtle-foreground">
+              One SELECT on Core and Mart. It should read exactly the linked columns. When you save,
+              DAWAM checks that it parses and that its columns exist.
+            </p>
+          </section>
+        )}
         {save.error && <ErrorText>{conflict ? RELOAD_MESSAGE : save.error.message}</ErrorText>}
       </div>
       <footer className="flex items-center gap-2 border-t border-border px-5 py-3">
@@ -373,7 +410,7 @@ export function EditLinks({
         <Button type="button" variant="primary" disabled={save.isPending || (marked && reason === null)}
           onClick={onSave}
         >
-          Save
+          {marked ? "Save" : "Save links and SQL"}
         </Button>
       </footer>
     </>
