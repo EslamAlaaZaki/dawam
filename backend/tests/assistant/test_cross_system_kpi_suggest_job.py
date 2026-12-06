@@ -14,7 +14,7 @@ import uuid
 from dataclasses import replace
 from typing import Any
 
-from dawam.modules.assistant import KPI_SUGGEST_JOB
+from dawam.modules.assistant import KPI_SUGGEST_JOB, kpi_suggestions
 from dawam.modules.assistant.kpi_suggestions import DW_JOB_PROMPT
 from dawam.modules.jobs import InlineJobRunner, JobService, QueuedJobRunner
 from dawam.modules.kpis import KpiService, KpiSuggestion
@@ -234,6 +234,28 @@ def test_profiles_are_offered_per_system_only_when_the_workspace_shares_them(
     # The model names the Source System, as for the other lookups.
     assert "system_id" in offered["get_profile"].parameters["properties"]
     assert "get_profile" in DW_JOB_PROMPT
+
+
+def spy_on_the_cap(monkeypatch) -> list[int]:
+    caps: list[int] = []
+    real = kpi_suggestions.run_agent
+
+    def run_agent(*args: Any, **kwargs: Any) -> Any:
+        caps.append(kwargs["max_tool_calls"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(kpi_suggestions, "run_agent", run_agent)
+    return caps
+
+
+def test_the_cross_system_job_gets_80_tool_calls(roles, model, fake_llm: FakeAdapter, monkeypatch):
+    crm(roles, extracted=True)
+    caps = spy_on_the_cap(monkeypatch)
+    fake_llm.script(Reply(text="Nothing new fits."))
+
+    run(roles)
+
+    assert caps == [80]
 
 
 def test_a_profile_call_reads_the_named_systems_profile(roles, model, fake_llm: FakeAdapter):

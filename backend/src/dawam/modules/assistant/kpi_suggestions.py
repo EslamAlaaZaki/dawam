@@ -53,8 +53,10 @@ from .internal.tools import (
 )
 
 KPI_SUGGEST_JOB = "kpi_suggest"
-MAX_TOOL_CALLS = 40
-"""A suggestion job reads a few tables and suggests once: far below an assistant job's cap."""
+MAX_TOOL_CALLS = 60
+"""A per-system suggestion job reads a few tables and suggests once: below a job cap."""
+DW_MAX_TOOL_CALLS = 80
+"""A cross-system job reads several systems and their profiles first, so it gets more."""
 MAX_LISTED_TABLES = 300
 """Tables named in the task; the model finds the others with ``search_workspace``."""
 ACTIVE = ("queued", "running", "paused")
@@ -246,7 +248,7 @@ class KpiSuggestionJobs:
         tools: ToolRegistry,
         users: Callable[[uuid.UUID], User | None],
         timer: Callable[[], float] = time.monotonic,
-        max_tool_calls: int = MAX_TOOL_CALLS,
+        max_tool_calls: int | None = None,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
@@ -256,7 +258,7 @@ class KpiSuggestionJobs:
         self._services = tools.services
         self._users = users
         self._timer = timer
-        self._cap = max_tool_calls
+        self._cap = max_tool_calls  # ``None``: the scope's own cap
 
     def start(self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID) -> Job:
         """Queue a job that suggests KPIs for one Source System (owners and editors who may
@@ -368,13 +370,14 @@ class KpiSuggestionJobs:
         tools = ScopedKpiTools(bound, system_id)
         finished = Finished("completed", "", [], 0, 0)
         calls = 0
+        cap = self._cap or (DW_MAX_TOOL_CALLS if dw else MAX_TOOL_CALLS)
         try:
             for event in run_agent(
                 gateway,
                 tools,
                 system=SYSTEM_PROMPT + prompt + today_line(),
                 history=[Message("user", task)],
-                max_tool_calls=self._cap,
+                max_tool_calls=cap,
                 is_cancelled=lambda: ctx.cancelled,
                 timer=self._timer,
                 delta_poll_seconds=STOP_POLL_SECONDS,
@@ -382,7 +385,7 @@ class KpiSuggestionJobs:
                 if isinstance(event, ToolFinished):
                     calls += 1
                     ctx.log(call_line(event.call))
-                    ctx.progress(min(95, calls * 100 // self._cap))
+                    ctx.progress(min(95, calls * 100 // cap))
                 elif isinstance(event, Finished):
                     finished = event
                     break
