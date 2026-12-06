@@ -27,6 +27,7 @@ from tests.assistant.test_source_tools import level
 from tests.authz.matrix import _OneTableSource, snapshot_id, system_id
 from tests.kpis.test_kpi_links import column, dw, table
 from tests.roles import RoleClients
+from tests.sources.test_schema_browser import schema
 
 model = test_chat.model
 settings = test_chat.settings
@@ -233,6 +234,25 @@ def test_profiles_are_offered_per_system_only_when_the_workspace_shares_them(
     # The model names the Source System, as for the other lookups.
     assert "system_id" in offered["get_profile"].parameters["properties"]
     assert "get_profile" in DW_JOB_PROMPT
+
+
+def test_a_profile_call_reads_the_named_systems_profile(roles, model, fake_llm: FakeAdapter):
+    other = crm(roles, extracted=True)
+    level(roles, "profiles")
+    [accounts] = [
+        t
+        for t in schema(roles, f"{systems_path(roles)}/{other}")["tables"]
+        if t["name"] == "accounts"
+    ]
+    fake_llm.script(
+        Reply(tool_calls=(tool("get_profile", system_id=other, table_id=accounts["id"]),)),
+        Reply(text="Nothing new fits."),
+    )
+
+    run(roles)
+
+    seen = fake_llm.calls[1].messages[-1].content or ""
+    assert accounts["id"] in seen and "is_protected" in seen
 
 
 def test_without_a_dw_model_suggestions_are_words_only(roles, model, fake_llm: FakeAdapter):

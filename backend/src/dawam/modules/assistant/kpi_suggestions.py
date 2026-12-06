@@ -73,7 +73,7 @@ DW_LOOKUPS = frozenset(
         "search_documents",
     }
 )
-"""At Data Warehouse scope: a summary of each Source System and its column profiles, any
+"""At Data Warehouse scope: a summary of each Source System and its column profiles, for any
 system (the model names it)."""
 SUGGEST = "suggest_kpis"
 MAX_FIX_ROUNDS = 2
