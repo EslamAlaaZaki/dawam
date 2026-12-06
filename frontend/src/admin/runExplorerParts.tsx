@@ -124,7 +124,6 @@ export function useRowSheet() {
 export const rowClasses =
   "cursor-pointer outline-none focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset data-[state=selected]:bg-primary-subtle";
 
-/** The sheet's header: the title with a badge, the id under it, and a close button. */
 /** A ghost icon button that refetches in place; the icon spins while it fetches. */
 export function RefreshButton({
   fetching,
@@ -145,6 +144,7 @@ export function RefreshButton({
   );
 }
 
+/** The sheet's header: the title with a badge, the id under it, and a close button. */
 export function SheetHeader({
   title,
   badge,
