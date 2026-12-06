@@ -619,6 +619,10 @@ describe("Auto-link on the KPIs page", () => {
     expect(item).toHaveTextContent(
       /^All KPIsRe-checks every KPI: links, marks and Formula SQL. Slowest.$/,
     );
+    fireEvent.click(item);
+    expect(
+      await screen.findByText("Auto-linking all KPIs…"),
+    ).toBeInTheDocument();
   });
 
   it("shows Change SQL with the whole current SQL, then the whole proposed SQL", async () => {

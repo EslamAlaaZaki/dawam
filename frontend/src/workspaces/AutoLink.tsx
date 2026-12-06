@@ -316,10 +316,13 @@ function markSeen(jobId: string): void {
 export function AutoLinkStatusBar({
   auto,
   kpis,
+  wholeWorkspace = true,
   onOpenSuggestions,
 }: {
   auto: AutoLink;
   kpis: readonly Kpi[];
+  /** `kpis` are every KPI of the Workspace; otherwise a run's title names no number. */
+  wholeWorkspace?: boolean;
   onOpenSuggestions: () => void;
 }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -333,12 +336,21 @@ export function AutoLinkStatusBar({
       job.scope === "kpi"
         ? 1
         : kpis.filter((k) => inScope(k, job.scope as AutoLinkScope)).length;
-    const title = {
-      all: `Auto-linking all ${plural(reads, "KPI", "KPIs")}…`,
-      unlinked: `Auto-linking ${reads} unlinked ${reads === 1 ? "KPI" : "KPIs"}…`,
-      without_sql: `Drafting Formula SQL for ${plural(reads, "KPI", "KPIs")} without SQL…`,
-      kpi: `Auto-linking ${name}…`,
-    }[job.scope];
+    const title = (
+      wholeWorkspace
+        ? {
+            all: `Auto-linking all ${plural(reads, "KPI", "KPIs")}…`,
+            unlinked: `Auto-linking ${reads} unlinked ${reads === 1 ? "KPI" : "KPIs"}…`,
+            without_sql: `Drafting Formula SQL for ${plural(reads, "KPI", "KPIs")} without SQL…`,
+            kpi: `Auto-linking ${name}…`,
+          }
+        : {
+            all: "Auto-linking all KPIs…",
+            unlinked: "Auto-linking unlinked KPIs…",
+            without_sql: "Drafting Formula SQL for KPIs without SQL…",
+            kpi: `Auto-linking ${name}…`,
+          }
+    )[job.scope];
     return (
       <StatusBar tone="running">
         <Loader2

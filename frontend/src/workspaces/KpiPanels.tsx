@@ -729,6 +729,7 @@ export function KpiCatalog({
           <AutoLinkStatusBar
             auto={auto}
             kpis={catalog}
+            wholeWorkspace={workspaceWide}
             onOpenSuggestions={openSuggestions}
           />
         )}
