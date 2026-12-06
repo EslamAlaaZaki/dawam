@@ -19,7 +19,9 @@ An answer that can't be kept is skipped with the reason, and a KPI with one bad 
 skipped whole (#702): a malformed id, a KPI not in the KPIs tab, a missing column, one that
 isn't in Core or Mart or that ``check_links`` refuses, no columns and no note, a ``keep`` for a
 KPI that lacks links or Formula SQL, a KPI the reply left out, or a reply that isn't readable.
-Formula SQL that fails its checks is skipped too, while its links are kept. The skipped KPIs
+Links with no measure for a KPI that links one now are skipped too (#714: counting rows
+must not replace a measure). Formula SQL that fails its checks is skipped too, while its links
+are kept. The skipped KPIs
 go back to the model, with their reasons, for at most ``MAX_FIX_ROUNDS`` rounds per batch; it
 stops early when nothing is skipped or a round skips the same again. A KPI left out of a fix
 round is withdrawn. What is still skipped becomes the Link suggestions tab's Skipped list
@@ -97,6 +99,7 @@ column it filters or groups by, a date key too, is a link. An answer with column
 (`:name`, `?`, `@p`, `$1`); a KPI over time groups by its date key instead of filtering on a \
 parameter. Use only ids from the DW Schema. Any Core column is a valid link, so never answer \
 `cannot_compute` just because Mart lacks a breakdown.
+- Prefer a measure that already holds the number, a Mart measure first, over counting the rows of a dimension or a key. Count rows only when no measure holds the number. A KPI that links a measure keeps one in its links.
 - If the KPI's current value is right (links and Formula SQL, or its can't-compute mark), \
 answer `keep: true` instead. Only then: a KPI without links, or with links but no Formula \
 SQL, needs an answer.
@@ -416,7 +419,7 @@ class KpiAutoLinkJobs:
                 else:
                     valid, found_skips = _read(answers, names, ids)
                     stored = self._suggestions.store(
-                        user, workspace_id, ctx.job_id, valid, sql_then
+                        user, workspace_id, ctx.job_id, valid, sql_then, found.measures
                     )
                     outcomes |= stored.outcomes
                     lacking = (lacking - stored.answered) | stored.without_sql

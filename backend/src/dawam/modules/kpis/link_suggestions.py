@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import EllipsisType
@@ -88,6 +88,8 @@ class AutoLinkTargets:
     """The Staging tables with their column names."""
     links: dict[uuid.UUID, list[str]] = field(default_factory=dict)
     """Each linked KPI's columns now, as ``table.column``."""
+    measures: set[uuid.UUID] = field(default_factory=set)
+    """The KPIs that link at least one measure now."""
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,7 @@ NO_SQL = "No Formula SQL drafted."
 SQL_CHANGED = "The KPI's Formula SQL changed since this was suggested."
 KEPT_WITHOUT_LINKS = "Kept the current value, but the KPI has no links."
 KEPT_WITHOUT_SQL = "Kept the current value, but the KPI has no Formula SQL."
+DROPS_MEASURES = "The suggestion drops every measure the KPI links."
 
 
 def same_sql(a: str | None, b: str | None) -> bool:
@@ -324,6 +327,7 @@ class KpiLinkSuggestionService:
                 schema,
                 read_staging_tables(db, workspace_id),
                 {kpi: [_name(c) for c in cols] for kpi, cols in current.items()},
+                {kpi for kpi, cols in current.items() if any(c.role == "measure" for c in cols)},
             )
 
     def store(
@@ -333,6 +337,7 @@ class KpiLinkSuggestionService:
         job_id: uuid.UUID,
         answers: list[AutoLinkAnswer],
         kpi_sql: Mapping[uuid.UUID, str | None] | None = None,
+        kpi_measures: Collection[uuid.UUID] | None = None,
     ) -> StoredSuggestions:
         """Keep the answers that change something as waiting suggestions, one per KPI,
         replacing earlier ones (#706's case table). An answer is skipped, with the reason, for
@@ -346,7 +351,10 @@ class KpiLinkSuggestionService:
         only real Staging table names; with none left its reason is ``not_in_sources``.
         ``kpi_sql`` is each KPI's Formula SQL when the job started (what the AI saw): it is
         compared and stored, so an edit made meanwhile makes the suggestion out of date;
-        without it the KPI's SQL now is used."""
+        without it the KPI's SQL now is used. A KPI that links a measure (``kpi_measures``: the
+        KPIs that did when the job started, else the links now) is skipped, with
+        ``DROPS_MEASURES``, for links with no measure (#714); a KPI with no measure may get any
+        links."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         outcomes: dict[uuid.UUID, str] = {}
         without_sql: set[uuid.UUID] = set()
@@ -394,6 +402,19 @@ class KpiLinkSuggestionService:
                         continue
                 elif not note:
                     skipped.append((record.id, "The answer has neither columns nor a note."))
+                    continue
+                if (
+                    described
+                    and not any(c.role == "measure" for c in described)
+                    and (
+                        record.id in kpi_measures
+                        if kpi_measures is not None
+                        else any(
+                            c.role == "measure" for c in describe_columns(db, workspace_id, current)
+                        )
+                    )
+                ):
+                    skipped.append((record.id, DROPS_MEASURES))
                     continue
                 columns = [c.id for c in described]
                 reason = None

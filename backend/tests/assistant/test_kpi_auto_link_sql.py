@@ -644,3 +644,67 @@ def test_only_real_bind_parameters_are_flagged(platform, sql, found):
     flagged = _bind_parameter(_schema(platform), sql)
 
     assert (flagged is not None) == (found is not None), flagged
+
+
+# -- a KPI's measures are never swapped for row counts (#714) ---------------------------------
+
+COUNT_SQL = "SELECT COUNT(DISTINCT contact_id) AS n FROM dim_contact"
+DROPS = "The suggestion drops every measure the KPI links."
+
+
+def contact_id(roles: RoleClients) -> str:
+    """A Core dimension's key column: a link that is no measure."""
+    dim = test_kpi_links.table(roles, "dim_contact", "core")
+    return test_kpi_links.column(roles, dim["id"], "contact_id", "attribute")["id"]
+
+
+def test_links_without_a_measure_for_a_kpi_that_links_one_are_sent_back_then_skipped(
+    roles, model, warehouse, fake_llm
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+
+    run(roles, fake_llm, kpi, {"columns": [contact_id(roles)], "formula_sql": COUNT_SQL}, rounds=2)
+
+    assert waiting(roles) == {}
+    assert skipped(roles) == [("Total loans", DROPS)]
+    assert "Fix round 1 of 2" in (fake_llm.calls[1].messages[-1].content or "")
+    assert DROPS in (fake_llm.calls[1].messages[-1].content or "")
+    kept = roles.client("editor").get(f"{kpis_path(roles)}/{kpi['id']}").json()
+    assert kept["formula_sql"] == AMOUNT_SQL
+    links = roles.client("editor").get(test_kpi_links.links_path(roles, kpi)).json()["items"]
+    assert [c["column_name"] for c in links] == ["amount"]
+
+
+def test_a_fix_round_can_bring_the_measure_back(roles, model, warehouse, fake_llm):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+    answer(
+        fake_llm,
+        {"kpi_id": kpi["id"], "columns": [contact_id(roles)], "formula_sql": COUNT_SQL},
+    )
+    answer(
+        fake_llm,
+        {"kpi_id": kpi["id"], "columns": [warehouse["rate"]["id"]], "formula_sql": RATE_SQL},
+    )
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert [c["column_name"] for c in waiting(roles)["Total loans"]["columns"]] == ["rate"]
+    assert skipped(roles) == []
+
+
+def test_a_kpi_with_no_measure_today_may_get_links_without_one(
+    roles, model, warehouse, fake_llm
+):
+    kpi = kpi_with(roles, warehouse, "none", None)
+    dim = contact_id(roles)
+    test_kpi_links.put_links(roles, kpi, [dim])
+
+    run(roles, fake_llm, kpi, {"columns": [dim], "formula_sql": COUNT_SQL})
+
+    assert waiting(roles)["Total loans"]["formula_sql"] == COUNT_SQL
+    assert skipped(roles) == []
+
+
+def test_the_prompt_prefers_existing_measures_over_row_counts():
+    assert "Prefer a measure that already holds the number, a Mart measure first" in AUTO_LINK_PROMPT
+    assert "Count rows only when no measure holds the number" in AUTO_LINK_PROMPT
