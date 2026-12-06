@@ -17,8 +17,10 @@ from sqlalchemy.orm import Session
 from dawam.modules.assistant.internal.structured import parse_auto_link
 from dawam.modules.assistant.kpi_auto_link import AUTO_LINK_PROMPT
 from dawam.modules.kpis import KpiLinkSuggestionService
+from dawam.modules.kpis.link_suggestions import _bind_parameter
 from dawam.modules.kpis.tables import KpiLinkSuggestionRecord, KpiRecord
 from dawam.modules.llm import FakeAdapter
+from dawam.modules.warehouse import DwSchema
 from tests.assistant import test_chat
 from tests.assistant.test_kpi_auto_link import answer, base, job, skipped, staging_table, waiting
 from tests.kpis import test_kpi_links
@@ -35,6 +37,7 @@ RATE_SQL = "SELECT AVG(rate) AS avg_rate FROM fact_loan"
 READS_BOTH = "SELECT SUM(amount * rate) AS weighted FROM fact_loan"  # rate isn't linked
 LEFT_OUT = "The Formula SQL was left out"
 NO_SQL = "No Formula SQL drafted."
+AFTER_1 = "Formula SQL not drafted after 1 fix round: "  # a links suggestion waits
 
 
 def run(roles: RoleClients, fake_llm: FakeAdapter, kpi: dict, entry: dict, rounds: int = 1):
@@ -76,10 +79,11 @@ CASES = [
     # 3: new links and no SQL: links only.
     # An answer with links but no SQL goes back in a fix round, then is a Skipped row.
     ("3", "none", None, {"columns": ["amount"]}, 2, {"columns": ["amount"], "sql": None}, 0,
-     NO_SQL),
+     f"{AFTER_1}no Formula SQL drafted."),
     # 3: new links and SQL that fails its checks: links only, and a skip.
     ("3-failed", "none", None, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2,
-     {"columns": ["amount"], "sql": None}, 0, f"{LEFT_OUT}: it reads fact_loan.rate"),
+     {"columns": ["amount"], "sql": None}, 0,
+     f"{AFTER_1}the Formula SQL was left out: it reads fact_loan.rate"),
     # 4: no links, has SQL, new links and other SQL: links, current and proposed SQL.
     ("4", "none", RATE_SQL, {"columns": ["amount"], "formula_sql": AMOUNT_SQL}, 1,
      {"columns": ["amount"], "sql": AMOUNT_SQL, "current_sql": RATE_SQL}, 0, None),
@@ -92,10 +96,10 @@ CASES = [
     ("7", "amount", None, {"columns": ["amount"], "formula_sql": AMOUNT_SQL}, 1,
      {"columns": ["amount"], "current": ["amount"], "sql": AMOUNT_SQL}, 0, None),
     # 8: linked, no SQL, the same links without SQL: nothing.
-    ("8", "amount", None, {"columns": ["amount"]}, 2, None, 1, NO_SQL),
+    ("8", "amount", None, {"columns": ["amount"]}, 2, None, 0, NO_SQL),  # skipped, not unchanged
     # 8: the same links with SQL that fails: nothing, and a skip.
     ("8-failed", "amount", None, {"columns": ["amount"], "formula_sql": "SELEC amount FRM"}, 2,
-     None, 1, LEFT_OUT),
+     None, 0, LEFT_OUT),
     # 9: linked, has SQL, the same links and the same SQL: nothing.
     ("9", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": AMOUNT_SQL_SPACED}, 1,
      None, 1, None),
@@ -103,7 +107,7 @@ CASES = [
     ("10", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": OTHER_AMOUNT_SQL}, 1,
      {"columns": ["amount"], "sql": OTHER_AMOUNT_SQL, "current_sql": AMOUNT_SQL}, 0, None),
     # 11: linked, has SQL, the same links, SQL that fails: nothing, the SQL stays, a skip.
-    ("11", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2, None, 1,
+    ("11", "amount", AMOUNT_SQL, {"columns": ["amount"], "formula_sql": READS_BOTH}, 2, None, 0,
      LEFT_OUT),
     # 12: linked, no SQL, other links with valid SQL: change links and proposed SQL.
     ("12", "amount", None, {"columns": ["rate"], "formula_sql": RATE_SQL}, 1,
@@ -111,13 +115,14 @@ CASES = [
     # 13: linked, no SQL, other links, SQL that fails: change links only, a skip.
     ("13", "amount", None, {"columns": ["rate"], "formula_sql": AMOUNT_SQL}, 2,
      {"columns": ["rate"], "current": ["amount"], "sql": None, "fix": False}, 0,
-     f"{LEFT_OUT}: it reads fact_loan.amount"),
+     f"{AFTER_1}the Formula SQL was left out: it reads fact_loan.amount"),
     # 14: linked, has SQL, other links with valid SQL: change links, current and proposed SQL.
     ("14", "amount", AMOUNT_SQL, {"columns": ["rate"], "formula_sql": RATE_SQL}, 1,
      {"columns": ["rate"], "sql": RATE_SQL, "current_sql": AMOUNT_SQL, "fix": False}, 0, None),
     # 15: linked, has SQL, other links without SQL: change links with the SQL-fix warning.
     ("15", "amount", AMOUNT_SQL, {"columns": ["rate"]}, 2,
-     {"columns": ["rate"], "sql": None, "current_sql": AMOUNT_SQL, "fix": True}, 0, NO_SQL),
+     {"columns": ["rate"], "sql": None, "current_sql": AMOUNT_SQL, "fix": True}, 0,
+     f"{AFTER_1}no Formula SQL drafted."),
     # 16: marked, can't compute for the same reason: nothing.
     ("16", "mark", None, {"cannot_compute": "Still none", "reason": "not_in_sources"}, 1, None,
      1, None),
@@ -528,7 +533,7 @@ def test_sql_with_a_bind_parameter_goes_back_in_the_fix_rounds(
     assert len(fake_llm.calls) == 2
     assert "bind parameter" in (fake_llm.calls[1].messages[-1].content or "")
     [(_, reason)] = skipped(roles)
-    assert reason.startswith(f"{LEFT_OUT}: it uses the bind parameter")
+    assert reason.startswith(f"{AFTER_1}the Formula SQL was left out: it uses the bind parameter")
     assert waiting(roles)["Total loans"]["formula_sql"] is None
 
 
@@ -580,3 +585,62 @@ def test_the_prompt_asks_for_sql_that_runs_as_written():
     assert "a date key too, is a link" in AUTO_LINK_PROMPT
     assert "no bind parameters" in AUTO_LINK_PROMPT
     assert "groups by its date key instead of filtering on a" in AUTO_LINK_PROMPT
+
+
+def test_links_without_sql_left_out_of_a_fix_round_still_get_a_skipped_row(
+    roles, model, warehouse, fake_llm
+):
+    new = kpi_with(roles, warehouse, "none", None)
+    linked = created(roles, name="Loan mix")
+    test_kpi_links.put_links(roles, linked, [warehouse["amount"]["id"]])
+    amount = warehouse["amount"]["id"]
+    answer(
+        fake_llm,
+        {"kpi_id": new["id"], "columns": [amount]},
+        {"kpi_id": linked["id"], "columns": [amount]},
+    )
+    answer(fake_llm)  # the fix round leaves both out
+
+    start(roles, {"scope": "all"})
+
+    assert len(fake_llm.calls) == 2
+    assert sorted(skipped(roles)) == [
+        ("Loan mix", NO_SQL),  # its links stay and nothing waits
+        ("Total loans", f"{AFTER_1}the AI didn't answer this KPI."),
+    ]
+    assert waiting(roles)["Total loans"]["formula_sql"] is None
+
+
+def _schema(platform: str) -> DwSchema:
+    return DwSchema(platform, {"core": "core", "mart": "mart"}, ())
+
+
+@pytest.mark.parametrize(
+    ("platform", "sql", "found"),
+    [
+        ("postgresql", "SELECT a FROM t WHERE k >= :start_key", ":start_key"),
+        ("postgresql", "SELECT a FROM t WHERE k = ?", "?"),
+        ("sqlserver", "SELECT a FROM t WHERE k = @p", "@p"),
+        ("postgresql", "SELECT a FROM t WHERE k = $1", "$1"),
+        ("postgresql", "SELECT a::int FROM t", None),
+        ("postgresql", "SELECT a FROM t WHERE at = '12:30'", None),
+        ("postgresql", "SELECT $$a :b ? @c $1$$ AS x FROM t", None),
+        ("sqlserver", "SELECT @@ROWCOUNT AS n FROM t", None),
+        ("postgresql", "SELECT a FROM t WHERE d ? 'key'", None),
+    ],
+    ids=[
+        "colon",
+        "question-mark",
+        "at",
+        "dollar",
+        "cast",
+        "time-literal",
+        "dollar-quoted",
+        "system-variable",
+        "json-operator",
+    ],
+)
+def test_only_real_bind_parameters_are_flagged(platform, sql, found):
+    flagged = _bind_parameter(_schema(platform), sql)
+
+    assert (flagged is not None) == (found is not None), flagged

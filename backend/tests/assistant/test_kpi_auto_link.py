@@ -227,7 +227,7 @@ def test_a_fix_round_can_link_and_an_empty_one_withdraws_and_a_clean_run_clears(
     answer(fake_llm)  # neither KPI answered
     answer(
         fake_llm,
-        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]]},
+        {"kpi_id": total["id"], "columns": [warehouse["amount"]["id"]], "formula_sql": AMOUNT_SQL},
         {"kpi_id": mix["id"], "columns": ["bad"]},
     )
     answer(fake_llm, {"kpi_id": mix["id"], "columns": ["bad"]})  # the same: skipped for good

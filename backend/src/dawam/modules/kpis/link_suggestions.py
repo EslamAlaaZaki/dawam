@@ -100,6 +100,10 @@ class StoredSuggestions:
     """Answers that change nothing about the KPI: nothing is stored."""
     outcomes: dict[uuid.UUID, str] = field(default_factory=dict)
     """Each KPI whose answer was kept: ``linked``, ``cannot_compute`` or ``unchanged``."""
+    without_sql: set[uuid.UUID] = field(default_factory=set)
+    """KPIs answered with links whose SQL was missing or failed (also skipped)."""
+    answered: set[uuid.UUID] = field(default_factory=set)
+    """KPIs whose answer got past the column checks: their SQL state is this answer's."""
 
 
 @dataclass(frozen=True)
@@ -158,16 +162,21 @@ def same_sql(a: str | None, b: str | None) -> bool:
 
 def _bind_parameter(schema: DwSchema | None, sql: str) -> str | None:
     """The first bind parameter the SQL uses (``:name``, ``?``, ``@p``, ``$1``), or ``None``;
-    text inside string literals is not one."""
+    text inside string literals is not one, nor a system variable (``@@ROWCOUNT``)."""
     dialect = SQL_DIALECTS.get(schema.platform) if schema is not None else None
     try:
         trees = sqlglot.parse(sql, read=dialect)
     except SqlglotError:
         return None  # validate_formula says why
     for tree in trees:
-        found = tree.find(exp.Placeholder, exp.Parameter) if tree is not None else None
-        if found is not None:
-            return found.sql(dialect=dialect)
+        for found in tree.find_all(exp.Placeholder, exp.Parameter) if tree is not None else ():
+            text = found.sql(dialect=dialect)
+            inside = found.parent
+            if text.startswith("@@") or (
+                isinstance(inside, exp.Parameter) and inside.sql(dialect=dialect).startswith("@@")
+            ):
+                continue  # a system variable
+            return text
     return None
 
 
@@ -340,6 +349,8 @@ class KpiLinkSuggestionService:
         without it the KPI's SQL now is used."""
         self._workspaces.authorize(user, Action.EDIT_KPI, workspace_id)
         outcomes: dict[uuid.UUID, str] = {}
+        without_sql: set[uuid.UUID] = set()
+        answered: set[uuid.UUID] = set()
         skipped: list[tuple[uuid.UUID, str]] = []
         now = self._clock()
         with Session(self._engine) as db, db.begin():
@@ -370,6 +381,7 @@ class KpiLinkSuggestionService:
                         skipped.append((record.id, KEPT_WITHOUT_SQL))
                         continue
                     self._drop_waiting(db, record.id)
+                    answered.add(record.id)
                     outcomes[record.id] = "unchanged"
                     continue
                 note = redact_text((answer.cannot_compute or "").strip())
@@ -387,6 +399,7 @@ class KpiLinkSuggestionService:
                 reason = None
                 tables: list[str] = []
                 sql: str | None = None
+                answered.add(record.id)
                 if columns:
                     try:
                         sql = _clean_sql(redact_text(answer.formula_sql or ""))
@@ -401,6 +414,8 @@ class KpiLinkSuggestionService:
                         if problem is not None:
                             skipped.append((record.id, problem))
                             sql = None
+                    if skipped and skipped[-1][0] == record.id:
+                        without_sql.add(record.id)
                     if sql is not None and same_sql(sql, had_sql):
                         sql = None  # the KPI's own SQL: no change
                 else:
@@ -410,7 +425,8 @@ class KpiLinkSuggestionService:
                     tables = named if redesign else []
                 self._drop_waiting(db, record.id)
                 if columns and set(columns) == current and sql is None:
-                    outcomes[record.id] = "unchanged"  # the links still fit, and no new SQL
+                    if record.id not in without_sql:  # else counted as skipped only
+                        outcomes[record.id] = "unchanged"  # the links still fit, no new SQL
                     continue
                 if not columns and (current or (marked and reason == record.not_computable_reason)):
                     outcomes[record.id] = "unchanged"  # the links or the mark stay
@@ -439,6 +455,8 @@ class KpiLinkSuggestionService:
             skipped,
             counts.count("unchanged"),
             outcomes,
+            without_sql,
+            answered,
         )
 
     @staticmethod

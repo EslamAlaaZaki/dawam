@@ -396,6 +396,7 @@ class KpiAutoLinkJobs:
             asked = list(batch)
             task = _task(asked, schema, found.staging, found.links)
             skips: list[_Skip] = []
+            lacking: set[uuid.UUID] = set()  # last answered with links but no usable SQL
             rounds = 0  # the fix rounds that got an answer
             for fix in range(MAX_FIX_ROUNDS + 1):
                 if fix > 0 and ctx.cancelled:
@@ -418,10 +419,12 @@ class KpiAutoLinkJobs:
                         user, workspace_id, ctx.job_id, valid, sql_then
                     )
                     outcomes |= stored.outcomes
+                    lacking = (lacking - stored.answered) | stored.without_sql
                     found_skips += [_Skip(i, names[i], why) for i, why in stored.skipped]
                     # Leaving a KPI out of round 0 is a skip. Leaving it out of a fix round
-                    # withdraws its skip: no Skipped row, and what round 0 stored (such as
-                    # links without SQL) stays. A fix-round `keep` drops that suggestion.
+                    # withdraws its skip, and what an earlier round stored stays; a KPI left
+                    # with links but no SQL still gets a row after the rounds. A fix-round
+                    # `keep` drops that suggestion.
                     if fix == 0:
                         answered = {_uuid(a.get("kpi_id")) for a in answers}
                         found_skips += [
@@ -440,6 +443,12 @@ class KpiAutoLinkJobs:
                 again = {s.kpi_id for s in skips}
                 asked = [k for k in batch if k.id in again]
                 task = _fix_task(asked, skips, schema, found.staging, found.links, fix + 1)
+            # Links without SQL always end with a row, also when left out of a fix round.
+            ended = {s.kpi_id for s in skips}
+            skips += [
+                _Skip(k, names[k], NOT_ANSWERED if outcomes.get(k) == "linked" else NO_SQL)
+                for k in sorted(lacking - ended)
+            ]
             skipped += [_after_fixes(s, outcomes, rounds) for s in skips]
         skipped = list(dict.fromkeys(skipped))  # an unknown id sent again in a fix round
         rows = [SkippedAction(SKIP_ACTION, s.target, s.reason, object_id=s.kpi_id) for s in skipped]
@@ -464,14 +473,10 @@ class KpiAutoLinkJobs:
 
 
 def _after_fixes(skip: _Skip, outcomes: Mapping[uuid.UUID, str], rounds: int) -> _Skip:
-    """A KPI whose links an earlier round stored without SQL, while a later round's answer
-    failed for another reason: the row says the waiting suggestion lacks its Formula SQL."""
-    if (
-        rounds == 0
-        or skip.kpi_id is None
-        or outcomes.get(skip.kpi_id) != "linked"
-        or skip.reason.startswith(("The Formula SQL", NO_SQL))
-    ):
+    """A KPI with a links suggestion waiting while its last answer failed: the row says the
+    suggestion lacks its Formula SQL after the fix rounds that ran ("after 1 fix round",
+    "after 2 fix rounds"), then why."""
+    if rounds == 0 or skip.kpi_id is None or outcomes.get(skip.kpi_id) != "linked":
         return skip
     why = skip.reason[:1].lower() + skip.reason[1:]
     plural = "round" if rounds == 1 else "rounds"
