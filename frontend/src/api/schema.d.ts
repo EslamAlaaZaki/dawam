@@ -3480,7 +3480,8 @@ export interface paths {
         /**
          * Accept All Link Suggestions
          * @description Accept every waiting suggestion that can be (owners and editors): each saves like
-         *     `PUT .../links`. Out of date ones and ones that no longer save are skipped and stay.
+         *     `PUT .../links`. Out of date ones and ones that no longer save are skipped and stay, and
+         *     so are ones that need an SQL fix (`needs_sql_fix`).
          */
         post: operations["acceptAllKpiLinkSuggestions"];
         delete?: never;
@@ -3500,7 +3501,8 @@ export interface paths {
         put?: never;
         /**
          * Accept Link Suggestion
-         * @description Accept a suggestion (owners and editors): it saves the links, or marks the KPI as not
+         * @description Accept a suggestion (owners and editors): it saves the links with its Formula SQL in
+         *     one transaction, or marks the KPI as not
          *     computable with the note, like `PUT .../links`, and is deleted. 404 without a suggestion;
          *     409 `suggestion_stale` when it is out of date; 409 `version_conflict` if
          *     `version` is stale.
@@ -5299,8 +5301,9 @@ export interface paths {
         put?: never;
         /**
          * Start Kpi Auto Link
-         * @description Start Auto-link with the AI, as a background job (owners and editors): it suggests
-         *     the DW columns each KPI links to, or what the model lacks to compute it; suggestions
+         * @description Start Auto-link with the AI, as a background job (owners and editors), for a `scope`
+         *     or one `kpi_id`: it suggests the DW columns each KPI links to with its Formula SQL, or
+         *     what the model lacks to compute it; suggestions
          *     wait in the Link suggestions tab and nothing changes until accepted. 409
          *     `kpi_auto_link_unavailable` before Core or Mart has tables (or without an agent model);
          *     409 `kpi_auto_link_running` while a job runs for the Workspace.
@@ -5533,6 +5536,11 @@ export interface components {
              * @description Out of date ones and ones that no longer save; they stay.
              */
             skipped: number;
+            /**
+             * Needs Sql Fix
+             * @description Ones whose KPI's Formula SQL reads other columns (`sql_fix_needed`); they stay.
+             */
+            needs_sql_fix: number;
         };
         /**
          * Action
@@ -5966,10 +5974,10 @@ export interface components {
              * Scope
              * @enum {string}
              */
-            scope: "all" | "kpi";
+            scope: "all" | "unlinked" | "without_sql" | "kpi";
             /**
              * Kpi Id
-             * @description The KPI of a one-KPI job; null for `all`.
+             * @description The KPI of a one-KPI job (`kpi`); null else.
              */
             kpi_id: string | null;
             /**
@@ -5989,7 +5997,7 @@ export interface components {
             skipped: number | null;
             /**
              * Unchanged
-             * @description Linked KPIs whose answer matches their current links, so nothing was suggested; null until the job has succeeded.
+             * @description KPIs whose answer changes nothing (their links, Formula SQL or mark stay), so nothing was suggested; null until the job has succeeded.
              */
             unchanged?: number | null;
             /**
@@ -9441,13 +9449,28 @@ export interface components {
              */
             current_columns: components["schemas"]["KpiLink"][];
             /**
+             * Formula Sql
+             * @description The Formula SQL to save with the links, checked against them; null keeps the KPI's own (none was suggested, it failed its checks, or it is the same).
+             */
+            formula_sql: string | null;
+            /**
+             * Current Formula Sql
+             * @description The KPI's Formula SQL now.
+             */
+            current_formula_sql: string | null;
+            /**
+             * Sql Fix Needed
+             * @description New links without SQL while the KPI's Formula SQL reads other columns: update the SQL after accepting (Edit). Accept all leaves it.
+             */
+            sql_fix_needed: boolean;
+            /**
              * Stale
              * @description It is out of date (`out_of_date`): it can only be rejected.
              */
             stale: boolean;
             /**
              * Out Of Date
-             * @description Why it no longer applies (re-checked on read): its KPI left the KPIs tab, or a column it links was deleted, renamed or no longer links. It can only be rejected, and accepting it is 409 `suggestion_stale`. Null while it applies.
+             * @description Why it no longer applies (re-checked on read): its KPI left the KPIs tab, its Formula SQL changed since the run, or a column it links was deleted, renamed or no longer links. It can only be rejected, and accepting it is 409 `suggestion_stale`. Null while it applies.
              */
             out_of_date: string | null;
             /**
@@ -12249,6 +12272,11 @@ export interface components {
              * @description Why the model can't compute it: `needs_redesign` (the data is in a Source System; Core or Mart needs a redesign) or `not_in_sources`. Required with `not_computable` (422).
              */
             not_computable_reason?: ("needs_redesign" | "not_in_sources") | null;
+            /**
+             * Formula Sql
+             * @description The KPI's Formula SQL, saved with the links in one transaction (null or empty clears it); leave out to keep it as it is. Checked as `PATCH` checks it.
+             */
+            formula_sql?: string | null;
         };
         /** SetUpRequest */
         SetUpRequest: {
@@ -13351,9 +13379,9 @@ export interface components {
         StartAutoLinkRequest: {
             /**
              * Scope
-             * @description `all`: every live or accepted KPI with no links, no mark and no waiting suggestion. Leave out with `kpi_id`.
+             * @description `all`: every live or accepted KPI; `unlinked`: those with no links and no can't-compute mark; `without_sql`: linked ones with no Formula SQL. Leave out with `kpi_id`.
              */
-            scope?: "all" | null;
+            scope?: ("all" | "unlinked" | "without_sql") | null;
             /**
              * Kpi Id
              * @description Auto-link this one live or accepted KPI instead.

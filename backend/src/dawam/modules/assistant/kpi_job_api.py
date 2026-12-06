@@ -150,10 +150,11 @@ def get_dw_kpi_suggestions(
 
 
 class StartAutoLinkRequest(BaseModel):
-    scope: Literal["all"] | None = Field(
+    scope: Literal["all", "unlinked", "without_sql"] | None = Field(
         default=None,
-        description="`all`: every live or accepted KPI with no links, no mark and no waiting "
-        "suggestion. Leave out with `kpi_id`.",
+        description="`all`: every live or accepted KPI; `unlinked`: those with no links and no "
+        "can't-compute mark; `without_sql`: linked ones with no Formula SQL. Leave out with "
+        "`kpi_id`.",
     )
     kpi_id: uuid.UUID | None = Field(
         default=None, description="Auto-link this one live or accepted KPI instead."
@@ -162,7 +163,7 @@ class StartAutoLinkRequest(BaseModel):
     @model_validator(mode="after")
     def _one(self) -> StartAutoLinkRequest:
         if (self.scope is None) == (self.kpi_id is None):
-            raise ValueError("Send either scope `all` or a kpi_id.")
+            raise ValueError("Send either a scope or a kpi_id.")
         return self
 
 
@@ -170,8 +171,8 @@ class AutoLinkJob(BaseModel):
     job_id: uuid.UUID
     status: Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"]
     error: str | None = Field(description="Why the job failed; null otherwise.")
-    scope: Literal["all", "kpi"]
-    kpi_id: uuid.UUID | None = Field(description="The KPI of a one-KPI job; null for `all`.")
+    scope: Literal["all", "unlinked", "without_sql", "kpi"]
+    kpi_id: uuid.UUID | None = Field(description="The KPI of a one-KPI job (`kpi`); null else.")
     linked: int | None = Field(
         description="KPIs with links suggested; null until the job has succeeded."
     )
@@ -184,8 +185,8 @@ class AutoLinkJob(BaseModel):
     )
     unchanged: int | None = Field(
         default=None,
-        description="Linked KPIs whose answer matches their current links, so nothing was "
-        "suggested; null until the job has succeeded.",
+        description="KPIs whose answer changes nothing (their links, Formula SQL or mark "
+        "stay), so nothing was suggested; null until the job has succeeded.",
     )
     created_at: datetime
     finished_at: datetime | None
@@ -207,7 +208,7 @@ def _auto_link_out(job: Job) -> AutoLinkJob:
         job_id=job.id,
         status=job.status,  # type: ignore[arg-type]  # the jobs table's CHECK values
         error=job.error,
-        scope="kpi" if params.get("kpi_id") else "all",
+        scope="kpi" if params.get("kpi_id") else params.get("scope") or "all",
         kpi_id=uuid.UUID(params["kpi_id"]) if params.get("kpi_id") else None,
         linked=count("linked"),
         cannot_compute=count("cannot_compute"),
@@ -225,12 +226,15 @@ def start_kpi_auto_link(
     user: CurrentUser,
     assistant: AssistantServiceDep,
 ) -> AutoLinkJob:
-    """Start Auto-link with the AI, as a background job (owners and editors): it suggests
-    the DW columns each KPI links to, or what the model lacks to compute it; suggestions
+    """Start Auto-link with the AI, as a background job (owners and editors), for a `scope`
+    or one `kpi_id`: it suggests the DW columns each KPI links to with its Formula SQL, or
+    what the model lacks to compute it; suggestions
     wait in the Link suggestions tab and nothing changes until accepted. 409
     `kpi_auto_link_unavailable` before Core or Mart has tables (or without an agent model);
     409 `kpi_auto_link_running` while a job runs for the Workspace."""
-    return _auto_link_out(assistant.kpi_auto_link().start(user, workspace_id, body.kpi_id))
+    return _auto_link_out(
+        assistant.kpi_auto_link().start(user, workspace_id, body.kpi_id, body.scope or "all")
+    )
 
 
 @auto_link_router.get("", operation_id="getKpiAutoLink")

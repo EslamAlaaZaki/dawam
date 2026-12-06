@@ -823,10 +823,14 @@ class _GetRelationships(BaseModel):
 
 
 class _StartKpiAutoLink(BaseModel):
+    scope: Literal["all", "unlinked", "without_sql"] = Field(
+        default="all",
+        description="Without `kpi_id`: `all` re-checks every live or accepted KPI (slowest); "
+        "`unlinked` only KPIs with no links and no can't-compute mark; `without_sql` drafts "
+        "Formula SQL for linked KPIs that have none.",
+    )
     kpi_id: uuid.UUID | None = Field(
-        default=None,
-        description="One KPI's id; leave out to Auto-link every live or accepted KPI that has "
-        "no links, no not-computable mark and no waiting suggestion.",
+        default=None, description="One KPI's id; then `scope` is ignored."
     )
 
 
@@ -839,7 +843,7 @@ def _start_kpi_auto_link(ctx: ToolContext, args: _StartKpiAutoLink) -> Any:
         raise ApiError(409, "kpi_auto_link_unavailable", "Auto-link is not available here.")
     link = "?folder=dw/kpis&tab=link-suggestions"
     try:
-        job = jobs.start(ctx.user, ctx.workspace_id, args.kpi_id)
+        job = jobs.start(ctx.user, ctx.workspace_id, args.kpi_id, args.scope)
     except ApiError as exc:
         if exc.code != "kpi_auto_link_running":
             raise
@@ -4175,10 +4179,11 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "start_kpi_auto_link",
         "Start the Auto-link job (the Auto-link KPIs button, or Auto-link on one KPI): the AI "
-        "suggests what KPIs link to. Use it when asked to link KPIs. Leave out `kpi_id` for "
-        "every KPI with no links. Suggestions wait in KPIs > Link suggestions for the member to "
-        "accept, edit or reject; no Change Set. It returns at once: answer then, saying the job "
-        "started and where to review, without waiting for it. A run already going is reported.",
+        "suggests what KPIs link to, with their Formula SQL. Use it when asked to link KPIs or "
+        "draft their Formula SQL; pick the `scope`, or one `kpi_id`. Suggestions wait in "
+        "KPIs > Link suggestions for the member to accept, edit or reject; no Change Set. It "
+        "returns at once: answer then, saying the job started and where to review, without "
+        "waiting for it. A run already going is reported.",
         _StartKpiAutoLink,
         "write",
         Action.EDIT_KPI,
