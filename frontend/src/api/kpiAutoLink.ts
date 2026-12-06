@@ -14,6 +14,11 @@ import type { components } from "./schema";
 export type AutoLinkJob = components["schemas"]["AutoLinkJob"];
 export type LinkSuggestion = components["schemas"]["LinkSuggestion"];
 export type SkippedLink = components["schemas"]["SkippedActionOut"];
+/** Which KPIs a run reads: every live or accepted one, those with no links and no mark, or
+ * linked ones without Formula SQL. */
+export type AutoLinkScope = "all" | "unlinked" | "without_sql";
+/** What to Auto-link: a scope, or one KPI. */
+export type AutoLinkTarget = { scope: AutoLinkScope } | { kpiId: string };
 
 const ACTIVE: ReadonlySet<AutoLinkJob["status"]> = new Set([
   "queued",
@@ -62,7 +67,7 @@ export function useAutoLinkJob(workspaceId: string, enabled: boolean) {
 }
 
 /**
- * Start the job for every KPI without links (`kpiId` null) or for one KPI. Fails with
+ * Start the job for a scope or for one KPI. Fails with
  * `kpi_auto_link_running` (409) while one runs, and `kpi_auto_link_unavailable` (409) before
  * Core or Mart has tables.
  */
@@ -70,12 +75,15 @@ export function useStartAutoLink(workspaceId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (kpiId: string | null) => {
+    mutationFn: async (target: AutoLinkTarget) => {
       const { data, error, response } = await client.POST(
         "/api/v1/workspaces/{workspace_id}/kpi-auto-link",
         {
           params: { path: { workspace_id: workspaceId } },
-          body: kpiId === null ? { scope: "all" } : { kpi_id: kpiId },
+          body:
+            "kpiId" in target
+              ? { kpi_id: target.kpiId }
+              : { scope: target.scope },
         },
       );
       if (error) {
@@ -120,7 +128,7 @@ function useAfterDecision(workspaceId: string) {
     ]);
 }
 
-/** Accept one suggestion: it saves the links or the mark. Fails with `version_conflict` (409)
+/** Accept one suggestion: it saves the links with its Formula SQL, or the mark. Fails with `version_conflict` (409)
  * or `suggestion_stale` (409). */
 export function useAcceptLinkSuggestion(workspaceId: string) {
   const client = useApiClient();
@@ -146,7 +154,8 @@ export function useAcceptLinkSuggestion(workspaceId: string) {
   });
 }
 
-/** Accept every suggestion that can be, or only one Source System's; out of date ones stay. */
+/** Accept every suggestion that can be, or only one Source System's; out of date ones and
+ * ones that need an SQL fix stay. */
 export function useAcceptAllLinkSuggestions(workspaceId: string) {
   const client = useApiClient();
   const settled = useAfterDecision(workspaceId);

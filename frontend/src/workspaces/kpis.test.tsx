@@ -1652,7 +1652,9 @@ describe("linking a KPI from its side panel", () => {
       }),
     );
     expect(within(panel).getByText("1 column selected")).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Save links and SQL" }),
+    );
 
     expect(await screen.findByText("Links saved.")).toBeInTheDocument();
     expect(requests.find((r) => r.method === "PUT")).toMatchObject({
@@ -1748,7 +1750,9 @@ describe("linking a KPI from its side panel", () => {
         name: "core.fact_loan.amount",
       }),
     );
-    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Save links and SQL" }),
+    );
 
     await waitFor(() =>
       expect(requests.some((r) => r.method === "PUT")).toBe(true),
@@ -1846,7 +1850,9 @@ describe("linking a KPI from its side panel", () => {
     fireEvent.click(
       await within(panel).findByRole("button", { name: "Edit links" }),
     );
-    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Save links and SQL" }),
+    );
 
     expect(
       await within(panel).findByText(

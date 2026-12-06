@@ -281,6 +281,8 @@ export function useSetKpiLinks(workspaceId: string, kpiId: string) {
       not_computable: boolean;
       not_computable_note: string | null;
       not_computable_reason?: "needs_redesign" | "not_in_sources" | null;
+      /** Saved with the links; left out, the KPI's own stays. */
+      formula_sql?: string | null;
     }) => {
       const { data, error, response } = await client.PUT(
         "/api/v1/workspaces/{workspace_id}/kpis/{kpi_id}/links",

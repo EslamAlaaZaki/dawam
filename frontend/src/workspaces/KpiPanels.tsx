@@ -74,6 +74,7 @@ import {
 } from "./KpiLinksPanel";
 import {
   AutoLinkButton,
+  AutoLinkKpisButton,
   AutoLinkStatusBar,
   LinkSuggestionsTab,
   SuggestionBlock,
@@ -695,14 +696,7 @@ export function KpiCatalog({
             <p className="m-0 text-sm text-muted-foreground">{description}</p>
           )}
         </div>
-        {autoLinkOn && (
-          <AutoLinkButton
-            auto={auto}
-            kpiId={null}
-            label="Auto-link KPIs"
-            onOpenSuggestions={openSuggestions}
-          />
-        )}
+        {autoLinkOn && <AutoLinkKpisButton auto={auto} kpis={catalog} />}
         {canEdit && canSee && (scope.systemId || workspaceWide) && (
           <KpiSuggestJob
             workspaceId={workspace.id}

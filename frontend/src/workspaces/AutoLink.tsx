@@ -1,8 +1,15 @@
-// Auto-link (spec §6.13): the button that starts the AI job for every KPI without links or for
+// Auto-link (spec §6.13): the split button that starts the AI job for a scope of KPIs or for
 // one KPI, its status bar, and the Link suggestions the job leaves for a user to accept, edit
-// or reject. Nothing changes until a suggestion is accepted.
-import { Check, Loader2, Pencil, Trash2, Wand, X } from "lucide-react";
-import { useState } from "react";
+// or reject: links with their Formula SQL (#706). Nothing changes until a suggestion is accepted.
+import {
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  Trash2,
+  Wand,
+  X,
+} from "lucide-react";
+import { Fragment, useState } from "react";
 
 import { ApiError } from "../api/client";
 import type { Kpi } from "../api/kpis";
@@ -17,11 +24,19 @@ import {
   useRejectLinkSuggestion,
   useStartAutoLink,
   type AutoLinkJob,
+  type AutoLinkScope,
+  type AutoLinkTarget,
   type LinkSuggestion,
 } from "../api/kpiAutoLink";
 import type { SourceSystem } from "../api/systems";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { toast } from "../components/ui/sonner";
 import {
   Table,
@@ -48,7 +63,12 @@ import { EmptyState, TableCard, linkButtonClasses, monoClasses } from "./parts";
 import { SkippedSection } from "./SuggestedParts";
 
 export const AUTO_LINK_TIP =
-  "Starts an AI job that reads the KPI's words and the model, and suggests links. Nothing changes until you accept.";
+  "Starts an AI job that reads the KPI, its links and Formula SQL, and the model, and suggests links and SQL. Nothing changes until you accept.";
+const AUTO_LINK_ALL_TIP =
+  "Auto-link all KPIs. Nothing changes until you accept.";
+/** Row 15 of #706: new links without SQL while the KPI's own SQL reads the old columns. */
+export const SQL_FIX_TEXT =
+  "Your current Formula SQL reads the old columns; update it after accepting. Accept opens the editor.";
 export const BUSY_TIP = "Another Auto-link job is running. One runs at a time.";
 /** Why an out of date suggestion can only be rejected. */
 export const outOfDateText = (suggestion: LinkSuggestion) =>
@@ -66,7 +86,7 @@ export type AutoLink = {
   /** Core and Mart have no tables yet: nothing can be linked. */
   noModel: boolean;
   starting: boolean;
-  start: (kpiId: string | null) => void;
+  start: (target: AutoLinkTarget) => void;
 };
 
 /** Owners and editors only (`enabled`): the job, the waiting suggestions and the start. */
@@ -86,8 +106,8 @@ export function useAutoLink(
     waiting: new Map(list.map((s) => [s.kpi_id, s])),
     noModel,
     starting: start.isPending,
-    start: (kpiId) =>
-      start.mutate(kpiId, {
+    start: (target) =>
+      start.mutate(target, {
         onError: (error) =>
           toast.error(
             error instanceof ApiError && error.code === "kpi_auto_link_running"
@@ -98,11 +118,113 @@ export function useAutoLink(
   };
 }
 
+/** The KPIs each scope reads, as the server picks them. */
+function inScope(kpi: Kpi, scope: AutoLinkScope): boolean {
+  switch (scope) {
+    case "unlinked":
+      return kpi.link_count === 0 && !kpi.not_computable;
+    case "without_sql":
+      return kpi.link_count > 0 && !kpi.formula_sql;
+    default:
+      return true;
+  }
+}
+
+const SCOPES: readonly { scope: AutoLinkScope; label: string; help: string }[] =
+  [
+    {
+      scope: "all",
+      label: "All KPIs",
+      help: "Re-checks every KPI: links, marks and Formula SQL. Slowest.",
+    },
+    {
+      scope: "unlinked",
+      label: "Unlinked KPIs",
+      help: "KPIs with no links and no can\u2019t-compute mark.",
+    },
+    {
+      scope: "without_sql",
+      label: "KPIs without SQL",
+      help: "Drafts Formula SQL for linked KPIs. May also suggest new links.",
+    },
+  ];
+
 /**
- * Auto-link on all KPIs (`kpiId` null) or on one. While any job runs every button is disabled;
- * the one being linked reads "Auto-linking…". A KPI with a current suggestion waiting
- * shows "Suggestion waiting" instead, which opens the Link suggestions tab. Clicks do not reach the
- * table row around it.
+ * Auto-link KPIs, a split button: the main part runs All KPIs, the arrow opens the scopes with
+ * how many KPIs each reads. Disabled while any job runs and before Core or Mart has tables.
+ */
+export function AutoLinkKpisButton({
+  auto,
+  kpis,
+}: {
+  auto: AutoLink;
+  /** The KPIs of the KPIs tab, to count each scope. */
+  kpis: readonly Kpi[];
+}) {
+  const mine = auto.running && auto.job?.scope !== "kpi";
+  const tip = auto.noModel
+    ? NO_MODEL_TIP
+    : auto.running
+      ? mine
+        ? "Auto-linking now"
+        : BUSY_TIP
+      : AUTO_LINK_ALL_TIP;
+  const disabled = auto.noModel || auto.running || auto.starting;
+  return (
+    <span className="inline-flex">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="inline-flex">
+            <Button
+              type="button"
+              className="rounded-r-none"
+              disabled={disabled}
+              onClick={() => auto.start({ scope: "all" })}
+            >
+              <Wand aria-hidden />
+              {mine ? "Auto-linking…" : "Auto-link KPIs"}
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{tip}</TooltipContent>
+      </Tooltip>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            className="rounded-l-none border-l-0 px-2"
+            aria-label="Auto-link options"
+            disabled={disabled}
+          >
+            <ChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-80">
+          {SCOPES.map(({ scope, label, help }) => (
+            <DropdownMenuItem
+              key={scope}
+              className="flex-col items-start gap-0.5"
+              onSelect={() => auto.start({ scope })}
+            >
+              <span className="flex w-full justify-between gap-2">
+                <span className="font-medium">{label}</span>
+                <span className="text-subtle-foreground tabular-nums">
+                  {kpis.filter((k) => inScope(k, scope)).length}
+                </span>
+              </span>
+              <span className="text-xs text-muted-foreground">{help}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  );
+}
+
+/**
+ * Auto-link on one KPI. While any job runs every button is disabled; the one being linked
+ * reads "Auto-linking…". A KPI with a current suggestion waiting shows "Suggestion waiting"
+ * instead, which opens the Link suggestions tab. Clicks do not reach the table row around it.
  */
 export function AutoLinkButton({
   auto,
@@ -112,13 +234,13 @@ export function AutoLinkButton({
   onOpenSuggestions,
 }: {
   auto: AutoLink;
-  kpiId: string | null;
+  kpiId: string;
   label?: string;
   size?: "sm" | "default";
   onOpenSuggestions: () => void;
 }) {
   // A stale suggestion can only be rejected, so its KPI can start Auto-link again.
-  if (kpiId !== null && auto.waiting.get(kpiId)?.stale === false) {
+  if (auto.waiting.get(kpiId)?.stale === false) {
     return (
       <Button
         type="button"
@@ -132,9 +254,7 @@ export function AutoLinkButton({
       </Button>
     );
   }
-  const mine =
-    auto.running &&
-    (kpiId === null ? auto.job?.scope === "all" : auto.job?.kpi_id === kpiId);
+  const mine = auto.running && auto.job?.kpi_id === kpiId;
   const tip = auto.noModel
     ? NO_MODEL_TIP
     : auto.running
@@ -152,7 +272,7 @@ export function AutoLinkButton({
             disabled={auto.noModel || auto.running || auto.starting}
             onClick={(event) => {
               event.stopPropagation();
-              auto.start(kpiId);
+              auto.start({ kpiId });
             }}
           >
             <Wand aria-hidden />
@@ -206,24 +326,25 @@ export function AutoLinkStatusBar({
   }
   const name = kpis.find((k) => k.id === job.kpi_id)?.name ?? "this KPI";
   if (auto.running) {
-    const reads = kpis.filter(
-      (k) => k.link_count === 0 && !k.not_computable,
-    ).length;
+    const reads =
+      job.scope === "kpi"
+        ? 1
+        : kpis.filter((k) => inScope(k, job.scope as AutoLinkScope)).length;
+    const title = {
+      all: `Auto-linking all ${plural(reads, "KPI", "KPIs")}…`,
+      unlinked: `Auto-linking ${reads} unlinked ${reads === 1 ? "KPI" : "KPIs"}…`,
+      without_sql: `Drafting Formula SQL for ${plural(reads, "KPI", "KPIs")} without SQL…`,
+      kpi: `Auto-linking ${name}…`,
+    }[job.scope];
     return (
       <StatusBar tone="running">
         <Loader2
           aria-hidden
           className="mt-0.5 size-4 shrink-0 text-info motion-safe:animate-spin"
         />
-        <Message
-          title={
-            job.scope === "all"
-              ? `Auto-linking ${plural(reads, "KPI", "KPIs")}…`
-              : `Auto-linking ${name}…`
-          }
-        >
-          The AI reads each KPI&apos;s words and the model. You can leave this
-          page.
+        <Message title={title}>
+          The AI reads each KPI, its current links and Formula SQL, and the
+          model. You can leave this page.
         </Message>
       </StatusBar>
     );
@@ -272,12 +393,14 @@ export function AutoLinkStatusBar({
           ? `${name}: can't be computed from the model (${reasonLabel})`
           : skipped > 0
             ? `${name}: skipped`
-            : `${name}: no valid links to suggest`
-      : `${linked} linked, ${cannot} can't be computed, ${skipped} skipped`;
+            : unchanged > 0
+              ? `${name}: already fits`
+              : `${name}: no valid links to suggest`
+      : `Auto-link (${SCOPE_NAMES[job.scope]}): ${linked} to review, ${cannot} can't be computed, ${skipped} skipped`;
   const notes = [
-    skipped > 0 && "Skipped in Link suggestions lists why.",
     unchanged > 0 &&
-      `${plural(unchanged, "KPI already links", "KPIs already link")} as suggested.`,
+      `${plural(unchanged, "KPI already fits", "KPIs already fit")}: their links and Formula SQL stay.`,
+    skipped > 0 && "Skipped in Link suggestions lists why.",
   ].filter(Boolean);
   return (
     <StatusBar tone="done">
@@ -298,56 +421,222 @@ export function AutoLinkStatusBar({
   );
 }
 
+const SCOPE_NAMES: Record<AutoLinkJob["scope"], string> = {
+  all: "all KPIs",
+  unlinked: "unlinked KPIs",
+  without_sql: "KPIs without SQL",
+  kpi: "one KPI",
+};
+
 const columnLabel = (link: LinkSuggestion["columns"][number]) =>
   `${link.layer}.${link.table_name}.${link.column_name}`;
 
-function ColumnList({ columns }: { columns: LinkSuggestion["columns"] }) {
+/** What a suggestion changes, as its badge reads. */
+function changeOf(s: LinkSuggestion): string {
+  if (s.columns.length === 0) {
+    return "Can't compute";
+  }
+  if (s.current_columns.length > 0) {
+    const now = new Set(s.current_columns.map((c) => c.dw_column_id));
+    const same =
+      now.size === s.columns.length &&
+      s.columns.every((c) => now.has(c.dw_column_id));
+    if (same) {
+      return "Change SQL";
+    }
+    return s.formula_sql ? "Change links + SQL" : "Change links";
+  }
+  return s.formula_sql ? "New links + SQL" : "New links";
+}
+
+/** The suggestion's change as a badge: New links + SQL, Change SQL, Can't compute, … */
+export function ChangeBadge({ suggestion }: { suggestion: LinkSuggestion }) {
+  const change = changeOf(suggestion);
   return (
-    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-      {columns.map((c) => (
-        <li key={c.dw_column_id} className={cn(monoClasses, "text-xs")}>
-          {columnLabel(c)}
-        </li>
-      ))}
-    </ul>
+    <Badge variant={change === "Can't compute" ? "warning" : "accent"}>
+      {change}
+    </Badge>
   );
 }
 
-/** The suggested columns, one per line, or what the model lacks to compute the KPI. For a KPI
- * that is linked already it reads "Change links": the current columns, then the suggestion. */
-export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
-  if (suggestion.current_columns.length > 0) {
-    return (
-      <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-foreground">
-          Change links
-        </span>
-        <ColumnList columns={suggestion.current_columns} />
-        <span aria-hidden className="text-subtle-foreground">
-          →
-        </span>
-        <SuggestedText suggestion={suggestion} />
-      </div>
-    );
-  }
-  return <SuggestedText suggestion={suggestion} />;
+type DiffLine = { sign: "+" | "-" | " "; text: string };
+
+/** The links diff: removed columns first (−, struck through), then the suggested ones, added
+ * (+) or kept. */
+function linkDiff(s: LinkSuggestion): DiffLine[] {
+  const now = new Set(s.columns.map((c) => c.dw_column_id));
+  const was = new Set(s.current_columns.map((c) => c.dw_column_id));
+  return [
+    ...s.current_columns
+      .filter((c) => !now.has(c.dw_column_id))
+      .map((c) => ({ sign: "-" as const, text: columnLabel(c) })),
+    ...s.columns.map((c) => ({
+      sign: was.has(c.dw_column_id) ? (" " as const) : ("+" as const),
+      text: columnLabel(c),
+    })),
+  ];
 }
 
-function SuggestedText({ suggestion }: { suggestion: LinkSuggestion }) {
-  if (suggestion.columns.length > 0) {
-    return <ColumnList columns={suggestion.columns} />;
+function linkSummary(s: LinkSuggestion): string {
+  if (s.columns.length === 0) {
+    return "—";
   }
+  const lines = linkDiff(s);
+  const added = lines.filter((l) => l.sign === "+").length;
+  const removed = lines.filter((l) => l.sign === "-").length;
+  if (added === 0 && removed === 0) {
+    return "No change";
+  }
+  return `${[added && `+${added}`, removed && `\u2212${removed}`].filter(Boolean).join("  ")} columns`;
+}
+
+/** The Formula SQL column: New, Changed or Not drafted (the KPI ends up without fitting SQL). */
+function SqlSummary({ suggestion: s }: { suggestion: LinkSuggestion }) {
+  if (s.columns.length === 0) {
+    return <span className="text-subtle-foreground">—</span>;
+  }
+  if (s.formula_sql) {
+    return (
+      <Badge variant="accent">
+        {s.current_formula_sql ? "Changed" : "New"}
+      </Badge>
+    );
+  }
+  if (s.sql_fix_needed || !s.current_formula_sql) {
+    return <Badge variant="warning">Not drafted</Badge>;
+  }
+  return <span className="text-subtle-foreground">—</span>;
+}
+
+const LINE_TONES: Record<DiffLine["sign"], string> = {
+  "+": "bg-success-subtle text-success-strong",
+  "-": "bg-danger-subtle text-danger-strong",
+  " ": "text-foreground",
+};
+
+function DiffLines({
+  lines,
+  strike = false,
+  label,
+}: {
+  lines: readonly DiffLine[];
+  /** Removed lines are struck through (links; the SQL is not). */
+  strike?: boolean;
+  label: string;
+}) {
   return (
-    <span className="flex flex-col items-start gap-1 text-sm text-muted-foreground">
-      <ReasonBadge reason={suggestion.cannot_compute_reason} />
-      <span>
-        <ReasonText
-          reason={suggestion.cannot_compute_reason}
-          tables={suggestion.staging_tables}
-          note={suggestion.cannot_compute_note}
-        />
-      </span>
-    </span>
+    <div
+      aria-label={label}
+      className="overflow-x-auto rounded-md border border-border bg-surface-raised"
+    >
+      {lines.map((line, i) => (
+        <div
+          key={i}
+          className={cn(
+            monoClasses,
+            "px-2.5 text-xs leading-5 whitespace-pre",
+            LINE_TONES[line.sign],
+            strike && line.sign === "-" && "line-through",
+          )}
+        >
+          <span aria-hidden className="inline-block w-3.5">
+            {line.sign === "-" ? "\u2212" : line.sign}
+          </span>
+          {line.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const sqlLines = (sql: string | null, sign: DiffLine["sign"]): DiffLine[] =>
+  sql ? sql.split("\n").map((text) => ({ sign, text })) : [];
+
+/**
+ * A suggestion's details: the links diff (or why the model can't compute the KPI) and the
+ * Formula SQL, the whole current SQL in red, then the whole proposed SQL in green (no line
+ * matching), with the SQL-fix warning and notes under it. `stacked` puts the SQL under the
+ * links (the side panel).
+ */
+export function SuggestionDetails({
+  suggestion: s,
+  stacked = false,
+}: {
+  suggestion: LinkSuggestion;
+  stacked?: boolean;
+}) {
+  const proposed = Boolean(s.formula_sql);
+  const sql: DiffLine[] =
+    proposed || s.sql_fix_needed
+      ? [
+          ...sqlLines(s.current_formula_sql, "-"),
+          ...sqlLines(s.formula_sql, "+"),
+        ]
+      : sqlLines(s.current_formula_sql, " ");
+  const notes = [
+    s.columns.length > 0 &&
+      !proposed &&
+      !s.sql_fix_needed &&
+      !s.current_formula_sql &&
+      "No Formula SQL proposed. If the draft failed the checks, Skipped lists why.",
+    s.out_of_date && outOfDateText(s),
+  ].filter(Boolean);
+  return (
+    <div className={cn("grid gap-4", !stacked && "grid-cols-5")}>
+      <div className={cn("min-w-0", !stacked && "col-span-2")}>
+        <div className="mb-1 text-xs font-medium text-subtle-foreground">
+          Links
+        </div>
+        {s.columns.length === 0 ? (
+          <span className="flex flex-col items-start gap-1 text-sm text-muted-foreground">
+            <ReasonBadge reason={s.cannot_compute_reason} />
+            <span>
+              <ReasonText
+                reason={s.cannot_compute_reason}
+                tables={s.staging_tables}
+                note={s.cannot_compute_note}
+              />
+            </span>
+          </span>
+        ) : (
+          <DiffLines lines={linkDiff(s)} strike label="Links diff" />
+        )}
+      </div>
+      {s.columns.length > 0 && (
+        <div className={cn("min-w-0", !stacked && "col-span-3")}>
+          <div className="mb-1 text-xs font-medium text-subtle-foreground">
+            Formula SQL
+          </div>
+          {sql.length > 0 && <DiffLines lines={sql} label="Formula SQL diff" />}
+          {s.sql_fix_needed && (
+            <p className="m-0 mt-2 rounded-md bg-warning-subtle px-2.5 py-1.5 text-xs text-warning-strong">
+              {SQL_FIX_TEXT}
+            </p>
+          )}
+          {notes.map((note) => (
+            <p
+              key={String(note)}
+              className="m-0 mt-1.5 text-xs text-subtle-foreground"
+            >
+              {note}
+            </p>
+          ))}
+        </div>
+      )}
+      {s.columns.length === 0 && s.out_of_date && (
+        <p className="m-0 text-xs text-subtle-foreground">{outOfDateText(s)}</p>
+      )}
+    </div>
+  );
+}
+
+/** What a suggestion changes: its badge, then the details (side panel). */
+export function SuggestionText({ suggestion }: { suggestion: LinkSuggestion }) {
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <ChangeBadge suggestion={suggestion} />
+      <SuggestionDetails suggestion={suggestion} stacked />
+    </div>
   );
 }
 
@@ -383,20 +672,26 @@ export function SuggestionActions({
             variant="secondary"
             disabled={busy}
             onClick={() =>
-              accept.mutate(suggestion, {
-                onSuccess: () =>
-                  toast.success(`${suggestion.kpi_name}: suggestion accepted.`),
-                onError: (error) =>
-                  toast.error(
-                    error instanceof ApiError &&
-                      error.code === "version_conflict"
-                      ? "This KPI changed since the suggestion was made. Reload and try again."
-                      : error.message,
-                  ),
-              })
+              // Row 15: the KPI's SQL reads the old columns, so Accept opens the editor.
+              suggestion.sql_fix_needed
+                ? onEdit()
+                : accept.mutate(suggestion, {
+                    onSuccess: () =>
+                      toast.success(
+                        suggestion.columns.length > 0
+                          ? `${suggestion.kpi_name}: links and Formula SQL saved.`
+                          : `${suggestion.kpi_name}: suggestion accepted.`,
+                      ),
+                    onError: (error) =>
+                      toast.error(
+                        error instanceof ApiError &&
+                          error.code === "version_conflict"
+                          ? "This KPI changed since the suggestion was made. Reload and try again."
+                          : error.message,
+                      ),
+                  })
             }
           >
-            <Check aria-hidden />
             Accept
           </Button>
           <Button
@@ -406,7 +701,6 @@ export function SuggestionActions({
             disabled={busy}
             onClick={onEdit}
           >
-            <Pencil aria-hidden />
             Edit
           </Button>
         </>
@@ -418,11 +712,12 @@ export function SuggestionActions({
         disabled={busy}
         onClick={() =>
           reject.mutate(suggestion.kpi_id, {
+            onSuccess: () =>
+              toast.success(`${suggestion.kpi_name}: suggestion rejected.`),
             onError: (error) => toast.error(error.message),
           })
         }
       >
-        <X aria-hidden />
         Reject
       </Button>
       {onDelete && suggestion.columns.length === 0 && (
@@ -462,11 +757,6 @@ export function SuggestionBlock({
         Auto-link suggests
       </span>
       <SuggestionText suggestion={suggestion} />
-      {suggestion.out_of_date && (
-        <span className="text-xs text-warning-strong">
-          {outOfDateText(suggestion)}
-        </span>
-      )}
       <SuggestionActions
         workspaceId={workspaceId}
         suggestion={suggestion}
@@ -498,6 +788,7 @@ export function LinkSuggestionsTab({
   onDelete?: (kpiId: string) => void;
 }) {
   const acceptAll = useAcceptAllLinkSuggestions(workspaceId);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const job = useAutoLinkJob(workspaceId, canEdit).data ?? null;
   const skipped = canEdit && (
     <AutoLinkSkipped
@@ -510,29 +801,40 @@ export function LinkSuggestionsTab({
       <>
         {skipped}
         <EmptyState title="No link suggestions">
-          Start Auto-link KPIs to have the AI suggest links for the KPIs that
-          have none.
+          Start Auto-link KPIs to have the AI suggest links and Formula SQL for
+          your KPIs.
         </EmptyState>
       </>
     );
   }
+  const toggle = (kpiId: string) => {
+    const next = new Set(open);
+    if (!next.delete(kpiId)) {
+      next.add(kpiId);
+    }
+    setOpen(next);
+  };
   return (
     <>
       {skipped}
       <div className="flex flex-wrap items-center gap-3">
         <p className="m-0 min-w-0 flex-1 text-sm text-muted-foreground">
           {plural(suggestions.length, "suggestion", "suggestions")} from
-          Auto-link. Accepting saves the links, or marks the KPI as not
-          computable yet.
+          Auto-link. Accepting saves the links and the Formula SQL together, or
+          marks the KPI as not computable yet.
         </p>
         <Button
           type="button"
+          variant="primary"
           disabled={acceptAll.isPending}
           onClick={() =>
             acceptAll.mutate(systemId, {
               onSuccess: (done) =>
                 toast.success(
                   `${plural(done.accepted, "suggestion", "suggestions")} accepted.` +
+                    (done.needs_sql_fix > 0
+                      ? ` ${plural(done.needs_sql_fix, "needs", "need")} an SQL fix and ${done.needs_sql_fix === 1 ? "stays" : "stay"}.`
+                      : "") +
                     (done.skipped > 0
                       ? ` ${done.skipped} could not be accepted and stay.`
                       : ""),
@@ -548,48 +850,90 @@ export function LinkSuggestionsTab({
         <Table aria-label="Link suggestions list">
           <TableHeader>
             <TableRow>
+              <TableHead className="w-10">
+                <span className="sr-only">Details</span>
+              </TableHead>
               <TableHead>KPI</TableHead>
-              <TableHead>Suggestion</TableHead>
+              <TableHead>Change</TableHead>
+              <TableHead>Links</TableHead>
+              <TableHead>Formula SQL</TableHead>
               <TableHead>
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {suggestions.map((s) => (
-              <TableRow key={s.kpi_id}>
-                <TableCell className="align-top whitespace-normal">
-                  <span className="font-medium">{s.kpi_name}</span>
-                  {s.out_of_date && (
-                    <Badge variant="warning" className="ms-2">
-                      Out of date
-                    </Badge>
+            {suggestions.map((s) => {
+              const expanded = open.has(s.kpi_id);
+              return (
+                <Fragment key={s.kpi_id}>
+                  <TableRow className={cn(expanded && "bg-surface")}>
+                    <TableCell className="w-10 pe-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="px-1.5"
+                        aria-label={`Show details of ${s.kpi_name}`}
+                        aria-expanded={expanded}
+                        onClick={() => toggle(s.kpi_id)}
+                      >
+                        <ChevronRight
+                          aria-hidden
+                          className={cn(
+                            "transition-transform",
+                            expanded && "rotate-90",
+                          )}
+                        />
+                      </Button>
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{s.kpi_name}</span>
+                        {s.out_of_date && (
+                          <Badge variant="warning">Out of date</Badge>
+                        )}
+                      </span>
+                      <p className="m-0 text-xs text-subtle-foreground">
+                        {systems.find((x) => x.id === s.source_system_id)
+                          ?.name ?? "Data Warehouse"}
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <ChangeBadge suggestion={s} />
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {linkSummary(s)}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <SqlSummary suggestion={s} />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end">
+                        <SuggestionActions
+                          workspaceId={workspaceId}
+                          suggestion={s}
+                          onEdit={() => onEdit(s.kpi_id)}
+                          onDelete={
+                            onDelete ? () => onDelete(s.kpi_id) : undefined
+                          }
+                        />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  {expanded && (
+                    <TableRow className="bg-surface hover:bg-surface">
+                      <TableCell
+                        colSpan={6}
+                        className="border-t-0 ps-14 pt-3 pb-4 whitespace-normal"
+                      >
+                        <SuggestionDetails suggestion={s} />
+                      </TableCell>
+                    </TableRow>
                   )}
-                  <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                    {systems.find((x) => x.id === s.source_system_id)?.name ??
-                      "Data Warehouse"}
-                  </p>
-                </TableCell>
-                <TableCell className="align-top whitespace-normal">
-                  <SuggestionText suggestion={s} />
-                  {s.out_of_date && (
-                    <p className="m-0 mt-1 text-xs text-subtle-foreground">
-                      {outOfDateText(s)}
-                    </p>
-                  )}
-                </TableCell>
-                <TableCell className="align-top">
-                  <div className="flex justify-end">
-                    <SuggestionActions
-                      workspaceId={workspaceId}
-                      suggestion={s}
-                      onEdit={() => onEdit(s.kpi_id)}
-                      onDelete={onDelete ? () => onDelete(s.kpi_id) : undefined}
-                    />
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+                </Fragment>
+              );
+            })}
           </TableBody>
         </Table>
       </TableCard>
@@ -611,7 +955,7 @@ function AutoLinkSkipped({
   return (
     <SkippedSection
       items={skipped.data ?? []}
-      intro="The AI answered these KPIs, but the answers failed DAWAM's checks. Nothing to accept."
+      intro="The AI answered these KPIs, but the answers failed DAWAM's checks after 2 fix rounds. Nothing to accept."
       showAction={false}
       canDismiss
       dismissing={dismiss.isPending}

@@ -7,6 +7,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { openMenu } from "../test/menus";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
@@ -80,6 +81,9 @@ const SUGGESTION = (kpi: typeof TOTAL, extra: object = {}) => ({
   cannot_compute_reason: null,
   staging_tables: [],
   current_columns: [],
+  formula_sql: null,
+  current_formula_sql: null,
+  sql_fix_needed: false,
   stale: false,
   out_of_date: null,
   created_at: "2026-12-04T10:00:00Z",
@@ -107,6 +111,7 @@ type State = {
   systems?: object[];
   kpis?: object[];
   skipped?: object[];
+  needsSqlFix?: number;
 };
 
 function backend(state: State, requests: ApiRequest[] = []) {
@@ -173,12 +178,16 @@ function backend(state: State, requests: ApiRequest[] = []) {
           skipped: null,
           ...(r.body && (r.body as { kpi_id?: string }).kpi_id
             ? { scope: "kpi", kpi_id: (r.body as { kpi_id: string }).kpi_id }
-            : {}),
+            : { scope: (r.body as { scope: string }).scope }),
         });
         return json(state.job, 202);
       case `POST ${API}/kpi-link-suggestions/accept-all`:
         state.suggestions = [];
-        return json({ accepted: 1, skipped: 0 });
+        return json({
+          accepted: 1,
+          skipped: 0,
+          needs_sql_fix: state.needsSqlFix ?? 0,
+        });
     }
     if (r.method === "POST" && r.path.endsWith("/accept")) {
       state.suggestions = [];
@@ -213,7 +222,9 @@ describe("Auto-link on the KPIs page", () => {
       expect(posts(requests, "kpi-auto-link")).toHaveLength(1),
     );
     expect(posts(requests, "kpi-auto-link")[0]!.body).toEqual({ scope: "all" });
-    expect(await screen.findByText("Auto-linking 2 KPIs…")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Auto-linking all 2 KPIs…"),
+    ).toBeInTheDocument();
   });
 
   it("starts one KPI from its row and keeps the side panel closed", async () => {
@@ -269,7 +280,7 @@ describe("Auto-link on the KPIs page", () => {
 
     expect(
       await screen.findByText(
-        "1 linked, 1 can't be computed, 0 skipped. Nothing changes until you accept.",
+        "Auto-link (all KPIs): 1 to review, 1 can't be computed, 0 skipped. Nothing changes until you accept.",
       ),
     ).toBeInTheDocument();
     fireEvent.click(
@@ -303,9 +314,17 @@ describe("Auto-link on the KPIs page", () => {
 
     expect(
       await screen.findByText(
-        "2 suggestions from Auto-link. Accepting saves the links, or marks the KPI as not computable yet.",
+        "2 suggestions from Auto-link. Accepting saves the links and the Formula SQL together, or marks the KPI as not computable yet.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText("New links")).toBeInTheDocument();
+    expect(screen.getByText("Can't compute")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of Total deposits" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of Loan mix" }),
+    );
     expect(screen.getByText("mart.fact_deposit.amount")).toBeInTheDocument();
     expect(screen.getByText("stg_writeoffs")).toBeInTheDocument();
     expect(screen.getAllByText("Needs redesign").length).toBeGreaterThan(0);
@@ -411,8 +430,13 @@ describe("Auto-link on the KPIs page", () => {
       `${PAGE}&tab=link-suggestions`,
     );
 
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Show details of Total deposits",
+      }),
+    );
     expect(
-      await screen.findByText(
+      screen.getByText(
         "Column fact_deposit.amount was deleted. Reject it, or run Auto-link again.",
       ),
     ).toBeInTheDocument();
@@ -433,12 +457,12 @@ describe("Auto-link on the KPIs page", () => {
 
     expect(
       await screen.findByText(
-        "2 linked, 0 can't be computed, 3 skipped. Nothing changes until you accept.",
+        "Auto-link (all KPIs): 2 to review, 0 can't be computed, 3 skipped. Nothing changes until you accept.",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Skipped in Link suggestions lists why. 1 KPI already links as suggested.",
+        "1 KPI already fits: their links and Formula SQL stay. Skipped in Link suggestions lists why.",
       ),
     ).toBeInTheDocument();
   });
@@ -514,7 +538,12 @@ describe("Auto-link on the KPIs page", () => {
         suggestions: [
           SUGGESTION(TOTAL, {
             current_columns: [
-              { ...COLUMN, layer: "core", column_name: "old_amount" },
+              {
+                ...COLUMN,
+                dw_column_id: "c0000000-0000-4000-8000-000000000009",
+                layer: "core",
+                column_name: "old_amount",
+              },
             ],
           }),
         ],
@@ -523,11 +552,177 @@ describe("Auto-link on the KPIs page", () => {
     );
 
     expect(await screen.findByText("Change links")).toBeInTheDocument();
+    const row = screen.getByText("Total deposits").closest("tr")!;
+    expect(within(row).getByText("+1 \u22121 columns")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of Total deposits" }),
+    );
+    const diff = screen.getByLabelText("Links diff");
+    expect(within(diff).getByText("core.fact_deposit.old_amount")).toHaveClass(
+      "line-through",
+    );
     expect(
-      screen.getByText("core.fact_deposit.old_amount"),
+      within(diff).getByText("mart.fact_deposit.amount"),
     ).toBeInTheDocument();
-    expect(screen.getByText("mart.fact_deposit.amount")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+  });
+
+  it("runs a scope from the split button's menu", async () => {
+    const requests: ApiRequest[] = [];
+    const linked = KPI(TOTAL.id, TOTAL.name, { link_count: 1 });
+    renderApp(
+      backend({ job: null, suggestions: [], kpis: [linked, MIX] }, requests),
+      PAGE,
+    );
+
+    openMenu(await screen.findByRole("button", { name: "Auto-link options" }));
+    const item = await screen.findByRole("menuitem", {
+      name: /KPIs without SQL/,
+    });
+    expect(item).toHaveTextContent("1");
+    expect(
+      screen.getByRole("menuitem", { name: /Unlinked KPIs/ }),
+    ).toHaveTextContent("KPIs with no links and no can\u2019t-compute mark.");
+    fireEvent.click(item);
+
+    await waitFor(() =>
+      expect(posts(requests, "kpi-auto-link")[0]?.body).toEqual({
+        scope: "without_sql",
+      }),
+    );
+    expect(
+      await screen.findByText("Drafting Formula SQL for 1 KPI without SQL…"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Change SQL with the whole current SQL, then the whole proposed SQL", async () => {
+    renderApp(
+      backend({
+        job: null,
+        suggestions: [
+          SUGGESTION(TOTAL, {
+            current_columns: [COLUMN],
+            formula_sql: "SELECT SUM(amount) AS total\nFROM mart.fact_deposit",
+            current_formula_sql: "SELECT SUM(amount)\nFROM mart.fact_deposit",
+          }),
+        ],
+      }),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    expect(await screen.findByText("Change SQL")).toBeInTheDocument();
+    expect(screen.getByText("No change")).toBeInTheDocument();
+    expect(screen.getByText("Changed")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of Total deposits" }),
+    );
+    const lines = [...screen.getByLabelText("Formula SQL diff").children].map(
+      (line) => line.textContent,
+    );
+    expect(lines).toEqual([
+      "\u2212SELECT SUM(amount)",
+      "\u2212FROM mart.fact_deposit",
+      "+SELECT SUM(amount) AS total",
+      "+FROM mart.fact_deposit",
+    ]);
+  });
+
+  it("warns when the KPI's SQL reads the old columns, and Accept opens the editor", async () => {
+    const requests: ApiRequest[] = [];
+    renderApp(
+      backend(
+        {
+          job: null,
+          needsSqlFix: 1,
+          suggestions: [
+            SUGGESTION(TOTAL, {
+              current_columns: [
+                {
+                  ...COLUMN,
+                  dw_column_id: "c0000000-0000-4000-8000-000000000009",
+                  column_name: "old_amount",
+                },
+              ],
+              current_formula_sql:
+                "SELECT SUM(old_amount) FROM mart.fact_deposit",
+              sql_fix_needed: true,
+            }),
+          ],
+        },
+        requests,
+      ),
+      `${PAGE}&tab=link-suggestions`,
+    );
+
+    expect(await screen.findByText("Not drafted")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of Total deposits" }),
+    );
+    expect(
+      screen.getByText(
+        "Your current Formula SQL reads the old columns; update it after accepting. Accept opens the editor.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
+    expect(
+      await screen.findByText(
+        "1 suggestion accepted. 1 needs an SQL fix and stays.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the editor from Accept for an SQL fix, and saves the links and SQL together", async () => {
+    const requests: ApiRequest[] = [];
+    const state: State = {
+      job: null,
+      kpis: [
+        KPI(TOTAL.id, TOTAL.name, {
+          link_count: 1,
+          formula_sql: "SELECT SUM(old_amount) FROM mart.fact_deposit",
+        }),
+      ],
+      suggestions: [
+        SUGGESTION(TOTAL, {
+          current_formula_sql: "SELECT SUM(old_amount) FROM mart.fact_deposit",
+          sql_fix_needed: true,
+        }),
+      ],
+    };
+    const handle = backend(state, requests);
+    renderApp((r: ApiRequest) => {
+      if (r.path === `${API}/kpis/${TOTAL.id}/links`) {
+        requests.push(r);
+        return r.method === "PUT"
+          ? json({ version: 4, items: [COLUMN], not_computable: false })
+          : json({ version: 3, items: [], not_computable: false });
+      }
+      if (r.path === `${API}/kpis/${TOTAL.id}`) {
+        return json(state.kpis![0]);
+      }
+      return handle(r);
+    }, `${PAGE}&tab=link-suggestions`);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+
+    expect(
+      await screen.findByText(
+        "The current Formula SQL reads the old columns. Update it to read the new links before you save.",
+      ),
+    ).toBeInTheDocument();
+    const box = screen.getByLabelText("Formula SQL");
+    expect(box).toHaveValue("SELECT SUM(old_amount) FROM mart.fact_deposit");
+    fireEvent.change(box, {
+      target: { value: "SELECT SUM(amount) FROM mart.fact_deposit" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save links and SQL" }));
+
+    await waitFor(() =>
+      expect(requests.find((r) => r.method === "PUT")?.body).toMatchObject({
+        dw_column_ids: [COLUMN.dw_column_id],
+        formula_sql: "SELECT SUM(amount) FROM mart.fact_deposit",
+      }),
+    );
+    expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
   });
 
   it("has an empty Link suggestions tab", async () => {
@@ -538,7 +733,7 @@ describe("Auto-link on the KPIs page", () => {
 
     expect(
       await screen.findByText(
-        "Start Auto-link KPIs to have the AI suggest links for the KPIs that have none.",
+        "Start Auto-link KPIs to have the AI suggest links and Formula SQL for your KPIs.",
       ),
     ).toBeInTheDocument();
   });
