@@ -1661,7 +1661,10 @@ def _suggested_formula(
         validate_formula(model, sql)
     except ApiError:
         return None, []
-    columns = sorted(formula_columns(model, sql) or ())
+    read = formula_columns(model, sql)  # the links come from what the SQL reads
+    if read is None:
+        return None, []
+    columns = sorted(read)
     try:
         return sql, [c.id for c in check_links(db, workspace_id, columns)]
     except ApiError:

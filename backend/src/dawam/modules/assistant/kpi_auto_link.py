@@ -95,8 +95,8 @@ the member's SQL rather than rewriting it for style.
 - Answer with one entry per KPI: `columns`, the ids of the columns to link (a measure and, \
 when the KPI needs them, the columns it is filtered or grouped by), with `formula_sql`: one \
 SELECT that computes the KPI in the task's SQL dialect, naming tables as schema.table \
-(core.x or mart.x) and reading exactly the linked columns, no more and none missing: a \
-column it filters or groups by, a date key too, is a link. An answer with columns always has \
+(core.x or mart.x) and reading every linked column: a column it filters or groups by, a \
+date key too, is a link. An answer with columns always has \
 `formula_sql`. The SQL runs as written: no bind parameters \
 (`:name`, `?`, `@p`, `$1`); a KPI over time groups by its date key instead of filtering on a \
 parameter. Use only ids from the DW Schema. Any Core column is a valid link, so never answer \

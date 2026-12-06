@@ -1,10 +1,10 @@
 """A KPI's formula SQL and links, checked against the DW Schema (spec §6.13).
 
-Formula SQL is one ``SELECT`` query written against the Core and Mart tables of the Data
-Warehouse; sqlglot parses it in the target platform's dialect and every table and column it
-names must exist there. Before the Data Warehouse is set up there is no schema to check
-against, so the text is only parsed. A link points at a Core or Mart column, at the highest
-Layer that holds the measure. All functions run in the caller's session.
+Formula SQL is one read-only ``SELECT`` query written against the Core and Mart tables of
+the Data Warehouse; sqlglot parses it in the target platform's dialect (any dialect before the
+Data Warehouse is set up). Its tables and columns are not checked. A link points at a Core
+or Mart column, at the highest Layer that holds the measure. All functions run in the
+caller's session.
 """
 
 from __future__ import annotations
@@ -58,8 +58,8 @@ def _table_of(schema: DwSchema, table: exp.Table) -> SchemaTable | None:
 
 
 def validate_formula(schema: DwSchema | None, sql: str) -> None:
-    """422 ``invalid_kpi`` (field ``formula_sql``) unless ``sql`` is one SELECT query that
-    fits ``schema`` (``None``: only parsed, with the platform unknown)."""
+    """422 ``invalid_kpi`` (field ``formula_sql``) unless ``sql`` parses in the target
+    platform's dialect as one read-only SELECT query (``schema`` ``None``: any dialect)."""
     dialect = SQL_DIALECTS.get(schema.platform) if schema is not None else None
     try:
         statements = sqlglot.parse(sql, read=dialect)
@@ -70,46 +70,6 @@ def validate_formula(schema: DwSchema | None, sql: str) -> None:
         raise _refused("The formula must be one SELECT query.")
     if statements[0].find(*WRITING):
         raise _refused("The formula must only read: no INSERT, UPDATE, DELETE, DDL, INTO or locks.")
-    if schema is None:
-        return
-    tree = statements[0]
-    opaque = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
-    opaque |= {s.alias.lower() for s in tree.find_all(exp.Subquery) if s.alias}
-    outputs = {a.alias.lower() for a in tree.find_all(exp.Alias) if a.alias}
-    problems: list[str] = []
-    sources: dict[str, SchemaTable] = {}
-    for reference in tree.find_all(exp.Table):
-        if not isinstance(reference.this, exp.Identifier):
-            continue  # a table function
-        if not reference.db and reference.name.lower() in opaque:
-            continue  # a CTE
-        table = _table_of(schema, reference)
-        if table is None:
-            problems.append(f"`{reference.name}` is not a Core or Mart table")
-        else:
-            sources[(reference.alias or reference.name).lower()] = table
-    for column in tree.find_all(exp.Column):
-        if isinstance(column.this, exp.Star):
-            continue
-        name = column.name.lower()
-        if column.table:
-            qualifier = column.table.lower()
-            if qualifier in opaque:
-                continue
-            table = sources.get(qualifier)
-            if table is None:
-                problems.append(f"`{column.table}` is not a table or alias in the query")
-            elif name not in {c.name.lower() for c in table.columns}:
-                problems.append(f"`{table.name}` has no column `{column.name}`")
-        elif (
-            name not in outputs
-            and not opaque
-            and not any(name in {c.name.lower() for c in t.columns} for t in sources.values())
-        ):
-            problems.append(f"No table in the query has a column `{column.name}`")
-    if problems:
-        shown = list(dict.fromkeys(problems))[:MAX_PROBLEMS]
-        raise _refused("The formula does not fit the DW Schema: " + "; ".join(shown) + ".")
 
 
 def schema_version(schema: DwSchema | None) -> str:
