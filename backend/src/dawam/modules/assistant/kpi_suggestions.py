@@ -68,11 +68,13 @@ DW_LOOKUPS = frozenset(
         "workspace_overview",
         "search_workspace",
         "get_object",
+        "get_profile",
         "get_relationships",
         "search_documents",
     }
 )
-"""At Data Warehouse scope: a summary of each Source System (no profiles), any system."""
+"""At Data Warehouse scope: a summary of each Source System and its column profiles, any
+system (the model names it)."""
 SUGGEST = "suggest_kpis"
 MAX_FIX_ROUNDS = 2
 """Calls of ``suggest_kpis`` after the first that may correct dropped suggestions."""
@@ -103,6 +105,9 @@ or the DW model. suggest_kpis documents them under the Data Warehouse.
 - Read a summary of each Source System named in the task (search_workspace with a system_id, and \
 get_object for a table's description and classification; not every column) and the \
 relationships within and between them (get_relationships; shared keys such as a customer id).
+- Read the profiles (get_profile, naming the column's system) of the columns you compare with \
+a value, and compare a column only with values its profile shows, spelled and cased as there: \
+never guess a value.
 - Then call suggest_kpis once with your suggestions, each with a short rationale and every \
 column its formula reads (and formula_sql when the task shows a DW model). Suggest a KPI only \
 when those columns exist and hold data.
