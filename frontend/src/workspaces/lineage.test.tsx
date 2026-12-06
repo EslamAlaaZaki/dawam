@@ -72,7 +72,12 @@ const SRC_LINEAGE: NodeLineage = {
   ],
 };
 
-const kpi = (n: LineageNode) => ({ id: n.id, name: n.label });
+const kpi = (n: LineageNode, systemId: string | null = null) => ({
+  id: n.id,
+  name: n.label,
+  owner: "",
+  source_system_id: systemId,
+});
 
 function backend(seen: ApiRequest[] = []) {
   return (r: ApiRequest) => {
@@ -121,7 +126,7 @@ function backend(seen: ApiRequest[] = []) {
         });
       case `GET ${API}/kpis`:
         return json({
-          items: [kpi(KPI), kpi(OTHER_KPI)],
+          items: [kpi(KPI), kpi(OTHER_KPI, SYSTEM_ID)],
           rule_suggestions: [],
           rejected_rule_suggestions: [],
           next_cursor: null,
@@ -174,6 +179,10 @@ describe("the lineage page", () => {
     expect(screen.getByText("8 nodes · 6 links")).toBeInTheDocument();
     const request = seen.find((r) => r.path === `${DW}/lineage`);
     expect(request?.query).toMatchObject({ node: KPI.id, direction: "both" });
+    // Every KPI of the Workspace, a Source System's too, not only the Data Warehouse's.
+    const kpis = seen.find((r) => r.path === `${API}/kpis`);
+    expect(kpis?.query).not.toHaveProperty("data_warehouse");
+    expect(kpis?.query).not.toHaveProperty("source_system_id");
   });
 
   it("groups the columns into a card per table, in a box per Layer", async () => {
@@ -287,11 +296,28 @@ describe("the lineage page", () => {
     fireEvent.click(within(cardOf(canvas, "Revenue")).getByRole("button", { name: /^Revenue/ }));
     const dialog = await screen.findByRole("dialog", { name: "Revenue" });
     expect(within(dialog).getByText("Nothing: KPIs are the end of the lineage.")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("link", { name: "Open in KPIs" }));
-    expect(params().get("folder")).toBe("dw/kpis");
-    expect(params().get("kpi")).toBe(KPI.id);
+    // Checked on the link: the KPIs page itself needs a full KPI, which this mock leaves out.
+    const target = hrefParams(within(dialog).getByRole("link", { name: "Open in KPIs" }));
+    expect(target.get("folder")).toBe("dw/kpis");
+    expect(target.get("kpi")).toBe(KPI.id);
+  });
+
+  it("opens a Source System's KPI at that system's KPIs page", async () => {
+    renderApp(backend(), `${PATH}?folder=dw/lineage&node=${SRC.id}`);
+    const canvas = await screen.findByRole("group", { name: "Lineage canvas" });
+
+    fireEvent.click(within(cardOf(canvas, "Margin")).getByRole("button", { name: /^Margin/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Margin" });
+    const target = hrefParams(await within(dialog).findByRole("link", { name: "Open in CRM › KPIs" }));
+    expect(target.get("folder")).toBe(`systems/${SYSTEM_ID}/kpis`);
+    expect(target.get("kpi")).toBe(OTHER_KPI.id);
   });
 });
+
+/** The query of a link's target. */
+function hrefParams(link: HTMLElement): URLSearchParams {
+  return new URL(link.getAttribute("href")!, "http://localhost").searchParams;
+}
 
 /** The card a table or KPI name heads. */
 function cardOf(canvas: HTMLElement, name: string): HTMLElement {

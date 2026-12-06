@@ -296,6 +296,7 @@ function Combo({
     >
       <PopoverTrigger
         aria-label={`${label}: ${value ?? "Choose…"}`}
+        title={value ?? undefined}
         disabled={disabled}
         className={cn(
           "box-border inline-flex h-8 max-w-full cursor-pointer items-center gap-2 rounded-md border bg-surface-raised px-2.5 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface disabled:opacity-60",
@@ -333,6 +334,7 @@ function Combo({
                 type="button"
                 role="option"
                 aria-selected={o.selected}
+                title={o.label}
                 className={cn(
                   "flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-left text-sm hover:bg-muted",
                   o.selected ? "bg-primary-subtle font-medium text-primary" : "text-foreground",
@@ -368,7 +370,7 @@ function KpiPicker({
   pickedId: string | null;
   onPick: (id: string) => void;
 }) {
-  const kpis = useKpis(workspaceId, { systemId: null });
+  const kpis = useKpis(workspaceId, { systemId: null, workspaceWide: true });
   const current = kpis.data?.find((k) => k.id === pickedId);
   return (
     <Combo

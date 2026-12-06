@@ -7,6 +7,7 @@ import { useCallback, useMemo } from "react";
 
 import { useApiClient } from "../api/context";
 import { useDwTables } from "../api/dwModel";
+import { useKpis } from "../api/kpis";
 import { EDGE_KIND_LABELS, LAYER_LABELS, type LineageEdge } from "../api/lineage";
 import { sourceSchemaQuery, type SourceSchema } from "../api/snapshots";
 import { useSourceSystems } from "../api/systems";
@@ -54,6 +55,7 @@ export function useCardTargets(
   const staging = useDwTables(workspaceId, "staging");
   const core = useDwTables(workspaceId, "core");
   const mart = useDwTables(workspaceId, "mart");
+  const kpis = useKpis(workspaceId, { systemId: null, workspaceWide: true });
   const systemOf = useCallback(
     (card: LineageCard) =>
       card.layer === "source"
@@ -82,8 +84,11 @@ export function useCardTargets(
       let dest: string;
       const system = systemOf(card);
       if (card.kind === "kpi") {
-        params = { folder: "dw/kpis", kpi: card.id };
-        dest = "KPIs";
+        // A Source System's KPI lives on that system's KPIs page, the others on the DW's.
+        const ownerId = kpis.data?.find((k) => k.id === card.id)?.source_system_id;
+        const owner = ownerId ? systems.data?.find((s) => s.id === ownerId) : undefined;
+        params = { folder: owner ? `systems/${owner.id}/kpis` : "dw/kpis", kpi: card.id };
+        dest = owner ? `${owner.name} › KPIs` : "KPIs";
       } else if (card.layer === "source") {
         const rest = system ? card.name.slice(system.code.length + 1) : "";
         const schema = system ? schemas[needed.indexOf(system.id)] : undefined;
@@ -108,7 +113,18 @@ export function useCardTargets(
       });
     }
     return targets;
-  }, [cards, systemOf, needed, schemas, staging.data, core.data, mart.data, pathname]);
+  }, [
+    cards,
+    systemOf,
+    needed,
+    schemas,
+    staging.data,
+    core.data,
+    mart.data,
+    kpis.data,
+    systems.data,
+    pathname,
+  ]);
 }
 
 /** A line of the link's kind, as the graph draws it. */
