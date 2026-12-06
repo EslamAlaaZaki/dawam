@@ -395,8 +395,8 @@ export function EditLinks({
               onChange={(event) => setSql(event.target.value)}
             />
             <p className="m-0 text-xs text-subtle-foreground">
-              One SELECT on Core and Mart. It must read exactly the linked columns; checked when you
-              save.
+              One SELECT on Core and Mart. It should read exactly the linked columns. When you save,
+              DAWAM checks that it parses and that its columns exist.
             </p>
           </section>
         )}
