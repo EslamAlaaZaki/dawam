@@ -20,11 +20,12 @@ skipped whole (#702): a malformed id, a KPI not in the KPIs tab, a missing colum
 isn't in Core or Mart or that ``check_links`` refuses, no columns and no note, a ``keep`` for a
 KPI that lacks links or Formula SQL, a KPI the reply left out, or a reply that isn't readable.
 Links with no measure for a KPI that links one now are skipped too (#714: counting rows
-must not replace a measure). Formula SQL that fails its checks is skipped too, while its links
-are kept. The skipped KPIs
-go back to the model, with their reasons, for at most ``MAX_FIX_ROUNDS`` rounds per batch; it
-stops early when nothing is skipped or a round skips the same again. A KPI left out of a fix
-round is withdrawn. What is still skipped becomes the Link suggestions tab's Skipped list
+must not replace a measure; nothing new is stored, and a suggestion from an earlier round
+stays). Formula SQL that fails its checks is skipped too, while its links are kept. The
+skipped KPIs go back to the model, with their reasons, for at most ``MAX_FIX_ROUNDS`` rounds
+per batch; it stops early when nothing is skipped or a round skips the same again. A KPI
+left out of a fix round is withdrawn. What is still skipped becomes the Link suggestions
+tab's Skipped list
 (``SkippedActionService``): a run for all KPIs replaces the list, any other run only the rows
 of the KPIs it read (by id).
 """
@@ -43,6 +44,7 @@ from sqlalchemy.orm import Session
 from dawam.modules.auth import User
 from dawam.modules.jobs import PRIORITY_NORMAL, Job, JobCancelledError, JobContext, JobService
 from dawam.modules.kpis import (
+    DROPS_MEASURES,
     NO_SQL,
     SCOPES,
     AutoLinkAnswer,
@@ -99,7 +101,9 @@ column it filters or groups by, a date key too, is a link. An answer with column
 (`:name`, `?`, `@p`, `$1`); a KPI over time groups by its date key instead of filtering on a \
 parameter. Use only ids from the DW Schema. Any Core column is a valid link, so never answer \
 `cannot_compute` just because Mart lacks a breakdown.
-- Prefer a measure that already holds the number, a Mart measure first, over counting the rows of a dimension or a key. Count rows only when no measure holds the number. A KPI that links a measure keeps one in its links.
+- Prefer a measure that already holds the number, a Mart measure first, over counting the \
+rows of a dimension or a key. Count rows only when no measure holds the number. A KPI that \
+links a measure keeps one in its links.
 - If the KPI's current value is right (links and Formula SQL, or its can't-compute mark), \
 answer `keep: true` instead. Only then: a KPI without links, or with links but no Formula \
 SQL, needs an answer.
@@ -453,6 +457,9 @@ class KpiAutoLinkJobs:
                 for k in sorted(lacking - ended)
             ]
             skipped += [_after_fixes(s, outcomes, rounds) for s in skips]
+            for s in skips:  # a KPI whose last answer drops its measures counts once, as
+                if s.reason == DROPS_MEASURES and s.kpi_id is not None:  # skipped; an earlier
+                    outcomes.pop(s.kpi_id, None)  # round's suggestion stays
         skipped = list(dict.fromkeys(skipped))  # an unknown id sent again in a fix round
         rows = [SkippedAction(SKIP_ACTION, s.target, s.reason, object_id=s.kpi_id) for s in skipped]
         if kpi_id is None and scope == "all":
@@ -482,6 +489,8 @@ def _after_fixes(skip: _Skip, outcomes: Mapping[uuid.UUID, str], rounds: int) ->
     if rounds == 0 or skip.kpi_id is None or outcomes.get(skip.kpi_id) != "linked":
         return skip
     why = skip.reason[:1].lower() + skip.reason[1:]
+    if skip.reason == DROPS_MEASURES:
+        why = "the answer dropped every measure the KPI links."
     plural = "round" if rounds == 1 else "rounds"
     return _Skip(
         skip.kpi_id, skip.target, f"Formula SQL not drafted after {rounds} fix {plural}: {why}"

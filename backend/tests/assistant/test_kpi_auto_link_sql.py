@@ -692,9 +692,7 @@ def test_a_fix_round_can_bring_the_measure_back(roles, model, warehouse, fake_ll
     assert skipped(roles) == []
 
 
-def test_a_kpi_with_no_measure_today_may_get_links_without_one(
-    roles, model, warehouse, fake_llm
-):
+def test_a_kpi_with_no_measure_today_may_get_links_without_one(roles, model, warehouse, fake_llm):
     kpi = kpi_with(roles, warehouse, "none", None)
     dim = contact_id(roles)
     test_kpi_links.put_links(roles, kpi, [dim])
@@ -706,5 +704,42 @@ def test_a_kpi_with_no_measure_today_may_get_links_without_one(
 
 
 def test_the_prompt_prefers_existing_measures_over_row_counts():
-    assert "Prefer a measure that already holds the number, a Mart measure first" in AUTO_LINK_PROMPT
+    prompt = " ".join(AUTO_LINK_PROMPT.split())
+    assert "Prefer a measure that already holds the number, a Mart measure first" in prompt
     assert "Count rows only when no measure holds the number" in AUTO_LINK_PROMPT
+
+
+def test_a_fix_round_that_drops_the_measure_keeps_the_earlier_suggestion_and_counts_once(
+    roles, model, warehouse, fake_llm
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+    rate = warehouse["rate"]["id"]
+    drop = {"kpi_id": kpi["id"], "columns": [contact_id(roles)], "formula_sql": COUNT_SQL}
+    # Round 0: a measure but no SQL (stored, sent back); the fix rounds drop the measure.
+    answer(fake_llm, {"kpi_id": kpi["id"], "columns": [rate]})
+    answer(fake_llm, drop)
+    answer(fake_llm, drop)
+
+    start(roles, {"kpi_id": kpi["id"]})
+
+    assert [c["column_name"] for c in waiting(roles)["Total loans"]["columns"]] == ["rate"]
+    assert skipped(roles) == [
+        (
+            "Total loans",
+            "Formula SQL not drafted after 2 fix rounds: "
+            "the answer dropped every measure the KPI links.",
+        )
+    ]
+    assert (job(roles)["linked"], job(roles)["skipped"]) == (0, 1)  # counted once, as skipped
+
+
+@pytest.mark.parametrize("entry", [{"keep": True}, {"cannot_compute": "Needs write-offs"}])
+def test_keep_and_can_t_compute_answers_are_not_checked_for_measures(
+    roles, model, warehouse, fake_llm, entry
+):
+    kpi = kpi_with(roles, warehouse, "amount", AMOUNT_SQL)
+
+    run(roles, fake_llm, kpi, entry)
+
+    assert waiting(roles) == {} and skipped(roles) == []
+    assert job(roles)["unchanged"] == 1
