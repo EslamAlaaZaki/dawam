@@ -46,11 +46,13 @@ def ai_job_explorer(request: Request) -> AiJobExplorer:
     from dawam.job_handlers import AI_FEATURES  # late: it imports the modules that import this
 
     runner: JobRunner = state.services.jobs
+    job_service = JobService(state.engine, runner=runner, clock=clock)
     return AiJobExplorer(
         state.engine,
         workspaces=WorkspaceService(state.engine, clock=clock),
         roles=RoleService(state.engine, providers=providers, clock=clock),
-        jobs=JobService(state.engine, runner=runner, clock=clock).by_ids,
+        jobs=job_service.by_ids,
+        job_finder=job_service.of_types,
         users=AuthService(state.engine, state.settings, clock=clock).get_user,
         clock=clock,
         job_features=AI_FEATURES,

@@ -406,6 +406,34 @@ class JobService:
             records = db.scalars(sa.select(JobRecord).where(JobRecord.id.in_(list(job_ids))))
             return {r.id: replace(_view(r), params=r.params) for r in records}
 
+    def of_types(
+        self,
+        job_types: Collection[str],
+        *,
+        workspace_id: uuid.UUID | None = None,
+        created_from: datetime | None = None,
+        created_to: datetime | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> list[tuple[uuid.UUID, datetime]]:
+        """The ids and creation times of the jobs of these types, newest first (the caller
+        authorizes)."""
+        query = (
+            sa.select(JobRecord.id, JobRecord.created_at)
+            .where(JobRecord.type.in_(list(job_types)))
+            .order_by(JobRecord.created_at.desc(), JobRecord.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        if workspace_id is not None:
+            query = query.where(JobRecord.workspace_id == workspace_id)
+        if created_from is not None:
+            query = query.where(JobRecord.created_at >= created_from)
+        if created_to is not None:
+            query = query.where(JobRecord.created_at < created_to)
+        with Session(self._engine) as db:
+            return [(job_id, created) for job_id, created in db.execute(query)]
+
     def latest(
         self,
         workspace_id: uuid.UUID,
