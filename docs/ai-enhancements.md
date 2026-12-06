@@ -320,7 +320,7 @@ The three largest schemas, `generate_dw_schema` (4,923 chars), `draft_mappings` 
 
 **Variable cost per answer:**
 - History: the last 30 messages, text only. Roughly 5K–30K tokens with normal answer lengths.
-- Tool results: each one is capped at 20,000 characters (~5K tokens) and at 1/6 of the window. A chat makes up to 25 calls, a job up to 150.
+- Tool results: each one is capped at 20,000 characters (~5K tokens) and at 1/6 of the window. A chat makes up to 40 calls, a job up to 150.
 - The prompt may use 75% of the window; the rest is kept for the answer.
 
 **Fit by window size, with all tools added:**

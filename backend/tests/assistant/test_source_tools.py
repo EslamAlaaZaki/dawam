@@ -308,6 +308,30 @@ def test_get_profile_reads_several_tables_in_one_call(roles, model, fake_llm, pr
     assert second["table_id"] == missing and second["error"]["code"]
 
 
+def test_get_profile_of_several_tables_keeps_protected_columns_to_name_and_category(
+    roles, model, fake_llm, profiled
+):
+    level(roles, "samples")
+    customers = table_of(roles, profiled)
+    branches = table_of(roles, profiled, "branches")
+
+    status, seen = use(
+        roles,
+        fake_llm,
+        "get_profile",
+        system_id=system_id(profiled),
+        table_ids=[branches["id"], customers["id"]],
+    )
+
+    assert status == "ok"
+    first, second = payload(seen)
+    assert first["table_id"] == branches["id"] and second["table_id"] == customers["id"]
+    columns = {c["name"]: c for c in second["columns"]}
+    assert set(columns["national_id"]) == {"id", "name", "is_protected", "pii_category", "link"}
+    assert columns["national_id"]["pii_category"] == "direct_identifier"
+    assert NATIONAL_ID not in seen and FULL_NAME not in seen
+
+
 # -- get_snapshot_diff ---------------------------------------------------------------------
 
 

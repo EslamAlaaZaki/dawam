@@ -1816,6 +1816,8 @@ def _get_profile(ctx: ToolContext, args: _GetProfile) -> Any:
             )
             results.append(_table_profile_view(ctx, args.system_id, table, protected))
         except ApiError as exc:
+            if exc.status_code not in (404, 422):  # not found or not a source table only
+                raise
             message = exc.message
             found = _ObjectReader(ctx, _GetObject(id=table_id))._find(table_id, kpi_first=False)
             if found and found["object"] in _NOT_SOURCE:

@@ -77,7 +77,7 @@ from .structured import (
     parse_cards,
 )
 
-DEFAULT_MAX_TOOL_CALLS = 25
+DEFAULT_MAX_TOOL_CALLS = 40
 DEFAULT_MAX_JOB_TOOL_CALLS = 150
 """The cap of a background job, which explores far more than a chat answer."""
 
