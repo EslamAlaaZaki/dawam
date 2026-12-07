@@ -144,7 +144,8 @@ def test_the_limit_truncates_and_total_counts_everything(roles, model, fake_llm,
     found = find(roles, fake_llm, limit=2)
 
     assert len(found["columns"]) == 2
-    assert found["total"] == everything and found["truncated"] is True
+    assert found["total"] == everything
+    assert found["truncated"] == {"shown": 2, "total": everything}
 
 
 @pytest.mark.parametrize(
@@ -154,7 +155,7 @@ def test_the_limit_truncates_and_total_counts_everything(roles, model, fake_llm,
         {"mapping_type": "unmapped"},
         {"role": "boss"},
         {"classification": "weird"},
-        {"limit": 201},
+        {"limit": 1001},
     ],
 )
 def test_an_unknown_value_is_a_validation_error(roles, model, fake_llm, graph, filters):

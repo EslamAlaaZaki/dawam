@@ -16,7 +16,7 @@ def total(messages) -> int:
 
 def test_a_small_result_is_left_alone_and_a_large_one_is_cut_with_a_note():
     assert shorten_result("short", 1000) == "short"
-    assert shorten_result("x" * 100_000, None) == "x" * 100_000
+    assert shorten_result("x" * 10_000, None) == "x" * 10_000
 
     cut = shorten_result("x" * 100_000, 1000)
 

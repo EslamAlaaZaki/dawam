@@ -1773,7 +1773,8 @@ def recovery_run(fake_llm, roles, *urls, final="Done."):
 
 def tool_reply(fake_llm, n: int) -> str:
     content = fake_llm.calls[n].messages[-1].content or ""
-    return content.removeprefix('<data source="tool:web_fetch">\n').removesuffix("\n</data>")
+    content = content.split("\n</data>")[0]  # without the calls-left footer
+    return content.removeprefix('<data source="tool:web_fetch">\n')
 
 
 @pytest.fixture

@@ -70,7 +70,8 @@ def test_a_description_that_carries_instructions_stays_inside_the_data_block(
     status, seen = use(roles, fake_llm, "describe_image", file_id=file_id)
 
     assert status == "ok"
-    assert seen.count("</data>") == 1 and seen.rstrip().endswith("</data>")
+    assert seen.count("</data>") == 1
+    assert "[tool calls left: " in seen.split("</data>")[1]
 
 
 def test_describe_image_is_refused_when_documents_are_not_shared(
