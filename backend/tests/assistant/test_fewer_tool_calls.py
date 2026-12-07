@@ -370,6 +370,24 @@ def test_find_columns_fields_can_ask_for_get_object_details(roles, model, fake_l
     assert found["ignored_fields"] == ["nope"]
 
 
+def test_an_empty_result_does_not_call_valid_fields_ignored(roles, model, fake_llm, graph):
+    status, seen = use(
+        roles, fake_llm, "find_columns", layer="core", mapping_type="constant", fields=["role"]
+    )
+
+    found = payload(seen)
+    assert status == "ok" and found["columns"] == []
+    assert "ignored_fields" not in found and "valid_fields" not in found
+
+
+def test_an_empty_string_for_an_optional_filter_counts_as_not_given(roles, model, fake_llm, graph):
+    status, seen = use(
+        roles, fake_llm, "find_columns", layer="staging", mapping_type="hashed", name_like=""
+    )
+
+    assert status == "ok" and payload(seen)["columns"]
+
+
 def test_list_kpis_fields_replace_a_follow_up_read(roles, model, fake_llm):
     created(roles, name="Loan count", definition="How many loans", source_system_id=a_system(roles))
 

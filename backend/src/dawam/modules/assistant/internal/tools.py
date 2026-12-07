@@ -243,12 +243,23 @@ class _Select:
 
     def note(self, prefix: str = "") -> dict[str, Any]:
         unknown = [f for f in self.fields or () if f not in self.valid]
-        if not unknown:
+        if not unknown or not self.valid:  # no item to check the names against
             return {}
         return {
             f"ignored_{prefix}fields": unknown,
             f"valid_{prefix}fields": sorted(self.valid - ALWAYS_FIELDS) or None,
         }
+
+
+def _blank_as_unset(model: type[BaseModel], arguments: dict[str, Any]) -> dict[str, Any]:
+    """``arguments`` without the empty strings the model sends for optional fields it means to
+    leave out (``name_like: ""``), so they count as not given instead of failing validation."""
+    fields = model.model_fields
+    return {
+        k: v
+        for k, v in arguments.items()
+        if not (v == "" and k in fields and not fields[k].is_required())
+    }
 
 
 def _drop_titles(node: Any) -> None:
@@ -4605,7 +4616,7 @@ class BoundTools:
         if refusal is not None:
             return ToolOutcome(f"Refused: {refusal.message}", "refused")
         try:
-            args = tool.arguments.model_validate(arguments)
+            args = tool.arguments.model_validate(_blank_as_unset(tool.arguments, arguments))
         except ValidationError as exc:
             problems = "; ".join(
                 f"{'.'.join(str(p) for p in e['loc']) or 'arguments'}: {e['msg']}"
