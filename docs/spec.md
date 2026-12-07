@@ -704,7 +704,6 @@ Disabled checks are excluded from the formula and listed separately with their r
 ### 6.15 Import / export formats
 
 - **Mapping sheet (XLSX/CSV, export only) columns:** `layer, target_table, branch, target_column, target_type, input_layer, input_system, input_database_schema, input_table, input_column(s), transformation_rule, sql_expression, mapping_type, lookup_dimension, notes`. Several inputs in one cell are separated by `;` and written as `table.column`. A second sheet holds the table-level join path, filters, group-by, integration rule and match keys per branch.
-- **Mapping import** always ends in a Change Set (§6.10). Rows for target tables or columns that don't exist fail validation (they never create objects). Staging rows are ignored, because staging mappings are generated.
 - **Schema Import template** (§6.4)
 - **DDL** in the target platform's dialect
 - **Documentation pack:** Markdown files zipped, plus a single-file HTML
@@ -1005,7 +1004,7 @@ These are recommended defaults. Any of them can be changed during review.
 | Background jobs | Postgres-backed queue (`SELECT … FOR UPDATE SKIP LOCKED`) worker | No extra infrastructure (no Redis needed) |
 | File storage | Local volume by default, S3-compatible optional | Self-host friendly |
 | Frontend | Next.js (App Router) + React + TypeScript, TanStack Query, React Flow (`@xyflow/react`, diagrams & lineage) | Framework routing and layouts; mature graph tooling (ADR 0003) |
-| XLSX | openpyxl | Schema Import, mapping import/export |
+| XLSX | openpyxl | Schema Import, mapping export |
 | Packaging | Docker Compose (`edge`, `web`, `app`, `worker`, `db`, optional `ollama` profile) | One-command install; fully local AI optional |
 | LLM access | Own thin gateway over raw HTTP (no vendor SDK): an OpenAI-compatible adapter for every such server, plus Anthropic, Azure OpenAI, Gemini and Bedrock adapters | One internal interface; self-hosted and cloud models are interchangeable |
 | Chat streaming | Server-Sent Events | Simple one-way streaming |
@@ -1047,7 +1046,7 @@ GET    /workspaces/{id}/activity   GET /workspaces/{id}/audit
 
 …/workspaces/{id}/dw/setup (target platform, Layer schema names, naming rules, date settings), /dw,
 /dw/layers/{layer}/tables|columns|mappings|evaluation,
-/dw/staging/sync, /dw/generate, /kpis, /mappings/import, /mappings/export,
+/dw/staging/sync, /dw/generate, /kpis, /mappings/export,
 /lineage?node=…&direction=…&depth=…, /impact?node=…, /exports/ddl, /exports/docs
 
 …/workspaces/{id}/pii/findings, /pii/rules, /pii/inventory/export
@@ -1108,14 +1107,13 @@ GET    /jobs/{id}              POST /jobs/{id}/cancel   POST /jobs/{id}/answer
 - **Staging generation:** naming, sanitising, stable placeholder names, collisions, truncation with hash per target platform limit, type translation fallbacks, views opt-in, sync Change Sets, a deleted staging table left out until it is purged, overrides shown as conflicts, "drop removed".
 - **AI query guard:** non-`SELECT` statements, multiple statements, writes hidden in CTEs or functions, non-allow-listed functions, unresolved/synonym/cross-database names and queries outside allowed Database Schemas are all rejected; output columns derived from accepted or suggested PII (through `CONCAT`, `CAST`, aggregates) are masked; slicing them (`SUBSTR`, `LEFT`, `INSTR`...) and `LIKE`/regex on them are rejected in every dialect, with no read budget; filters on PII columns are rejected; saved transcripts contain no sample values; the per-run query-seconds budget is enforced.
 - **Change propagation:** fixture DW Schemas where each row of the propagation table (rename, type change, nullability, delete) produces the expected transitive impact list and Change Set; deletes never cascade; partial acceptance leaves the expected validation errors.
-- **Change Sets:** staleness is per changed field (an unrelated edit doesn't make an item stale); stale items and their dependents are skipped and reported before an all-or-nothing apply; dependency closure on accept and reject; owner-only items stay `needs_owner` when an Editor accepts (table-driven over the permission matrix); a newer sync supersedes a pending one; remaining items expire and "Fix impacts" recomputes them; creates are one item per table; mapping import produces a Change Set.
+- **Change Sets:** staleness is per changed field (an unrelated edit doesn't make an item stale); stale items and their dependents are skipped and reported before an all-or-nothing apply; dependency closure on accept and reject; owner-only items stay `needs_owner` when an Editor accepts (table-driven over the permission matrix); a newer sync supersedes a pending one; remaining items expire and "Fix impacts" recomputes them; creates are one item per table.
 - **Deletes and states:** soft delete marks only the target `deleted` and dependents show errors; `source_removed` objects stay scored; narrowing allowed schemas yields `out_of_scope`, never removal; deleting a Source System re-homes DW-linked KPIs and keeps other systems' branches.
 - **Regeneration:** user-edited fields survive regeneration; an AI rename names its target by current name and stays a rename; an action naming nothing that exists, or a managed object, is skipped with its reason; a deleted object may be suggested again; regeneration and propagation never trigger new regeneration offers.
 - **Multi-source mappings:** a two-branch `dim_customer` keeps rows present in only one system; branch coverage counts "not available in this branch"; aggregates validate `GROUP BY`; Core lookups produce fact → dimension edges and are exempt from the layering check; Mart FKs mapped `direct` pass; SCD2 dimensions get housekeeping columns.
 - **Lineage storage:** edges are re-derived from the SQL text on save; unparsable expressions produce no edges and an Error; cyclic hierarchies terminate.
 - **PII protection set:** a hand-flagged sensitive column and a suggested finding are both masked and excluded from top-N and min/max; name-only matches are at least `suggested`; a vague-named column holding Iqama numbers is masked by the query-time value check and gets a `suggested` finding; `COUNT(DISTINCT)` and `JOIN ON` PII keys are allowed while projection, `GROUP BY`, `MIN`/`MAX` and literal comparisons are rejected; views over disallowed schemas or with unparsable definitions are not queryable; model-written text is redacted before saving; join-only PII use marks tables PII-influenced, not columns PII-derived.
 - **Lineage & scoring:** fixture-based tests with small hand-built Workspaces and known expected graphs and scores, including per-Layer checks and the staging-only check set.
-- **Import/export:** round-trip mapping export → import and assert no changes.
 - **Frontend:** component tests for complex editors (mapping grid, model editor, folder tree), plus a small Playwright suite covering sign in → create Workspace → add member → extract → generate staging → generate core → map → view lineage.
 - **PII detection:** unit tests per validator (valid and invalid Saudi IDs, Iqamas, IBANs, mobiles, cards) and name-rule tests including Arabic transliterations and Arabic script. One test asserts that no sampled value appears in the database, logs or job output after a scan. Hashed staging mappings never contain a literal salt.
 - **Scoring:** pass and fail fixtures for every check. The formula and grade cap are tested end to end.

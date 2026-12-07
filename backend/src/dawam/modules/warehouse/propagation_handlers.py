@@ -2,9 +2,8 @@
 retype goes through ``generation.DwColumnHandler``.
 
 - ``ColumnMappingHandler`` (``column_mapping``): rewrites a column mapping's SQL or lookup
-  inputs to follow a rename, or makes it ``unmapped`` when an input was removed. A mapping
-  sheet import also creates a mapping and sets its type (never ``lookup``, ``system`` or
-  ``hashed``), rule and SQL; those values are checked as a save checks them.
+  inputs to follow a rename, or makes it ``unmapped`` when an input was removed. A type, rule
+  and SQL it sets are checked as a save checks them.
 - ``MappingBranchHandler`` (``mapping_branch``): rewrites a branch's driving input, joins,
   filters, GROUP BY or HAVING to follow a rename.
 
@@ -73,22 +72,13 @@ def _broken(message: str) -> dict[str, Any]:
     return {"unparsed": False, "errors": [{"code": "broken_reference", "message": message}]}
 
 
-IMPORTABLE_TYPES = ("direct", "derived", "constant", "unmapped", "not_in_branch")
-"""The mapping types an import may set; the others are made by the tool itself."""
-
-
-def _uuid(value: Any, what: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(str(value))
-    except ValueError:
-        raise _invalid(f"`{what}` is an id.") from None
+SETTABLE_TYPES = ("direct", "derived", "constant", "unmapped", "not_in_branch")
+"""The mapping types an item may set; the others are made by the tool itself."""
 
 
 class ColumnMappingHandler(_UpdateOnly):
     object_type = "column_mapping"
-    operations = ("update", "create")
     FIELDS = ("mapping_type", "rule_text", "sql_expression", "lookup")
-    CREATE_FIELDS = ("dw_column_id", "branch_id", "mapping_type", "rule_text", "sql_expression")
 
     def validate(
         self,
@@ -98,20 +88,6 @@ class ColumnMappingHandler(_UpdateOnly):
         object_id: uuid.UUID | None,
         payload: Mapping[str, Any],
     ) -> None:
-        if operation == "create":
-            if any(f not in self.CREATE_FIELDS for f in payload) or "mapping_type" not in payload:
-                raise _invalid(f"A new column_mapping has {', '.join(self.CREATE_FIELDS)}.")
-            column_id = _uuid(payload.get("dw_column_id"), "dw_column_id")
-            branch_id = payload.get("branch_id")
-            found = self._column(db, workspace_id, column_id)
-            if found is None:
-                raise _invalid("The column does not exist.")
-            if branch_id is not None and not self._in_table(
-                db, _uuid(branch_id, "branch_id"), found[1]
-            ):
-                raise _invalid("The branch does not belong to the column's table.")
-            self.check(db, workspace_id, column_id, branch_id is not None, payload)
-            return
         if not payload or any(f not in self.FIELDS for f in payload):
             raise _invalid(f"A column_mapping item changes some of {', '.join(self.FIELDS)}.")
         found_mapping = self._mapping(db, workspace_id, object_id)
@@ -142,8 +118,8 @@ class ColumnMappingHandler(_UpdateOnly):
             raise _invalid("The column does not exist.")
         column, table = found
         mapping_type = fields.get("mapping_type")
-        if mapping_type not in IMPORTABLE_TYPES:
-            raise _invalid(f"The type must be one of {', '.join(IMPORTABLE_TYPES)}.")
+        if mapping_type not in SETTABLE_TYPES:
+            raise _invalid(f"The type must be one of {', '.join(SETTABLE_TYPES)}.")
         helpers = _helpers(db)
         values = {
             "mapping_type": mapping_type,
@@ -181,10 +157,7 @@ class ColumnMappingHandler(_UpdateOnly):
         at: datetime,
     ) -> AppliedChange:
         warehouse = _warehouse(db, workspace_id)
-        if operation == "create":
-            found = self._create(db, workspace_id, payload, at)
-        else:
-            found = self._mapping(db, workspace_id, object_id, lock=True)
+        found = self._mapping(db, workspace_id, object_id, lock=True)
         if found is None or warehouse is None:  # pragma: no cover - checked under the lock
             raise ApiError(409, "version_conflict", "The column mapping no longer exists.")
         record, column, table = found
@@ -225,51 +198,10 @@ class ColumnMappingHandler(_UpdateOnly):
         return AppliedChange(
             "column_mapping",
             record.id,
-            None if operation == "create" else {f: old[f] for f in changed},
+            {f: old[f] for f in changed},
             {f: new[f] for f in changed},
             f"{table.name}.{column.name}",
         )
-
-    def _create(
-        self, db: Session, workspace_id: uuid.UUID, payload: Mapping[str, Any], at: datetime
-    ) -> tuple[ColumnMappingRecord, DwColumnRecord, DwTableRecord] | None:
-        """The mapping to fill: the column's existing one if someone made it meanwhile,
-        else a new empty one."""
-        column_id = _uuid(payload["dw_column_id"], "dw_column_id")
-        found = self._column(db, workspace_id, column_id, lock=True)
-        if found is None:
-            return None
-        column, table = found
-        raw_branch = payload.get("branch_id")
-        branch_id = _uuid(raw_branch, "branch_id") if raw_branch else None
-        same_branch = (
-            ColumnMappingRecord.branch_id.is_(None)
-            if branch_id is None
-            else ColumnMappingRecord.branch_id == branch_id
-        )
-        record = db.scalars(
-            sa.select(ColumnMappingRecord)
-            .where(ColumnMappingRecord.dw_column_id == column.id, same_branch)
-            .with_for_update()
-        ).first()
-        if record is None:
-            table_mapping = _helpers(db)._table_mapping(db, table, at)
-            record = ColumnMappingRecord(
-                id=uuid.uuid4(),
-                table_mapping_id=table_mapping.id,
-                branch_id=branch_id,
-                dw_column_id=column.id,
-                mapping_type="unmapped",
-                rule_text="",
-                sql_expression="",
-                lookup=None,
-                validation={"unparsed": False, "errors": []},
-                updated_at=at,
-                version=0,
-            )
-            db.add(record)
-            db.flush()
-        return record, column, table
 
     @staticmethod
     def _column(
@@ -289,22 +221,6 @@ class ColumnMappingHandler(_UpdateOnly):
             query = query.with_for_update(of=DwColumnRecord)
         row = db.execute(query).first()
         return None if row is None else (row[0], row[1])
-
-    @staticmethod
-    def _in_table(db: Session, branch_id: uuid.UUID, table: DwTableRecord) -> bool:
-        return (
-            db.scalars(
-                sa.select(MappingBranchRecord.id)
-                .join(
-                    TableMappingRecord,
-                    TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
-                )
-                .where(
-                    MappingBranchRecord.id == branch_id, TableMappingRecord.dw_table_id == table.id
-                )
-            ).first()
-            is not None
-        )
 
     @staticmethod
     def _mapping(
