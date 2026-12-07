@@ -10,7 +10,6 @@ import {
   Loader2,
   RefreshCw,
   RotateCw,
-  TriangleAlert,
   UserRound,
   UserRoundSearch,
   type LucideIcon,
@@ -59,10 +58,6 @@ export function notificationHref(notification: Notification, workspaceId: string
 
 const KINDS: Record<Notification["kind"], { icon: LucideIcon; tile: string }> = {
   mention: { icon: AtSign, tile: "bg-muted text-muted-foreground" },
-  impact_alert: {
-    icon: TriangleAlert,
-    tile: "bg-warning-subtle text-warning-strong",
-  },
   sync_alert: { icon: RefreshCw, tile: "bg-info-subtle text-info-strong" },
   ownership: { icon: UserRound, tile: "bg-muted text-muted-foreground" },
   needs_owner: {

@@ -817,6 +817,49 @@ export interface paths {
         patch: operations["updateDwTable"];
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Table Delete Impact
+         * @description What deleting the table does at once in the Layers above and the KPIs (any member):
+         *     derived columns and tables that read it are unmapped, direct copies keep their column and
+         *     lose their mapping, and KPIs based on it become Not linked.
+         */
+        get: operations["getDwTableDeleteImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Column Delete Impact
+         * @description What deleting the column does at once in the Layers above and the KPIs (any member),
+         *     as for a table.
+         */
+        get: operations["getDwColumnDeleteImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns": {
         parameters: {
             query?: never;
@@ -3487,30 +3530,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/fix-impacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fix Impacts
-         * @description Recompute the propagation Change Set from whatever is broken now: the open validation
-         *     errors propagation can fix (a mapping reading a renamed, removed or `source_removed`
-         *     input). Owners and editors; 409 `workspace_archived` while the Workspace is archived.
-         *     Expired items are never revived: a new Change Set is proposed, and a newer "Fix
-         *     impacts" supersedes a pending one.
-         */
-        post: operations["fixImpacts"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/lineage": {
         parameters: {
             query?: never;
@@ -6026,7 +6045,6 @@ export interface components {
         Body_replaceFile: {
             /**
              * File
-             * Format: binary
              * @description The new content, of the same type.
              */
             file: string;
@@ -6035,7 +6053,6 @@ export interface components {
         Body_uploadDataWarehouseFile: {
             /**
              * File
-             * Format: binary
              * @description The file to upload.
              */
             file: string;
@@ -6063,7 +6080,6 @@ export interface components {
         Body_uploadSourceSystemFile: {
             /**
              * File
-             * Format: binary
              * @description The document to upload.
              */
             file: string;
@@ -7364,6 +7380,14 @@ export interface components {
              */
             item_ids?: string[] | null;
         };
+        /** DeleteImpact */
+        DeleteImpact: {
+            /**
+             * Items
+             * @description What the delete does above it, upstream first; empty when nothing reads it.
+             */
+            items: components["schemas"]["DownstreamItemOut"][];
+        };
         /** DeleteWorkspaceRequest */
         DeleteWorkspaceRequest: {
             /**
@@ -7520,6 +7544,37 @@ export interface components {
         DocumentSearchResults: {
             /** Items */
             items: components["schemas"]["DocumentPassage"][];
+        };
+        /** DownstreamItemOut */
+        DownstreamItemOut: {
+            /**
+             * Layer
+             * @enum {string}
+             */
+            layer: "staging" | "core" | "mart" | "kpi";
+            /**
+             * Action
+             * @description What it does: `unmap` and `not_linked` for a delete.
+             * @enum {string}
+             */
+            action: "rename" | "retype" | "make_nullable" | "rewrite" | "unmap" | "delete" | "flag" | "not_linked" | "repoint";
+            /**
+             * Object Type
+             * @enum {string}
+             */
+            object_type: "dw_column" | "dw_table" | "kpi";
+            /**
+             * Object Id
+             * Format: uuid
+             */
+            object_id: string;
+            /**
+             * Label
+             * @description `layer.table.column`, `layer.table` or the KPI's name.
+             */
+            label: string;
+            /** Reason */
+            reason: string;
         };
         /** DwColumn */
         DwColumn: {
@@ -8356,19 +8411,6 @@ export interface components {
             /** Suggestion */
             suggestion: string;
         };
-        /** FixImpactsResult */
-        FixImpactsResult: {
-            /**
-             * Change Set Id
-             * @description The new `propagation` Change Set; null when nothing broken can be fixed by propagation (what is left stays a validation error to fix by hand).
-             */
-            change_set_id: string | null;
-            /**
-             * Impacts
-             * @description Every impacted Asset, grouped by Layer.
-             */
-            impacts: components["schemas"]["ImpactOut"][];
-        };
         /** ForcedReset */
         ForcedReset: {
             /**
@@ -8467,29 +8509,6 @@ export interface components {
              * @description The Snapshot where the estimate last fell by more than a fifth.
              */
             dropped_at: string | null;
-        };
-        /** ImpactOut */
-        ImpactOut: {
-            /**
-             * Layer
-             * @description `staging`, `core`, `mart` or `kpi`.
-             */
-            layer: string;
-            /**
-             * Object Type
-             * @description `dw_table`, `dw_column` or `kpi`.
-             */
-            object_type: string;
-            /**
-             * Object Id
-             * Format: uuid
-             */
-            object_id: string;
-            /**
-             * Label
-             * @description `table.column`, the table name or the KPI name.
-             */
-            label: string;
         };
         /** ImportIssue */
         ImportIssue: {
@@ -10607,7 +10626,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mention" | "impact_alert" | "sync_alert" | "ownership" | "job" | "needs_owner" | "regeneration";
+            kind: "mention" | "sync_alert" | "ownership" | "job" | "needs_owner" | "regeneration";
             /** Message */
             message: string;
             /** Workspace Id */
@@ -16757,6 +16776,89 @@ export interface operations {
             };
         };
     };
+    getDwTableDeleteImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDwColumnDeleteImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+                dw_column_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     createDwColumn: {
         parameters: {
             query?: never;
@@ -22829,46 +22931,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    fixImpacts: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FixImpactsResult"];
-                };
             };
             /** @description Validation error */
             422: {

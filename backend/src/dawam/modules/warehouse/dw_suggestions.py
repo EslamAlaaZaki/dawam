@@ -48,6 +48,7 @@ from dawam.platform.errors import ApiError
 
 from . import removals
 from .ddl import index_name
+from .downstream import Downstream
 from .generation import (
     AUDIT_COLUMNS,
     COLUMN,
@@ -70,7 +71,6 @@ from .model_service import (
     generated_table_name,
     key_name,
 )
-from .propagation import StructuralChangeHook, notify_structural_change
 from .tables import (
     DELETED,
     DataWarehouseRecord,
@@ -331,7 +331,7 @@ class DwSuggestionService:
         workspaces: WorkspaceService,
         clock: Clock,
         on_applied: ChangeSetAppliedHook | None = None,
-        on_structural_change: StructuralChangeHook | None = None,
+        downstream: Downstream | None = None,
     ) -> None:
         """``on_applied`` hears of what an accept applied, as of an applied Change Set, so a
         rename propagates as it always has."""
@@ -339,7 +339,7 @@ class DwSuggestionService:
         self._workspaces = workspaces
         self._clock = clock
         self._on_applied = on_applied
-        self._on_structural_change = on_structural_change
+        self._downstream = downstream
 
     def _warehouse(self, db: Session, workspace_id: uuid.UUID) -> DataWarehouseRecord | None:
         return db.scalars(
@@ -531,11 +531,11 @@ class DwSuggestionService:
                     "suggestion_stale",
                     "It is no longer in the model: reject this suggestion, or generate again.",
                 )
-            changes = removals.apply(db, editing_rules(lambda: at), user, workspace_id, found, at)
+            rules = editing_rules(lambda: at)
+            removals.apply(db, rules, user, workspace_id, found, at, self._downstream)
             _recompute_conformed(db, warehouse)
             db.delete(row)
             db.flush()
-        notify_structural_change(self._on_structural_change, user, workspace_id, changes)
         return True
 
     def reject(

@@ -40,7 +40,6 @@ import {
   gradeOf,
   plural,
 } from "./checksParts";
-import { FixImpacts } from "./FixImpacts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { openFlags } from "./stagingReview";
 import { misfit } from "./stagingTypeFit";
@@ -55,7 +54,6 @@ const CHECKS: {
   severity: "error" | "warning";
   hint: string;
   fix: Fix;
-  impacts?: boolean;
 }[] = [
   {
     code: "naming_conventions",
@@ -78,9 +76,8 @@ const CHECKS: {
     title: "Every column still exists in the source",
     group: "Source",
     severity: "warning",
-    hint: "The column is gone from the latest Snapshot. Fix what reads it in Core and Mart (Fix impacts), then drop it from Staging.",
+    hint: "The column is gone from the latest Snapshot. Fix what reads it in Core and Mart, then drop it from Staging.",
     fix: "drop",
-    impacts: true,
   },
   {
     code: "review_flags_resolved",
@@ -193,7 +190,6 @@ export function StagingChecksPanel({
   const active = workspace.status !== "archived";
   const canRun = allows(workspace, "dw_schema.edit") && active;
   const canAsk = allows(workspace, "assistant.ask") && active;
-  const canImpacts = allows(workspace, "change_set.review") && active;
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
@@ -371,9 +367,7 @@ export function StagingChecksPanel({
               items={items}
               tableCount={layer.table_count}
               tables={tablesById}
-              canImpacts={canImpacts}
               canAsk={canAsk}
-              workspace={workspace}
               onOpenMappings={onOpenMappings}
               onAsk={onAsk}
             />
@@ -399,9 +393,7 @@ function CheckRow({
   items,
   tableCount,
   tables,
-  canImpacts,
   canAsk,
-  workspace,
   onOpenMappings,
   onAsk,
 }: {
@@ -409,9 +401,7 @@ function CheckRow({
   items: FailedCheck[];
   tableCount: number;
   tables: Map<string, StagingMappingTable>;
-  canImpacts: boolean;
   canAsk: boolean;
-  workspace: Workspace;
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
   onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
@@ -464,7 +454,6 @@ function CheckRow({
       <div className="border-t border-border bg-surface">
         <div className="flex flex-wrap items-center gap-2 py-2.5 ps-4 pe-4 text-sm text-muted-foreground sm:ps-12">
           <span>{check.hint}</span>
-          {check.impacts && canImpacts && <FixImpacts workspace={workspace} />}
         </div>
         <ul>
           {items.map((item) => {

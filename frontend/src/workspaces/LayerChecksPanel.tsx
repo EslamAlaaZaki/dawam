@@ -39,18 +39,16 @@ import {
   gradeOf,
   plural,
 } from "./checksParts";
-import { FixImpacts } from "./FixImpacts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import type { MappingsTarget } from "./StagingChecksPanel";
 
 type Layer = "core" | "mart";
 type Severity = "error" | "warning" | "info";
 
-/** What a failed object offers to fix it: a page it opens, or Fix impacts. */
+/** What a failed object offers to fix it: the page it opens. */
 type Fix =
   | { kind: "model"; label: string }
   | { kind: "mappings"; label: string }
-  | { kind: "impacts" }
   /** No action but Explain: a check this page has no entry for. */
   | { kind: "none" };
 
@@ -58,7 +56,6 @@ const EDIT_MODEL: Fix = { kind: "model", label: "Edit in Model" };
 const RENAME_MODEL: Fix = { kind: "model", label: "Rename in Model" };
 const EDIT_MAPPINGS: Fix = { kind: "mappings", label: "Edit in Mappings" };
 const REVIEW_MAPPINGS: Fix = { kind: "mappings", label: "Review in Mappings" };
-const IMPACTS: Fix = { kind: "impacts" };
 const NONE: Fix = { kind: "none" };
 
 interface Check {
@@ -205,7 +202,7 @@ const CHECKS: Check[] = [
     category: "Traceability",
     title: "No mapping reads a column removed from the source",
     hint: "Remap or drop what reads the removed column.",
-    fix: IMPACTS,
+    fix: EDIT_MAPPINGS,
   },
   {
     code: "table_has_description",
@@ -320,7 +317,6 @@ export function LayerChecksPanel({
   const canRun = allows(workspace, "dw_schema.edit") && active;
   const canEdit = canRun;
   const canAsk = allows(workspace, "assistant.ask") && active;
-  const canReview = allows(workspace, "change_set.review") && active;
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
@@ -504,10 +500,8 @@ export function LayerChecksPanel({
               check={check}
               items={byCode.get(check.code) ?? []}
               layer={layer}
-              workspace={workspace}
               canEdit={canEdit}
               canAsk={canAsk}
-              canImpacts={canReview}
               onOpenModel={onOpenModel}
               onOpenMappings={onOpenMappings}
               onAsk={onAsk}
@@ -529,10 +523,8 @@ function FailingRow({
   check,
   items,
   layer,
-  workspace,
   canEdit,
   canAsk,
-  canImpacts,
   onOpenModel,
   onOpenMappings,
   onAsk,
@@ -540,10 +532,8 @@ function FailingRow({
   check: Check;
   items: FailedCheck[];
   layer: Layer;
-  workspace: Workspace;
   canEdit: boolean;
   canAsk: boolean;
-  canImpacts: boolean;
   onOpenModel: (tableId?: string, open?: MappingsTarget) => void;
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
   onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
@@ -628,9 +618,6 @@ function FailingRow({
                       <MessageCircle aria-hidden />
                       Explain
                     </Button>
-                  )}
-                  {fix.kind === "impacts" && canImpacts && (
-                    <FixImpacts workspace={workspace} />
                   )}
                   {(fix.kind === "model" || fix.kind === "mappings") &&
                     canEdit && (

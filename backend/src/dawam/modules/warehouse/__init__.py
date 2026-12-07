@@ -38,18 +38,13 @@ Public interface. Other modules import only what is re-exported here:
   ``.../staging/drop-removed``.
 - ``StagingTableHandler`` / ``StagingColumnHandler``: the ``changesets`` engine's handlers for
   ``staging_table`` and ``staging_column`` items; the composition root registers them.
-- ``plan_propagation`` (in the caller's session, no permission check): what already-applied
-  ``StructuralChange``s (rename, retype, nullability, removal; a Mart column newly mapped)
-  call for downstream through lineage, per the propagation rule table of spec §6.10: Change
-  Set items, the impacted Assets (``Impact``) and what the KPIs need (``KpiRename``,
-  ``KpiRemoval``, re-pointing pairs), as a ``Propagation``. ``ModelService`` and
-  ``MappingService`` report committed structural changes through a ``StructuralChangeHook``.
-  ``ColumnMappingHandler`` and ``MappingBranchHandler`` (with ``DwColumnHandler``) are the handlers
-  for the ``dw_column``, ``column_mapping`` and ``mapping_branch`` items it proposes.
-  ``open_impacts`` (same session rules) turns the open ``broken_reference`` and
-  ``removed_input`` errors back into the ``StructuralChange``s propagation fixes them with,
-  for "Fix impacts" (renames are found from former names: the audit trail's renames of
-  ``RENAMED_ENTITY_TYPES``).
+- ``plan_downstream`` / ``apply_downstream`` (in the caller's session, no permission
+  check): what ``StructuralChange``s (rename, retype, nullability, removal; a Mart column newly
+  mapped) do to the Layers above, per the rule table of spec §6.10, as a ``DownstreamPlan`` of
+  ``DownstreamItem``s (with what the KPIs need), and applying it at once. Readers are found
+  through the lineage edges; ``delete_direct_copies`` deletes direct copies of a removed input
+  instead of only unmapping them. ``ModelService`` and ``MappingService`` call it, KPIs
+  included, through the ``Downstream`` port in the edit's own transaction.
   ``Renames`` / ``rename_in_sql`` / ``sql_reads`` respell or find renamed identifiers in SQL
   text, in place.
 - ``read_schema`` / ``read_staging_tables`` / ``describe_columns`` / ``column_layers`` /
@@ -168,9 +163,16 @@ from .deletion import (
     purge_staging,
     staging_deletion,
 )
+from .downstream import (
+    Downstream,
+    DownstreamItem,
+    DownstreamPlan,
+    StructuralChange,
+    apply_downstream,
+    plan_downstream,
+)
 from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
 from .evaluation_service import AiEvaluation, EvaluationService, Finding
-from .fix_impacts import RENAMED_ENTITY_TYPES, open_impacts
 from .generation import (
     DwColumnHandler,
     DwTableHandler,
@@ -226,16 +228,6 @@ from .platforms import (
     max_identifier_length,
     platform_profile,
 )
-from .propagation import (
-    Impact,
-    KpiRemoval,
-    KpiRename,
-    Propagation,
-    StructuralChange,
-    StructuralChangeHook,
-    plan_propagation,
-)
-from .propagation_handlers import ColumnMappingHandler, MappingBranchHandler
 from .regeneration import RegenerationOffers
 from .regeneration import install_clock as install_regeneration_clock
 from .schema_reader import (
@@ -272,13 +264,11 @@ __all__ = [
     "GENERATION_ACTIONS",
     "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_PROFILES",
-    "RENAMED_ENTITY_TYPES",
     "SQL_DIALECTS",
     "TARGET_PLATFORMS",
     "ActionPlan",
     "AiEvaluation",
     "BrokenBranch",
-    "ColumnMappingHandler",
     "DataWarehouse",
     "DataWarehouseService",
     "DateDimension",
@@ -289,6 +279,9 @@ __all__ = [
     "DeletedDwTable",
     "DesignAction",
     "DesignKpi",
+    "Downstream",
+    "DownstreamItem",
+    "DownstreamPlan",
     "DraftBranch",
     "DraftColumn",
     "DraftNote",
@@ -309,15 +302,11 @@ __all__ = [
     "GenerationNote",
     "GenerationPlan",
     "GenerationService",
-    "Impact",
     "KpiHint",
     "KpiReader",
-    "KpiRemoval",
-    "KpiRename",
     "LayerSchemas",
     "LineageEdge",
     "LineageNode",
-    "MappingBranchHandler",
     "MappingDraftPlan",
     "MappingDraftReadiness",
     "MappingDraftService",
@@ -334,7 +323,6 @@ __all__ = [
     "PiiPropagation",
     "PlannedTable",
     "PlatformProfile",
-    "Propagation",
     "RegenerationOffers",
     "Renames",
     "SchemaColumn",
@@ -359,10 +347,10 @@ __all__ = [
     "StagingService",
     "StagingTableHandler",
     "StructuralChange",
-    "StructuralChangeHook",
     "TargetPlatform",
     "ValidationReport",
     "ValidationService",
+    "apply_downstream",
     "clear_kpi_edges",
     "column_layers",
     "deleted_dw_tables",
@@ -378,11 +366,10 @@ __all__ = [
     "lineage_nodes",
     "mart_columns_reading",
     "max_identifier_length",
-    "open_impacts",
     "pii_dependent_kpis",
     "pii_notes",
     "pii_origins",
-    "plan_propagation",
+    "plan_downstream",
     "platform_profile",
     "propagate_pii",
     "purge_dw_table",

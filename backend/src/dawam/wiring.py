@@ -3,8 +3,8 @@
 Modules never import each other's internals, so what one module must tell another is wired
 here: the Change Set object handlers every module that owns changeable objects registers, and
 what follows a new Snapshot (a staging sync, which ``sources`` cannot call because
-``warehouse`` imports it) and what follows a structural change (its propagation, which
-``warehouse`` and ``changesets`` cannot call because ``propagation`` imports them).
+``warehouse`` imports it) and what a structural change does downstream (``propagation``,
+which ``warehouse`` and ``changesets`` cannot call because it imports them).
 """
 
 from __future__ import annotations
@@ -16,15 +16,13 @@ import sqlalchemy as sa
 from dawam.modules.auth import AuthService
 from dawam.modules.changesets import ChangeSetService, ObjectHandlers
 from dawam.modules.files import DocumentSearchService
-from dawam.modules.kpis import KpiLinkHandler, KpiPropagationHandler
+from dawam.modules.kpis import KpiLinkHandler
 from dawam.modules.llm import workspace_document_sharing
 from dawam.modules.notifications import NotificationService
-from dawam.modules.propagation import PropagationService
+from dawam.modules.propagation import DownstreamService
 from dawam.modules.warehouse import (
-    ColumnMappingHandler,
     DwColumnHandler,
     DwTableHandler,
-    MappingBranchHandler,
     RegenerationOffers,
     StagingColumnHandler,
     StagingService,
@@ -44,9 +42,6 @@ def change_set_handlers() -> ObjectHandlers:
         DwTableHandler(),
         DwColumnHandler(),
         KpiLinkHandler(),
-        ColumnMappingHandler(),
-        MappingBranchHandler(),
-        KpiPropagationHandler(),
     )
 
 
@@ -78,23 +73,10 @@ class PiiDocuments:
         ]
 
 
-def propagation(engine: sa.Engine, clock: Clock) -> PropagationService:
-    """The service that follows every structural change with its propagation (its
-    ``after_edit`` and ``after_change_set`` are the warehouse's and the changesets' hooks)."""
-    workspaces = WorkspaceService(engine, clock=clock)
-    notifications = NotificationService(engine, clock=clock)
-    return PropagationService(
-        engine,
-        workspaces=workspaces,
-        notifications=notifications,
-        change_sets=ChangeSetService(
-            engine,
-            workspaces=workspaces,
-            handlers=change_set_handlers(),
-            notifications=notifications,
-            clock=clock,
-        ),
-    )
+def downstream(engine: sa.Engine, clock: Clock) -> DownstreamService:
+    """What a structural change does downstream, applied at once (the warehouse's
+    ``Downstream`` port, and the changesets' hook for an applied Change Set)."""
+    return DownstreamService(engine, clock=clock)
 
 
 def staging_sync_after_snapshot(

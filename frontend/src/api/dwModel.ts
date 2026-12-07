@@ -15,6 +15,7 @@ export type UpdateDwColumnRequest = components["schemas"]["UpdateDwColumnRequest
 export type UpdateDwTableRequest = components["schemas"]["UpdateDwTableRequest"];
 export type CreateDwColumnRequest = components["schemas"]["CreateDwColumnRequest"];
 export type DwIndex = components["schemas"]["DwIndex"];
+export type DownstreamItem = components["schemas"]["DownstreamItemOut"];
 
 export const FACT_TYPE_LABELS: Record<NonNullable<DwTable["fact_type"]>, string> = {
   transactional: "Transactional",
@@ -125,6 +126,43 @@ export function useDwTable(workspaceId: string, tableId: string | null) {
         throw new ApiError(response.status, error.error);
       }
       return data;
+    },
+  });
+}
+
+/**
+ * What deleting a table (`columnId` null) or one of its columns does at once in the Layers
+ * above and the KPIs, for the delete confirm. Fetched while `enabled` (the confirm is open).
+ */
+export function useDwDeleteImpact(
+  workspaceId: string,
+  tableId: string,
+  columnId: string | null,
+  enabled: boolean,
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...root(workspaceId), "delete-impact", tableId, columnId ?? ""] as const,
+    enabled,
+    staleTime: 0,
+    queryFn: async () => {
+      const { data, error, response } = columnId
+        ? await client.GET(
+            "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact",
+            {
+              params: {
+                path: { workspace_id: workspaceId, dw_table_id: tableId, dw_column_id: columnId },
+              },
+            },
+          )
+        : await client.GET(
+            "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact",
+            { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } } },
+          );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
     },
   });
 }

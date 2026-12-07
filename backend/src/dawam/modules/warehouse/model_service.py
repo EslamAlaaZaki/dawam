@@ -36,6 +36,7 @@ from dawam.platform.errors import ApiError
 
 from .calendar import date_columns, date_dimension_of, time_columns
 from .ddl import has_indexes
+from .downstream import Downstream, DownstreamPlan, StructuralChange
 from .indexes import (
     INDEX,
     ModelIndex,
@@ -50,7 +51,6 @@ from .mapping_service import purge_edges_reading, purge_edges_touching
 from .naming import NamingViolation, check_column_name, check_table_name
 from .pii_propagation import propagate_pii
 from .platforms import SAFE_IDENTIFIER, is_reserved_word, max_identifier_length
-from .propagation import StructuralChange, StructuralChangeHook, notify_structural_change
 from .regeneration import table_inputs
 from .service import NamingRules
 from .staging_naming import mark_reviewed
@@ -505,14 +505,14 @@ class ModelService:
         *,
         workspaces: WorkspaceService,
         clock: Clock,
-        on_structural_change: StructuralChangeHook | None = None,
+        downstream: Downstream | None = None,
     ) -> None:
-        """``on_structural_change`` hears of every rename, retype, nullability change and
-        delete once it is committed, to propagate it (spec §6.10)."""
+        """``downstream`` applies what every rename, retype, nullability change and delete
+        does in the Layers above and the KPIs, in the edit's own transaction (spec §6.10)."""
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
-        self._on_structural_change = on_structural_change
+        self._downstream = downstream
 
     # --- reading ---------------------------------------------------------------------
 
@@ -800,16 +800,14 @@ class ModelService:
                 self._keep_flags(
                     db, user, workspace_id, table, keep_flags, version, "dw_table", now
                 )
+                if before["name"] != table.name:
+                    renamed = StructuralChange(
+                        "dw_table", table_id, "rename", before["name"], table.name
+                    )
+                    self._apply_downstream(db, user, workspace_id, [renamed], now)
                 view = _table_view(table, self._columns(db, table.id), _rules(warehouse))
         except IntegrityError as exc:
             raise self._integrity(exc) from None
-        if before["name"] != view.name:
-            notify_structural_change(
-                self._on_structural_change,
-                user,
-                workspace_id,
-                [StructuralChange("dw_table", table_id, "rename", before["name"], view.name)],
-            )
         return view
 
     def delete_table(self, user: User, workspace_id: uuid.UUID, table_id: uuid.UUID) -> None:
@@ -841,8 +839,45 @@ class ModelService:
                     "Other tables have foreign keys to this one. Remove those first.",
                     {"referencing_columns": referencing},
                 )
-            removed = self._soft_delete_table(db, user, workspace_id, table, self._clock())
-        notify_structural_change(self._on_structural_change, user, workspace_id, [removed])
+            now = self._clock()
+            self._apply_downstream(db, user, workspace_id, [table_removed(table)], now)
+            self._soft_delete_table(db, user, workspace_id, table, now)
+
+    def delete_impact(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        table_id: uuid.UUID,
+        column_id: uuid.UUID | None = None,
+    ) -> DownstreamPlan:
+        """What deleting a table, or one of its columns, would do in the Layers above and the
+        KPIs (any member; nothing changes). Direct copies are kept, only their mapping
+        removed."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = self._warehouse(db, workspace_id)
+            assert warehouse is not None
+            table = self._table(db, warehouse, table_id)
+            if column_id is None:
+                removed = table_removed(table)
+            else:
+                removed = column_removed(table, self._column(db, table, column_id))
+            if self._downstream is None:
+                return DownstreamPlan()
+            return self._downstream.plan(db, workspace_id, [removed])
+
+    def _apply_downstream(
+        self,
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        changes: Sequence[StructuralChange],
+        now: datetime,
+    ) -> None:
+        """Apply what ``changes`` do downstream in this transaction (a removal before the
+        removed object goes, while its lineage edges still say what reads it)."""
+        if self._downstream is not None and changes:
+            self._downstream.apply(db, user, workspace_id, changes, at=now)
 
     def _soft_delete_table(
         self,
@@ -851,12 +886,9 @@ class ModelService:
         workspace_id: uuid.UUID,
         table: DwTableRecord,
         now: datetime,
-    ) -> StructuralChange:
+    ) -> None:
         """Mark a table ``deleted`` (the caller checked nothing references it): it goes to
         the Deleted list with its columns."""
-        removed = StructuralChange(
-            "dw_table", table.id, "removed", layer=table.layer, table_name=table.name
-        )
         # Lineage no longer shows it: edges into and out of its columns go.
         purge_edges_touching(db, [table.id, *(c.id for c in self._columns(db, table.id))])
         record_audit(
@@ -873,7 +905,6 @@ class ModelService:
         table.status = DELETED
         table.version += 1
         table.updated_at = now
-        return removed
 
     # --- columns ---------------------------------------------------------------------
 
@@ -991,13 +1022,13 @@ class ModelService:
                     self._sync_scd2(db, user, workspace_id, table, now)
                     self._finish_table_edit(db, user, workspace_id, table, before_table, now)
                     structural = _structural(column.id, before, after)
+                    self._apply_downstream(db, user, workspace_id, structural, now)
                 self._keep_flags(
                     db, user, workspace_id, column, keep_flags, version, "dw_column", now, table
                 )
                 view = _column_view(column, table.layer, _rules(warehouse))
         except IntegrityError as exc:
             raise self._integrity(exc) from None
-        notify_structural_change(self._on_structural_change, user, workspace_id, structural)
         return view
 
     def delete_column(
@@ -1016,8 +1047,9 @@ class ModelService:
             column = self._column(db, table, column_id)
             if column.is_system:
                 raise _system_column()
-            removed = self._delete_column(db, user, workspace_id, table, column, self._clock())
-        notify_structural_change(self._on_structural_change, user, workspace_id, [removed])
+            now = self._clock()
+            self._apply_downstream(db, user, workspace_id, [column_removed(table, column)], now)
+            self._delete_column(db, user, workspace_id, table, column, now)
 
     def _delete_column(
         self,
@@ -1027,7 +1059,7 @@ class ModelService:
         table: DwTableRecord,
         column: DwColumnRecord,
         now: datetime,
-    ) -> StructuralChange:
+    ) -> None:
         """Delete a column (not a housekeeping one: the caller checked), with every index
         that uses it; its mapping and KPI links go with it."""
         before_table = _table_snapshot(table)
@@ -1043,14 +1075,6 @@ class ModelService:
         )
         self._activity(db, user, workspace_id, "dw_column.deleted", column, table=table)
         name = column.name
-        removed = StructuralChange(
-            "dw_column",
-            column.id,
-            "removed",
-            layer=table.layer,
-            table_name=table.name,
-            column_name=name,
-        )
         purge_edges_reading(db, [column.id])
         delete_indexes_using(db, [column.id])  # every index that uses it goes with it
         db.delete(column)
@@ -1060,7 +1084,6 @@ class ModelService:
             remaining.ordinal = ordinal
         self._sync_scd2(db, user, workspace_id, table, now)
         self._finish_table_edit(db, user, workspace_id, table, before_table, now)
-        return removed
 
     # --- indexes ---------------------------------------------------------------------
 
@@ -1885,6 +1908,23 @@ class ModelService:
         if constraint == COLUMN_NAME_UNIQUE:
             return _name_taken("column in this table")
         return exc
+
+
+def table_removed(table: DwTableRecord) -> StructuralChange:
+    return StructuralChange(
+        "dw_table", table.id, "removed", layer=table.layer, table_name=table.name
+    )
+
+
+def column_removed(table: DwTableRecord, column: DwColumnRecord) -> StructuralChange:
+    return StructuralChange(
+        "dw_column",
+        column.id,
+        "removed",
+        layer=table.layer,
+        table_name=table.name,
+        column_name=column.name,
+    )
 
 
 def _structural(

@@ -160,6 +160,7 @@ def test_links_are_edges_of_the_lineage_graph(roles: RoleClients, model):
 
 
 def test_deleting_a_kpi_or_a_column_drops_the_links(roles: RoleClients, model):
+    """A deleted column's KPIs become Not linked: all their links go (#727)."""
     gone = created(roles, name="Gone")
     kept = created(roles, name="Kept")
     put_links(roles, gone, [model["amount"]["id"]])
@@ -171,10 +172,7 @@ def test_deleting_a_kpi_or_a_column_drops_the_links(roles: RoleClients, model):
     )
 
     assert deleted.status_code == 204, deleted.text
-    assert [
-        i["column_name"]
-        for i in roles.client("viewer").get(links_path(roles, kept)).json()["items"]
-    ] == ["amount"]
+    assert roles.client("viewer").get(links_path(roles, kept)).json()["items"] == []
     edges = (
         roles.client("viewer")
         .get(
@@ -183,7 +181,7 @@ def test_deleting_a_kpi_or_a_column_drops_the_links(roles: RoleClients, model):
         )
         .json()["edges"]
     )
-    assert [e["to_id"] for e in edges] == [kept["id"]]
+    assert edges == []
 
 
 def test_links_must_be_core_or_mart_columns_of_the_warehouse(roles: RoleClients, model):

@@ -525,15 +525,15 @@ describe("the Staging Checks page", () => {
     );
   });
 
-  it("opens just the Mappings page to drop what is removed, and offers Fix impacts", async () => {
+  it("opens just the Mappings page to drop what is removed (no Fix impacts)", async () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const removed = await screen.findByRole("group", {
       name: "Every column still exists in the source",
     });
     expect(
-      within(removed).getByRole("button", { name: "Fix impacts" }),
-    ).toBeInTheDocument();
+      within(removed).queryByRole("button", { name: "Fix impacts" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(
       within(removed).getByRole("button", { name: "Drop in Mappings" }),
     );

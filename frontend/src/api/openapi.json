@@ -2724,6 +2724,146 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Table Delete Impact",
+        "description": "What deleting the table does at once in the Layers above and the KPIs (any member):\nderived columns and tables that read it are unmapped, direct copies keep their column and\nlose their mapping, and KPIs based on it become Not linked.",
+        "operationId": "getDwTableDeleteImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Column Delete Impact",
+        "description": "What deleting the column does at once in the Layers above and the KPIs (any member),\nas for a table.",
+        "operationId": "getDwColumnDeleteImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          },
+          {
+            "name": "dw_column_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Column Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns": {
       "post": {
         "tags": [
@@ -12746,60 +12886,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/fix-impacts": {
-      "post": {
-        "tags": [
-          "propagation"
-        ],
-        "summary": "Fix Impacts",
-        "description": "Recompute the propagation Change Set from whatever is broken now: the open validation\nerrors propagation can fix (a mapping reading a renamed, removed or `source_removed`\ninput). Owners and editors; 409 `workspace_archived` while the Workspace is archived.\nExpired items are never revived: a new Change Set is proposed, and a newer \"Fix\nimpacts\" supersedes a pending one.",
-        "operationId": "fixImpacts",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FixImpactsResult"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/lineage": {
       "get": {
         "tags": [
@@ -21490,7 +21576,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The new content, of the same type."
@@ -21506,7 +21591,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The file to upload."
@@ -21523,7 +21607,6 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -21559,7 +21642,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The document to upload."
@@ -21576,7 +21658,6 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -24461,6 +24542,23 @@
         "type": "object",
         "title": "DecisionRequest"
       },
+      "DeleteImpact": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DownstreamItemOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "What the delete does above it, upstream first; empty when nothing reads it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DeleteImpact"
+      },
       "DeleteWorkspaceRequest": {
         "properties": {
           "name": {
@@ -24796,6 +24894,69 @@
           "items"
         ],
         "title": "DocumentSearchResults"
+      },
+      "DownstreamItemOut": {
+        "properties": {
+          "layer": {
+            "type": "string",
+            "enum": [
+              "staging",
+              "core",
+              "mart",
+              "kpi"
+            ],
+            "title": "Layer"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "rename",
+              "retype",
+              "make_nullable",
+              "rewrite",
+              "unmap",
+              "delete",
+              "flag",
+              "not_linked",
+              "repoint"
+            ],
+            "title": "Action",
+            "description": "What it does: `unmap` and `not_linked` for a delete."
+          },
+          "object_type": {
+            "type": "string",
+            "enum": [
+              "dw_column",
+              "dw_table",
+              "kpi"
+            ],
+            "title": "Object Type"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Object Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "`layer.table.column`, `layer.table` or the KPI's name."
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "layer",
+          "action",
+          "object_type",
+          "object_id",
+          "label",
+          "reason"
+        ],
+        "title": "DownstreamItemOut"
       },
       "DwColumn": {
         "properties": {
@@ -26675,37 +26836,6 @@
         ],
         "title": "Finding"
       },
-      "FixImpactsResult": {
-        "properties": {
-          "change_set_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Change Set Id",
-            "description": "The new `propagation` Change Set; null when nothing broken can be fixed by propagation (what is left stays a validation error to fix by hand)."
-          },
-          "impacts": {
-            "items": {
-              "$ref": "#/components/schemas/ImpactOut"
-            },
-            "type": "array",
-            "title": "Impacts",
-            "description": "Every impacted Asset, grouped by Layer."
-          }
-        },
-        "type": "object",
-        "required": [
-          "change_set_id",
-          "impacts"
-        ],
-        "title": "FixImpactsResult"
-      },
       "ForcedReset": {
         "properties": {
           "delivery": {
@@ -26904,38 +27034,6 @@
           "dropped_at"
         ],
         "title": "GrowthTable"
-      },
-      "ImpactOut": {
-        "properties": {
-          "layer": {
-            "type": "string",
-            "title": "Layer",
-            "description": "`staging`, `core`, `mart` or `kpi`."
-          },
-          "object_type": {
-            "type": "string",
-            "title": "Object Type",
-            "description": "`dw_table`, `dw_column` or `kpi`."
-          },
-          "object_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Object Id"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "`table.column`, the table name or the KPI name."
-          }
-        },
-        "type": "object",
-        "required": [
-          "layer",
-          "object_type",
-          "object_id",
-          "label"
-        ],
-        "title": "ImpactOut"
       },
       "ImportIssue": {
         "properties": {
@@ -31673,7 +31771,6 @@
             "type": "string",
             "enum": [
               "mention",
-              "impact_alert",
               "sync_alert",
               "ownership",
               "job",

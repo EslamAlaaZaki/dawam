@@ -32,7 +32,7 @@ def model_service(request: Request) -> ModelService:
         state.engine,
         workspaces=WorkspaceService(state.engine, clock=clock),
         clock=clock,
-        on_structural_change=getattr(state, "on_structural_change", None),
+        downstream=getattr(state, "downstream", None),
     )
 
 
@@ -461,6 +461,73 @@ def delete_table(
     foreign key points at it."""
     model.delete_table(user, workspace_id, dw_table_id)
     return Response(status_code=204)
+
+
+class DownstreamItemOut(BaseModel):
+    layer: Literal["staging", "core", "mart", "kpi"]
+    action: Literal[
+        "rename",
+        "retype",
+        "make_nullable",
+        "rewrite",
+        "unmap",
+        "delete",
+        "flag",
+        "not_linked",
+        "repoint",
+    ] = Field(description="What it does: `unmap` and `not_linked` for a delete.")
+    object_type: Literal["dw_column", "dw_table", "kpi"]
+    object_id: uuid.UUID
+    label: str = Field(description="`layer.table.column`, `layer.table` or the KPI's name.")
+    reason: str
+
+
+class DeleteImpact(BaseModel):
+    items: list[DownstreamItemOut] = Field(
+        description="What the delete does above it, upstream first; empty when nothing reads it."
+    )
+
+
+def _impact(plan: svc.DownstreamPlan) -> DeleteImpact:
+    return DeleteImpact(
+        items=[
+            DownstreamItemOut(
+                layer=i.layer,  # type: ignore[arg-type]
+                action=i.action,
+                object_type=i.object_type,  # type: ignore[arg-type]
+                object_id=i.object_id,
+                label=i.label,
+                reason=i.reason,
+            )
+            for i in plan.items
+        ]
+    )
+
+
+@router.get("/{dw_table_id}/delete-impact", operation_id="getDwTableDeleteImpact")
+def table_delete_impact(
+    workspace_id: uuid.UUID, dw_table_id: uuid.UUID, user: CurrentUser, model: ModelServiceDep
+) -> DeleteImpact:
+    """What deleting the table does at once in the Layers above and the KPIs (any member):
+    derived columns and tables that read it are unmapped, direct copies keep their column and
+    lose their mapping, and KPIs based on it become Not linked."""
+    return _impact(model.delete_impact(user, workspace_id, dw_table_id))
+
+
+@router.get(
+    "/{dw_table_id}/columns/{dw_column_id}/delete-impact",
+    operation_id="getDwColumnDeleteImpact",
+)
+def column_delete_impact(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    dw_column_id: uuid.UUID,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DeleteImpact:
+    """What deleting the column does at once in the Layers above and the KPIs (any member),
+    as for a table."""
+    return _impact(model.delete_impact(user, workspace_id, dw_table_id, dw_column_id))
 
 
 @router.post("/{dw_table_id}/columns", operation_id="createDwColumn", status_code=201)

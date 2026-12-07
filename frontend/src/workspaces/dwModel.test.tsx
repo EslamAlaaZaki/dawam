@@ -524,11 +524,43 @@ describe("editing a table", () => {
     expect(screen.queryByRole("form")).toBeNull();
   });
 
-  it("deletes a column and a table", async () => {
+  it("deletes a column and a table, confirming what the delete changes downstream", async () => {
+    const impact = [
+      {
+        layer: "mart",
+        action: "unmap",
+        object_type: "dw_column",
+        object_id: "d0000000-0000-4000-8000-000000000001",
+        label: "mart.dim_customer.segment_code",
+        reason: "direct copy: kept, mapping removed",
+      },
+      {
+        layer: "mart",
+        action: "unmap",
+        object_type: "dw_table",
+        object_id: "d0000000-0000-4000-8000-000000000002",
+        label: "mart.fct_revenue_by_segment",
+        reason: "its join reads it; mapping removed",
+      },
+      {
+        layer: "kpi",
+        action: "not_linked",
+        object_type: "kpi",
+        object_id: "d0000000-0000-4000-8000-000000000003",
+        label: "Revenue by customer segment",
+        reason: "links and formula removed",
+      },
+    ];
     const requests = renderApp(
-      backend("owner", [CUSTOMER], (r) =>
-        r.method === "DELETE" ? noContent() : undefined,
-      ),
+      backend("owner", [CUSTOMER], (r) => {
+        if (r.method === "DELETE") {
+          return noContent();
+        }
+        if (r.path.endsWith("/delete-impact")) {
+          return json({ items: r.path.includes("/columns/") ? impact : [] });
+        }
+        return undefined;
+      }),
       `${PATH}?folder=dw/core/model`,
     );
 
@@ -543,6 +575,20 @@ describe("editing a table", () => {
     );
     const columnForm = await screen.findByRole("form", { name: "Edit dim_customer_key" });
     fireEvent.click(within(columnForm).getByRole("button", { name: "Delete column" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "Delete core.dim_customer.dim_customer_key?",
+    });
+    const changes = await within(confirm).findByLabelText("What the delete changes");
+    expect(changes).toHaveTextContent(
+      "MartUnmapmart.dim_customer.segment_codedirect copy: kept, mapping removed" +
+        "Unmapmart.fct_revenue_by_segmentits join reads it; mapping removed" +
+        "KPIsNot linkedRevenue by customer segmentlinks and formula removed",
+    );
+    expect(confirm).toHaveTextContent(
+      "Direct copies are kept, only their mapping is removed. Nothing is waiting for review afterwards.",
+    );
+    expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete column" }));
     await waitFor(() =>
       expect(requests.find((r) => r.method === "DELETE")?.path).toBe(
         `${TABLES}/${CUSTOMER.id}/columns/${KEY.id}`,
@@ -553,6 +599,7 @@ describe("editing a table", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete table" }));
     const dialog = await screen.findByRole("dialog", { name: /Delete core.dim_customer/ });
     expect(dialog).toHaveTextContent("a later run may suggest it again");
+    expect(await within(dialog).findByText("Nothing downstream reads it.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete table" }));
     await waitFor(() =>
       expect(

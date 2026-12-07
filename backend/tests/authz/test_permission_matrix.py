@@ -944,6 +944,18 @@ ROWS: list[Row] = [
         json=lambda roles: {"version": 1, "description": "Sales facts"},
     ),
     Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact",
+        "Open Workspace content (what deleting a table does downstream)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact",
+        "Open Workspace content (what deleting a column does downstream)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+    ),
+    Row(
         "DELETE",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
         "Soft-delete DW tables (an owner confirms the permanent delete)",
@@ -1426,14 +1438,6 @@ ROWS: list[Row] = [
         "Accept / reject Change Set items (reject)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         json=lambda roles: {},
-    ),
-    # "Fix impacts" (story 113a) proposes a propagation Change Set.
-    Row(
-        "POST",
-        "/api/v1/workspaces/{workspace_id}/fix-impacts",
-        "Accept / reject Change Set items (Fix impacts: propose a propagation Change Set)",
-        workspace(admin=False, owner=True, editor=True, viewer=False),
-        setup=_set_up_data_warehouse,
     ),
     # Comments and mentions (stories 107, 125, 126; §4.3 "Comment": viewers too, admins not).
     Row(

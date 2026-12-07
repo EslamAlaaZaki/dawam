@@ -6,7 +6,6 @@ import type { ConversationDetail, Run } from "../api/assistant";
 import type { Me } from "../api/queries";
 import type { Workspace } from "../api/workspaces";
 import { openMenu } from "../test/menus";
-import { currentLocation } from "../test/navigation";
 import {
   CSRF_TOKEN,
   json,
@@ -1372,19 +1371,6 @@ describe("explaining and fixing a failed check", () => {
           last_failure_at: null,
         });
       }
-      if (r.method === "POST" && r.path === `${API}/fix-impacts`) {
-        return json({
-          change_set_id: "77777777-7777-4777-8777-777777777777",
-          impacts: [
-            {
-              layer: "mart",
-              object_type: "dw_column",
-              object_id: "88888888-8888-4888-8888-888888888888",
-              label: "dim_customer_m.customer_name",
-            },
-          ],
-        });
-      }
       return base(r);
     };
   }
@@ -1416,7 +1402,7 @@ describe("explaining and fixing a failed check", () => {
     });
   });
 
-  it("offers an editor Explain, and no Fix impacts, for a design-change check", async () => {
+  it("offers an editor Explain, and no Fix impacts (gone: edits apply downstream at once)", async () => {
     renderApp(
       withChecks(["assistant.ask", "change_set.review", "workspace.view"]),
       `${PATH}?folder=dw/core/checks`,
@@ -1426,51 +1412,6 @@ describe("explaining and fixing a failed check", () => {
     expect(
       await screen.findByRole("button", { name: "Explain" }),
     ).toBeInTheDocument();
-    // This check is a design change, not about a change's impacts: nothing for propagation to fix.
-    expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
-  });
-
-  it("offers an editor Fix impacts for a check a change's impacts fail", async () => {
-    const broken = {
-      ...CHECK,
-      check_code: "no_source_removed_inputs",
-      title: "No mapping reads a column removed from the source",
-    };
-    const requests = renderApp(
-      withChecks(
-        ["assistant.ask", "change_set.review", "workspace.view"],
-        [broken],
-      ),
-      `${PATH}?folder=dw/core/checks`,
-    );
-    await openAssistant();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Fix impacts" }));
-
-    // The confirmation is a Toast, whose action opens the Change Set.
-    expect(await screen.findByText(/1 impacted Asset\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Review it" }));
-    expect(currentLocation()).toBe(
-      `/workspaces/${WORKSPACE_ID}/change-sets/77777777-7777-4777-8777-777777777777`,
-    );
-    expect(
-      requests.find(
-        (r) => r.method === "POST" && r.path === `${API}/fix-impacts`,
-      ),
-    ).toMatchObject({ csrf: CSRF_TOKEN });
-  });
-
-  it("does not offer Fix impacts to a viewer", async () => {
-    renderApp(
-      withChecks(
-        ["assistant.ask", "workspace.view"],
-        [{ ...CHECK, check_code: "no_source_removed_inputs" }],
-      ),
-      `${PATH}?folder=dw/core/checks`,
-    );
-    await openAssistant();
-
-    await screen.findByRole("button", { name: "Explain" });
     expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
   });
 });

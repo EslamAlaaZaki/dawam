@@ -131,7 +131,7 @@ Anything in a Workspace that a user or the AI can edit: the Source Schema's enha
 _Avoid_: Object, artifact, item
 
 **Change Set**:
-A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant, by Snapshot sync and by propagating a change to impacted Assets. DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
+A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant and by Snapshot sync; what a change reaches downstream is applied at once, never proposed (Propagation). DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
 _Avoid_: Patch, proposal, suggestion
 
 **DW index**:
@@ -166,5 +166,11 @@ A source column flagged sensitive, or with a suggested or accepted PII finding. 
 _Avoid_: PII column (narrower), sensitive column (narrower)
 
 **Propagation**:
-Carrying a structural change (rename, type change, delete…) through lineage to every impacted Asset in one Change Set.
-_Avoid_: Cascade, sync (sync means following a new Snapshot)
+Applying what a structural change (rename, type change, now nullable, delete…) reaches downstream at once, with the change itself: direct copies follow it up the chain, derived mappings are rewritten, unmapped or flagged, and KPIs based on a deleted input become Not linked. Nothing is proposed and nothing waits for review; Activity records it. Readers are found through lineage edges.
+_Avoid_: Cascade, sync (sync means following a new Snapshot), propagation Change Set, Fix impacts (both gone)
+
+**Direct copy**:
+A downstream column mapped `direct` from a column, followed up the chain Staging → Core → Mart. A delete in the UI keeps it and removes only its mapping; a source removal deletes it.
+
+**Not linked** (KPI):
+A KPI with no links and no formula. A delete makes the KPIs based on the deleted input Not linked.

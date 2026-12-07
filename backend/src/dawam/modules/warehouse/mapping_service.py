@@ -32,6 +32,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .downstream import Downstream, StructuralChange
 from .lineage_graph import reachable_edge_ids
 from .lineage_sql import (
     DIALECTS,
@@ -44,7 +45,6 @@ from .lineage_sql import (
     parse_branch,
     parse_expression,
 )
-from .propagation import StructuralChange, StructuralChangeHook, notify_structural_change
 from .regeneration import note_new_inputs, table_inputs
 from .score_trigger import touch
 from .tables import (
@@ -246,14 +246,15 @@ class MappingService:
         *,
         workspaces: WorkspaceService,
         clock: Clock,
-        on_structural_change: StructuralChangeHook | None = None,
+        downstream: Downstream | None = None,
     ) -> None:
-        """``on_structural_change`` hears of a Mart column newly mapped ``direct`` from a
-        Core column, so KPIs linked to that Core column can be re-pointed (spec §6.13)."""
+        """``downstream`` hears of a Mart column newly mapped ``direct`` from a Core column,
+        in the save's transaction, so KPIs linked to that Core column are re-pointed at once
+        (spec §6.13)."""
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
-        self._on_structural_change = on_structural_change
+        self._downstream = downstream
 
     # --- reading ---------------------------------------------------------------------
 
@@ -461,15 +462,10 @@ class MappingService:
                     details={"layer": table.layer, "table_id": str(table.id)},
                     at=now,
                 )
+            if table.layer == "mart" and mapping_type == "direct" and self._downstream:
+                mapped = StructuralChange("dw_column", column_id, "mapped")
+                self._downstream.apply(db, user, workspace_id, [mapped], at=now)
             view = self._column_view(db, column, record)
-            mapped = table.layer == "mart" and mapping_type == "direct"
-        if mapped:
-            notify_structural_change(
-                self._on_structural_change,
-                user,
-                workspace_id,
-                [StructuralChange("dw_column", column_id, "mapped")],
-            )
         return view
 
     def update_table_mapping(

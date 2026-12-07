@@ -69,7 +69,7 @@ from dawam.platform.request_context import RequestContextMiddleware
 from dawam.platform.security_headers import SecurityHeadersMiddleware
 from dawam.platform.storage import create_storage
 from dawam.platform.tracing import configure_tracing
-from dawam.wiring import propagation as propagation_service
+from dawam.wiring import downstream as downstream_service
 from dawam.wiring import staging_sync_after_snapshot
 
 API_PREFIX = "/api/v1"
@@ -219,11 +219,11 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     app.state.readable_conversations = readable_conversations(engine)
     # Each module that owns objects a Change Set may change registers its handlers here.
     app.state.change_set_handlers = job_handlers.build_change_set_handlers()
-    # A structural change (a direct edit, or an applied Change Set) is followed by its
-    # propagation: warehouse and changesets cannot import propagation, which imports them.
-    propagation = propagation_service(engine, services.clock)
-    app.state.on_structural_change = propagation.after_edit
-    app.state.on_change_set_applied = propagation.after_change_set
+    # A structural change (a direct edit, or an applied Change Set) is applied downstream at
+    # once: warehouse and changesets cannot import propagation, which imports them.
+    downstream = downstream_service(engine, services.clock)
+    app.state.downstream = downstream
+    app.state.on_change_set_applied = downstream.after_change_set
     # A staged system's System Code is locked: sources cannot import warehouse.
     app.state.system_has_staging = staged_system_check(engine)
     app.state.systems_with_staging = staged_systems_check(engine)

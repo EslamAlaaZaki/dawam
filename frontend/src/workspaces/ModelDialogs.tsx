@@ -43,6 +43,7 @@ import { Textarea } from "../components/ui/textarea";
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
+import { DeleteImpact } from "./DeleteImpact";
 import { Callout, ErrorText, NativeSelect, checkClasses, monoClasses } from "./parts";
 
 export const LAYER_LABELS: Record<DwLayer, string> = {
@@ -1000,7 +1001,8 @@ function EditColumnForm({
   const [role, setRole] = useState<ColumnRole>(column.role);
   const [additivity, setAdditivity] = useState<Additivity>(column.additivity ?? "additive");
   const [confirming, setConfirming] = useState(false);
-  // Deleting the column deletes every index that uses it: the member confirms that first.
+  // The delete confirm lists what it changes downstream, and every index that uses the
+  // column (deleted with it).
   const using = (table.indexes ?? []).filter((i) => i.columns.some((c) => c.id === column.id));
   const deleteColumn = () =>
     remove.mutate(column.id, {
@@ -1097,7 +1099,7 @@ function EditColumnForm({
           variant="ghost"
           className="me-auto text-danger-strong hover:text-danger-strong"
           disabled={remove.isPending}
-          onClick={() => (using.length > 0 ? setConfirming(true) : deleteColumn())}
+          onClick={() => setConfirming(true)}
         >
           <Trash2 aria-hidden />
           Delete column
@@ -1110,7 +1112,7 @@ function EditColumnForm({
         </Button>
       </FormFooter>
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+        <DialogContent className="w-[min(600px,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>
               Delete{" "}
@@ -1119,22 +1121,47 @@ function EditColumnForm({
               </span>
               ?
             </DialogTitle>
-            <DialogDescription>These indexes use it, so they are deleted too:</DialogDescription>
+            <DialogDescription className="sr-only">
+              What deleting the column changes
+            </DialogDescription>
           </DialogHeader>
-          <ul aria-label="Indexes deleted with it" className="m-0 flex flex-col gap-1 ps-5 text-sm">
-            {using.map((i) => (
-              <li key={i.id} className={cn(monoClasses, "break-all")}>
-                {i.name}
-              </li>
-            ))}
-          </ul>
+          <DeleteImpact
+            workspaceId={workspaceId}
+            tableId={table.id}
+            columnId={column.id}
+            open={confirming}
+          />
+          {using.length > 0 && (
+            <>
+              <p className="m-0 text-sm text-muted-foreground">
+                These indexes use it, so they are deleted too:
+              </p>
+              <ul
+                aria-label="Indexes deleted with it"
+                className="m-0 flex flex-col gap-1 ps-5 text-sm"
+              >
+                {using.map((i) => (
+                  <li key={i.id} className={cn(monoClasses, "break-all")}>
+                    {i.name}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button">Cancel</Button>
             </DialogClose>
-            <Button type="button" variant="primary" disabled={remove.isPending} onClick={deleteColumn}>
-              Delete column and {using.length} {using.length === 1 ? "index" : "indexes"}
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={deleteColumn}
+            >
+              {using.length > 0
+                ? `Delete column and ${using.length} ${using.length === 1 ? "index" : "indexes"}`
+                : "Delete column"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1166,7 +1193,7 @@ export function DeleteTableDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+      <DialogContent className="w-[min(600px,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle>
             Delete{" "}
@@ -1179,6 +1206,7 @@ export function DeleteTableDialog({
             It goes to Deleted items. Once it is deleted permanently, a later run may suggest it again.
           </DialogDescription>
         </DialogHeader>
+        <DeleteImpact workspaceId={workspaceId} tableId={table.id} columnId={null} open={open} />
         {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
         <DialogFooter>
           <DialogClose asChild>
@@ -1186,7 +1214,7 @@ export function DeleteTableDialog({
           </DialogClose>
           <Button
             type="button"
-            variant="primary"
+            variant="destructive"
             disabled={remove.isPending}
             onClick={() =>
               remove.mutate(undefined, {
