@@ -504,9 +504,9 @@ flowchart TD
 
 - A `ToolContext` per run holds the user, Workspace, services, data-sharing policy, a **source-query time budget** (default 120 s per run), proposal collection for jobs, and the run's count-query evidence.
 
-### 6.2 The tool catalogue (45 tools)
+### 6.2 The tool catalogue (43 tools)
 
-There are 45 tools: 43 offered in chat and 2 only in jobs (`reindex_documents`, `ask_member`). Per-system name search and lineage are folded into `search_workspace` (`system_id`) and `explore_graph` (`direction`) (#668); `reindex_documents` is not offered in chat.
+There are 43 tools: 41 offered in chat and 2 only in jobs (`reindex_documents`, `ask_member`). Per-system name search and lineage are folded into `search_workspace` (`system_id`) and `explore_graph` (`direction`) (#668); `reindex_documents` is not offered in chat.
 
 **Read: catalog, profiling, lineage, scoring**
 
