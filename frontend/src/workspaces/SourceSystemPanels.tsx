@@ -86,10 +86,9 @@ function DetailFields({
             maxLength={24}
             autoComplete="off"
             defaultValue={initial?.code}
-            readOnly={!codeEditable}
-            disabled={codeLocked}
+            readOnly={!codeEditable || codeLocked}
             aria-describedby="system-code-hint"
-            className={`${monoClasses} read-only:bg-muted read-only:text-muted-foreground disabled:bg-muted disabled:text-muted-foreground ${codeLocked ? "pr-9" : ""}`}
+            className={`${monoClasses} read-only:bg-muted read-only:text-muted-foreground ${codeLocked ? "pr-9" : ""}`}
           />
           {codeLocked && (
             <Lock
@@ -382,8 +381,6 @@ function EditSystemDialog({
           {
             version: system.version,
             ...readFields(form),
-            // A disabled field is not in the form data.
-            ...(system.code_locked ? { code: system.code } : {}),
           },
           {
             onSuccess: () => {

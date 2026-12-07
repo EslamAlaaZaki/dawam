@@ -48,6 +48,7 @@ from dawam.modules.warehouse import (
     install_regeneration_clock,
     install_score_recalculation,
     staged_system_check,
+    staged_systems_check,
     uninstall_score_recalculation,
 )
 from dawam.modules.web import Network
@@ -225,8 +226,9 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     app.state.on_change_set_applied = after_change_set(
         propagation.after_change_set, app.state.document_search
     )
-    # A System Code change of a staged system is a Change Set: sources cannot import warehouse.
+    # A staged system's System Code is locked: sources cannot import warehouse.
     app.state.system_has_staging = staged_system_check(engine)
+    app.state.systems_with_staging = staged_systems_check(engine)
     # A direct platform edit is refused while KPIs hold formula SQL: warehouse cannot read KPIs.
     app.state.workspace_has_kpi_formulas = kpi_formulas_check(engine)
     # A new Snapshot (Schema Import) is followed by a staging sync: sources cannot import warehouse.

@@ -286,7 +286,7 @@ describe("a Source System's details", () => {
 
     const dialog = await openEditSystem();
     const code = within(dialog).getByLabelText("System Code");
-    expect(code).toBeDisabled();
+    expect(code).toHaveAttribute("readonly");
     expect(code).toHaveValue("cbs");
     expect(dialog).toHaveTextContent(
       "Locked: Staging tables are named after it (stg_cbs_…). It can be changed only until Staging is generated, by an owner.",

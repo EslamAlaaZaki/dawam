@@ -44,6 +44,7 @@ def source_system_service(request: Request) -> SourceSystemService:
         workspaces=WorkspaceService(state.engine, clock=clock),
         clock=clock,
         has_staging=getattr(state, "system_has_staging", None),
+        staged_among=getattr(state, "systems_with_staging", None),
     )
 
 

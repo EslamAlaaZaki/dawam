@@ -1439,6 +1439,7 @@ ROWS: list[Row] = [
         "Accept / reject Change Set items (accept)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         json=lambda roles: {},
+        setup=_set_up_data_warehouse,
     ),
     Row(
         "POST",

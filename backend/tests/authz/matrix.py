@@ -431,7 +431,7 @@ def column_id(roles: RoleClients) -> str:
 
 
 def change_set_id(roles: RoleClients) -> uuid.UUID:
-    """A pending Change Set the editor proposed: one memory item to remember."""
+    """A pending Change Set the editor proposed: one built-in table for the model."""
     state = roles.app.state
     clock = state.services.clock
     roles.client("editor")  # makes the user a member
@@ -446,11 +446,15 @@ def change_set_id(roles: RoleClients) -> uuid.UUID:
         roles.user("editor"),
         roles.workspace_id,
         origin="ai",
-        scope={"kind": "memory"},
-        title="Remember a convention",
+        scope={"kind": "model"},
+        title="Add the date dimension",
         items=[
             ProposedItem(
-                "m", "memory_item", "create", {"text": "Dates are ISO 8601."}, label="convention"
+                "d",
+                "dw_table",
+                "create",
+                {"id": str(uuid.uuid4()), "layer": "mart", "builtin": "date"},
+                label="dim_date",
             )
         ],
     )

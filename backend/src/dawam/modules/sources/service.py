@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -148,6 +148,9 @@ SystemStagedCheck = Callable[[uuid.UUID, uuid.UUID], bool]
 """``(workspace_id, system_id)`` to whether the system has Staging Tables. ``sources`` cannot
 import ``warehouse``, so the composition root fills this port."""
 
+SystemsStagedCheck = Callable[[uuid.UUID, Sequence[uuid.UUID]], set[uuid.UUID]]
+"""``(workspace_id, system_ids)`` to the ids among them that have Staging Tables, in one query."""
+
 
 class SourceSystemService:
     """Source Systems of a Workspace. Every method that acts for a user authorizes
@@ -160,11 +163,13 @@ class SourceSystemService:
         workspaces: WorkspaceService,
         clock: Clock,
         has_staging: SystemStagedCheck | None = None,
+        staged_among: SystemsStagedCheck | None = None,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
         self._has_staging = has_staging
+        self._staged_among = staged_among
 
     def create(
         self,
@@ -233,8 +238,14 @@ class SourceSystemService:
         with Session(self._engine) as db:
             records = list(db.scalars(query))
         next_cursor = encode_cursor(records[limit - 1].code) if len(records) > limit else None
+        page = records[:limit]
+        staged = (
+            self._staged_among(workspace_id, [r.id for r in page])
+            if self._staged_among is not None
+            else set()
+        )
         return SourceSystemPage(
-            items=[_view(r, code_locked=self._locked(workspace_id, r.id)) for r in records[:limit]],
+            items=[_view(r, code_locked=r.id in staged) for r in page],
             next_cursor=next_cursor,
         )
 
