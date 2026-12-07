@@ -17,7 +17,8 @@ export const PLATFORM_LABELS: Record<TargetPlatform, string> = {
   bigquery: "BigQuery",
 };
 
-const key = (workspaceId: string) => ["workspace", workspaceId, "data-warehouse"] as const;
+const key = (workspaceId: string) =>
+  ["workspace", workspaceId, "data-warehouse"] as const;
 
 /** The Data Warehouse's setup; `set_up` is false until the step is done. */
 export function useDataWarehouse(workspaceId: string) {
@@ -58,7 +59,7 @@ export function useSetUpDataWarehouse(workspaceId: string) {
   });
 }
 
-/** Change the setup; a stale `version` fails with 409, a platform change by a non-owner 403. */
+/** Change the setup; a stale `version` fails with 409, a platform change by a non-owner 403, or once the warehouse has tables or KPI formulas 409. */
 export function useUpdateDataWarehouse(workspaceId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();

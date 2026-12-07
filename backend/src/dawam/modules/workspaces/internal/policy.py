@@ -79,7 +79,8 @@ class Action(StrEnum):
     """Read the members' ratings of the assistant's answers and export them as eval-case
     candidates (owners; admins too, member or not)."""
     CHANGE_DW_PLATFORM = "data_warehouse.change_platform"
-    """Change the Data Warehouse's target platform after setup (owners only; spec §4.3)."""
+    """Change the Data Warehouse's target platform, until it has tables or KPI formulas (owners
+    only; spec §4.3)."""
     EDIT_DW_SCHEMA = "dw_schema.edit"
     """Create, edit and delete the DW Schema's Core and Mart tables and columns (owners and
     editors; spec §4.3 "Edit KPIs, DW Schema, mappings", stories 89-93a). Reading the model

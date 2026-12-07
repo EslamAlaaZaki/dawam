@@ -93,6 +93,8 @@ class DataWarehouse:
     set_up_at: datetime
     updated_at: datetime
     version: int
+    platform_locked: bool = False
+    """The Data Warehouse has tables or KPI formulas: the target platform can no longer change."""
 
 
 @dataclass(frozen=True)
@@ -198,7 +200,7 @@ def _validate(settings: _Settings) -> None:
         raise _invalid("date_dimension.fiscal_year_start_month", "The month is 1 to 12.")
 
 
-def _view(record: DataWarehouseRecord) -> DataWarehouse:
+def _view(record: DataWarehouseRecord, *, platform_locked: bool = False) -> DataWarehouse:
     dates: dict[str, Any] = dict(record.date_dim_settings)
     dates["weekend_days"] = tuple(dates["weekend_days"])
     return DataWarehouse(
@@ -211,6 +213,7 @@ def _view(record: DataWarehouseRecord) -> DataWarehouse:
         set_up_at=record.set_up_at,
         updated_at=record.updated_at,
         version=record.version,
+        platform_locked=platform_locked,
     )
 
 
@@ -245,7 +248,23 @@ class DataWarehouseService:
     def get(self, user: User, workspace_id: uuid.UUID) -> DataWarehouse | None:
         """The Workspace's Data Warehouse, or ``None`` before it is set up (any member)."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
-        return self.settings_of(workspace_id)
+        with Session(self._engine) as db:
+            record = db.scalars(
+                sa.select(DataWarehouseRecord).where(
+                    DataWarehouseRecord.workspace_id == workspace_id
+                )
+            ).first()
+            if record is None:
+                return None
+            return _view(record, platform_locked=self._platform_locked(db, record))
+
+    def _platform_locked(self, db: Session, record: DataWarehouseRecord) -> bool:
+        """Whether the Data Warehouse has tables or KPI formulas, whose types and SQL depend on
+        its target platform."""
+        has_tables = db.scalar(
+            sa.select(DwTableRecord.id).where(DwTableRecord.data_warehouse_id == record.id).limit(1)
+        )
+        return bool(has_tables or (self._has_formulas and self._has_formulas(record.workspace_id)))
 
     def settings_of(self, workspace_id: uuid.UUID) -> DataWarehouse | None:
         """The Data Warehouse of ``workspace_id`` without a permission check, for other
@@ -302,8 +321,8 @@ class DataWarehouseService:
         date_dimension: DateDimension | None = None,
     ) -> DataWarehouse:
         """Change the settings (``None``: leave as is). Editors and owners may, except
-        that changing the platform is for owners (403 ``forbidden``) and, once the Data
-        Warehouse has tables, a Change Set (409 ``use_change_set``; see ``DwChangeService``).
+        that changing the platform is for owners (403 ``forbidden``) and is refused once the Data
+        Warehouse has tables or KPI formulas (409 ``platform_locked``).
         The names of the Core and Mart audit columns stay as they are once such a table
         exists (409 ``audit_names_in_use``). 404
         ``not_set_up`` before setup; 409 ``version_conflict`` if ``version`` is stale."""
@@ -327,17 +346,12 @@ class DataWarehouseService:
             current = _view(record)
             if target_platform is not None and target_platform != current.target_platform:
                 self._workspaces.authorize(user, Action.CHANGE_DW_PLATFORM, workspace_id)
-                has_tables = db.scalar(
-                    sa.select(DwTableRecord.id)
-                    .where(DwTableRecord.data_warehouse_id == record.id)
-                    .limit(1)
-                )
-                if has_tables or (self._has_formulas and self._has_formulas(workspace_id)):
+                if self._platform_locked(db, record):
                     raise ApiError(
                         409,
-                        "use_change_set",
-                        "The Data Warehouse has tables or KPI formulas whose types and SQL depend "
-                        "on its platform. Propose the change as a Change Set instead.",
+                        "platform_locked",
+                        "The target platform is locked: the Data Warehouse already has tables or "
+                        "KPI formulas whose types and SQL depend on it.",
                     )
             if naming_rules is not None:
                 self._ensure_audit_names_kept(db, record, current.naming_rules, naming_rules)
@@ -352,7 +366,7 @@ class DataWarehouseService:
             record.version += 1
             record.updated_at = self._clock()
             db.flush()
-            return _view(record)
+            return _view(record, platform_locked=self._platform_locked(db, record))
 
     @staticmethod
     def _ensure_audit_names_kept(

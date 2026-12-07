@@ -28,16 +28,13 @@ from dawam.modules.notifications import NotificationService
 from dawam.modules.propagation import PropagationService
 from dawam.modules.warehouse import (
     ColumnMappingHandler,
-    DataWarehouseHandler,
     DwColumnHandler,
     DwTableHandler,
-    ManualReviewHandler,
     MappingBranchHandler,
     RegenerationOffers,
     StagingColumnHandler,
     StagingService,
     StagingTableHandler,
-    TranspiledMappingHandler,
 )
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
@@ -63,9 +60,6 @@ def change_set_handlers(settings: Settings | None = None) -> ObjectHandlers:
         ColumnMappingHandler(),
         MappingBranchHandler(),
         KpiPropagationHandler(),
-        DataWarehouseHandler(),
-        TranspiledMappingHandler(),
-        ManualReviewHandler(),
         *files,
     )
 

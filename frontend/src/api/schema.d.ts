@@ -1280,33 +1280,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-sheet/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Import Mapping Sheet
-         * @description Import a mapping sheet in the layout of the export (owners and editors). It reports
-         *     first: rows naming a table, column or branch that does not exist fail validation and
-         *     create nothing, Staging rows are ignored, and a `lookup`, `system` or `hashed` mapping
-         *     may only be repeated as it is. With `dry_run=false`, everything that differs from the Data
-         *     Warehouse becomes one pending Change Set (origin `import`) for review: mappings are
-         *     created or their type, rule and SQL changed, and branch join paths, filters, group-by and
-         *     having changed. An unreadable file is 422
-         *     `invalid_sheet`; 404 before the Data Warehouse is set up.
-         */
-        post: operations["importMappingSheet"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/validation": {
         parameters: {
             query?: never;
@@ -1695,7 +1668,8 @@ export interface paths {
         /**
          * Update Data Warehouse
          * @description Change the setup (editors and owners). Fields left out stay as they are. Changing
-         *     the target platform is for owners (403 for an editor). 404 `not_set_up` before setup.
+         *     the target platform is for owners (403 for an editor) and 409 `platform_locked` once the
+         *     Data Warehouse has tables or KPI formulas. 404 `not_set_up` before setup.
          */
         patch: operations["updateDataWarehouse"];
         trace?: never;
@@ -3531,31 +3505,6 @@ export interface paths {
          *     impacts" supersedes a pending one.
          */
         post: operations["fixImpacts"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/platform-change": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Propose Platform Change
-         * @description Propose moving the Data Warehouse to another target platform (owners only; 403 for
-         *     editors). One `platform_change` Change Set carries the platform, the Staging column types
-         *     translated again for it and every stored SQL text (Core and Mart mappings and branches, KPI
-         *     formulas) transpiled to its dialect; text sqlglot cannot translate stays as it is and is
-         *     flagged "manual" (`manual`, and a `manual_review` item). 404 `not_set_up`; 409
-         *     `platform_unchanged`.
-         */
-        post: operations["proposePlatformChange"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5948,15 +5897,6 @@ export interface components {
             /** Finished At */
             finished_at: string | null;
         };
-        /** Body_importMappingSheet */
-        Body_importMappingSheet: {
-            /**
-             * File
-             * Format: binary
-             * @description The mapping sheet (.xlsx).
-             */
-            file: string;
-        };
         /** Body_replaceFile */
         Body_replaceFile: {
             /**
@@ -7221,6 +7161,11 @@ export interface components {
              * @description Send it back when editing; a stale one gets 409.
              */
             version: number | null;
+            /**
+             * Platform Locked
+             * @description True once the Data Warehouse has tables or KPI formulas: the target platform can no longer change (409 `platform_locked`).
+             */
+            platform_locked: boolean;
         };
         /** DateDimension */
         DateDimension: {
@@ -10104,55 +10049,6 @@ export interface components {
              */
             blocked: ("not_set_up" | "no_model" | "no_tables") | null;
         };
-        /** MappingImportIssue */
-        MappingImportIssue: {
-            /**
-             * Sheet
-             * @description `Mapping` or `Branches`.
-             */
-            sheet: string;
-            /**
-             * Row
-             * @description The row in the sheet (the header is row 1).
-             */
-            row: number | null;
-            /** Message */
-            message: string;
-        };
-        /** MappingImportOutcome */
-        MappingImportOutcome: {
-            report: components["schemas"]["MappingImportReportOut"];
-            /**
-             * Change Set Id
-             * @description The pending Change Set (origin `import`) to review at `/change-sets/{id}`; null on a dry run and when nothing differs.
-             */
-            change_set_id: string | null;
-        };
-        /** MappingImportReportOut */
-        MappingImportReportOut: {
-            /**
-             * Errors
-             * @description Rows that failed validation. They propose nothing; the rest still do.
-             */
-            errors: components["schemas"]["MappingImportIssue"][];
-            /**
-             * Rows
-             * @description Mapping and branch rows read.
-             */
-            rows: number;
-            /** Ignored Staging Rows */
-            ignored_staging_rows: number;
-            /**
-             * Unchanged
-             * @description Rows that already match the Data Warehouse.
-             */
-            unchanged: number;
-            /**
-             * Changes
-             * @description Items proposed, or that would be on a dry run.
-             */
-            changes: number;
-        };
         /** MappingInput */
         MappingInput: {
             /**
@@ -11195,14 +11091,6 @@ export interface components {
              */
             reserved_words: string[];
         };
-        /** PlatformChangeRequest */
-        PlatformChangeRequest: {
-            /**
-             * Target Platform
-             * @enum {string}
-             */
-            target_platform: "postgresql" | "sqlserver" | "oracle" | "snowflake" | "bigquery";
-        };
         /** PlatformList */
         PlatformList: {
             /** Items */
@@ -11299,6 +11187,24 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        };
+        /** ProposedChangeSet */
+        ProposedChangeSet: {
+            /**
+             * Change Set Id
+             * @description The pending Change Set, to review at `/change-sets/{id}`; null when there is nothing to change.
+             */
+            change_set_id: string | null;
+            /**
+             * Items
+             * @description How many changes it proposes.
+             */
+            items: number;
+            /**
+             * Conflicts
+             * @description Items that would overwrite a field a user overrode.
+             */
+            conflicts: number;
         };
         /** ReassignOwnerRequest */
         ReassignOwnerRequest: {
@@ -14105,7 +14011,7 @@ export interface components {
             version: number;
             /**
              * Target Platform
-             * @description Changing it (not repeating the current one) is for owners only.
+             * @description Changing it (not repeating the current one) is for owners only, and 409 `platform_locked` once the Data Warehouse has tables or KPI formulas.
              */
             target_platform?: ("postgresql" | "sqlserver" | "oracle" | "snowflake" | "bigquery") | null;
             layer_schemas?: components["schemas"]["LayerSchemas"] | null;
@@ -14702,43 +14608,6 @@ export interface components {
              * @description The `cursor` of the next page; null on the last.
              */
             next_cursor: string | null;
-        };
-        /** ProposedChangeSet */
-        dawam__modules__propagation__api__ProposedChangeSet: {
-            /**
-             * Change Set Id
-             * Format: uuid
-             * @description The pending Change Set, to review at `/change-sets/{id}`.
-             */
-            change_set_id: string;
-            /**
-             * Items
-             * @description How many changes it proposes.
-             */
-            items: number;
-            /**
-             * Manual
-             * @description Stored SQL sqlglot could not translate, flagged "manual" (platform changes).
-             */
-            manual: string[];
-        };
-        /** ProposedChangeSet */
-        dawam__modules__warehouse__staging_api__ProposedChangeSet: {
-            /**
-             * Change Set Id
-             * @description The pending Change Set, to review at `/change-sets/{id}`; null when there is nothing to change.
-             */
-            change_set_id: string | null;
-            /**
-             * Items
-             * @description How many changes it proposes.
-             */
-            items: number;
-            /**
-             * Conflicts
-             * @description Items that would overwrite a field a user overrode.
-             */
-            conflicts: number;
         };
     };
     responses: never;
@@ -17696,53 +17565,6 @@ export interface operations {
             };
         };
     };
-    importMappingSheet: {
-        parameters: {
-            query?: {
-                /** @description Only validate and report; propose nothing. The default. */
-                dry_run?: boolean;
-            };
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_importMappingSheet"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MappingImportOutcome"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     runValidation: {
         parameters: {
             query?: never;
@@ -17884,7 +17706,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["dawam__modules__warehouse__staging_api__ProposedChangeSet"];
+                    "application/json": components["schemas"]["ProposedChangeSet"];
                 };
             };
             /** @description Validation error */
@@ -17924,7 +17746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["dawam__modules__warehouse__staging_api__ProposedChangeSet"];
+                    "application/json": components["schemas"]["ProposedChangeSet"];
                 };
             };
             /** @description Validation error */
@@ -22775,50 +22597,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FixImpactsResult"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    proposePlatformChange: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlatformChangeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["dawam__modules__propagation__api__ProposedChangeSet"];
                 };
             };
             /** @description Validation error */

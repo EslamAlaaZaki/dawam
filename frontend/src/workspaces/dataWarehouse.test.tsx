@@ -38,6 +38,7 @@ const NOT_SET_UP: DataWarehouse = {
   set_up_at: null,
   updated_at: null,
   version: null,
+  platform_locked: false,
 };
 
 const SET_UP: DataWarehouse = {
@@ -66,6 +67,7 @@ const SET_UP: DataWarehouse = {
   set_up_at: "2026-01-05T09:00:00Z",
   updated_at: "2026-01-05T09:00:00Z",
   version: 3,
+  platform_locked: false,
 };
 
 const PERMISSIONS: Record<WorkspaceRole, Workspace["permissions"]> = {
@@ -259,6 +261,20 @@ describe("the Data Warehouse folder after setup", () => {
     ).toBeInTheDocument();
   });
 
+  it("locks the platform for an owner once the warehouse has tables or formulas", async () => {
+    open("owner", { ...SET_UP, platform_locked: true });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit setup" }));
+    const platform = await screen.findByLabelText("Target platform");
+    expect(platform).toBeDisabled();
+    expect(platform).toHaveValue("oracle");
+    expect(
+      screen.getByText(
+        "Locked: the Data Warehouse already has tables or KPI formulas.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("lets an owner change the platform, sending the version", async () => {
     const sent: Sent[] = [];
     open("owner", SET_UP, "dw", sent);
@@ -356,10 +372,14 @@ describe("reselecting the Data Warehouse folder", () => {
 
     await screen.findByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
 
     fireEvent.click(screen.getByRole("treeitem", { name: "Systems" }));
-    fireEvent.click(await screen.findByRole("treeitem", { name: "Data Warehouse" }));
+    fireEvent.click(
+      await screen.findByRole("treeitem", { name: "Data Warehouse" }),
+    );
 
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });

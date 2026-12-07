@@ -14,9 +14,7 @@ from pydantic import BaseModel, Field
 
 from dawam.modules.auth import CurrentUser
 from dawam.modules.changesets import change_set_service
-from dawam.modules.kpis import plan_kpi_transpile
 from dawam.modules.notifications import NotificationService
-from dawam.modules.warehouse import DwChangeService, TargetPlatform
 from dawam.modules.workspaces import WorkspaceService
 
 from .service import PropagationService
@@ -36,21 +34,6 @@ def propagation_service(request: Request) -> PropagationService:
 
 
 PropagationServiceDep = Annotated[PropagationService, Depends(propagation_service)]
-
-
-def dw_change_service(request: Request) -> DwChangeService:
-    state = request.app.state
-    clock = state.services.clock
-    return DwChangeService(
-        state.engine,
-        workspaces=WorkspaceService(state.engine, clock=clock),
-        change_sets=change_set_service(request),
-        clock=clock,
-        extra_plans=[plan_kpi_transpile],
-    )
-
-
-DwChangeServiceDep = Annotated[DwChangeService, Depends(dw_change_service)]
 
 
 class ImpactOut(BaseModel):
@@ -81,39 +64,4 @@ def fix_impacts(
     return FixImpactsResult(
         change_set_id=result.change_set.change_set.id if result.change_set else None,
         impacts=[ImpactOut.model_validate(i, from_attributes=True) for i in result.impacts],
-    )
-
-
-class ProposedChangeSet(BaseModel):
-    change_set_id: uuid.UUID = Field(
-        description="The pending Change Set, to review at `/change-sets/{id}`."
-    )
-    items: int = Field(description="How many changes it proposes.")
-    manual: list[str] = Field(
-        description='Stored SQL sqlglot could not translate, flagged "manual" (platform changes).'
-    )
-
-
-class PlatformChangeRequest(BaseModel):
-    target_platform: TargetPlatform
-
-
-@router.post("/data-warehouse/platform-change", operation_id="proposePlatformChange")
-def propose_platform_change(
-    workspace_id: uuid.UUID,
-    body: PlatformChangeRequest,
-    user: CurrentUser,
-    changes: DwChangeServiceDep,
-) -> ProposedChangeSet:
-    """Propose moving the Data Warehouse to another target platform (owners only; 403 for
-    editors). One `platform_change` Change Set carries the platform, the Staging column types
-    translated again for it and every stored SQL text (Core and Mart mappings and branches, KPI
-    formulas) transpiled to its dialect; text sqlglot cannot translate stays as it is and is
-    flagged "manual" (`manual`, and a `manual_review` item). 404 `not_set_up`; 409
-    `platform_unchanged`."""
-    proposed = changes.propose_platform_change(user, workspace_id, body.target_platform)
-    return ProposedChangeSet(
-        change_set_id=proposed.change_set.change_set.id,
-        items=len(proposed.change_set.items),
-        manual=[f"{n.label}: {n.reason}" for n in proposed.manual],
     )
