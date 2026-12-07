@@ -131,7 +131,7 @@ Anything in a Workspace that a user or the AI can edit: the Source Schema's enha
 _Avoid_: Object, artifact, item
 
 **Change Set**:
-A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant (file updates), by Snapshot sync, by mapping import and by propagating a change to impacted Assets. DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
+A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant (file updates), by Snapshot sync and by propagating a change to impacted Assets. DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
 _Avoid_: Patch, proposal, suggestion
 
 **DW index**:

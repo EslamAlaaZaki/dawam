@@ -16,9 +16,7 @@ Public interface. Other modules import only what is re-exported here:
   the open validation errors propagation can fix (the warehouse's ``open_impacts``);
   expired items are never revived.
 - ``structural_changes``: what an applied Change Set changed structurally.
-- ``router``: ``POST /workspaces/{workspace_id}/fix-impacts``, and, owner-only (it composes
-  the warehouse's ``DwChangeService`` with the KPI formulas), ``POST .../data-warehouse/
-  platform-change``, which proposes a target platform change as one Change Set.
+- ``router``: ``POST /workspaces/{workspace_id}/fix-impacts``.
 
 Owns no tables. Imports ``audit``, ``auth``, ``changesets``, ``kpis``, ``notifications``,
 ``warehouse`` and ``workspaces``.

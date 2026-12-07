@@ -23,7 +23,6 @@ from .evaluation_api import router as evaluation_router
 from .mapping_api import lineage_router
 from .mapping_api import router as mapping_router
 from .mapping_export_api import router as mapping_export_router
-from .mapping_import_api import router as mapping_import_router
 from .mapping_suggestion_api import router as mapping_suggestion_router
 from .model_api import router as model_router
 from .platforms import PLATFORM_PROFILES, TARGET_PLATFORMS, TargetPlatform
@@ -46,7 +45,6 @@ router.include_router(score_export_router)
 router.include_router(score_gate_router)
 router.include_router(evaluation_router)
 router.include_router(mapping_export_router)
-router.include_router(mapping_import_router)
 router.include_router(validation_router)
 router.include_router(staging_router)
 router.include_router(suggestion_router)
@@ -136,6 +134,10 @@ class DataWarehouse(BaseModel):
     set_up_at: datetime | None
     updated_at: datetime | None
     version: int | None = Field(description="Send it back when editing; a stale one gets 409.")
+    platform_locked: bool = Field(
+        description="True once the Data Warehouse has tables or KPI formulas: the target "
+        "platform can no longer change (409 `platform_locked`)."
+    )
 
 
 class SetUpRequest(BaseModel):
@@ -148,7 +150,9 @@ class SetUpRequest(BaseModel):
 class UpdateRequest(BaseModel):
     version: int = Field(description="The `version` you last saw.")
     target_platform: TargetPlatform | None = Field(
-        None, description="Changing it (not repeating the current one) is for owners only."
+        None,
+        description="Changing it (not repeating the current one) is for owners only, and 409 "
+        "`platform_locked` once the Data Warehouse has tables or KPI formulas.",
     )
     layer_schemas: LayerSchemas | None = None
     naming_rules: NamingRules | None = None
@@ -181,6 +185,7 @@ def _out(warehouse: svc.DataWarehouse | None) -> DataWarehouse:
             set_up_at=None,
             updated_at=None,
             version=None,
+            platform_locked=False,
         )
     return DataWarehouse(
         set_up=True,
@@ -197,6 +202,7 @@ def _out(warehouse: svc.DataWarehouse | None) -> DataWarehouse:
         set_up_at=warehouse.set_up_at,
         updated_at=warehouse.updated_at,
         version=warehouse.version,
+        platform_locked=warehouse.platform_locked,
     )
 
 
@@ -273,7 +279,8 @@ def update_data_warehouse(
     warehouses: DataWarehouseServiceDep,
 ) -> DataWarehouse:
     """Change the setup (editors and owners). Fields left out stay as they are. Changing
-    the target platform is for owners (403 for an editor). 404 `not_set_up` before setup."""
+    the target platform is for owners (403 for an editor) and 409 `platform_locked` once the
+    Data Warehouse has tables or KPI formulas. 404 `not_set_up` before setup."""
     return _out(
         warehouses.update(
             user,

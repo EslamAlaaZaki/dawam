@@ -17,10 +17,6 @@ Public interface. Other modules import only what is re-exported here:
 - ``MappingExportService``: any member exports the Core and Mart column mappings as a mapping
   sheet (XLSX with a Branches sheet, or CSV); ``files`` saves it to the file area. ``GET
   .../data-warehouse/mapping-sheet`` downloads it.
-- ``MappingImportService``: an Editor imports a filled-in mapping sheet (``POST
-  .../mapping-sheet/import``): a validation report first (unknown tables, columns and branches
-  fail and create nothing; Staging rows are ignored), then one Change Set of origin ``import``
-  for what differs.
 - ``ScoreExportService``: any member exports the latest score as a Markdown or XLSX report
   (story 124); ``GET .../data-warehouse/score/report`` downloads it.
 - ``ValidationService``: any member runs ``run_validation`` over every Core and Mart mapping
@@ -137,17 +133,9 @@ Public interface. Other modules import only what is re-exported here:
   and delete one for good, and ``staging_deletion`` / ``purge_staging`` (``StagingDeletion``,
   ``DwTableRef``) do the same for a deleted Source System's Staging Tables; the branches
   reading what goes (``BrokenBranch``) stay, broken.
-- ``DwChangeService``: owners ``propose_platform_change`` (the platform, Staging column types
-  translated again, and every Core and Mart mapping and branch transpiled with sqlglot;
-  untranslatable SQL gets a ``manual_review`` item, ``ManualNote``; origin
-  ``platform_change``), as one Change Set (``ProposedChange``); modules add planners
-  (``PlatformPlan``, ``manual_item``, ``transpile_sql``) for SQL the warehouse cannot read, e.g.
-  KPI formulas. A direct platform edit of a Data Warehouse with tables is 409
-  ``use_change_set``. ``DataWarehouseHandler``,
-  ``TranspiledMappingHandler`` and ``ManualReviewHandler`` handle the ``data_warehouse``,
-  ``column_mapping_sql`` and ``manual_review`` items; ``staged_system_check`` and
-  ``staged_systems_check`` (batch) fill the ``sources`` ports that lock a staged system's
-  System Code.
+- ``staged_system_check`` and ``staged_systems_check`` (batch) fill the ``sources`` ports that
+  lock a staged system's System Code. A platform edit of a Data Warehouse with tables or KPI
+  formulas is 409 ``platform_locked``.
 - ``router``: ``GET|POST|PATCH /workspaces/{workspace_id}/data-warehouse``,
   ``GET /data-warehouse/platforms`` and the Core and Mart model editor under
   ``/workspaces/{workspace_id}/data-warehouse/tables`` (tables, and their columns), the
@@ -162,8 +150,6 @@ Owns the ``data_warehouses``, ``dw_tables``, ``dw_columns``, ``table_mappings``,
 
 from .api import router
 from .change_service import (
-    DwChangeService,
-    ProposedChange,
     staged_system_check,
     staged_systems_check,
 )
@@ -181,15 +167,6 @@ from .deletion import (
     purge_dw_table,
     purge_staging,
     staging_deletion,
-)
-from .dw_changes import (
-    PLATFORM_KEY,
-    DataWarehouseHandler,
-    ManualNote,
-    ManualReviewHandler,
-    PlatformPlan,
-    TranspiledMappingHandler,
-    manual_item,
 )
 from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
 from .evaluation_service import AiEvaluation, EvaluationService, Finding
@@ -224,7 +201,6 @@ from .mapping_draft import (
 )
 from .mapping_export import MappingExportService, MappingSheet
 from .mapping_export_api import MappingExportServiceDep, SheetFormat, SheetLayer
-from .mapping_import import MappingImportReport, MappingImportResult, MappingImportService
 from .mapping_service import MappingService
 from .mapping_suggestions import (
     MappingDraftReadiness,
@@ -287,8 +263,6 @@ from .score_trigger import uninstall as uninstall_score_recalculation
 from .scoring import DesignKpi
 from .service import DataWarehouse, DataWarehouseService, DateDimension, LayerSchemas, NamingRules
 from .skipped_actions import SkippedAction, SkippedActionService
-from .sql_transpile import Transpiled
-from .sql_transpile import transpile as transpile_sql
 from .staging_mappings import StagingMappingsService
 from .staging_service import StagingFlag, StagingResult, StagingService
 from .staging_sync import StagingColumnHandler, StagingTableHandler
@@ -297,7 +271,6 @@ from .validation_service import ValidationReport, ValidationService
 __all__ = [
     "GENERATION_ACTIONS",
     "MAX_MAPPING_DRAFT_INPUT_TABLES",
-    "PLATFORM_KEY",
     "PLATFORM_PROFILES",
     "RENAMED_ENTITY_TYPES",
     "SQL_DIALECTS",
@@ -307,7 +280,6 @@ __all__ = [
     "BrokenBranch",
     "ColumnMappingHandler",
     "DataWarehouse",
-    "DataWarehouseHandler",
     "DataWarehouseService",
     "DateDimension",
     "DdlLayer",
@@ -321,7 +293,6 @@ __all__ = [
     "DraftColumn",
     "DraftNote",
     "DraftTable",
-    "DwChangeService",
     "DwColumnHandler",
     "DwGenerationReadiness",
     "DwSchema",
@@ -346,17 +317,12 @@ __all__ = [
     "LayerSchemas",
     "LineageEdge",
     "LineageNode",
-    "ManualNote",
-    "ManualReviewHandler",
     "MappingBranchHandler",
     "MappingDraftPlan",
     "MappingDraftReadiness",
     "MappingDraftService",
     "MappingExportService",
     "MappingExportServiceDep",
-    "MappingImportReport",
-    "MappingImportResult",
-    "MappingImportService",
     "MappingService",
     "MappingSheet",
     "MappingState",
@@ -367,10 +333,8 @@ __all__ = [
     "PiiHashingService",
     "PiiPropagation",
     "PlannedTable",
-    "PlatformPlan",
     "PlatformProfile",
     "Propagation",
-    "ProposedChange",
     "RegenerationOffers",
     "Renames",
     "SchemaColumn",
@@ -397,8 +361,6 @@ __all__ = [
     "StructuralChange",
     "StructuralChangeHook",
     "TargetPlatform",
-    "Transpiled",
-    "TranspiledMappingHandler",
     "ValidationReport",
     "ValidationService",
     "clear_kpi_edges",
@@ -414,7 +376,6 @@ __all__ = [
     "is_reserved_word",
     "lineage_edges",
     "lineage_nodes",
-    "manual_item",
     "mart_columns_reading",
     "max_identifier_length",
     "open_impacts",
@@ -438,6 +399,5 @@ __all__ = [
     "staged_systems_check",
     "staging_deletion",
     "touch_score",
-    "transpile_sql",
     "uninstall_score_recalculation",
 ]

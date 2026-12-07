@@ -229,7 +229,7 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     # A staged system's System Code is locked: sources cannot import warehouse.
     app.state.system_has_staging = staged_system_check(engine)
     app.state.systems_with_staging = staged_systems_check(engine)
-    # A direct platform edit is refused while KPIs hold formula SQL: warehouse cannot read KPIs.
+    # The target platform locks while KPIs hold formula SQL: warehouse cannot read KPIs.
     app.state.workspace_has_kpi_formulas = kpi_formulas_check(engine)
     # A new Snapshot (Schema Import) is followed by a staging sync: sources cannot import warehouse.
     app.state.on_snapshot_created = staging_sync_after_snapshot(engine, settings, services.clock)

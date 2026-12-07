@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -18,7 +18,6 @@ import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import {
   Actions,
-  Callout,
   ErrorText,
   Hint,
   NativeSelect,
@@ -126,7 +125,8 @@ function summarize(
 /**
  * The "Set up Data Warehouse" step (spec story 87): target platform, a schema name per
  * Layer, naming rules and date-dimension settings. Editors set it up and edit it later;
- * only owners may change the platform once it is set up.
+ * only owners may change the platform, and only until the Data Warehouse has tables or
+ * KPI formulas.
  */
 export function DataWarehouseSetup({ workspace }: { workspace: Workspace }) {
   const warehouse = useDataWarehouse(workspace.id);
@@ -158,7 +158,9 @@ function SetupForm({
     setUp;
   const canEdit = allows(workspace, "data_warehouse.set_up");
   const canChangePlatform =
-    !warehouse.set_up || allows(workspace, "data_warehouse.change_platform");
+    !warehouse.set_up ||
+    (allows(workspace, "data_warehouse.change_platform") &&
+      !warehouse.platform_locked);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -207,7 +209,9 @@ function SetupForm({
       ? update.mutateAsync({
           version: warehouse.version!,
           // Repeating the current platform is not a change, so editors may still save.
-          ...(platform !== warehouse.target_platform ? { target_platform: platform } : {}),
+          ...(platform !== warehouse.target_platform
+            ? { target_platform: platform }
+            : {}),
           ...settings,
         })
       : setUp.mutateAsync({ target_platform: platform, ...settings });
@@ -339,7 +343,9 @@ function SetupForm({
             className="h-9"
             name="fiscal_year_start_month"
             // A new setup starts on January; a saved one keeps its choice, "none" included.
-            defaultValue={dates ? String(dates.fiscal_year_start_month ?? "") : "1"}
+            defaultValue={
+              dates ? String(dates.fiscal_year_start_month ?? "") : "1"
+            }
           >
             <option value="">No fiscal calendar</option>
             {MONTHS.map((month, i) => (
@@ -430,14 +436,14 @@ function SetupForm({
             ))}
           </NativeSelect>
         </label>
-        {!canChangePlatform && (
-          <Hint>Only owners can change the platform after setup.</Hint>
-        )}
-        {warehouse.set_up && canEdit && canChangePlatform && (
-          <Callout tone="warning" icon={<TriangleAlert aria-hidden />}>
-            Once the Data Warehouse has tables or KPI formulas, a platform
-            change goes through a Change Set.
-          </Callout>
+        {warehouse.platform_locked ? (
+          <Hint>
+            Locked: the Data Warehouse already has tables or KPI formulas.
+          </Hint>
+        ) : (
+          !canChangePlatform && (
+            <Hint>Only owners can change the platform after setup.</Hint>
+          )
         )}
         {warehouse.set_up ? (
           sections
