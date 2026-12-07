@@ -410,7 +410,7 @@ describe("the results", () => {
     expect(screen.getAllByRole("button", { name: "Explain" })).toHaveLength(6);
   });
 
-  it("gives each failure a fix button or Propose fix, never both", async () => {
+  it("gives a failure its fix button where there is one, and only Explain otherwise", async () => {
     renderApp(backend(score(CORE_SCORED), { permissions: EDITOR }), core);
 
     const grain = await screen.findByRole("group", {
@@ -419,28 +419,15 @@ describe("the results", () => {
     expect(
       within(grain).getByRole("button", { name: "Edit in Model" }),
     ).toBeInTheDocument();
-    expect(
-      within(grain).queryByRole("button", { name: "Propose fix" }),
-    ).toBeNull();
 
     const design = screen.getByRole("group", {
       name: "Every fact has at least one dimension foreign key",
     });
-    expect(design).toHaveTextContent(
-      "This needs a design change: Propose fix asks the Assistant to draft it.",
-    );
-    expect(
-      within(design).getByRole("button", { name: "Propose fix" }),
-    ).toBeInTheDocument();
     expect(
       within(design).queryByRole("button", { name: /in Model/ }),
     ).toBeNull();
-    // Explain comes first.
     const buttons = within(design).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual([
-      "Explain",
-      "Propose fix",
-    ]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["Explain"]);
   });
 
   it("opens Model with the table's Edit dialog or the column's, ready to fix", async () => {
@@ -525,9 +512,6 @@ describe("the results", () => {
     expect(
       within(row).getByRole("button", { name: "Fix impacts" }),
     ).toBeInTheDocument();
-    expect(
-      within(row).queryByRole("button", { name: /Propose fix/ }),
-    ).toBeNull();
   });
 
   it("lists the passing checks in one collapsed row, then the disabled ones", async () => {
@@ -563,11 +547,10 @@ describe("permissions", () => {
     expect(within(grain).getByRole("link")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
     expect(screen.queryByRole("button", { name: /in Model/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
   });
 
-  it("gives Explain to who may ask, but Propose fix only with change_set.review too", async () => {
+  it("gives Explain to who may ask", async () => {
     renderApp(
       backend(score(CORE_SCORED), {
         permissions: ["assistant.ask", "workspace.view"],
@@ -577,7 +560,6 @@ describe("permissions", () => {
 
     await screen.findByText(/6 of 24 checks fail/);
     expect(screen.getAllByRole("button", { name: "Explain" })).toHaveLength(6);
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
     expect(screen.queryByRole("button", { name: /in Model/ })).toBeNull();
   });
 
@@ -594,7 +576,6 @@ describe("permissions", () => {
       screen.getAllByRole("button", { name: /in (Model|Mappings)/ }).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
   });
 
   it("offers no button in an archived Workspace", async () => {
@@ -606,7 +587,6 @@ describe("permissions", () => {
     await screen.findByText(/6 of 24 checks fail/);
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
     expect(screen.queryByRole("button", { name: /in Model/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
   });
 });

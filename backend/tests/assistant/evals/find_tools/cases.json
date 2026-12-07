@@ -181,15 +181,6 @@
   "top1": "explore_graph"
  },
  {
-  "id": "common_words-21",
-  "group": "common_words",
-  "query": "to propose the fix for the failed check of the score",
-  "expected": [
-   "propose_check_fix"
-  ],
-  "top1": "propose_check_fix"
- },
- {
   "id": "exact_name-22",
   "group": "exact_name",
   "query": "explore_graph",

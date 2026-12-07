@@ -1389,7 +1389,7 @@ describe("explaining and fixing a failed check", () => {
     };
   }
 
-  it("lets a viewer explain but not propose a fix, sending the check as context", async () => {
+  it("lets a viewer explain, asking for the steps to fix, sending the check as context", async () => {
     const requests = renderApp(
       withChecks(["assistant.ask", "workspace.view"]),
       `${PATH}?folder=dw/core/checks`,
@@ -1410,14 +1410,13 @@ describe("explaining and fixing a failed check", () => {
     );
     expect(sent).toMatchObject({
       body: {
-        content: expect.stringContaining("fact_loan"),
+        content: expect.stringMatching(/fact_loan.*steps to fix/),
         context: { type: "failed_check", id: CHECK.object_id },
       },
     });
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
   });
 
-  it("offers an editor a Propose fix action", async () => {
+  it("offers an editor Explain, and no Fix impacts, for a design-change check", async () => {
     renderApp(
       withChecks(["assistant.ask", "change_set.review", "workspace.view"]),
       `${PATH}?folder=dw/core/checks`,
@@ -1425,7 +1424,7 @@ describe("explaining and fixing a failed check", () => {
     await openAssistant();
 
     expect(
-      await screen.findByRole("button", { name: "Propose fix" }),
+      await screen.findByRole("button", { name: "Explain" }),
     ).toBeInTheDocument();
     // This check is a design change, not about a change's impacts: nothing for propagation to fix.
     expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();

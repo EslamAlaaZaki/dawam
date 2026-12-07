@@ -59,7 +59,6 @@ from dawam.modules.warehouse import (
     DdlService,
     EvaluationService,
     Finding,
-    FindingItem,
     GeneratedColumn,
     GeneratedIndex,
     GeneratedTable,
@@ -490,14 +489,6 @@ class _ExplainCheck(BaseModel):
     object_id: uuid.UUID = Field(description="The table or column the check failed on.")
 
 
-class _FindingChange(BaseModel):
-    object_type: str = Field(description="A Change Set object type, e.g. `kpi`.")
-    operation: Literal["create", "update", "delete"]
-    object_id: uuid.UUID | None = None
-    payload: dict[str, Any] = Field(default_factory=dict)
-    label: str = Field(default="", max_length=200)
-
-
 class _EvaluationFinding(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     detail: str = Field(min_length=1, max_length=2000, description="What is wrong and why.")
@@ -511,18 +502,6 @@ class _EvaluationFinding(BaseModel):
     severity: Literal["high", "medium", "low"] = "medium"
     table_id: uuid.UUID | None = Field(default=None, description="The table at fault, if any.")
     suggestion: str = Field(default="", max_length=2000)
-    changes: list[_FindingChange] = Field(
-        default_factory=list,
-        max_length=50,
-        description="Concrete Change Set items, only when you can name them exactly.",
-    )
-
-
-class _ProposeCheckFix(_ExplainCheck):
-    title: str = Field(min_length=1, max_length=200, description="What the fix does.")
-    changes: list[_FindingChange] = Field(
-        min_length=1, max_length=50, description="The exact Change Set items that fix the check."
-    )
 
 
 class _EvaluateDw(BaseModel):
@@ -2325,40 +2304,6 @@ def _explain_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
     }
 
 
-def _propose_check_fix(ctx: ToolContext, args: _ProposeCheckFix) -> Any:
-    """The fix is not made: it becomes a Change Set the user reviews."""
-    check = _failed_check(ctx, args)
-    detail = ctx.services.change_sets.propose(
-        ctx.user,
-        ctx.workspace_id,
-        origin="ai",
-        scope={
-            "kind": "check_fix",
-            "check_code": check.check_code,
-            "object_id": str(check.object_id),
-        },
-        title=args.title,
-        conversation_id=ctx.conversation_id,
-        items=[
-            ProposedItem(
-                key=f"fix{n}",
-                object_type=c.object_type,
-                operation=c.operation,
-                object_id=c.object_id,
-                payload=c.payload,
-                label=c.label,
-            )
-            for n, c in enumerate(args.changes)
-        ],
-    )
-    return {
-        "change_set_id": detail.change_set.id,
-        "status": "proposed",
-        "note": "The user reviews these changes; nothing has been changed yet.",
-        "items": len(detail.items),
-    }
-
-
 def _evaluate_dw(ctx: ToolContext, args: _EvaluateDw) -> Any:
     evaluations = ctx.services.evaluations
     if args.findings is None:
@@ -2392,7 +2337,6 @@ def _evaluate_dw(ctx: ToolContext, args: _EvaluateDw) -> Any:
                 severity=f.severity,
                 table_id=f.table_id,
                 suggestion=redact_text(f.suggestion),
-                items=[FindingItem(**c.model_dump()) for c in f.changes],
             )
             for f in args.findings
         ],
@@ -2402,8 +2346,7 @@ def _evaluate_dw(ctx: ToolContext, args: _EvaluateDw) -> Any:
         "layer": evaluation.layer,
         "finding_count": len(evaluation.findings),
         "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
-        "note": "Stored as advisory; it does not change the score. Editors can turn a finding "
-        "into a Change Set.",
+        "note": "Stored as advisory; it does not change the score.",
     }
 
 
@@ -3949,15 +3892,6 @@ TOOLS: tuple[Tool, ...] = (
         _explain_check,
     ),
     Tool(
-        "propose_check_fix",
-        "Propose the exact changes that fix a failed score check. Nothing changes until an "
-        "editor accepts the proposal as a Change Set. Explain first with explain_check.",
-        _ProposeCheckFix,
-        "write",
-        Action.REVIEW_CHANGE_SETS,
-        _propose_check_fix,
-    ),
-    Tool(
         "evaluate_dw",
         "Advisory evaluation of a Data Warehouse Layer. Call with only `layer` to read it "
         "(tables, grain, SCD types, columns, KPIs), then again with your `findings` to "
@@ -4437,7 +4371,7 @@ BASE_TOOLS = frozenset(
 
 _FILE_TOOLS = frozenset({"list_files", "read_file", "query_file", "describe_image"})
 _KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link"})
-_SCORE_TOOLS = frozenset({"get_score", "explain_check", "propose_check_fix", "run_validation"})
+_SCORE_TOOLS = frozenset({"get_score", "explain_check", "run_validation"})
 
 PAGE_TOOLS: dict[str, frozenset[str]] = {
     "source_system": frozenset(

@@ -7,7 +7,6 @@ import {
   ITEM_STATUS_LABELS,
   useAcceptItems,
   useChangeSet,
-  useConversationChangeSets,
   useRejectItems,
   type ApplyResult,
   type ChangeSetItem,
@@ -139,12 +138,9 @@ function Report({ result }: { result: ApplyResult }) {
 export function ChangeSetReview({
   workspace,
   changeSetId,
-  link = false,
 }: {
   workspace: Workspace;
   changeSetId: string;
-  /** Show a link to the Change Set's own page (in chat). */
-  link?: boolean;
 }) {
   const detail = useChangeSet(workspace.id, changeSetId);
   const accept = useAcceptItems(workspace.id, changeSetId);
@@ -198,16 +194,7 @@ export function ChangeSetReview({
   return (
     <Panel aria-label={changeSet.title} className="p-4">
       <h4 className={`${h4Classes} flex flex-wrap items-center gap-2`}>
-        {link ? (
-          <Link
-            href={`/workspaces/${workspace.id}/change-sets/${changeSet.id}`}
-            className={linkClasses}
-          >
-            {changeSet.title}
-          </Link>
-        ) : (
-          changeSet.title
-        )}{" "}
+        {changeSet.title}{" "}
         <Badge variant={SET_VARIANTS[changeSet.status]} dot>
           {changeSet.status.replace("_", " ")}
         </Badge>
@@ -299,40 +286,6 @@ export function ChangeSetReview({
       {problem && <ErrorText>{problem}</ErrorText>}
       {result && <Report result={result} />}
     </Panel>
-  );
-}
-
-/** The Change Sets proposed in a chat, reviewable right there. */
-export function ConversationChangeSets({
-  workspace,
-  conversationId,
-  messageCount,
-}: {
-  workspace: Workspace;
-  conversationId: string;
-  /** Changes whenever the conversation does, so new proposals are fetched. */
-  messageCount: number;
-}) {
-  const sets = useConversationChangeSets(
-    workspace.id,
-    conversationId,
-    messageCount,
-  );
-  if (!sets.isSuccess || sets.data.length === 0) {
-    return null;
-  }
-  return (
-    <section aria-label="Proposed changes" className="flex flex-col gap-3">
-      <h4 className={h4Classes}>Proposed changes</h4>
-      {sets.data.map((set) => (
-        <ChangeSetReview
-          key={set.id}
-          workspace={workspace}
-          changeSetId={set.id}
-          link
-        />
-      ))}
-    </section>
   );
 }
 
