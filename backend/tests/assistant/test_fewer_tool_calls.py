@@ -21,7 +21,7 @@ from dawam.modules.assistant.internal.agent import (
     calls_left_footer,
     run_agent,
 )
-from dawam.modules.assistant.internal.context import fit_json, shorten_result
+from dawam.modules.assistant.internal.context import FALLBACK_WINDOW, fit_json, shorten_result
 from dawam.modules.assistant.internal.prompt import SYSTEM_PROMPT
 from dawam.modules.assistant.internal.tools import (
     FIND_COLUMNS_MAX,
@@ -36,6 +36,7 @@ from dawam.platform.errors import ApiError
 from tests.assistant import test_chat, test_find_columns, test_get_object, test_source_tools
 from tests.assistant.test_get_object import get
 from tests.assistant.test_source_tools import (
+    NATIONAL_ID,
     payload,
     system_id,
     table_of,
@@ -182,6 +183,89 @@ def test_past_half_the_window_older_results_become_digests_and_the_newest_stays(
     assert "A" * 50 in results[2] and "shortened" not in results[2]
 
 
+class BatchTools(Tools):
+    """Reads that run together as one parallel batch."""
+
+    def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
+        return True
+
+
+def test_an_unknown_window_counts_as_the_fallback_one():
+    assert FALLBACK_WINDOW == 32_000
+    cut = shorten_result("x" * 200_000, None)
+    assert len(cut) < 200_000 and "left out" in cut
+    assert shorten_result("x" * 10_000, None) == "x" * 10_000
+
+    adapter = FakeAdapter().script(*[Reply(tool_calls=calls(1))] * 4, Reply(text="done"))
+    run(adapter, Tools("A" * 20_000))  # 5,000 tokens each: four pass half of 32,000
+
+    results = [m.content or "" for m in adapter.calls[4].messages if m.role == "tool"]
+    assert "shortened" in results[0] and "shortened" not in results[3]
+
+
+def test_a_parallel_batch_the_model_has_not_seen_is_never_digested():
+    adapter = FakeAdapter().script(Reply(tool_calls=calls(4)), Reply(text="done"))
+
+    run(adapter, BatchTools("A" * 3_800), window=6_000)  # 4 x 950 tokens: past half, within 75%
+
+    results = [m.content or "" for m in adapter.calls[1].messages if m.role == "tool"]
+    assert len(results) == 4 and all("A" * 50 in r and "shortened" not in r for r in results)
+
+
+def test_results_of_earlier_turns_are_never_digested():
+    old = [
+        (
+            Message("tool", "<data>" + "H" * 3_000 + "</data>", tool_call_id=f"h{i}"),
+            Message("tool", "short", tool_call_id=f"h{i}"),
+        )
+        for i in range(2)
+    ]
+    history = [
+        Message("user", "Earlier"),
+        Message(
+            "assistant", "", tool_calls=(ToolCall("h0", "lookup", {}), ToolCall("h1", "lookup", {}))
+        ),
+        old[0][0],
+        old[1][0],
+        Message("assistant", "Done."),
+        Message("user", "Go"),
+    ]
+    adapter = FakeAdapter().script(
+        Reply(tool_calls=calls(1)), Reply(tool_calls=calls(1)), Reply(text="ok")
+    )
+    gateway = Gateway(
+        adapter, model="m", sleep=lambda _: None, capabilities=Capabilities(context_window=3_000)
+    )
+
+    list(run_agent(gateway, Tools(), system="S", history=history, history_results=old))
+
+    sent = adapter.calls[2].messages
+    assert sum("H" * 50 in (m.content or "") for m in sent) == 2
+
+
+def test_the_calls_left_footer_counts_executed_calls_only():
+    adapter = FakeAdapter().script(
+        Reply(tool_calls=calls(1)), Reply(tool_calls=calls(1)), Reply(text="x")
+    )
+
+    run(adapter, max_tool_calls=3)
+
+    results = [m.content or "" for m in adapter.calls[2].messages if m.role == "tool"]
+    assert [r.splitlines()[-1] for r in results] == ["[tool calls left: 2]", "[tool calls left: 1]"]
+
+
+def test_no_scoped_job_offers_get_schema():
+    from dawam.modules.assistant import dw_generation, kpi_suggestions, mapping_drafts
+
+    for lookups in (
+        kpi_suggestions.LOOKUPS,
+        kpi_suggestions.DW_LOOKUPS,
+        dw_generation.LOOKUPS,
+        mapping_drafts.LOOKUPS,
+    ):
+        assert "get_schema" not in lookups
+
+
 # -- tools ---------------------------------------------------------------------------------
 
 
@@ -312,3 +396,41 @@ def test_read_file_on_a_binary_file_points_to_search_documents():
         _read_file(ctx, _ReadFile(file_id=uuid.uuid4()))
 
     assert caught.value.code == "not_text" and "search_documents" in caught.value.message
+
+
+def test_get_schema_is_open_to_a_viewer_and_keeps_protected_columns_to_name_and_category(
+    roles, model, fake_llm, source
+):
+    system = system_id(source)
+    everything = payload(
+        use(
+            roles,
+            fake_llm,
+            "get_schema",
+            system_id=system,
+            fields=["columns"],
+            column_fields=["description", "comment", "default", "data_type", "pii_category"],
+            as_role="viewer",
+        )[1]
+    )
+
+    [customers] = [t for g in everything["groups"] for t in g["tables"] if t["name"] == "customers"]
+    protected = next(c for c in customers["columns"] if c["name"] == "national_id")
+    assert {"description", "comment", "default", "data_type"}.isdisjoint(protected)
+    assert NATIONAL_ID not in str(everything)
+    via_get_object = payload(
+        use(roles, fake_llm, "get_object", id=protected["id"], system_id=system)[1]
+    )
+    assert {"description", "comment", "default", "data_type"}.isdisjoint(via_get_object)
+
+
+def test_get_schema_does_not_find_another_workspaces_system(roles, model, fake_llm, source):
+    status, seen = use(roles, fake_llm, "get_schema", system_id=str(uuid.uuid4()))
+
+    assert status == "error" and "not found" in seen
+
+
+def test_get_schema_by_name_skips_other_systems(roles, model, fake_llm, source):
+    status, seen = use(roles, fake_llm, "get_schema", system_name="no such system")
+
+    assert status == "error" and "not found" in seen

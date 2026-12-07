@@ -22,6 +22,8 @@ from .prompt import quote_data
 CHARS_PER_TOKEN = 4
 PROMPT_SHARE = 0.75
 """The share of the window the prompt may use; the rest is left for the answer."""
+FALLBACK_WINDOW = 32_000
+"""The window (in tokens) assumed for sizing tool results when the model's is unknown."""
 RESULT_SHARE = 1 / 6
 """The share of the window one tool result may use."""
 SUMMARY_SHARE = 1 / 6
@@ -126,8 +128,7 @@ def shorten_result(text: str, window: int | None) -> str:
     """``text`` cut to the share of ``window`` one tool result may use. A JSON result loses
     whole list items (and says how many are shown of the total); any other text is cut with a
     note of the characters left out."""
-    if window is None:
-        return text
+    window = FALLBACK_WINDOW if window is None else window
     limit = max(200, int(window * RESULT_SHARE)) * CHARS_PER_TOKEN
     if len(text) <= limit:
         return text

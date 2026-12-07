@@ -1575,10 +1575,7 @@ def _get_schema(ctx: ToolContext, args: _GetSchema) -> Any:
         groups.append({"layer": args.layer, "tables": [shown(v) for v in views]})
     else:
         definitions = ctx.policy.allows(DataSharingLevel.SAMPLES)
-        needle = (args.system_name or "").lower()
-        for system, content in _source_schemas(ctx, args.system_id):
-            if args.system_name and needle not in system.name.lower():
-                continue
+        for system, content in _source_schemas(ctx, args.system_id, args.system_name):
             views = [
                 {"object": "source_table", **_table_view(system.id, t, definitions)}
                 for t in content.tables
@@ -3003,17 +3000,17 @@ def _find_source_columns(ctx: ToolContext, args: _FindColumns) -> list[dict[str,
 
 
 def _source_schemas(
-    ctx: ToolContext, system_id: uuid.UUID | None = None
+    ctx: ToolContext, system_id: uuid.UUID | None = None, name: str | None = None
 ) -> Iterator[tuple[Any, Any]]:
-    """Each Source System (only ``system_id`` when given) with a Snapshot, and its Source
-    Schema."""
+    """Each Source System (only ``system_id`` when given, only those whose name contains
+    ``name``) with a Snapshot, and its Source Schema."""
     cursor = None
     while True:
         page = ctx.services.systems.list(
             ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor
         )
         for system in page.items:
-            if system_id not in (None, system.id):
+            if system_id not in (None, system.id) or not _contains(system.name, name):
                 continue
             try:
                 content = ctx.services.snapshots.source_schema(

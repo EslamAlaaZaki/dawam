@@ -56,6 +56,7 @@ from dawam.platform.errors import ApiError
 from dawam.platform.tracing import tracing
 
 from .context import (
+    FALLBACK_WINDOW,
     cap_summary,
     estimate_tokens,
     fit_messages,
@@ -858,7 +859,12 @@ def run_agent(
     if resume is not None and resume.loaded is not None:
         loaded = set(resume.loaded) & set(known_tools)
     shortenable: list[tuple[Message, Message]] = [] if resume else list(history_results)
-    """The run's tool results, oldest first, each with its digest form."""
+    """The run's tool results and those of earlier turns, oldest first, each with its digest
+    form (what a request refused as too large shortens)."""
+    run_results: list[tuple[Message, Message]] = []
+    """This run's own tool results; one is a digest candidate once the model has seen it."""
+    seen = 0
+    """How many of ``run_results`` the model has been sent."""
     retries = 0
     rejections = 0
     """Tool calls the provider refused in a row."""
@@ -892,10 +898,11 @@ def run_agent(
         if capabilities.tool_calling is False and not prompted:
             converted = {id(m): _prompted_form(m) for m in messages}
             messages[:] = [converted[id(m)] for m in messages]
-            shortenable[:] = [
-                (converted.get(id(full), _prompted_form(full)), _prompted_form(short))
-                for full, short in shortenable
-            ]
+            for results in (shortenable, run_results):
+                results[:] = [
+                    (converted.get(id(full), _prompted_form(full)), _prompted_form(short))
+                    for full, short in results
+                ]
         prompted = capabilities.tool_calling is False
 
     def save() -> None:
@@ -916,7 +923,9 @@ def run_agent(
                 )
             )
 
-    def finish_call(call: ToolCall, outcome: ToolOutcome, duration: int) -> Iterator[AgentEvent]:
+    def finish_call(
+        call: ToolCall, outcome: ToolOutcome, duration: int, left: int
+    ) -> Iterator[AgentEvent]:
         """Report a finished call and hand its result to the model; the caller saves."""
         flagged = (
             flagged_parts(call.name, outcome.content, inspect)
@@ -937,7 +946,7 @@ def run_agent(
         )
         run.calls.append(entry)
         yield ToolFinished(entry)
-        footer = calls_left_footer(max(0, max_tool_calls - _counted(run.calls)))
+        footer = calls_left_footer(max(0, left))
         tag = f"tool:{call.name if call.name in known_tools else 'unknown'}"
         quoted = quote_data(tag, sent)
         short = quote_data(tag, SHORTENED + entry.digest)
@@ -951,6 +960,7 @@ def run_agent(
             short_result = Message("tool", short, tool_call_id=call.id)
         messages.append(result)
         shortenable.append((result, short_result))
+        run_results.append((result, short_result))
         pending.remove(call)
 
     def reject(exc: LlmError) -> Finished | None:
@@ -1011,7 +1021,9 @@ def run_agent(
                         done = _run_reads(tools, batch, timer)
                         executed += len(batch)
                         for read, (outcome, duration) in zip(batch, done, strict=True):
-                            yield from finish_call(read, outcome, duration)
+                            yield from finish_call(
+                                read, outcome, duration, max_tool_calls - executed
+                            )
                         save()  # once the whole batch has finished
                         continue
                     call = pending[0]
@@ -1058,7 +1070,7 @@ def run_agent(
                             span.result(outcome.status, outcome.content)
                         duration = round((timer() - started) * 1000)
                         executed += 1
-                    yield from finish_call(call, outcome, duration)
+                    yield from finish_call(call, outcome, duration, max_tool_calls - executed)
                     save()
             if is_cancelled():
                 yield run.finish("cancelled")
@@ -1113,12 +1125,16 @@ def run_agent(
                 messages_size = request_tokens(prepare() if sent is None else sent, count)
                 return messages_size + (0 if extra else reserved)
 
-            if window is not None:  # past half the window, older results become digests
-                while len(shortenable) > 1 and (
-                    request_tokens(messages, count) + (0 if extra else reserved)
-                    > window * HALF_WINDOW
-                ):
-                    swap_oldest()
+            # Past half the window, results of this run the model has already seen become
+            # digests, oldest first; the newest, and any it has not seen yet, stay whole.
+            half = (window if window is not None else FALLBACK_WINDOW) * HALF_WINDOW
+            while seen > 1 and request_tokens(messages, count) + (0 if extra else reserved) > half:
+                full, short = run_results.pop(0)
+                seen -= 1
+                at = next((i for i, m in enumerate(messages) if m is full), None)
+                if at is not None:
+                    messages[at] = short
+            seen = len(run_results)
             sent_tools = () if prompted else offered
             sent = prepare()
             try:
