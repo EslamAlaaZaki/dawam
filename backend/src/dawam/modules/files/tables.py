@@ -35,7 +35,7 @@ class WorkspaceFileRecord(Base):
     __table_args__ = (
         sa.UniqueConstraint("workspace_id", "owner_kind", "owner_id", "path"),
         sa.CheckConstraint("owner_kind IN ('source_system', 'data_warehouse')", name="owner_kind"),
-        sa.CheckConstraint("kind IN ('generated', 'uploaded')", name="kind"),
+        sa.CheckConstraint("kind IN ('generated', 'uploaded', 'ai_generated')", name="kind"),
         sa.CheckConstraint(
             "text_status IN ('none', 'extracted', 'no_text_found')", name="text_status"
         ),
@@ -57,6 +57,9 @@ class WorkspaceFileRecord(Base):
     path: Mapped[str] = mapped_column(sa.String(PATH_MAX_LENGTH))
     """The file's name in its area. Never used as a location on disk."""
     kind: Mapped[str] = mapped_column(sa.String(16))
+    """Where the file came from: ``uploaded`` by a member, ``generated`` by an export a member
+    ran with a button, or ``ai_generated`` (a file accepted from Suggested, or a replaced
+    ``generated`` one)."""
     mime: Mapped[str] = mapped_column(sa.String(MIME_MAX_LENGTH))
     """The type found by sniffing the content, never the one the client claimed."""
     storage_key: Mapped[str] = mapped_column(sa.String(64))
@@ -83,6 +86,50 @@ class WorkspaceFileRecord(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+class FileSuggestionRecord(Base):
+    """A file the Assistant wrote that waits in a file area's Suggested tab (spec §6.17,
+    story 146). Nothing is saved until a member accepts it: the bytes sit in storage under
+    their own key and replace the file of the same name on accept. At most one row per file
+    name in an area: a newer suggestion replaces the pending one. Whether it adds, updates or
+    is out of date is worked out from the area's files each time the rows are read."""
+
+    __tablename__ = "file_suggestions"
+    __table_args__ = (
+        sa.UniqueConstraint("workspace_id", "owner_kind", "owner_id", "name"),
+        sa.CheckConstraint("owner_kind IN ('source_system', 'data_warehouse')", name="owner_kind"),
+        sa.CheckConstraint("origin IN ('chat', 'job')", name="origin"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    owner_kind: Mapped[str] = mapped_column(sa.String(16))
+    """``source_system`` or ``data_warehouse``: the file area the file is suggested for."""
+    owner_id: Mapped[uuid.UUID] = mapped_column()
+    """The Source System or Data Warehouse (no foreign key: it depends on ``owner_kind``)."""
+    name: Mapped[str] = mapped_column(sa.String(PATH_MAX_LENGTH))
+    """The file's name in its area."""
+    mime: Mapped[str] = mapped_column(sa.String(MIME_MAX_LENGTH))
+    storage_key: Mapped[str] = mapped_column(sa.String(64))
+    """The random key of the suggested bytes in the storage backend."""
+    size: Mapped[int] = mapped_column(sa.BigInteger())
+    base_file_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The file of the same name the suggestion was made against (it would replace it);
+    ``None`` when there was none (no foreign key: that file may be deleted since)."""
+    base_storage_key: Mapped[str | None] = mapped_column(sa.String(64))
+    """The storage key of that file's bytes (every save writes a new one); a later change makes
+    the suggestion out of date."""
+    origin: Mapped[str] = mapped_column(sa.String(8))
+    """``chat`` or ``job``: where the Assistant wrote the file."""
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The Assistant conversation it came from (no foreign key); ``None`` if unknown."""
+    suggested_by: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 
 TITLE_MAX_LENGTH = 200

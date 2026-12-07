@@ -30,7 +30,7 @@ from dawam.platform.storage import FileStorage, new_key
 
 from .internal.content import TEXT_TYPES, Unsupported, detect
 from .search import DocumentSearchService
-from .tables import PATH_MAX_LENGTH, WorkspaceFileRecord, is_text_only
+from .tables import PATH_MAX_LENGTH, FileSuggestionRecord, WorkspaceFileRecord, is_text_only
 
 logger = logging.getLogger(__name__)
 WAREHOUSE_SOURCE_NAME = "Data Warehouse"
@@ -82,6 +82,46 @@ class FileSource:
     id: uuid.UUID
     name: str
     """The Source System's name, or ``Data Warehouse``."""
+
+
+@dataclass(frozen=True)
+class SourcedFile:
+    """A file of the Workspace with the file area it is in."""
+
+    file: WorkspaceFile
+    source: FileSource
+
+
+@dataclass(frozen=True)
+class SourcedFilePage:
+    items: list[SourcedFile]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True)
+class FileSuggestion:
+    """A file the Assistant wrote that waits for a member to accept it."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    source: FileSource
+    name: str
+    mime: str
+    size: int
+    action: str
+    """``added`` (a new file), ``updated`` (it replaces the file of that name) or
+    ``out_of_date`` (the file it would replace changed or went since; it can only be
+    rejected). Worked out again each time the row is read."""
+    was_new: bool
+    """It was suggested as a new file (no file of that name existed then)."""
+    current_kind: str | None
+    """The ``kind`` of the file of the same name now; ``None`` if there is none."""
+    current_updated_at: datetime | None
+    origin: str
+    """``chat`` or ``job``."""
+    conversation_id: uuid.UUID | None
+    suggested_by: uuid.UUID | None
+    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -215,7 +255,7 @@ class FileService:
     ) -> WorkspaceFile:
         """Save a file an exporter produced into a Source System's file area (owners and
         editors), overwriting one of the same name (spec §6.15: every export can be saved).
-        The file is marked ``generated``, so it belongs to the system's Outputs."""
+        The file is marked ``generated``."""
         self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
         area = self._system_area(user, workspace_id, system_id)
         return self._put(
@@ -259,7 +299,10 @@ class FileService:
         filename: str,
         content: BinaryIO,
         kind: str = "uploaded",
+        keep_uploaded: bool = False,
     ) -> WorkspaceFile:
+        """Store ``content`` under ``filename`` in ``area``. ``keep_uploaded``: a replaced
+        file that was uploaded stays ``uploaded`` instead of taking ``kind``."""
         name = clean_file_name(filename)
         data = read_limited(content, self.max_upload_bytes)
         try:
@@ -294,7 +337,8 @@ class FileService:
                     db.add(record)
                 else:
                     replaced_key = record.storage_key
-                record.kind = kind
+                if not (keep_uploaded and replacing and record.kind == "uploaded"):
+                    record.kind = kind
                 self._store(db, record, user, file_type.mime, key, data)
                 record_activity(
                     db,
@@ -519,35 +563,6 @@ class FileService:
         area = self._system_area(user, workspace_id, system_id)
         return self._list(workspace_id, area, limit, cursor)
 
-    def find_in_system(
-        self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID, name: str
-    ) -> WorkspaceFile | None:
-        """The file a Source System's file area would store under ``name`` (cleaned as an
-        upload's name is), or ``None``; any member."""
-        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
-        area = self._system_area(user, workspace_id, system_id)
-        return self._find(workspace_id, area, name)
-
-    def _find(self, workspace_id: uuid.UUID, area: _Area, name: str) -> WorkspaceFile | None:
-        with Session(self._engine) as db:
-            record = db.scalars(
-                sa.select(WorkspaceFileRecord).where(
-                    WorkspaceFileRecord.workspace_id == workspace_id,
-                    WorkspaceFileRecord.owner_kind == area.kind,
-                    WorkspaceFileRecord.owner_id == area.owner_id,
-                    WorkspaceFileRecord.path == clean_file_name(name),
-                )
-            ).first()
-            return None if record is None else _view(record)
-
-    def find_in_warehouse(
-        self, user: User, workspace_id: uuid.UUID, name: str
-    ) -> WorkspaceFile | None:
-        """Like ``find_in_system``, in the Data Warehouse's file area."""
-        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
-        area = self._warehouse_area(user, workspace_id)
-        return self._find(workspace_id, area, name)
-
     def list_for_warehouse(
         self,
         user: User,
@@ -581,6 +596,248 @@ class FileService:
             records = list(db.scalars(query))
         next_cursor = encode_cursor(records[limit - 1].path) if len(records) > limit else None
         return WorkspaceFilePage(items=[_view(r) for r in records[:limit]], next_cursor=next_cursor)
+
+    # -- suggested files ---------------------------------------------------------------
+
+    def suggest(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        system_id: uuid.UUID | None,
+        *,
+        name: str,
+        data: bytes,
+        origin: str,
+        conversation_id: uuid.UUID | None,
+    ) -> FileSuggestion:
+        """Put a file the Assistant wrote in a file area's Suggested tab (owners and editors;
+        the Data Warehouse's area when ``system_id`` is ``None``). Nothing is saved to the
+        area until a member accepts it. A pending suggestion for the same name is replaced.
+        413 ``file_too_large``, 415 ``unsupported_file_type``, 422 ``invalid_file_name``."""
+        self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
+        area = (
+            self._warehouse_area(user, workspace_id)
+            if system_id is None
+            else self._system_area(user, workspace_id, system_id)
+        )
+        source = self._sources(user, workspace_id)[area.owner_id]
+        name = clean_file_name(name)
+        data = read_limited(io.BytesIO(data), self.max_upload_bytes)
+        try:
+            file_type = detect(name, data)
+        except Unsupported as exc:
+            raise ApiError(415, "unsupported_file_type", str(exc)) from None
+
+        key = new_key()
+        self._storage.put(key, data)
+        old_key: str | None = None
+        try:
+            with Session(self._engine) as db, db.begin():
+                base = db.scalars(
+                    self._existing(workspace_id, area.kind, area.owner_id, name)
+                ).first()
+                pending = db.scalars(
+                    sa.select(FileSuggestionRecord)
+                    .where(
+                        FileSuggestionRecord.workspace_id == workspace_id,
+                        FileSuggestionRecord.owner_kind == area.kind,
+                        FileSuggestionRecord.owner_id == area.owner_id,
+                        FileSuggestionRecord.name == name,
+                    )
+                    .with_for_update()
+                ).first()
+                if pending is not None:
+                    old_key = pending.storage_key
+                    db.delete(pending)
+                    db.flush()
+                record = FileSuggestionRecord(
+                    id=uuid.uuid4(),
+                    workspace_id=workspace_id,
+                    owner_kind=area.kind,
+                    owner_id=area.owner_id,
+                    name=name,
+                    mime=file_type.mime,
+                    storage_key=key,
+                    size=len(data),
+                    base_file_id=None if base is None else base.id,
+                    base_storage_key=None if base is None else base.storage_key,
+                    origin=origin,
+                    conversation_id=conversation_id,
+                    suggested_by=user.id,
+                    created_at=self._clock(),
+                )
+                db.add(record)
+                db.flush()
+                view = self._suggestion_view(db, record, source)
+        except IntegrityError:
+            self._storage.delete(key)
+            raise ApiError(
+                409, "file_conflict", "Someone suggested a file with that name at the same time."
+            ) from None
+        except BaseException:
+            self._storage.delete(key)
+            raise
+        if old_key is not None:
+            self._storage.delete(old_key)
+        return view
+
+    @staticmethod
+    def _existing(
+        workspace_id: uuid.UUID, owner_kind: str, owner_id: uuid.UUID, name: str
+    ) -> sa.Select[tuple[WorkspaceFileRecord]]:
+        return (
+            sa.select(WorkspaceFileRecord)
+            .options(defer(WorkspaceFileRecord.extracted_text))
+            .where(
+                WorkspaceFileRecord.workspace_id == workspace_id,
+                WorkspaceFileRecord.owner_kind == owner_kind,
+                WorkspaceFileRecord.owner_id == owner_id,
+                WorkspaceFileRecord.path == name,
+            )
+        )
+
+    def _suggestion_view(
+        self, db: Session, record: FileSuggestionRecord, source: FileSource
+    ) -> FileSuggestion:
+        """The row with its action, worked out from the file of that name now."""
+        current = db.scalars(
+            self._existing(record.workspace_id, record.owner_kind, record.owner_id, record.name)
+        ).first()
+        was_new = record.base_file_id is None
+        if current is None:
+            action = "added" if was_new else "out_of_date"
+        elif was_new:
+            action = "updated"  # the name was taken since: accepting replaces it
+        elif current.id == record.base_file_id and current.storage_key == record.base_storage_key:
+            action = "updated"
+        else:
+            action = "out_of_date"
+        return FileSuggestion(
+            id=record.id,
+            workspace_id=record.workspace_id,
+            source=source,
+            name=record.name,
+            mime=record.mime,
+            size=record.size,
+            action=action,
+            was_new=was_new,
+            current_kind=None if current is None else current.kind,
+            current_updated_at=None if current is None else current.updated_at,
+            origin=record.origin,
+            conversation_id=record.conversation_id,
+            suggested_by=record.suggested_by,
+            created_at=record.created_at,
+        )
+
+    def list_suggestions(
+        self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID | None = None
+    ) -> list[FileSuggestion]:
+        """The pending suggested files, newest first, any member: every file area's, or only
+        the Source System's when ``system_id`` is given."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        if system_id is not None:
+            self._system_area(user, workspace_id, system_id)
+        sources = self._sources(user, workspace_id)
+        query = (
+            sa.select(FileSuggestionRecord)
+            .where(
+                FileSuggestionRecord.workspace_id == workspace_id,
+                FileSuggestionRecord.owner_id.in_(
+                    [system_id] if system_id is not None else list(sources)
+                ),
+            )
+            .order_by(FileSuggestionRecord.created_at.desc(), FileSuggestionRecord.id)
+        )
+        with Session(self._engine) as db:
+            return [
+                self._suggestion_view(db, r, sources[r.owner_id])
+                for r in db.scalars(query)
+                if r.owner_id in sources
+            ]
+
+    def suggested_file(
+        self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
+    ) -> FileContent:
+        """The suggested file's bytes, any member (the only way to check it)."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            record = self._suggestion(db, workspace_id, suggestion_id)
+            name, mime, key = record.name, record.mime, record.storage_key
+        try:
+            data = self._storage.get(key)
+        except KeyError:
+            raise _suggestion_not_found() from None
+        return FileContent(name=name, mime=mime, data=data)
+
+    def accept_suggestion(
+        self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
+    ) -> WorkspaceFile:
+        """Save a suggested file (owners and editors), overwriting the file of that name with
+        no history, and index it for search. It is ``ai_generated``; an updated uploaded file
+        stays ``uploaded``. 404 ``not_found``, 409 ``suggestion_out_of_date`` (reject it)."""
+        self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
+        sources = self._sources(user, workspace_id)
+        with Session(self._engine) as db:
+            record = self._suggestion(db, workspace_id, suggestion_id)
+            if record.owner_id not in sources:
+                raise _suggestion_not_found()
+            view = self._suggestion_view(db, record, sources[record.owner_id])
+            owner_kind, owner_id, key = record.owner_kind, record.owner_id, record.storage_key
+        if view.action == "out_of_date":
+            raise ApiError(
+                409,
+                "suggestion_out_of_date",
+                "The file this would replace changed after it was suggested. Reject it.",
+            )
+        try:
+            data = self._storage.get(key)
+        except KeyError:
+            raise _suggestion_not_found() from None
+        area = (
+            self._warehouse_area(user, workspace_id)
+            if owner_kind == "data_warehouse"
+            else self._system_area(user, workspace_id, owner_id)
+        )
+        saved = self._put(
+            user,
+            workspace_id,
+            area,
+            filename=view.name,
+            content=io.BytesIO(data),
+            kind="ai_generated",
+            keep_uploaded=True,
+        )
+        self._drop_suggestion(suggestion_id)
+        return saved
+
+    def reject_suggestion(
+        self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
+    ) -> None:
+        """Delete a suggested file (owners and editors); nothing is remembered, so the
+        Assistant may suggest it again. 404 ``not_found``."""
+        self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
+        with Session(self._engine) as db:
+            self._suggestion(db, workspace_id, suggestion_id)
+        self._drop_suggestion(suggestion_id)
+
+    def _drop_suggestion(self, suggestion_id: uuid.UUID) -> None:
+        with Session(self._engine) as db, db.begin():
+            key = db.scalar(
+                sa.delete(FileSuggestionRecord)
+                .where(FileSuggestionRecord.id == suggestion_id)
+                .returning(FileSuggestionRecord.storage_key)
+            )
+        if key is not None:
+            self._storage.delete(key)
+
+    @staticmethod
+    def _suggestion(
+        db: Session, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
+    ) -> FileSuggestionRecord:
+        record = db.get(FileSuggestionRecord, suggestion_id)
+        if record is None or record.workspace_id != workspace_id:
+            raise _suggestion_not_found()
+        return record
 
     # -- across the file areas ---------------------------------------------------------
 
@@ -616,6 +873,42 @@ class FileService:
                 WorkspaceFileRecord.workspace_id == workspace_id,
                 WorkspaceFileRecord.owner_id.in_(list(sources)),
             )
+        )
+
+    def list_workspace(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        cursor: str | None = None,
+    ) -> SourcedFilePage:
+        """The files of every file area (each present Source System's and the Data
+        Warehouse's), any member, ordered by name then id, each with its area."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        sources = self._sources(user, workspace_id)
+        if not sources:
+            return SourcedFilePage([], None)
+        query = (
+            self._in_areas(workspace_id, sources)
+            .order_by(WorkspaceFileRecord.path, WorkspaceFileRecord.id)
+            .limit(limit + 1)
+        )
+        if cursor is not None:
+            path, file_id = decode_cursor(cursor, 2)
+            try:
+                after = uuid.UUID(file_id)
+            except ValueError:
+                raise ApiError(422, "invalid_cursor", "The cursor is not valid.") from None
+            query = query.where(
+                sa.tuple_(WorkspaceFileRecord.path, WorkspaceFileRecord.id) > sa.tuple_(path, after)
+            )
+        with Session(self._engine) as db:
+            rows = [r for r, _ in db.execute(query).all()]
+            items = [SourcedFile(_view(r), sources[r.owner_id]) for r in rows[:limit]]
+        last = rows[limit - 1] if len(rows) > limit else None
+        return SourcedFilePage(
+            items, None if last is None else encode_cursor(last.path, str(last.id))
         )
 
     def find(
@@ -724,6 +1017,10 @@ class FileService:
 
 def _not_found() -> ApiError:
     return ApiError(404, "not_found", "File not found.")
+
+
+def _suggestion_not_found() -> ApiError:
+    return ApiError(404, "not_found", "Suggested file not found.")
 
 
 def _not_editable() -> ApiError:

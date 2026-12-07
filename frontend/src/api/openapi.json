@@ -13364,6 +13364,392 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/files": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "List Workspace Files",
+        "description": "The files of every file area, each Source System's and the Data Warehouse's, with\nthe area each is in, by name (any member).",
+        "operationId": "listWorkspaceFiles",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "How many items to return at most.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "How many items to return at most."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page; omit for the first.",
+              "title": "Cursor"
+            },
+            "description": "`next_cursor` of the previous page; omit for the first."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcedFilePage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/files/suggestions": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "List Suggested Files",
+        "description": "The files the Assistant wrote that wait to be accepted, in every file area, newest\nfirst (any member). Nothing is saved until a member accepts one.",
+        "operationId": "listSuggestedFiles",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedFiles"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/systems/{system_id}/files/suggestions": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "List Source System Suggested Files",
+        "description": "The suggested files of one Source System's file area, newest first (any member).",
+        "operationId": "listSourceSystemSuggestedFiles",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "system_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "System Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedFiles"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}/download": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Download Suggested File",
+        "description": "A suggested file's content (any member), always as an attachment: the way to check\nit before accepting.",
+        "operationId": "downloadSuggestedFile",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}/accept": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Accept Suggested File",
+        "description": "Save a suggested file (owners and editors): it overwrites the file of that name with\nno history and is indexed for search. 409 `suggestion_out_of_date` for one that can only\nbe rejected.",
+        "operationId": "acceptSuggestedFile",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceFile"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}": {
+      "delete": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Reject Suggested File",
+        "description": "Delete a suggested file (owners and editors); nothing is remembered.",
+        "operationId": "rejectSuggestedFile",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Suggestion Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/systems/{system_id}/files": {
       "get": {
         "tags": [
@@ -36618,6 +37004,169 @@
         ],
         "title": "SourceSystemPage"
       },
+      "SourcedFile": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          },
+          "owner_kind": {
+            "type": "string",
+            "title": "Owner Kind",
+            "description": "`source_system` or `data_warehouse`."
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "Where it came from: `uploaded`, `generated` (an export a member ran with a button) or `ai_generated` (a file accepted from Suggested)."
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime",
+            "description": "The type found in the content, not the one the client sent."
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "description": "Bytes."
+          },
+          "text_status": {
+            "type": "string",
+            "title": "Text Status",
+            "description": "`extracted`, `no_text_found` (e.g. a scanned PDF) or `none` (an image, or a file whose text is not extracted yet)."
+          },
+          "index_status": {
+            "type": "string",
+            "title": "Index Status",
+            "description": "Where indexing for search is: `queued`, `extracting`, `ocr`, `chunking`, `embedding`, then `indexed` or `failed`."
+          },
+          "index_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Error",
+            "description": "Why indexing `failed`; null otherwise."
+          },
+          "index_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Note",
+            "description": "Something worth knowing about the last indexing that did not fail it, e.g. that the self-hosted OCR engine read the scanned pages instead of the Workspace's vision model; null otherwise."
+          },
+          "embedding_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Error",
+            "description": "Why some or all passages of an `indexed` file have no vector (search still finds them by full-text); null when every passage is embedded or embedding is off by the Workspace's settings."
+          },
+          "text_only": {
+            "type": "boolean",
+            "title": "Text Only",
+            "description": "Indexed, but no passage has a vector: shown as Text only. False for a partly embedded file (`embedding_error` then says how many passages missed out).",
+            "default": false
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FileSourceOut",
+            "description": "The file area the file is in."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_id",
+          "owner_kind",
+          "owner_id",
+          "name",
+          "kind",
+          "mime",
+          "size",
+          "text_status",
+          "index_status",
+          "index_error",
+          "updated_by",
+          "updated_at",
+          "source"
+        ],
+        "title": "SourcedFile"
+      },
+      "SourcedFilePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourcedFile"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "The `cursor` of the next page; null on the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SourcedFilePage"
+      },
       "StageProgress": {
         "properties": {
           "source_analysis": {
@@ -37810,6 +38359,121 @@
           "dawam"
         ],
         "title": "SuggestedColumn"
+      },
+      "SuggestedFile": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FileSourceOut",
+            "description": "The file area the file is suggested for."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "description": "Bytes."
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "`added` (a new file), `updated` (it replaces the file of that name) or `out_of_date` (the file it would replace changed or was deleted after the suggestion; it can only be rejected). Worked out again each time the rows are read."
+          },
+          "was_new": {
+            "type": "boolean",
+            "title": "Was New",
+            "description": "It was suggested as a new file; if `action` is `updated`, a file of that name appeared since."
+          },
+          "current_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Kind",
+            "description": "The `kind` of the file of the same name now; null if there is none."
+          },
+          "current_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Updated At"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin",
+            "description": "`chat` or `job`: where the Assistant wrote it."
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id",
+            "description": "The Assistant conversation it came from, if known."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "name",
+          "mime",
+          "size",
+          "action",
+          "was_new",
+          "current_kind",
+          "current_updated_at",
+          "origin",
+          "conversation_id",
+          "created_at"
+        ],
+        "title": "SuggestedFile"
+      },
+      "SuggestedFiles": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedFile"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SuggestedFiles"
       },
       "SuggestedIndex": {
         "properties": {
@@ -40724,7 +41388,7 @@
           "kind": {
             "type": "string",
             "title": "Kind",
-            "description": "`uploaded` or `generated`."
+            "description": "Where it came from: `uploaded`, `generated` (an export a member ran with a button) or `ai_generated` (a file accepted from Suggested)."
           },
           "mime": {
             "type": "string",

@@ -216,7 +216,7 @@ export function DataWarehouseOverviewPanel({
     },
     {
       folder: "files",
-      name: "Files",
+      name: "Documents",
       icon: Folder,
       text: files.data ? plural(files.data.length, "file", "files") : "",
     },

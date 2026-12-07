@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "d6f3b8e1a247"
+  "e7a4c9f2b158"
  ],
  "modules": [
   {
@@ -8215,6 +8215,358 @@ a.tlink:hover { text-decoration: underline; }
    "orm_class": "FileObjectLinkRecord",
    "source": "backend/src/dawam/modules/files/tables.py",
    "description": "A document linked to a table or column, so it shows on that page (story 66)."
+  },
+  {
+   "name": "file_suggestions",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "id",
+     "app_default": "uuid4()",
+     "description": null,
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "workspace_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "workspaces",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "owner_kind",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_file_suggestions_owner_kind",
+      "values": [
+       "source_system",
+       "data_warehouse"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "owner_kind",
+     "app_default": null,
+     "description": "``source_system`` or ``data_warehouse``: the file area the file is suggested for.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "owner_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "owner_id",
+     "app_default": null,
+     "description": "The Source System or Data Warehouse (no foreign key: it depends on ``owner_kind``).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "name",
+     "type": "character varying(255)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "name",
+     "app_default": null,
+     "description": "The file's name in its area.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "mime",
+     "type": "character varying(100)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "mime",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "storage_key",
+     "type": "character varying(64)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "storage_key",
+     "app_default": null,
+     "description": "The random key of the suggested bytes in the storage backend.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "size",
+     "type": "bigint",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "size",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "base_file_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "base_file_id",
+     "app_default": null,
+     "description": "The file of the same name the suggestion was made against (it would replace it);\n``None`` when there was none (no foreign key: that file may be deleted since).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "base_storage_key",
+     "type": "character varying(64)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "base_storage_key",
+     "app_default": null,
+     "description": "The storage key of that file's bytes (every save writes a new one); a later change makes\nthe suggestion out of date.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "origin",
+     "type": "character varying(8)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_file_suggestions_origin",
+      "values": [
+       "chat",
+       "job"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "origin",
+     "app_default": null,
+     "description": "``chat`` or ``job``: where the Assistant wrote the file.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "conversation_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "conversation_id",
+     "app_default": null,
+     "description": "The Assistant conversation it came from (no foreign key); ``None`` if unknown.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "suggested_by",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "suggested_by",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "users",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_file_suggestions_suggested_by_users",
+     "columns": [
+      "suggested_by"
+     ],
+     "ref_table": "users",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "SET NULL"
+    },
+    {
+     "name": "fk_file_suggestions_workspace_id_workspaces",
+     "columns": [
+      "workspace_id"
+     ],
+     "ref_table": "workspaces",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "ck_file_suggestions_origin",
+     "kind": "CHECK",
+     "columns": [
+      "origin"
+     ],
+     "definition": "CHECK (((origin)::text = ANY ((ARRAY['chat'::character varying, 'job'::character varying])::text[])))"
+    },
+    {
+     "name": "ck_file_suggestions_owner_kind",
+     "kind": "CHECK",
+     "columns": [
+      "owner_kind"
+     ],
+     "definition": "CHECK (((owner_kind)::text = ANY ((ARRAY['source_system'::character varying, 'data_warehouse'::character varying])::text[])))"
+    },
+    {
+     "name": "fk_file_suggestions_suggested_by_users",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "suggested_by"
+     ],
+     "definition": "FOREIGN KEY (suggested_by) REFERENCES users(id) ON DELETE SET NULL"
+    },
+    {
+     "name": "fk_file_suggestions_workspace_id_workspaces",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "workspace_id"
+     ],
+     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_file_suggestions",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "id"
+     ],
+     "definition": "PRIMARY KEY (id)"
+    },
+    {
+     "name": "uq_file_suggestions_workspace_id",
+     "kind": "UNIQUE",
+     "columns": [
+      "workspace_id",
+      "owner_kind",
+      "owner_id",
+      "name"
+     ],
+     "definition": "UNIQUE (workspace_id, owner_kind, owner_id, name)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "pk_file_suggestions",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_file_suggestions ON public.file_suggestions USING btree (id)",
+     "backs_constraint": true
+    },
+    {
+     "name": "uq_file_suggestions_workspace_id",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "workspace_id",
+      "owner_kind",
+      "owner_id",
+      "name"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX uq_file_suggestions_workspace_id ON public.file_suggestions USING btree (workspace_id, owner_kind, owner_id, name)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "files",
+   "orm_class": "FileSuggestionRecord",
+   "source": "backend/src/dawam/modules/files/tables.py",
+   "description": "A file the Assistant wrote that waits in a file area's Suggested tab (spec §6.17,\nstory 146). Nothing is saved until a member accepts it: the bytes sit in storage under\ntheir own key and replace the file of the same name on accept. At most one row per file\nname in an area: a newer suggestion replaces the pending one. Whether it adds, updates or\nis out of date is worked out from the area's files each time the rows are read."
   },
   {
    "name": "invitations",
@@ -21165,13 +21517,14 @@ a.tlink:hover { text-decoration: underline; }
       "source": "CHECK ck_workspace_files_kind",
       "values": [
        "generated",
-       "uploaded"
+       "uploaded",
+       "ai_generated"
       ]
      },
      "in_orm": true,
      "attribute": "kind",
      "app_default": null,
-     "description": null,
+     "description": "Where the file came from: ``uploaded`` by a member, ``generated`` by an export a member\nran with a button, or ``ai_generated`` (a file accepted from Suggested, or a replaced\n``generated`` one).",
      "pk": false,
      "fk": []
     },
@@ -21408,7 +21761,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "kind"
      ],
-     "definition": "CHECK (((kind)::text = ANY ((ARRAY['generated'::character varying, 'uploaded'::character varying])::text[])))"
+     "definition": "CHECK (((kind)::text = ANY ((ARRAY['generated'::character varying, 'uploaded'::character varying, 'ai_generated'::character varying])::text[])))"
     },
     {
      "name": "ck_workspace_files_owner_kind",
@@ -22795,6 +23148,36 @@ a.tlink:hover { text-decoration: underline; }
     "file_id"
    ],
    "to_table": "workspace_files",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_file_suggestions_suggested_by_users",
+   "from_table": "file_suggestions",
+   "from_columns": [
+    "suggested_by"
+   ],
+   "to_table": "users",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": true,
+   "on_delete": "SET NULL",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_file_suggestions_workspace_id_workspaces",
+   "from_table": "file_suggestions",
+   "from_columns": [
+    "workspace_id"
+   ],
+   "to_table": "workspaces",
    "to_columns": [
     "id"
    ],

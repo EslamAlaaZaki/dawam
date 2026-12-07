@@ -344,7 +344,7 @@ describe("the Data Warehouse overview", () => {
     expect(screen.getByRole("link", { name: /Lineage/ })).toHaveTextContent(
       "Trace any column to its source",
     );
-    expect(await screen.findByRole("link", { name: /Files/ })).toHaveTextContent(
+    expect(await screen.findByRole("link", { name: /Documents/ })).toHaveTextContent(
       "1 file",
     );
     expect(screen.getByRole("link", { name: /DDL/ })).toHaveTextContent(

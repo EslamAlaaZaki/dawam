@@ -491,7 +491,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             <DocumentsPanel
               workspace={workspace.data}
               area="data-warehouse"
-              title="Files"
+              title="Documents"
               ownerName="the Data Warehouse"
             />
           ) : openSystem ? (

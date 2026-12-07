@@ -4,7 +4,7 @@ in one transaction, then deletes the stored bytes once it has committed.
 
 A deleted Source System's documents and files go with it: its file area (with the documents'
 search chunks and table and column links), its repository and issue links (by foreign key),
-and any link of another file to one of its tables or columns.
+and any link of another file to one of its tables or columns, and its suggested files.
 """
 
 from __future__ import annotations
@@ -16,7 +16,12 @@ from dataclasses import dataclass
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from .tables import FileObjectLinkRecord, SourceLinkRecord, WorkspaceFileRecord
+from .tables import (
+    FileObjectLinkRecord,
+    FileSuggestionRecord,
+    SourceLinkRecord,
+    WorkspaceFileRecord,
+)
 
 
 @dataclass(frozen=True)
@@ -77,4 +82,11 @@ def purge_system_files(
             )
         )
     db.execute(sa.delete(WorkspaceFileRecord).where(_area(workspace_id, system_id)))
+    suggested = sa.and_(
+        FileSuggestionRecord.workspace_id == workspace_id,
+        FileSuggestionRecord.owner_kind == "source_system",
+        FileSuggestionRecord.owner_id == system_id,
+    )
+    keys += list(db.scalars(sa.select(FileSuggestionRecord.storage_key).where(suggested)))
+    db.execute(sa.delete(FileSuggestionRecord).where(suggested))
     return keys

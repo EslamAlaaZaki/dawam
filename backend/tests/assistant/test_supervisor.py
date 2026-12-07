@@ -10,7 +10,6 @@ worker died resumes from its own checkpoint. Through the gateway with the script
 from __future__ import annotations
 
 import inspect
-import uuid
 from datetime import timedelta
 
 import pytest
@@ -30,6 +29,7 @@ from tests.assistant.test_jobs import (
     propose,
     staged,
     submit,
+    suggested_files,
 )
 from tests.assistant.test_jobs import model as model
 
@@ -90,7 +90,7 @@ def test_the_supervisor_plans_and_routes_and_the_specialist_has_fewer_tools_and_
 def test_a_specialist_cannot_call_a_tool_outside_its_set(app, services, roles, model, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(delegate("kpi_analyst", "Model the customers"),)),
-        Reply(tool_calls=(propose("a", str(uuid.uuid4())),)),  # not a KPI analyst's tool
+        Reply(tool_calls=(propose("a"),)),  # not a KPI analyst's tool
         Reply(text="I could not."),
         Reply(text="Nothing was proposed."),
     )
@@ -98,8 +98,8 @@ def test_a_specialist_cannot_call_a_tool_outside_its_set(app, services, roles, m
     job = submit(app, services, roles)
 
     assert job.status == "succeeded"
-    assert "update_file error" in job.log
-    assert change_sets(roles) == []
+    assert "generate_file error" in job.log
+    assert suggested_files(roles) == []
 
 
 def test_specialist_calls_count_against_the_jobs_one_cap(app, services, roles, model, fake_llm):
@@ -136,7 +136,7 @@ def test_a_specialist_keeps_the_members_authorisation(roles, model, fake_llm):
 
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
     assert "draft_core_mappings refused" in jobs_of(roles, "viewer")[0]["log"]
 
 

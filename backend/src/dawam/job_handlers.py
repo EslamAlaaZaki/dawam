@@ -102,9 +102,9 @@ def with_ai_call_context(job_type: str, handler: JobHandler) -> JobHandler:
     return run
 
 
-def build_change_set_handlers(settings: Settings | None = None) -> ObjectHandlers:
+def build_change_set_handlers() -> ObjectHandlers:
     """Each module that owns objects a Change Set may change registers its handlers here."""
-    return change_set_handlers(settings)
+    return change_set_handlers()
 
 
 @functools.cache
@@ -255,7 +255,7 @@ def _service_handlers(
         jobs=runner,
         storage=create_storage(settings),
         document_search=documents,
-        change_set_handlers=build_change_set_handlers(settings),
+        change_set_handlers=build_change_set_handlers(),
         llm_adapters=llm_adapters,
     )
     return {

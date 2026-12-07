@@ -38,6 +38,7 @@ from starlette.routing import BaseRoute, Route
 
 from dawam.modules.auth import AuthService, Invitations
 from dawam.modules.changesets import ChangeSetService, ProposedItem
+from dawam.modules.files import FileService
 from dawam.modules.jobs import InlineJobRunner, JobPausedError, JobService, QueuedJobRunner
 from dawam.modules.kpis import KpiService, KpiSuggestion
 from dawam.modules.llm import FakeAdapter
@@ -45,6 +46,7 @@ from dawam.modules.mail import MailService
 from dawam.modules.notifications import NotificationService
 from dawam.modules.sources import EXTRACT_JOB, SnapshotService, SourceSystemService
 from dawam.modules.sources.internal.connector import ColumnInfo, SourceCatalog, TableInfo
+from dawam.modules.warehouse import DataWarehouseService
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.email import EmailMessage, OneTimeLink
 from tests.roles import PASSWORD, ROLES, Role, RoleClients
@@ -254,6 +256,34 @@ def deletable_file_id(roles: RoleClients) -> uuid.UUID:
     response = owner.post(path, files={"file": (name, b"# Gone", "text/markdown")})
     assert response.status_code == 201, response.text
     return uuid.UUID(response.json()["id"])
+
+
+def file_suggestion_id(roles: RoleClients) -> uuid.UUID:
+    """A pending suggested file in the Source System's file area (a fresh one per request,
+    so accepting or rejecting it in one request does not affect the next)."""
+    state = roles.app.state
+    clock = state.services.clock
+    workspaces = WorkspaceService(state.engine, clock=clock)
+    files = FileService(
+        state.engine,
+        workspaces=workspaces,
+        systems=SourceSystemService(state.engine, workspaces=workspaces, clock=clock),
+        warehouses=DataWarehouseService(state.engine, workspaces=workspaces, clock=clock),
+        storage=state.storage,
+        search=state.document_search,
+        clock=clock,
+        max_upload_bytes=state.settings.upload_max_bytes,
+    )
+    suggestion = files.suggest(
+        roles.user("owner"),
+        roles.workspace_id,
+        system_id(roles),
+        name=f"suggested-{uuid.uuid4().hex[:8]}.md",
+        data=b"# Suggested",
+        origin="chat",
+        conversation_id=None,
+    )
+    return suggestion.id
 
 
 def source_link_id(roles: RoleClients) -> uuid.UUID:

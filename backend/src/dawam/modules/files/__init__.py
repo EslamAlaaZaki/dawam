@@ -54,10 +54,13 @@ Public interface. Other modules import only what is re-exported here:
   ``system_files`` (``SystemFiles``, ``FileRef``) lists what a Source System's permanent
   delete removes, and ``purge_system_files`` removes it, returning the storage keys to delete
   once committed.
-- ``FileContentHandler``: the Change Set handler for ``file`` objects (updating a text file's
-  content, story 146); the composition root registers it.
+- ``FileService.suggest``: the Assistant's files wait in a file area's Suggested tab
+  (``FileSuggestion``, story 146) until a member accepts one; the ``router`` serves
+  ``GET /workspaces/{workspace_id}/files``, ``.../files/suggestions``,
+  ``.../systems/{system_id}/files/suggestions`` and ``.../files/suggestions/{id}`` (download,
+  accept, reject).
 
-Owns the ``workspace_files``, ``document_chunks``, ``source_links`` and
+Owns the ``workspace_files``, ``file_suggestions``, ``document_chunks``, ``source_links`` and
 ``file_object_links`` tables.
 """
 
@@ -66,7 +69,6 @@ from fastapi import APIRouter
 from .api import admin_router as _admin_router
 from .api import router as _files_router
 from .deletion import FileRef, SystemFiles, purge_system_files, system_files
-from .handlers import FileContentHandler
 from .internal.ocr import DoclingOcr, OcrEngine
 from .internal.parsing import DoclingParser, DocumentParser
 from .internal.rerank import NoRerankModels, RegisteredRerankModels, RerankModel, RerankModels
@@ -96,7 +98,10 @@ from .service import (
     FileMatch,
     FileService,
     FileSource,
+    FileSuggestion,
     MentionedFile,
+    SourcedFile,
+    SourcedFilePage,
     TextFile,
     WorkspaceFile,
     WorkspaceFilePage,
@@ -119,12 +124,12 @@ __all__ = [
     "EmbeddingModel",
     "EmbeddingModels",
     "FileContent",
-    "FileContentHandler",
     "FileMatch",
     "FileObjectLink",
     "FileRef",
     "FileService",
     "FileSource",
+    "FileSuggestion",
     "ImageDescription",
     "LinkService",
     "MentionedFile",
@@ -141,6 +146,8 @@ __all__ = [
     "RerankModels",
     "SourceLink",
     "SourceLinkPage",
+    "SourcedFile",
+    "SourcedFilePage",
     "SystemFiles",
     "TextFile",
     "VisionModel",

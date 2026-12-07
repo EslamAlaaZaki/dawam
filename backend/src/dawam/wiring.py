@@ -9,19 +9,13 @@ what follows a new Snapshot (a staging sync, which ``sources`` cannot call becau
 
 from __future__ import annotations
 
-import logging
 import uuid
 
 import sqlalchemy as sa
 
-from dawam.modules.auth import AuthService, User
-from dawam.modules.changesets import (
-    AppliedChangeSet,
-    ChangeSetAppliedHook,
-    ChangeSetService,
-    ObjectHandlers,
-)
-from dawam.modules.files import DocumentSearchService, FileContentHandler
+from dawam.modules.auth import AuthService
+from dawam.modules.changesets import ChangeSetService, ObjectHandlers
+from dawam.modules.files import DocumentSearchService
 from dawam.modules.kpis import KpiLinkHandler, KpiPropagationHandler
 from dawam.modules.llm import workspace_document_sharing
 from dawam.modules.notifications import NotificationService
@@ -40,17 +34,10 @@ from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
 from dawam.platform.hooks import SnapshotCreatedHook
-from dawam.platform.storage import create_storage
 
 
-def change_set_handlers(settings: Settings | None = None) -> ObjectHandlers:
-    """One handler per object type a Change Set may change. File handling needs the storage
-    ``settings`` name; the callers that only propose (propagation, staging sync) leave it out."""
-    files = (
-        [FileContentHandler(create_storage(settings), max_bytes=settings.upload_max_bytes)]
-        if settings is not None
-        else []
-    )
+def change_set_handlers() -> ObjectHandlers:
+    """One handler per object type a Change Set may change."""
     return ObjectHandlers(
         StagingTableHandler(),
         StagingColumnHandler(),
@@ -60,26 +47,7 @@ def change_set_handlers(settings: Settings | None = None) -> ObjectHandlers:
         ColumnMappingHandler(),
         MappingBranchHandler(),
         KpiPropagationHandler(),
-        *files,
     )
-
-
-def after_change_set(
-    propagation_hook: ChangeSetAppliedHook, documents: DocumentSearchService
-) -> ChangeSetAppliedHook:
-    """What follows an accepted Change Set: its propagation, and a re-index of every file whose
-    text it changed (files cannot call the search index from inside the accept's transaction)."""
-
-    def hook(user: User, applied: AppliedChangeSet) -> None:
-        for change in applied.changes:
-            if change.entity_type == "file":
-                try:
-                    documents.queue_index(applied.workspace_id, uuid.UUID(str(change.entity_id)))
-                except Exception:  # the save stands; a re-index repairs the search index
-                    logging.getLogger(__name__).exception("indexing document failed")
-        propagation_hook(user, applied)
-
-    return hook
 
 
 class PiiDocuments:

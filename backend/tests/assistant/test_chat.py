@@ -325,7 +325,7 @@ def test_write_tools_run_only_for_roles_the_policy_allows(roles, model, fake_llm
     assert shown["status"] == ("ok" if allowed else "refused")
     assert ("generate_file" in tool_names(fake_llm)) is allowed  # a viewer is never offered it
     listing = roles.client("owner").get(
-        f"/api/v1/workspaces/{roles.workspace_id}/systems/{system}/files"
+        f"/api/v1/workspaces/{roles.workspace_id}/systems/{system}/files/suggestions"
     )
     assert [f["name"] for f in listing.json()["items"]] == (["notes.md"] if allowed else [])
     if not allowed:
@@ -704,7 +704,9 @@ def test_a_run_uses_the_senders_permissions_not_the_starters(roles, model, fake_
     [(_, shown)] = [e for e in events if e[0] == "tool"]
     assert shown["status"] == "ok"
     assert "generate_file" in tool_names(fake_llm)
-    listing = owner.get(f"/api/v1/workspaces/{roles.workspace_id}/systems/{system}/files")
+    listing = owner.get(
+        f"/api/v1/workspaces/{roles.workspace_id}/systems/{system}/files/suggestions"
+    )
     assert [f["name"] for f in listing.json()["items"]] == ["notes.md"]
 
 

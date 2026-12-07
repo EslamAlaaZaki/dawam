@@ -131,7 +131,7 @@ Anything in a Workspace that a user or the AI can edit: the Source Schema's enha
 _Avoid_: Object, artifact, item
 
 **Change Set**:
-A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant (file updates), by Snapshot sync and by propagating a change to impacted Assets. DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
+A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant, by Snapshot sync and by propagating a change to impacted Assets. DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
 _Avoid_: Patch, proposal, suggestion
 
 **DW index**:
@@ -145,6 +145,10 @@ _Avoid_: Generation Change Set, generation item
 **Mapping suggestion**:
 One change a mapping draft run proposes for a Core or Mart table (a new branch with its column mappings, a mapping for an unmapped column, a table rule of integration rule and match keys, or a change to a mapping, with a ⚠ when it overwrites one a member wrote or edited), waiting in that Layer's Mappings > Suggested until an owner or editor accepts it (applied as the AI's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the waiting ones; a run of some tables replaces only theirs.
 _Avoid_: Mapping draft Change Set, draft item
+
+**Suggested file**:
+A file the Assistant wrote (new, or replacing one of the same name), waiting in a file area's Documents > Suggested until an owner or editor accepts it (saved overwriting, no history, then indexed; Origin **AI generated**, an updated uploaded file stays **Uploaded**) or rejects it (deleted, nothing remembered). Its Action is **Added**, **Updated** or **Out of date** (only rejectable), worked out each time rows are read. A newer one for the same name in the same Source replaces the pending one. Files a member produces with a UI button save directly (Origin **Generated**).
+_Avoid_: File Change Set, file proposal
 
 **Skipped action**:
 An action of a DW generation run, a mapping run or KPI Auto-link that DAWAM did not keep (invalid, or depending on one that is), stored with its target and reason. The AI gets up to 3 fix rounds to correct them; what stays skipped is listed in a collapsed Skipped section of the Layer's Suggested tab (Link suggestions for Auto-link) until a later run replaces it or a member dismisses it, which hides it for everyone. In a mapping run the branch is the unit of a skip; in Auto-link, the KPI.

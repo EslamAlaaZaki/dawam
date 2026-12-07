@@ -1,12 +1,27 @@
 // File areas of Source Systems and the Data Warehouse: files, documents, in-browser
 // editing and zips (spec stories 64, 67, 163-165).
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
 import type { components } from "./schema";
 
 export type WorkspaceFile = components["schemas"]["WorkspaceFile"];
+/** A file with the file area it is in (the Data Warehouse's Documents list every area's). */
+export type SourcedFile = components["schemas"]["SourcedFile"];
+export type SuggestedFile = components["schemas"]["SuggestedFile"];
+
+/** The file area a file is in, as the hooks take it. */
+export function areaOf(file: WorkspaceFile): FileArea {
+  return file.owner_kind === "data_warehouse"
+    ? "data-warehouse"
+    : { systemId: file.owner_id };
+}
 
 /** A file area: a Source System's (by id) or the Data Warehouse's. */
 export type FileArea = { systemId: string } | "data-warehouse";
@@ -15,6 +30,24 @@ const filesKey = (workspaceId: string, area: FileArea) =>
   area === "data-warehouse"
     ? (["workspace", workspaceId, "data-warehouse", "files"] as const)
     : (["workspace", workspaceId, "systems", area.systemId, "files"] as const);
+
+const allFilesKey = (workspaceId: string) =>
+  ["workspace", workspaceId, "all-files"] as const;
+
+const suggestedKey = (workspaceId: string, systemId: string | null) =>
+  ["workspace", workspaceId, "suggested-files", systemId ?? "all"] as const;
+
+/** A file changed: its area's list, the Workspace-wide list and the indexing status are stale. */
+function invalidateFiles(
+  queryClient: QueryClient,
+  workspaceId: string,
+  area: FileArea,
+) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: filesKey(workspaceId, area) }),
+    queryClient.invalidateQueries({ queryKey: allFilesKey(workspaceId) }),
+  ]);
+}
 
 function areaPath(workspaceId: string, area: FileArea): string {
   const base = `/api/v1/workspaces/${workspaceId}`;
@@ -57,10 +90,15 @@ const INDEXING_POLL_MS = 2000;
 
 /** Every file of the file area, ordered by name (all pages). Refreshes while any file is
  * still being indexed. */
-export function useAreaFiles(workspaceId: string, area: FileArea) {
+export function useAreaFiles(
+  workspaceId: string,
+  area: FileArea,
+  enabled = true,
+) {
   const client = useApiClient();
   return useQuery({
     queryKey: filesKey(workspaceId, area),
+    enabled,
     refetchInterval: (query) =>
       query.state.status !== "error" && query.state.data?.some(isIndexing)
         ? INDEXING_POLL_MS
@@ -98,6 +136,146 @@ export function useAreaFiles(workspaceId: string, area: FileArea) {
       } while (cursor);
       return files;
     },
+  });
+}
+
+/** Every file of the Workspace, each with its file area, ordered by name (all pages). */
+export function useWorkspaceFiles(workspaceId: string, enabled = true) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: allFilesKey(workspaceId),
+    enabled,
+    refetchInterval: (query) =>
+      query.state.status !== "error" && query.state.data?.some(isIndexing)
+        ? INDEXING_POLL_MS
+        : false,
+    queryFn: async () => {
+      const files: SourcedFile[] = [];
+      let cursor: string | undefined;
+      do {
+        const { data, error, response } = await client.GET(
+          "/api/v1/workspaces/{workspace_id}/files",
+          {
+            params: {
+              path: { workspace_id: workspaceId },
+              query: { limit: 100, ...(cursor ? { cursor } : {}) },
+            },
+          },
+        );
+        if (error) {
+          throw new ApiError(response.status, error.error);
+        }
+        files.push(...data.items);
+        cursor = data.next_cursor ?? undefined;
+      } while (cursor);
+      return files;
+    },
+  });
+}
+
+/**
+ * The files the Assistant wrote that wait to be accepted, newest first: a Source System's
+ * own (`systemId`), or every area's (`null`, the Data Warehouse's Documents).
+ */
+export function useSuggestedFiles(
+  workspaceId: string,
+  systemId: string | null,
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: suggestedKey(workspaceId, systemId),
+    queryFn: async () => {
+      const { data, error, response } =
+        systemId === null
+          ? await client.GET(
+              "/api/v1/workspaces/{workspace_id}/files/suggestions",
+              {
+                params: { path: { workspace_id: workspaceId } },
+              },
+            )
+          : await client.GET(
+              "/api/v1/workspaces/{workspace_id}/systems/{system_id}/files/suggestions",
+              {
+                params: {
+                  path: { workspace_id: workspaceId, system_id: systemId },
+                },
+              },
+            );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** Where a member downloads a suggested file to check it. */
+export function suggestedFileDownloadUrl(
+  workspaceId: string,
+  suggestionId: string,
+): string {
+  return `/api/v1/workspaces/${workspaceId}/files/suggestions/${suggestionId}/download`;
+}
+
+/** What follows a decision on a suggested file: every list of suggestions and of files. */
+function invalidateAfterDecision(
+  queryClient: QueryClient,
+  workspaceId: string,
+) {
+  return queryClient.invalidateQueries({
+    queryKey: ["workspace", workspaceId],
+    predicate: (query) =>
+      query.queryKey.some(
+        (part) =>
+          part === "files" ||
+          part === "all-files" ||
+          part === "suggested-files",
+      ),
+  });
+}
+
+/** Accept a suggested file (owners and editors): it is saved, overwriting the file of that name. */
+export function useAcceptSuggestedFile(workspaceId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (suggestionId: string) => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}/accept",
+        {
+          params: {
+            path: { workspace_id: workspaceId, suggestion_id: suggestionId },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    onSettled: () => invalidateAfterDecision(queryClient, workspaceId),
+  });
+}
+
+/** Reject a suggested file (owners and editors): the row is deleted, nothing is remembered. */
+export function useRejectSuggestedFile(workspaceId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (suggestionId: string) => {
+      const { error, response } = await client.DELETE(
+        "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}",
+        {
+          params: {
+            path: { workspace_id: workspaceId, suggestion_id: suggestionId },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+    },
+    onSettled: () => invalidateAfterDecision(queryClient, workspaceId),
   });
 }
 
@@ -145,8 +323,7 @@ export function useUploadFile(workspaceId: string, area: FileArea) {
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: filesKey(workspaceId, area) }),
+    onSuccess: () => invalidateFiles(queryClient, workspaceId, area),
   });
 }
 
@@ -179,8 +356,7 @@ export function useSaveDataDictionary(workspaceId: string, systemId: string) {
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: filesKey(workspaceId, area) }),
+    onSuccess: () => invalidateFiles(queryClient, workspaceId, area),
   });
 }
 
@@ -225,8 +401,7 @@ export function useSaveFileText(
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: filesKey(workspaceId, area) }),
+    onSuccess: () => invalidateFiles(queryClient, workspaceId, area),
   });
 }
 
@@ -321,8 +496,7 @@ export function useReplaceFile(
       }
       return data;
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: filesKey(workspaceId, area) }),
+    onSuccess: () => invalidateFiles(queryClient, workspaceId, area),
   });
 }
 
@@ -345,9 +519,7 @@ export function useDeleteFile(
       }
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: filesKey(workspaceId, area),
-      });
+      void invalidateFiles(queryClient, workspaceId, area);
       void queryClient.invalidateQueries({
         queryKey: indexStatusKey(workspaceId),
       });
