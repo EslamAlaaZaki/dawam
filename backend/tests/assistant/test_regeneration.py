@@ -169,32 +169,6 @@ def test_a_new_snapshot_offers_a_regeneration(app, services, staged, model, fake
     assert "a new Snapshot" in offer["message"]
 
 
-def test_what_propagation_changes_never_offers_a_regeneration(
-    app, services, staged, model, fake_llm
-):
-    generate_first(staged, fake_llm)
-    _, table_id = source_table(staged)
-
-    def classify(origin: str, value: str) -> str:
-        return propose(
-            staged,
-            origin,
-            ProposedItem(
-                key="t",
-                object_type="source_table",
-                operation="update",
-                object_id=uuid.UUID(table_id),
-                payload={"classification": value},
-            ),
-        )
-
-    accept(staged, classify("propagation", "master"))
-    assert offers(staged) == []
-
-    accept(staged, classify("ai", "reference"))  # accepted from the assistant: an input change
-    assert len(offers(staged)) == 1
-
-
 # -- a manual mapping edit -----------------------------------------------------------------
 
 

@@ -27,7 +27,7 @@ A logical system being analysed (e.g. "Core Banking", "CRM"). Backed by exactly 
 _Avoid_: Source, application
 
 **System Code**:
-A short, identifier-safe code for a Source System (e.g. `cbs`, `crm`), used in generated names instead of its display name.
+A short, identifier-safe code for a Source System (e.g. `cbs`, `crm`), used in generated names instead of its display name. Locked once the system has Staging Tables, which are named after it.
 _Avoid_: Prefix, alias
 
 **Data Warehouse**:

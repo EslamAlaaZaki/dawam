@@ -94,31 +94,8 @@ class ProposedChangeSet(BaseModel):
     )
 
 
-class SystemCodeChangeRequest(BaseModel):
-    code: str = Field(max_length=200, description="The new System Code.")
-
-
 class PlatformChangeRequest(BaseModel):
     target_platform: TargetPlatform
-
-
-@router.post("/systems/{system_id}/code-change", operation_id="proposeSystemCodeChange")
-def propose_system_code_change(
-    workspace_id: uuid.UUID,
-    system_id: uuid.UUID,
-    body: SystemCodeChangeRequest,
-    user: CurrentUser,
-    changes: DwChangeServiceDep,
-) -> ProposedChangeSet:
-    """Propose changing a Source System's System Code (owners only; 403 for editors). One
-    `system_code_change` Change Set renames every Staging Table named after the old code and
-    updates the `source_system` audit column; accepting it applies the change, and the Core and
-    Mart SQL reading a renamed table follows through the propagation Change Set the rename
-    triggers. A pending one for the same system is superseded. 404 `not_found`; 409
-    `system_code_unchanged`; 422 `invalid_change_set` for a code that is not identifier-safe
-    or is taken."""
-    detail = changes.propose_system_code_change(user, workspace_id, system_id, body.code)
-    return ProposedChangeSet(change_set_id=detail.change_set.id, items=len(detail.items), manual=[])
 
 
 @router.post("/data-warehouse/platform-change", operation_id="proposePlatformChange")

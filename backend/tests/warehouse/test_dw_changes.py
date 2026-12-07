@@ -1,5 +1,4 @@
-"""System Code and target platform changes as Change Sets (spec §6.7, §6.9, stories 39, 87),
-through the HTTP API."""
+"""Target platform changes as Change Sets (spec §6.9, story 87), through the HTTP API."""
 
 from __future__ import annotations
 
@@ -33,13 +32,6 @@ def change_sets(roles: RoleClients) -> str:
     return f"/api/v1/workspaces/{roles.workspace_id}/change-sets"
 
 
-def code_change(roles: RoleClients, system_id: uuid.UUID, code: str, role: str = "owner"):
-    return roles.client(role).post(
-        f"/api/v1/workspaces/{roles.workspace_id}/systems/{system_id}/code-change",
-        json={"code": code},
-    )
-
-
 def platform_change(roles: RoleClients, platform: str, role: str = "owner"):
     return roles.client(role).post(
         f"{base(roles)}/platform-change", json={"target_platform": platform}
@@ -65,71 +57,38 @@ def staged_system(roles: RoleClients) -> uuid.UUID:
     return system
 
 
-def test_only_an_owner_proposes_a_system_code_change(warehouse: RoleClients):
-    system = staged_system(warehouse)
-
-    assert code_change(warehouse, system, "crm2", role="editor").status_code == 403
-    assert code_change(warehouse, system, "crm2", role="viewer").status_code == 403
-    assert code_change(warehouse, system, "crm2").status_code == 200
-
-
-def test_a_system_code_change_is_one_rename_change_set(warehouse: RoleClients):
-    system = staged_system(warehouse)
-
-    proposed = code_change(warehouse, system, "crm2").json()
-
-    body = detail(warehouse, proposed["change_set_id"])
-    assert body["change_set"]["origin"] == "system_code_change"
-    assert body["change_set"]["status"] == "pending"
-    kinds = sorted((i["object_type"], i["required_role"]) for i in body["items"])
-    assert kinds == [
-        ("source_system", "owner"),
-        ("staging_column", "editor"),
-        ("staging_table", "editor"),
-    ]
-    assert "stg_crm_public_customers" in staging_tables(warehouse)  # nothing changed yet
-
-    accepted = accept(warehouse, proposed["change_set_id"])
-
-    assert len(accepted["accepted"]) == 3
-    tables = staging_tables(warehouse)
-    assert set(tables) == {"stg_crm2_public_customers"}
-    audit = columns_of(warehouse, tables["stg_crm2_public_customers"])["source_system"]
-    [expression] = query(
-        warehouse,
-        "select sql_expression from column_mappings where dw_column_id = :c",
-        c=audit["id"],
-    )[0]
-    assert expression == "'crm2'"
-    [code] = query(warehouse, "select code from source_systems")[0]
-    assert code == "crm2"
-
-
-def test_an_editor_cannot_accept_the_code_but_the_set_waits_for_an_owner(warehouse: RoleClients):
-    system = staged_system(warehouse)
-    proposed = code_change(warehouse, system, "crm2").json()
-
-    result = accept(warehouse, proposed["change_set_id"], role="editor")
-
-    assert result["accepted"] == []
-    assert len(result["needs_owner"]) == 3  # the renames depend on the code
-
-
-def test_a_staged_system_cannot_change_its_code_directly(warehouse: RoleClients):
+def test_a_staged_system_cannot_change_its_code(warehouse: RoleClients):
     system = staged_system(warehouse)
     systems = f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{system}"
-    version = warehouse.client("owner").get(systems).json()["version"]
+    opened = warehouse.client("owner").get(systems).json()
+    assert opened["code_locked"] is True
+    version = opened["version"]
 
     response = warehouse.client("owner").patch(systems, json={"version": version, "code": "crm2"})
 
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "use_change_set"
+    assert response.json()["error"]["code"] == "system_code_locked"
+    [code] = query(warehouse, "select code from source_systems")[0]
+    assert code == "crm"
+
+
+def test_the_code_change_route_is_gone(warehouse: RoleClients):
+    system = add_system(warehouse)
+
+    response = warehouse.client("owner").post(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{system}/code-change",
+        json={"code": "crm2"},
+    )
+
+    assert response.status_code == 404
 
 
 def test_a_system_without_staging_changes_its_code_directly(warehouse: RoleClients):
     system = add_system(warehouse)
     systems = f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{system}"
-    version = warehouse.client("owner").get(systems).json()["version"]
+    opened = warehouse.client("owner").get(systems).json()
+    assert opened["code_locked"] is False
+    version = opened["version"]
 
     response = warehouse.client("owner").patch(systems, json={"version": version, "code": "crm2"})
 
@@ -252,36 +211,6 @@ def test_a_warehouse_with_only_kpi_formulas_cannot_change_platform_directly(
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "use_change_set"
-
-
-def test_every_staging_table_gets_the_new_code_whatever_its_audit_column_is_called(
-    warehouse: RoleClients,
-):
-    system = staged_system(warehouse)
-    seed(warehouse, system, "public", {"orders": CUSTOMER})
-    assert generate(warehouse).status_code == 200
-    tables = staging_tables(warehouse)
-    assert len(tables) == 2
-    # A table staged under an earlier source_system name (#620): its audit column is
-    # still the System Code constant, under another name.
-    with warehouse.app.state.engine.begin() as connection:
-        connection.execute(
-            sa.text(
-                "update dw_columns set name = 'src_old' "
-                "where name = 'source_system' and table_id = :t"
-            ),
-            {"t": tables["stg_crm_public_orders"]["id"]},
-        )
-
-    accept(warehouse, code_change(warehouse, system, "crm2").json()["change_set_id"])
-
-    expressions = query(
-        warehouse,
-        "select c.name, m.sql_expression from column_mappings m "
-        "join dw_columns c on c.id = m.dw_column_id where c.role = 'audit' "
-        "and c.name in ('source_system', 'src_old')",
-    )
-    assert sorted(expressions) == [("source_system", "'crm2'"), ("src_old", "'crm2'")]
 
 
 @pytest.mark.parametrize("rule", ["load_ts_column", "source_system_column"])

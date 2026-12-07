@@ -1,14 +1,8 @@
-"""System Code and target platform changes as Change Sets (spec §6.7, §6.9, stories 39, 87).
+"""Target platform changes as a Change Set (spec §6.9, story 87).
 
-Both changes are owner-only and produce **one** Change Set each, so an owner sees and accepts
-everything the change touches together:
+The change is owner-only and produces **one** Change Set, so an owner sees and accepts
+everything it touches together:
 
-- ``plan_system_code_change`` (origin ``system_code_change``): the code itself
-  (``source_system``), the rename of every Staging Table named after the old code
-  (``stg_<code>_...``, kept unique and within the platform's identifier limit), and the
-  ``source_system`` audit column's constant. The Core and Mart SQL that reads a renamed
-  Staging Table follows through the ordinary propagation Change Set that accepting a rename
-  triggers (``origin`` ``propagation``), exactly as for any other rename.
 - ``plan_platform_change`` (origin ``platform_change``): the platform itself
   (``data_warehouse``), the Staging Table column types translated again for the new platform,
   and the stored SQL of every Core and Mart mapping and branch transpiled to the new dialect.
@@ -40,10 +34,9 @@ from .platforms import TARGET_PLATFORMS, TargetPlatform, is_reserved_word, max_i
 from .propagation import same_type
 from .propagation_handlers import ColumnMappingHandler
 from .sql_transpile import FragmentKind, Transpiled, transpile
-from .staging_naming import TYPE_FLAGS, NameInput, table_names
+from .staging_naming import TYPE_FLAGS
 from .staging_types import translate_type
 from .tables import (
-    NAME_MAX_LENGTH,
     ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
@@ -55,7 +48,6 @@ from .tables import (
 DATA_WAREHOUSE = "data_warehouse"
 MANUAL_REVIEW = "manual_review"
 PLATFORM_KEY = "platform"
-CODE_KEY = "code"
 MODEL_LAYERS = ("core", "mart")
 
 
@@ -97,116 +89,6 @@ def manual_item(note: ManualNote, sql: str, *, key: str, depends_on: Sequence[st
 
 def _dicts(flags: Sequence[Any]) -> list[dict[str, str]]:
     return [{"code": f.code, "message": f.message} for f in flags]
-
-
-# -- System Code ----------------------------------------------------------------------------
-
-
-def plan_system_code_change(
-    db: Session, *, warehouse: DataWarehouseRecord | None, system: StagingSystem, code: str
-) -> list[ProposedItem]:
-    """The items of a System Code change of ``system`` to ``code``."""
-    items = [
-        ProposedItem(
-            key=CODE_KEY,
-            object_type="source_system",
-            operation="update",
-            object_id=system.id,
-            label=f"{system.code} to {code}",
-            payload={"code": code},
-        )
-    ]
-    if warehouse is None:
-        return items
-    platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
-    source_tables = {t.id: t for t in system.tables}
-    staged = list(
-        db.scalars(
-            sa.select(DwTableRecord)
-            .where(
-                DwTableRecord.data_warehouse_id == warehouse.id,
-                DwTableRecord.layer == "staging",
-                DwTableRecord.source_table_id.in_(list(source_tables)),
-            )
-            .order_by(DwTableRecord.name)
-        )
-    )
-    prefix = f"stg_{system.code.lower()}_"
-    renaming = [
-        t
-        for t in staged
-        if t.name.lower().startswith(prefix) and "name" not in (t.edited_fields or [])
-    ]
-    renaming_ids = {t.id for t in renaming}
-    taken = set(
-        db.scalars(
-            sa.select(sa.func.lower(DwTableRecord.name)).where(
-                DwTableRecord.data_warehouse_id == warehouse.id,
-                DwTableRecord.layer == "staging",
-                DwTableRecord.id.not_in(renaming_ids) if renaming_ids else sa.true(),
-            )
-        )
-    )
-    named = table_names(
-        platform,
-        tables=[
-            (
-                code,
-                NameInput(str(source_tables[t.source_table_id].db_schema_id), schema_name),
-                NameInput(
-                    str(t.source_table_id),
-                    source_tables[t.source_table_id].name,
-                    source_tables[t.source_table_id].placeholder_no,
-                ),
-            )
-            for t in renaming
-            if t.source_table_id is not None
-            for schema_name in (source_tables[t.source_table_id].db_schema,)
-        ],
-        taken=taken,
-        max_length=NAME_MAX_LENGTH,
-    )
-    for table in renaming:
-        new = named.get(str(table.source_table_id))
-        if new is None or new.name == table.name:
-            continue
-        items.append(
-            ProposedItem(
-                key=f"rt:{table.id}",
-                object_type="staging_table",
-                operation="update",
-                object_id=table.id,
-                label=f"{table.name} to {new.name}",
-                payload={"name": new.name, "review_flags": _dicts(new.flags)},
-                depends_on=(CODE_KEY,),
-            )
-        )
-    constant_was = "'" + system.code.replace("'", "''") + "'"
-    audit_columns = db.execute(
-        sa.select(DwColumnRecord, DwTableRecord)
-        .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-        .join(ColumnMappingRecord, ColumnMappingRecord.dw_column_id == DwColumnRecord.id)
-        .where(
-            DwColumnRecord.table_id.in_([t.id for t in staged]),
-            DwColumnRecord.role == "audit",
-            ColumnMappingRecord.branch_id.is_(None),
-            ColumnMappingRecord.sql_expression == constant_was,
-        )
-    )
-    constant = "'" + code.replace("'", "''") + "'"
-    for column, table in audit_columns:
-        items.append(
-            ProposedItem(
-                key=f"ac:{column.id}",
-                object_type="staging_column",
-                operation="update",
-                object_id=column.id,
-                label=f"{table.name}.{column.name}",
-                payload={"sql_expression": constant},
-                depends_on=(CODE_KEY,),
-            )
-        )
-    return items
 
 
 # -- target platform ------------------------------------------------------------------------
@@ -601,5 +483,4 @@ __all__ = [
     "TranspiledMappingHandler",
     "manual_item",
     "plan_platform_change",
-    "plan_system_code_change",
 ]

@@ -64,6 +64,7 @@ const CBS: SourceSystem = {
   business_owner: "Head of Retail",
   technical_owner: "DBA team",
   version: 1,
+  code_locked: false,
   created_at: "2026-01-05T09:00:00Z",
   updated_at: "2026-01-05T09:00:00Z",
 };
@@ -273,6 +274,31 @@ describe("a Source System's details", () => {
 
     await screen.findByText("Saved.");
     expect(requests.find((r) => r.method === "PATCH")?.body).toMatchObject({ code: "core" });
+  });
+
+  it("locks the System Code once the system has Staging tables", async () => {
+    const requests = renderApp(
+      backend("owner", [{ ...CBS, code_locked: true }], (r) =>
+        r.method === "PATCH" ? json({ ...CBS, code_locked: true, name: "Core", version: 2 }) : undefined,
+      ),
+      FOLDER,
+    );
+
+    const dialog = await openEditSystem();
+    const code = within(dialog).getByLabelText("System Code");
+    expect(code).toHaveAttribute("readonly");
+    expect(code).toHaveValue("cbs");
+    expect(dialog).toHaveTextContent(
+      "Locked: Staging tables are named after it (stg_cbs_…). It can be changed only until Staging is generated, by an owner.",
+    );
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Core" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await screen.findByText("Saved.");
+    expect(requests.find((r) => r.method === "PATCH")?.body).toMatchObject({
+      name: "Core",
+      code: "cbs",
+    });
   });
 
   it("edits a system from its row in the Systems folder", async () => {

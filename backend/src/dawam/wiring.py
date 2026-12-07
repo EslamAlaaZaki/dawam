@@ -27,7 +27,6 @@ from dawam.modules.llm import workspace_document_sharing
 from dawam.modules.memory import MemoryItemHandler
 from dawam.modules.notifications import NotificationService
 from dawam.modules.propagation import PropagationService
-from dawam.modules.sources import SourceEnhancementHandler, SourceSystemCodeHandler
 from dawam.modules.warehouse import (
     ColumnMappingHandler,
     DataWarehouseHandler,
@@ -57,8 +56,6 @@ def change_set_handlers(settings: Settings | None = None) -> ObjectHandlers:
         else []
     )
     return ObjectHandlers(
-        SourceEnhancementHandler("source_table"),
-        SourceEnhancementHandler("source_column"),
         StagingTableHandler(),
         StagingColumnHandler(),
         DwTableHandler(),
@@ -67,7 +64,6 @@ def change_set_handlers(settings: Settings | None = None) -> ObjectHandlers:
         ColumnMappingHandler(),
         MappingBranchHandler(),
         KpiPropagationHandler(),
-        SourceSystemCodeHandler(),
         DataWarehouseHandler(),
         TranspiledMappingHandler(),
         ManualReviewHandler(),

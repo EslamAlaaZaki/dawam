@@ -33,8 +33,6 @@ from dawam.modules.workspaces import (
 )
 from dawam.platform.errors import ApiError
 from tests.roles import RoleClients
-from tests.sample_source import SampleSource
-from tests.sources.test_enhancements import extracted
 
 NO_SUCH = uuid.UUID(int=0)
 
@@ -433,99 +431,6 @@ def test_a_change_set_lists_newest_first_with_item_counts(
     assert listing.json()["items"][1]["item_counts"] == {"pending": 2}
     assert [c["id"] for c in pending.json()["items"]] == [str(first.change_set.id)]
     assert roles.client("viewer").get(review_path(roles, uuid.uuid4())).status_code == 404
-
-
-# -- Source Schema enhancements, the first real object handler --------------------------
-
-
-def test_source_enhancements_are_proposed_and_applied_per_field(
-    roles: RoleClients, sample_source: SampleSource
-):
-    system, table, column = extracted(roles, sample_source)
-    editor = roles.client("editor")
-    proposed = propose(
-        roles,
-        [
-            ProposedItem(
-                "t",
-                "source_table",
-                "update",
-                {"description": "Bank customers", "classification": "master"},
-                object_id=uuid.UUID(table["id"]),
-                label="core.customers",
-            ),
-            ProposedItem(
-                "c",
-                "source_column",
-                "update",
-                {"tags": ["key"], "description": "Surrogate key"},
-                object_id=uuid.UUID(column["id"]),
-                label="core.customers.id",
-            ),
-        ],
-        scope={"source_system": system},
-    )
-    # A colleague edits a field the table item does NOT change, and one the column item does.
-    assert (
-        editor.patch(
-            f"{system}/tables/{table['id']}", json={"version": table["version"], "tags": ["pii"]}
-        ).status_code
-        == 200
-    )
-    assert (
-        editor.patch(
-            f"{system}/tables/{table['id']}/columns/{column['id']}",
-            json={"version": column["version"], "description": "Mine"},
-        ).status_code
-        == 200
-    )
-
-    body = decide(roles, proposed.change_set.id, "accept").json()
-
-    assert [s["reason"] for s in body["skipped"]] == ["stale"]
-    assert body["skipped"][0]["item_id"] == str(proposed.items[1].id)
-    shown = {t["id"]: t for t in roles.client("viewer").get(f"{system}/schema").json()["tables"]}
-    seen = shown[table["id"]]
-    assert (seen["description"], seen["classification"], seen["tags"]) == (
-        "Bank customers",
-        "master",
-        ["pii"],
-    )
-    [seen_column] = [c for c in seen["columns"] if c["id"] == column["id"]]
-    assert seen_column["description"] == "Mine" and seen_column["tags"] == []
-    entries = AuditService(roles.app.state.engine).list(
-        roles.workspace_id, entity_type="source_table", entity_id=table["id"]
-    )
-    [applied] = [e for e in entries if e.via == "ai"]
-    assert applied.new == {"description": "Bank customers", "classification": "master"}
-
-
-def test_source_enhancement_items_are_validated_when_proposed(
-    roles: RoleClients, sample_source: SampleSource
-):
-    _, table, _ = extracted(roles, sample_source)
-
-    def refused(payload: dict) -> str:
-        with pytest.raises(ApiError) as caught:
-            propose(
-                roles,
-                [
-                    ProposedItem(
-                        "t", "source_table", "update", payload, object_id=uuid.UUID(table["id"])
-                    )
-                ],
-            )
-        return caught.value.code
-
-    assert refused({"classification": "nonsense"}) == "invalid_enhancement"
-    assert refused({"name": "x"}) == "invalid_change_set"
-    assert refused({}) == "invalid_change_set"
-    with pytest.raises(ApiError) as deleting:
-        propose(
-            roles,
-            [ProposedItem("t", "source_table", "delete", {}, object_id=uuid.UUID(table["id"]))],
-        )
-    assert deleting.value.status_code == 422
 
 
 def test_a_needs_owner_item_survives_a_later_subset_decision(roles: RoleClients):

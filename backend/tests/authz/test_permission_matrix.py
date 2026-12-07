@@ -1439,6 +1439,7 @@ ROWS: list[Row] = [
         "Accept / reject Change Set items (accept)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         json=lambda roles: {},
+        setup=_set_up_data_warehouse,
     ),
     Row(
         "POST",
@@ -1455,14 +1456,7 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=False),
         setup=_set_up_data_warehouse,
     ),
-    # System Code and target platform changes (stories 39, 87): owner-only Change Sets.
-    Row(
-        "POST",
-        "/api/v1/workspaces/{workspace_id}/systems/{system_id}/code-change",
-        "Change a System Code or the target platform after creation (System Code)",
-        workspace(admin=False, owner=True, editor=False, viewer=False),
-        json=lambda roles: {"code": "crm2"},
-    ),
+    # Target platform change (story 87): an owner-only Change Set.
     Row(
         "POST",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/platform-change",

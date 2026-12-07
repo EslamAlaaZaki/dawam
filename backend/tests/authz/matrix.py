@@ -431,8 +431,7 @@ def column_id(roles: RoleClients) -> str:
 
 
 def change_set_id(roles: RoleClients) -> uuid.UUID:
-    """A pending Change Set the editor proposed: one description change to the stand-in table."""
-    table = table_id(roles)
+    """A pending Change Set the editor proposed: one built-in table for the model."""
     state = roles.app.state
     clock = state.services.clock
     roles.client("editor")  # makes the user a member
@@ -447,16 +446,15 @@ def change_set_id(roles: RoleClients) -> uuid.UUID:
         roles.user("editor"),
         roles.workspace_id,
         origin="ai",
-        scope={"kind": "source_enhancements"},
-        title="Describe the table",
+        scope={"kind": "model"},
+        title="Add the date dimension",
         items=[
             ProposedItem(
-                "t",
-                "source_table",
-                "update",
-                {"description": "Described"},
-                object_id=uuid.UUID(table),
-                label="table",
+                "d",
+                "dw_table",
+                "create",
+                {"id": str(uuid.uuid4()), "layer": "mart", "builtin": "date"},
+                label="dim_date",
             )
         ],
     )

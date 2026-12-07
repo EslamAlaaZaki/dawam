@@ -29,9 +29,6 @@ Public interface. Other modules import only what is re-exported here:
   queries. Owners and editors list (``CatalogSuggestion``), accept (as written: audited
   ``via=ai`` and marked in ``ai_fields``; or edited: a person's value), reject and accept all;
   a new Snapshot expires pending suggestions of objects it lacks.
-- ``SourceEnhancementHandler(object_type)``: the ``changesets`` engine's handler for
-  ``source_table`` and ``source_column`` items (enhancement updates); the composition root
-  registers one of each.
 - ``PiiService``: the PII folder (``PiiColumn``, one row per column with every
   ``PiiFinding`` on it): any member reads the PII tab; owners and editors ``accept`` (sets
   ``is_sensitive`` and the PII category), ``reject`` or ``accept_rejected`` a column with
@@ -60,9 +57,8 @@ Public interface. Other modules import only what is re-exported here:
   confidence. Pairs at or above the threshold (default 0.6) are kept as ``suggested``
   ``Relationship`` rows with their evidence. Any member lists them; owners and editors
   ``accept`` or ``reject`` one, audited.
-- ``SourceSystemCodeHandler``: the ``changesets`` engine's handler for ``source_system`` items
-  (a System Code change, owner-only); ``SourceSystemService`` takes a ``SystemStagedCheck`` and
-  refuses a direct code change (409 ``use_change_set``) for a system that has Staging Tables.
+- ``SourceSystemService`` takes a ``SystemStagedCheck`` and refuses a System Code change (409
+  ``system_code_locked``) for a system that has Staging Tables, which are named after it.
 - ``SourceSummaryService``: any member reads a Source System's dashboard (``SourceSummary``: table
   count, documented %, profiled %, relationships and PII found, computed on read) at
   ``GET .../systems/{system_id}/summary``; ``source_analysis`` fills the stage-progress port.
@@ -156,7 +152,6 @@ from .deletion import (
 )
 from .dictionary_api import DataDictionaryServiceDep
 from .dictionary_service import DataDictionary, DataDictionaryService
-from .enhancement_changes import SourceEnhancementHandler
 from .enhancement_service import EnhancementService
 from .import_service import ImportResult, ImportStatus, SchemaImportService
 from .internal.pii import custom_rules_in_text, is_protected, protected_column_ids
@@ -224,7 +219,6 @@ from .staging_source_service import (
     source_table_indexes,
 )
 from .summary_service import SourceSummary, SourceSummaryService
-from .system_code_change import SourceSystemCodeHandler
 
 router = APIRouter()
 router.include_router(_systems_router)
@@ -276,14 +270,12 @@ __all__ = [
     "SnapshotService",
     "SnapshotSummary",
     "SourceColumnData",
-    "SourceEnhancementHandler",
     "SourceQueryResult",
     "SourceQueryService",
     "SourceSchema",
     "SourceSummary",
     "SourceSummaryService",
     "SourceSystem",
-    "SourceSystemCodeHandler",
     "SourceSystemContents",
     "SourceSystemPage",
     "SourceSystemService",

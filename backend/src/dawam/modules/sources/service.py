@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -46,6 +46,8 @@ class SourceSystem:
     version: int
     created_at: datetime
     updated_at: datetime
+    code_locked: bool = False
+    """Whether Staging Tables are named after the System Code, so it can no longer change."""
 
 
 @dataclass(frozen=True)
@@ -55,7 +57,7 @@ class SourceSystemPage:
     """Pass it back as ``cursor`` for the next page; ``None`` on the last page."""
 
 
-def _view(record: SourceSystemRecord) -> SourceSystem:
+def _view(record: SourceSystemRecord, *, code_locked: bool = False) -> SourceSystem:
     return SourceSystem(
         id=record.id,
         workspace_id=record.workspace_id,
@@ -67,6 +69,7 @@ def _view(record: SourceSystemRecord) -> SourceSystem:
         version=record.version,
         created_at=record.created_at,
         updated_at=record.updated_at,
+        code_locked=code_locked,
     )
 
 
@@ -145,6 +148,9 @@ SystemStagedCheck = Callable[[uuid.UUID, uuid.UUID], bool]
 """``(workspace_id, system_id)`` to whether the system has Staging Tables. ``sources`` cannot
 import ``warehouse``, so the composition root fills this port."""
 
+SystemsStagedCheck = Callable[[uuid.UUID, Sequence[uuid.UUID]], set[uuid.UUID]]
+"""``(workspace_id, system_ids)`` to the ids among them that have Staging Tables, in one query."""
+
 
 class SourceSystemService:
     """Source Systems of a Workspace. Every method that acts for a user authorizes
@@ -157,11 +163,13 @@ class SourceSystemService:
         workspaces: WorkspaceService,
         clock: Clock,
         has_staging: SystemStagedCheck | None = None,
+        staged_among: SystemsStagedCheck | None = None,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
         self._has_staging = has_staging
+        self._staged_among = staged_among
 
     def create(
         self,
@@ -202,6 +210,9 @@ class SourceSystemService:
         except IntegrityError as exc:
             raise _integrity_error(exc) from None
 
+    def _locked(self, workspace_id: uuid.UUID, system_id: uuid.UUID) -> bool:
+        return self._has_staging is not None and self._has_staging(workspace_id, system_id)
+
     def list(
         self,
         user: User,
@@ -227,7 +238,16 @@ class SourceSystemService:
         with Session(self._engine) as db:
             records = list(db.scalars(query))
         next_cursor = encode_cursor(records[limit - 1].code) if len(records) > limit else None
-        return SourceSystemPage(items=[_view(r) for r in records[:limit]], next_cursor=next_cursor)
+        page = records[:limit]
+        staged = (
+            self._staged_among(workspace_id, [r.id for r in page])
+            if self._staged_among is not None
+            else set()
+        )
+        return SourceSystemPage(
+            items=[_view(r, code_locked=r.id in staged) for r in page],
+            next_cursor=next_cursor,
+        )
 
     def get(self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID) -> SourceSystem:
         """Open a Source System, any member. 404 if it is not in ``workspace_id``."""
@@ -235,7 +255,8 @@ class SourceSystemService:
         # whether or not the system exists. ``_load`` then ties the system to it.
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         with Session(self._engine) as db:
-            return _view(self._load(db, workspace_id, system_id))
+            record = self._load(db, workspace_id, system_id)
+            return _view(record, code_locked=self._locked(workspace_id, system_id))
 
     def source_object_system(
         self, user: User, workspace_id: uuid.UUID, object_type: str, object_id: uuid.UUID
@@ -275,7 +296,8 @@ class SourceSystemService:
         technical_owner: str | None = None,
     ) -> SourceSystem:
         """Edit a Source System (``None``: leave as is). Changing the System Code needs
-        an owner (403 ``forbidden`` for an editor). A stale ``version`` is 409
+        an owner (403 ``forbidden`` for an editor) and a system without Staging Tables (409
+        ``system_code_locked``). A stale ``version`` is 409
         ``version_conflict``; another system's name is 409 ``system_name_taken``."""
         self._workspaces.authorize(user, Action.EDIT_SOURCE_SYSTEM, workspace_id)
         try:
@@ -295,12 +317,12 @@ class SourceSystemService:
                 code_changes = new_code != record.code
                 if code_changes:
                     self._workspaces.authorize(user, Action.CHANGE_SYSTEM_CODE, record.workspace_id)
-                    if self._has_staging is not None and self._has_staging(workspace_id, system_id):
+                    if self._locked(workspace_id, system_id):
                         raise ApiError(
                             409,
-                            "use_change_set",
-                            "This Source System has Staging Tables named after its System Code. "
-                            "Propose the change as a Change Set instead.",
+                            "system_code_locked",
+                            "This Source System has Staging Tables named after its System Code, "
+                            "so the code can no longer be changed.",
                         )
                 if name is not None:
                     cleaned = _clean(name, "name", NAME_MAX_LENGTH, required=True)
@@ -318,8 +340,7 @@ class SourceSystemService:
                         technical_owner, "technical owner", OWNER_MAX_LENGTH
                     )
                 if code_changes:
-                    # Without Staging Tables there is nothing to rename: the change applies
-                    # directly. With them, it is a ``system_code_change`` Change Set (above).
+                    # Without Staging Tables nothing is named after the code (checked above).
                     record.code = new_code
                 record.version += 1
                 record.updated_at = self._clock()
@@ -330,7 +351,7 @@ class SourceSystemService:
                     "source_system.code_changed" if code_changes else "source_system.edited",
                     record,
                 )
-                return _view(record)
+                return _view(record, code_locked=self._locked(workspace_id, system_id))
         except IntegrityError as exc:
             raise _integrity_error(exc) from None
 

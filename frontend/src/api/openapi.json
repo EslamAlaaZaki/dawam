@@ -6076,7 +6076,7 @@
           "sources"
         ],
         "summary": "Update Source System",
-        "description": "Edit a Source System (owners and editors); fields left out stay as they are.\nChanging the System Code is for owners only (403 for editors). Once the system has\nStaging Tables a code change is a Change Set (409 `use_change_set`; see\n`proposeSystemCodeChange`); before that it applies directly.",
+        "description": "Edit a Source System (owners and editors); fields left out stay as they are.\nChanging the System Code is for owners only (403 for editors). Once the system has\nStaging Tables the code is locked (409 `system_code_locked`); before that it applies\ndirectly.",
         "operationId": "updateSourceSystem",
         "parameters": [
           {
@@ -12850,80 +12850,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FixImpactsResult"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/systems/{system_id}/code-change": {
-      "post": {
-        "tags": [
-          "propagation"
-        ],
-        "summary": "Propose System Code Change",
-        "description": "Propose changing a Source System's System Code (owners only; 403 for editors). One\n`system_code_change` Change Set renames every Staging Table named after the old code and\nupdates the `source_system` audit column; accepting it applies the change, and the Core and\nMart SQL reading a renamed table follows through the propagation Change Set the rename\ntriggers. A pending one for the same system is superseded. 404 `not_found`; 409\n`system_code_unchanged`; 422 `invalid_change_set` for a code that is not identifier-safe\nor is taken.",
-        "operationId": "proposeSystemCodeChange",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "system_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "System Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SystemCodeChangeRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/dawam__modules__propagation__api__ProposedChangeSet"
                 }
               }
             }
@@ -36885,6 +36811,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "code_locked": {
+            "type": "boolean",
+            "title": "Code Locked",
+            "description": "True once Staging Tables are named after the System Code: it cannot change."
           }
         },
         "type": "object",
@@ -36898,7 +36829,8 @@
           "technical_owner",
           "version",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "code_locked"
         ],
         "title": "SourceSystem"
       },
@@ -38515,21 +38447,6 @@
         ],
         "title": "SyncRequest"
       },
-      "SystemCodeChangeRequest": {
-        "properties": {
-          "code": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Code",
-            "description": "The new System Code."
-          }
-        },
-        "type": "object",
-        "required": [
-          "code"
-        ],
-        "title": "SystemCodeChangeRequest"
-      },
       "SystemProgress": {
         "properties": {
           "system_id": {
@@ -40053,7 +39970,7 @@
               }
             ],
             "title": "Code",
-            "description": "A different System Code (owners only; 403 for editors)."
+            "description": "A different System Code (owners only; 403 for editors). 409 once the system has Staging Tables."
           },
           "description": {
             "anyOf": [

@@ -53,6 +53,7 @@ def test_an_editor_adds_a_source_system_with_its_details(roles: RoleClients, clo
         "business_owner": "Head of Retail",
         "technical_owner": "DBA team",
         "version": 1,
+        "code_locked": False,
         "created_at": clock().isoformat().replace("+00:00", "Z"),
         "updated_at": clock().isoformat().replace("+00:00", "Z"),
     }

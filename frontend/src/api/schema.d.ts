@@ -1752,8 +1752,8 @@ export interface paths {
          * Update Source System
          * @description Edit a Source System (owners and editors); fields left out stay as they are.
          *     Changing the System Code is for owners only (403 for editors). Once the system has
-         *     Staging Tables a code change is a Change Set (409 `use_change_set`; see
-         *     `proposeSystemCodeChange`); before that it applies directly.
+         *     Staging Tables the code is locked (409 `system_code_locked`); before that it applies
+         *     directly.
          */
         patch: operations["updateSourceSystem"];
         trace?: never;
@@ -3531,32 +3531,6 @@ export interface paths {
          *     impacts" supersedes a pending one.
          */
         post: operations["fixImpacts"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/systems/{system_id}/code-change": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Propose System Code Change
-         * @description Propose changing a Source System's System Code (owners only; 403 for editors). One
-         *     `system_code_change` Change Set renames every Staging Table named after the old code and
-         *     updates the `source_system` audit column; accepting it applies the change, and the Core and
-         *     Mart SQL reading a renamed table follows through the propagation Change Set the rename
-         *     triggers. A pending one for the same system is superseded. 404 `not_found`; 409
-         *     `system_code_unchanged`; 422 `invalid_change_set` for a code that is not identifier-safe
-         *     or is taken.
-         */
-        post: operations["proposeSystemCodeChange"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12913,6 +12887,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Code Locked
+             * @description True once Staging Tables are named after the System Code: it cannot change.
+             */
+            code_locked: boolean;
         };
         /**
          * SourceSystemDeletion
@@ -13647,14 +13626,6 @@ export interface components {
              */
             source_system_id: string;
         };
-        /** SystemCodeChangeRequest */
-        SystemCodeChangeRequest: {
-            /**
-             * Code
-             * @description The new System Code.
-             */
-            code: string;
-        };
         /** SystemProgress */
         SystemProgress: {
             /**
@@ -14203,7 +14174,7 @@ export interface components {
             name?: string | null;
             /**
              * Code
-             * @description A different System Code (owners only; 403 for editors).
+             * @description A different System Code (owners only; 403 for editors). 409 once the system has Staging Tables.
              */
             code?: string | null;
             /** Description */
@@ -22844,51 +22815,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FixImpactsResult"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    proposeSystemCodeChange: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                system_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SystemCodeChangeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["dawam__modules__propagation__api__ProposedChangeSet"];
                 };
             };
             /** @description Validation error */
