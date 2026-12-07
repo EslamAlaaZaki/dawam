@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "b4d8f1a6c239"
+  "c5e9a2d7b413"
  ],
  "modules": [
   {
@@ -276,10 +276,6 @@ a.tlink:hover { text-decoration: underline; }
   {
    "name": "mail",
    "description": "The mail module's tables. Private: only this module reads or writes them."
-  },
-  {
-   "name": "memory",
-   "description": "The memory module's tables. Private: only this module reads or writes them."
   },
   {
    "name": "notifications",
@@ -13473,142 +13469,6 @@ a.tlink:hover { text-decoration: underline; }
    "description": "One change an AI mapping draft suggests for a Core or Mart table (spec §6.9 \"AI\ngeneration\", story 101): a new branch with its column mappings (``branch``), a mapping\nof a column that is unmapped in an existing branch (``mapping``), the table's integration\nrule and match keys (``rule``), or a different value for a mapping or table rule\n(``change``; ``conflict`` when a member edited it by hand). Waiting until an owner or\neditor accepts it (applied as the AI's) or rejects it (the row is deleted, nothing is\nremembered). A new run of the Layer, or of some tables, replaces their waiting rows."
   },
   {
-   "name": "memory_items",
-   "columns": [
-    {
-     "name": "id",
-     "type": "uuid",
-     "nullable": false,
-     "default": null,
-     "identity": null,
-     "generated": null,
-     "enum": null,
-     "in_orm": true,
-     "attribute": "id",
-     "app_default": "uuid4()",
-     "description": null,
-     "pk": true,
-     "fk": []
-    },
-    {
-     "name": "workspace_id",
-     "type": "uuid",
-     "nullable": false,
-     "default": null,
-     "identity": null,
-     "generated": null,
-     "enum": null,
-     "in_orm": true,
-     "attribute": "workspace_id",
-     "app_default": null,
-     "description": null,
-     "pk": false,
-     "fk": [
-      {
-       "table": "workspaces",
-       "column": "id"
-      }
-     ]
-    },
-    {
-     "name": "text",
-     "type": "character varying(500)",
-     "nullable": false,
-     "default": null,
-     "identity": null,
-     "generated": null,
-     "enum": null,
-     "in_orm": true,
-     "attribute": "text",
-     "app_default": null,
-     "description": null,
-     "pk": false,
-     "fk": []
-    },
-    {
-     "name": "created_at",
-     "type": "timestamp with time zone",
-     "nullable": false,
-     "default": null,
-     "identity": null,
-     "generated": null,
-     "enum": null,
-     "in_orm": true,
-     "attribute": "created_at",
-     "app_default": null,
-     "description": "When its Change Set item was accepted.",
-     "pk": false,
-     "fk": []
-    }
-   ],
-   "primary_key": [
-    "id"
-   ],
-   "foreign_keys": [
-    {
-     "name": "fk_memory_items_workspace_id_workspaces",
-     "columns": [
-      "workspace_id"
-     ],
-     "ref_table": "workspaces",
-     "ref_columns": [
-      "id"
-     ],
-     "on_update": "NO ACTION",
-     "on_delete": "CASCADE"
-    }
-   ],
-   "constraints": [
-    {
-     "name": "fk_memory_items_workspace_id_workspaces",
-     "kind": "FOREIGN KEY",
-     "columns": [
-      "workspace_id"
-     ],
-     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
-    },
-    {
-     "name": "pk_memory_items",
-     "kind": "PRIMARY KEY",
-     "columns": [
-      "id"
-     ],
-     "definition": "PRIMARY KEY (id)"
-    }
-   ],
-   "indexes": [
-    {
-     "name": "ix_memory_items_workspace",
-     "unique": false,
-     "method": "btree",
-     "columns": [
-      "workspace_id",
-      "created_at"
-     ],
-     "predicate": null,
-     "definition": "CREATE INDEX ix_memory_items_workspace ON public.memory_items USING btree (workspace_id, created_at)",
-     "backs_constraint": false
-    },
-    {
-     "name": "pk_memory_items",
-     "unique": true,
-     "method": "btree",
-     "columns": [
-      "id"
-     ],
-     "predicate": null,
-     "definition": "CREATE UNIQUE INDEX pk_memory_items ON public.memory_items USING btree (id)",
-     "backs_constraint": true
-    }
-   ],
-   "triggers": [],
-   "in_orm": true,
-   "module": "memory",
-   "orm_class": "MemoryItemRecord",
-   "source": "backend/src/dawam/modules/memory/tables.py",
-   "description": "One fact the team confirmed for the assistant to recall (ADR 0010). A row exists only\nonce its Change Set item was accepted, so every row is approved."
-  },
-  {
    "name": "notifications",
    "columns": [
     {
@@ -23370,21 +23230,6 @@ a.tlink:hover { text-decoration: underline; }
     "data_warehouse_id"
    ],
    "to_table": "data_warehouses",
-   "to_columns": [
-    "id"
-   ],
-   "cardinality": "N:1",
-   "optional": false,
-   "on_delete": "CASCADE",
-   "on_update": "NO ACTION"
-  },
-  {
-   "name": "fk_memory_items_workspace_id_workspaces",
-   "from_table": "memory_items",
-   "from_columns": [
-    "workspace_id"
-   ],
-   "to_table": "workspaces",
    "to_columns": [
     "id"
    ],

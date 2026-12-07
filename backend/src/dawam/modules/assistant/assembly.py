@@ -17,7 +17,6 @@ from dawam.modules.jobs import JobRunner, JobService
 from dawam.modules.kpis import KpiLinkSuggestionService, KpiService, kpis_for_score
 from dawam.modules.lineage import LineageService
 from dawam.modules.llm import AdapterFactory, ProviderService, RoleService, WorkspaceAiService
-from dawam.modules.memory import MemoryService
 from dawam.modules.notifications import NotificationService
 from dawam.modules.sources import (
     CatalogSuggestionService,
@@ -201,7 +200,6 @@ def build_assistant_service(
                     else None
                 ),
             ),
-            memory=MemoryService(engine, workspaces=workspaces, change_sets=change_sets),
             dw_generation=DwGenerationJobs(
                 engine,
                 workspaces=workspaces,

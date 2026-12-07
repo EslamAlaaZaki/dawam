@@ -143,7 +143,7 @@ cannot see. It reads imports and attribute chains only, so it misses:
 ## Current modules
 
 `activity`, `admin`, `assistant`, `audit`, `auth`, `changesets`, `collaboration`,
-`deletions`, `docpack`, `files`, `jobs`, `kpis`, `lineage`, `llm`, `mail`, `memory`,
+`deletions`, `docpack`, `files`, `jobs`, `kpis`, `lineage`, `llm`, `mail`,
 `notifications`, `propagation`, `sources`, `warehouse`, `web` and `workspaces`, all listed
 in `ALL_MODULES`. Schema Import, profiling and PII live in `sources`; staging, design,
 mappings, scoring, DDL and mapping exports in `warehouse`; the LLM gateway in `llm`; the

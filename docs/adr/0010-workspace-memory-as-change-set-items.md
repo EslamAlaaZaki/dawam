@@ -1,5 +1,7 @@
 # Workspace memory is a Change Set kind, recalled on demand and quoted as data
 
+**Status: superseded by [ADR 0012](0012-remove-workspace-memory.md).** Workspace memory was removed (#723).
+
 The maintainer decided: memory items are a new Change Set kind, plain text of at most 500 characters, scoped to one Workspace; saving one is refused when PII is detected (with #385's detector); `recall(query)` returns items quoted as data.
 
 **What an item is.** One short fact the team confirmed, such as "`cust_stat` codes: A=active, S=suspended", a naming convention or a preference. It is plain text, trimmed, 1 to 500 characters, and belongs to one Workspace (deleted with it). The `memory` module owns the `memory_items` table; a row holds the text and when it was accepted, nothing else.
