@@ -674,7 +674,6 @@ METADATA_TOOLS = {
     "explore_graph",
     "render_diagram",
     "get_relationships",
-    "recall",
     "list_kpis",
     "get_jobs",
     "list_change_sets",
@@ -718,7 +717,6 @@ def test_each_role_is_offered_the_tools_its_policy_and_the_level_allow(
             "generate_dw_schema",
             "draft_core_mappings",
             "draft_mart_mappings",
-            "remember",
         }
         if role != "viewer"
         else set()

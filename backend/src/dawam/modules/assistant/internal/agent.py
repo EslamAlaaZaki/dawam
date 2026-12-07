@@ -227,7 +227,6 @@ TOOL_KEYWORDS: dict[str, str] = {
     "explore_graph": "lineage upstream downstream trace path",
     "evaluate_dw": "design review",
     "run_validation": "validate check",
-    "recall": "memory",
     "search_documents": "documents policy",
     "list_change_sets": "pending proposals review change set",
     "get_activity": "activity history who changed edited recently",

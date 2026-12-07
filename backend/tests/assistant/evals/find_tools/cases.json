@@ -100,15 +100,6 @@
   "top1": "run_source_query"
  },
  {
-  "id": "paraphrase-12",
-  "group": "paraphrase",
-  "query": "look up what the team decided before",
-  "expected": [
-   "recall"
-  ],
-  "top1": null
- },
- {
   "id": "paraphrase-13",
   "group": "paraphrase",
   "query": "which tables are related to each other",

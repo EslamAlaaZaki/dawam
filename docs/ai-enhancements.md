@@ -14,7 +14,7 @@ Today's design has strengths worth keeping whatever we adopt:
 2. **Tools run as the member, through the service layer.** Every tool call is authorized server-side. Any new orchestrator must call `BoundTools.execute`, never the services directly.
 3. **Data-sharing levels and internal-only apply to every new model call**: OCR via vision models, rerankers, summarizers and guard models included.
 4. **Humans approve writes** through Change Sets.
-5. **Untrusted text is quoted data.** New sources (OCR text, image descriptions, memory) are quoted too.
+5. **Untrusted text is quoted data.** New sources (OCR text, image descriptions) are quoted too.
 
 ---
 
@@ -267,7 +267,7 @@ General-purpose assistants ship tools like web search, calendar, email and code 
 | **Calendar** | No use case: DAWAM has no scheduling or meetings | external account access | **Skip** |
 | **Email / messaging** (send on the member's behalf) | No: outward-facing actions; DAWAM already notifies in-app and job results go back to the conversation | sending data outside, impersonation | **Skip** |
 | **Provider-native server tools** (Anthropic web search, OpenAI code interpreter / file search, Gemini grounding) | Tempting shortcut | Run at the provider, outside our gateway's normalisation, audit and data-sharing checks; don't exist on self-hosted models; tie us to one vendor | **Avoid**; implement DAWAM-side tools so they work with every adapter |
-| **Memory, todo list, ask the member** | Yes | covered elsewhere | See §6 (`write_plan`, `ask_member`) and §7 (Workspace memory) |
+| **Memory, todo list, ask the member** | Yes | covered elsewhere | See §6 (`write_plan`, `ask_member`); Workspace memory was removed (#723, ADR 0012) |
 
 ```mermaid
 flowchart TD
@@ -304,7 +304,6 @@ Skipped: Brave (no free tier since February 2026), Tavily (small one-time free c
 | Oldest turns dropped when over budget | **Summarise** dropped turns with the light model (compaction) instead of losing them. **Done** ([#354](https://github.com/EslamAlaaZaki/dawam/issues/354)) |
 | Token estimate = chars / 4 | Real token counts (provider count-tokens endpoints, or `tiktoken` / HF tokenizers per model). **Done** ([#352](https://github.com/EslamAlaaZaki/dawam/issues/352)) |
 | No prompt caching | **Prompt caching**: Anthropic `cache_control` on the system prompt and tool list, automatic caching on OpenAI/Gemini/DeepSeek; vLLM/SGLang prefix caching for self-hosted. Large cost and latency savings on 25-call runs. **Done** ([#353](https://github.com/EslamAlaaZaki/dawam/issues/353)) |
-| No long-term memory | **Workspace memory**: facts the team confirms ("`cust_stat` codes: A=active, S=suspended"), naming conventions, preferences, stored as reviewable items (via Change Sets), retrieved by a `recall` tool; quoted as data. **Done** ([#413](https://github.com/EslamAlaaZaki/dawam/issues/413), ADR 0010): `remember` and `recall`, plain text up to 500 characters, PII refused, `GET /workspaces/{id}/memory`; no edit or forget yet |
 | No cross-conversation search | Search past shared conversations and job summaries. **Done** ([#414](https://github.com/EslamAlaaZaki/dawam/issues/414)): substring search over titles and messages, job outcomes included, in the chat panel; no embeddings |
 
 ### 7.1 Context window budget with all the proposed tools
@@ -425,7 +424,7 @@ Effort: S (days), M (1–2 weeks), L (several weeks). Impact is for DAWAM's user
 | 8 | Checkpointing + `ask_member` interrupt for jobs | §1, §6 | Medium | M | **Done** ([#401](https://github.com/EslamAlaaZaki/dawam/issues/401), [#402](https://github.com/EslamAlaaZaki/dawam/issues/402)) on our own loop |
 | 9 | Layout-aware parsing (Docling) + table-aware chunking + overlap | §2.2, §3 | Medium | M | Parsing **done** (#364); table-aware chunking **done** (#366); overlap **done** (#365) |
 | 10 | HNSW per-model indexes | §3 | Medium (at scale) | S | Do when Workspaces have thousands of chunks. **Done** (#371) |
-| 11 | Conversation compaction + Workspace memory | §7 | Medium | M | Compaction **done** (#354); Workspace memory **done** ([#413](https://github.com/EslamAlaaZaki/dawam/issues/413)) |
+| 11 | Conversation compaction + Workspace memory | §7 | Medium | M | Compaction **done** (#354); Workspace memory built (#413), then removed (#723, ADR 0012) |
 | 12 | Use the light role (titles, rewriting, contextual headers) | §6 | Medium | S | Contextual headers **done** (#369); query rewriting **done** (#377); titles **done** ([#405](https://github.com/EslamAlaaZaki/dawam/issues/405)); classification via routing ([#406](https://github.com/EslamAlaaZaki/dawam/issues/406)) |
 | 13 | Planning + self-verification in jobs | §6 | Medium | M | **Done** ([#403](https://github.com/EslamAlaaZaki/dawam/issues/403), [#404](https://github.com/EslamAlaaZaki/dawam/issues/404)) |
 | 14 | Model fallback + cost tables | §6, §8 | Medium | S | Fallback and routing **done** ([#406](https://github.com/EslamAlaaZaki/dawam/issues/406)); any-failure fallback within the Workspace's models ([#550](https://github.com/EslamAlaaZaki/dawam/issues/550)); cost tables shipped earlier (architecture §12.1) |
