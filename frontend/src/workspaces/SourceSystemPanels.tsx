@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal, Pencil, Plus } from "lucide-react";
+import { Lock, MoreHorizontal, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -59,9 +59,12 @@ function readFields(data: FormData): Fields {
 function DetailFields({
   initial,
   codeEditable,
+  codeLocked = false,
 }: {
   initial?: SourceSystem;
   codeEditable: boolean;
+  /** Staging Tables are named after the code: it cannot change any more. */
+  codeLocked?: boolean;
 }) {
   return (
     <>
@@ -76,19 +79,38 @@ function DetailFields({
       </label>
       <label className={labelClasses}>
         System Code
-        <Input
-          name="code"
-          required
-          maxLength={24}
-          autoComplete="off"
-          defaultValue={initial?.code}
-          readOnly={!codeEditable}
-          aria-describedby="system-code-hint"
-          className={`${monoClasses} read-only:bg-muted read-only:text-muted-foreground`}
-        />
+        <span className="relative">
+          <Input
+            name="code"
+            required
+            maxLength={24}
+            autoComplete="off"
+            defaultValue={initial?.code}
+            readOnly={!codeEditable}
+            disabled={codeLocked}
+            aria-describedby="system-code-hint"
+            className={`${monoClasses} read-only:bg-muted read-only:text-muted-foreground disabled:bg-muted disabled:text-muted-foreground ${codeLocked ? "pr-9" : ""}`}
+          />
+          {codeLocked && (
+            <Lock
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+          )}
+        </span>
       </label>
       <Hint id="system-code-hint">
-        {codeEditable ? CODE_HINT : "Only an owner can change the System Code."}
+        {codeLocked ? (
+          <>
+            Locked: Staging tables are named after it (
+            <span className={monoClasses}>stg_{initial?.code}_…</span>). It can be
+            changed only until Staging is generated, by an owner.
+          </>
+        ) : codeEditable ? (
+          CODE_HINT
+        ) : (
+          "Only an owner can change the System Code."
+        )}
       </Hint>
       <label className={labelClasses}>
         Description
@@ -357,7 +379,12 @@ function EditSystemDialog({
       submitLabel="Save"
       onSubmit={(form) =>
         update.mutate(
-          { version: system.version, ...readFields(form) },
+          {
+            version: system.version,
+            ...readFields(form),
+            // A disabled field is not in the form data.
+            ...(system.code_locked ? { code: system.code } : {}),
+          },
           {
             onSuccess: () => {
               toast.success("Saved.");
@@ -378,6 +405,7 @@ function EditSystemDialog({
       <DetailFields
         initial={system}
         codeEditable={allows(workspace, "source_system.change_code")}
+        codeLocked={system.code_locked}
       />
     </EntityFormDialog>
   );

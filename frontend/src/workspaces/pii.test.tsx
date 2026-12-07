@@ -62,6 +62,7 @@ const CRM: SourceSystem = {
   business_owner: "",
   technical_owner: "",
   version: 1,
+  code_locked: false,
   created_at: "2026-01-05T09:00:00Z",
   updated_at: "2026-01-05T09:00:00Z",
 };

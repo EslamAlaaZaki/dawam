@@ -431,8 +431,7 @@ def column_id(roles: RoleClients) -> str:
 
 
 def change_set_id(roles: RoleClients) -> uuid.UUID:
-    """A pending Change Set the editor proposed: one description change to the stand-in table."""
-    table = table_id(roles)
+    """A pending Change Set the editor proposed: one memory item to remember."""
     state = roles.app.state
     clock = state.services.clock
     roles.client("editor")  # makes the user a member
@@ -447,16 +446,11 @@ def change_set_id(roles: RoleClients) -> uuid.UUID:
         roles.user("editor"),
         roles.workspace_id,
         origin="ai",
-        scope={"kind": "source_enhancements"},
-        title="Describe the table",
+        scope={"kind": "memory"},
+        title="Remember a convention",
         items=[
             ProposedItem(
-                "t",
-                "source_table",
-                "update",
-                {"description": "Described"},
-                object_id=uuid.UUID(table),
-                label="table",
+                "m", "memory_item", "create", {"text": "Dates are ISO 8601."}, label="convention"
             )
         ],
     )

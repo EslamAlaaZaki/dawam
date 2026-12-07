@@ -137,17 +137,16 @@ Public interface. Other modules import only what is re-exported here:
   and delete one for good, and ``staging_deletion`` / ``purge_staging`` (``StagingDeletion``,
   ``DwTableRef``) do the same for a deleted Source System's Staging Tables; the branches
   reading what goes (``BrokenBranch``) stay, broken.
-- ``DwChangeService``: owners ``propose_system_code_change`` (the code plus a rename of every
-  affected Staging Table and the ``source_system`` audit constant, origin ``system_code_change``)
-  and ``propose_platform_change`` (the platform, Staging column types translated again, and every
-  Core and Mart mapping and branch transpiled with sqlglot; untranslatable SQL gets a
-  ``manual_review`` item, ``ManualNote``; origin ``platform_change``), each as one Change Set
-  (``ProposedChange``); modules add planners (``PlatformPlan``, ``manual_item``,
-  ``transpile_sql``) for SQL the warehouse cannot read, e.g. KPI formulas. A direct platform
-  edit of a Data Warehouse with tables is 409 ``use_change_set``. ``DataWarehouseHandler``,
+- ``DwChangeService``: owners ``propose_platform_change`` (the platform, Staging column types
+  translated again, and every Core and Mart mapping and branch transpiled with sqlglot;
+  untranslatable SQL gets a ``manual_review`` item, ``ManualNote``; origin
+  ``platform_change``), as one Change Set (``ProposedChange``); modules add planners
+  (``PlatformPlan``, ``manual_item``, ``transpile_sql``) for SQL the warehouse cannot read, e.g.
+  KPI formulas. A direct platform edit of a Data Warehouse with tables is 409
+  ``use_change_set``. ``DataWarehouseHandler``,
   ``TranspiledMappingHandler`` and ``ManualReviewHandler`` handle the ``data_warehouse``,
   ``column_mapping_sql`` and ``manual_review`` items; ``staged_system_check`` fills the
-  ``sources`` port that sends a staged system's code change there.
+  ``sources`` port that locks a staged system's System Code.
 - ``router``: ``GET|POST|PATCH /workspaces/{workspace_id}/data-warehouse``,
   ``GET /data-warehouse/platforms`` and the Core and Mart model editor under
   ``/workspaces/{workspace_id}/data-warehouse/tables`` (tables, and their columns), the

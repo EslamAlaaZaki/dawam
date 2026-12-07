@@ -75,6 +75,9 @@ class SourceSystem(BaseModel):
     version: int = Field(description="Send it back when editing; a stale one gets 409.")
     created_at: datetime
     updated_at: datetime
+    code_locked: bool = Field(
+        description="True once Staging Tables are named after the System Code: it cannot change."
+    )
 
 
 class SourceSystemPage(BaseModel):
@@ -94,7 +97,11 @@ class UpdateSourceSystemRequest(BaseModel):
     version: int = Field(description="The `version` you last saw.")
     name: Name | None = None
     code: Code | None = Field(
-        default=None, description="A different System Code (owners only; 403 for editors)."
+        default=None,
+        description=(
+            "A different System Code (owners only; 403 for editors). "
+            "409 once the system has Staging Tables."
+        ),
     )
     description: Description | None = None
     business_owner: Owner | None = None
@@ -161,8 +168,8 @@ def update_source_system(
 ) -> SourceSystem:
     """Edit a Source System (owners and editors); fields left out stay as they are.
     Changing the System Code is for owners only (403 for editors). Once the system has
-    Staging Tables a code change is a Change Set (409 `use_change_set`; see
-    `proposeSystemCodeChange`); before that it applies directly."""
+    Staging Tables the code is locked (409 `system_code_locked`); before that it applies
+    directly."""
     return _out(
         systems.update(
             user,
