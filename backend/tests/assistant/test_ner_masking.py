@@ -11,7 +11,7 @@ from dawam.modules.llm import Reply
 from dawam.platform.pii_entities import FakeEntityDetector, set_entity_detector
 from tests.assistant import test_chat
 from tests.assistant.test_chat import add_system, ask, base, conversation, tool
-from tests.assistant.test_gaps_report import content, files
+from tests.assistant.test_gaps_report import content, suggestions
 
 model = test_chat.model  # the fixture that registers and assigns the assistant's model
 
@@ -66,7 +66,7 @@ def test_names_in_a_saved_file_are_masked(roles, model, fake_llm, ner):
 
     ask(owner, roles, conversation(owner, roles), "Write the gaps report")
 
-    [saved] = files(roles, system)
+    [saved] = suggestions(roles, system)
     assert content(roles, saved) == (
         "Ask [redacted: person_name] or [redacted: person_name] about `orders`.\n"
     )

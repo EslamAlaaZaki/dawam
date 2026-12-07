@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openMenu } from "../test/menus";
-import type { WorkspaceFile } from "../api/files";
+import type { SourcedFile, SuggestedFile, WorkspaceFile } from "../api/files";
 import type { Me } from "../api/queries";
 import type { SourceSystem } from "../api/systems";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
@@ -129,7 +129,12 @@ function backend(
       case `GET ${FILES}`:
         return json({ items: files, next_cursor: null });
       default:
-        return handle(r);
+        return (
+          handle(r) ??
+          (`${r.method} ${r.path}` === `GET ${FILES}/suggestions`
+            ? json({ items: [] })
+            : undefined)
+        );
     }
   };
 }
@@ -433,19 +438,31 @@ describe("deleting a file", () => {
 
 describe("the Data Warehouse's file area", () => {
   it("lists its files", async () => {
-    const DDL: WorkspaceFile = {
+    const DDL: SourcedFile = {
       ...SAD,
       id: NOTES_ID,
       owner_kind: "data_warehouse",
+      kind: "ai_generated",
       name: "ddl.sql",
       mime: "application/sql",
+      source: {
+        kind: "data_warehouse",
+        id: WAREHOUSE.id,
+        name: "Data Warehouse",
+      },
+    };
+    const CBS_FILE: SourcedFile = {
+      ...SAD,
+      source: { kind: "source_system", id: SYSTEM_ID, name: "Core Banking" },
     };
     renderApp((r) => {
       switch (`${r.method} ${r.path}`) {
         case `GET /api/v1/workspaces/${WORKSPACE_ID}/data-warehouse`:
           return json(WAREHOUSE);
-        case `GET /api/v1/workspaces/${WORKSPACE_ID}/data-warehouse/files`:
-          return json({ items: [DDL], next_cursor: null });
+        case `GET /api/v1/workspaces/${WORKSPACE_ID}/files`:
+          return json({ items: [DDL, CBS_FILE], next_cursor: null });
+        case `GET /api/v1/workspaces/${WORKSPACE_ID}/files/suggestions`:
+          return json({ items: [] });
         default:
           return backend("viewer", [])(r);
       }
@@ -454,11 +471,169 @@ describe("the Data Warehouse's file area", () => {
     expect(
       await screen.findByRole("link", { name: "ddl.sql" }),
     ).toBeInTheDocument();
+    // Every file of the Workspace, with its Source and Origin.
+    expect(screen.getByRole("row", { name: /ddl\.sql/ })).toHaveTextContent(
+      "Data Warehouse",
+    );
+    expect(screen.getByRole("row", { name: /ddl\.sql/ })).toHaveTextContent(
+      "AI generated",
+    );
+    expect(screen.getByRole("row", { name: /sad\.pdf/ })).toHaveTextContent(
+      "Core Banking",
+    );
+    expect(screen.getByRole("row", { name: /sad\.pdf/ })).toHaveTextContent(
+      "Uploaded",
+    );
     expect(
       screen.getByRole("link", { name: "Download all as zip" }),
     ).toHaveAttribute(
       "href",
       `/api/v1/workspaces/${WORKSPACE_ID}/data-warehouse/files/download`,
     );
+  });
+});
+
+const SUGGESTION: SuggestedFile = {
+  id: "66666666-6666-4666-8666-666666666666",
+  source: { kind: "source_system", id: SYSTEM_ID, name: "Core Banking" },
+  name: "gaps.md",
+  mime: "text/markdown",
+  size: 4096,
+  action: "added",
+  was_new: true,
+  current_kind: null,
+  current_updated_at: null,
+  origin: "chat",
+  conversation_id: null,
+  created_at: "2026-12-07T10:14:00Z",
+};
+
+function suggested(
+  role: WorkspaceRole,
+  items: SuggestedFile[],
+  handle: (r: ApiRequest) => Response | undefined = () => undefined,
+) {
+  return backend(role, [SAD], (r) =>
+    r.method === "GET" && r.path === `${FILES}/suggestions`
+      ? json({ items })
+      : handle(r),
+  );
+}
+
+describe("the Suggested tab of Documents", () => {
+  it("counts the suggestions, marks the tab while any waits and tells the three actions apart", async () => {
+    renderApp(
+      suggested("editor", [
+        SUGGESTION,
+        {
+          ...SUGGESTION,
+          id: "a",
+          name: "notes.md",
+          action: "updated",
+          was_new: false,
+          current_kind: "uploaded",
+          current_updated_at: "2026-12-01T09:00:00Z",
+          origin: "job",
+        },
+        {
+          ...SUGGESTION,
+          id: "b",
+          name: "old.md",
+          action: "out_of_date",
+          was_new: false,
+          current_kind: "uploaded",
+          current_updated_at: "2026-12-07T09:00:00Z",
+        },
+      ]),
+      FOLDER,
+    );
+
+    const tab = await screen.findByRole("tab", { name: /Suggested/ });
+    await waitFor(() => expect(tab).toHaveTextContent("3"));
+    fireEvent.mouseDown(tab);
+
+    const added = await screen.findByRole("row", { name: /gaps\.md/ });
+    expect(added).toHaveTextContent("Added");
+    expect(added).toHaveTextContent("From chat");
+    expect(screen.getByRole("row", { name: /notes\.md/ })).toHaveTextContent(
+      "Updated",
+    );
+    expect(screen.getByRole("row", { name: /notes\.md/ })).toHaveTextContent(
+      "From a background job",
+    );
+    const stale = screen.getByRole("row", { name: /old\.md/ });
+    expect(stale).toHaveTextContent("Out of date");
+    // An out-of-date suggestion can only be rejected.
+    expect(
+      within(stale).queryByRole("button", { name: /Accept/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(stale).getByRole("button", { name: /Reject/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(added).getByRole("link", { name: /Download suggested gaps\.md/ }),
+    ).toHaveAttribute(
+      "href",
+      `/api/v1/workspaces/${WORKSPACE_ID}/files/suggestions/${SUGGESTION.id}/download`,
+    );
+  });
+
+  it("accepts and rejects a suggestion through the API", async () => {
+    const calls: string[] = [];
+    renderApp(
+      suggested(
+        "editor",
+        [SUGGESTION, { ...SUGGESTION, id: "a", name: "b.md" }],
+        (r) => {
+          if (r.method === "POST" || r.method === "DELETE") {
+            calls.push(`${r.method} ${r.path}`);
+            return r.method === "POST"
+              ? json(SAD)
+              : new Response(null, { status: 204 });
+          }
+          return undefined;
+        },
+      ),
+      FOLDER,
+    );
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Suggested/ }));
+
+    fireEvent.click(
+      within(await screen.findByRole("row", { name: /gaps\.md/ })).getByRole(
+        "button",
+        { name: /Accept/ },
+      ),
+    );
+    await waitFor(() =>
+      expect(calls).toContain(
+        `POST /api/v1/workspaces/${WORKSPACE_ID}/files/suggestions/${SUGGESTION.id}/accept`,
+      ),
+    );
+    fireEvent.click(
+      within(screen.getByRole("row", { name: /b\.md/ })).getByRole("button", {
+        name: /Reject/,
+      }),
+    );
+    await waitFor(() =>
+      expect(calls).toContain(
+        `DELETE /api/v1/workspaces/${WORKSPACE_ID}/files/suggestions/a`,
+      ),
+    );
+  });
+
+  it("lets a viewer download but not decide", async () => {
+    renderApp(suggested("viewer", [SUGGESTION]), FOLDER);
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Suggested/ }));
+
+    const row = await screen.findByRole("row", { name: /gaps\.md/ });
+    expect(
+      within(row).getByRole("link", { name: /Download/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByRole("button", { name: /Accept/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(row).queryByRole("button", { name: /Reject/ }),
+    ).not.toBeInTheDocument();
   });
 });

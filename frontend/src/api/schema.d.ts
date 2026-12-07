@@ -3666,6 +3666,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workspace Files
+         * @description The files of every file area, each Source System's and the Data Warehouse's, with
+         *     the area each is in, by name (any member).
+         */
+        get: operations["listWorkspaceFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/files/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Suggested Files
+         * @description The files the Assistant wrote that wait to be accepted, in every file area, newest
+         *     first (any member). Nothing is saved until a member accepts one.
+         */
+        get: operations["listSuggestedFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/systems/{system_id}/files/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Source System Suggested Files
+         * @description The suggested files of one Source System's file area, newest first (any member).
+         */
+        get: operations["listSourceSystemSuggestedFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Suggested File
+         * @description A suggested file's content (any member), always as an attachment: the way to check
+         *     it before accepting.
+         */
+        get: operations["downloadSuggestedFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Suggested File
+         * @description Save a suggested file (owners and editors): it overwrites the file of that name with
+         *     no history and is indexed for search. 409 `suggestion_out_of_date` for one that can only
+         *     be rejected.
+         */
+        post: operations["acceptSuggestedFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/files/suggestions/{suggestion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Reject Suggested File
+         * @description Delete a suggested file (owners and editors); nothing is remembered.
+         */
+        delete: operations["rejectSuggestedFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/systems/{system_id}/files": {
         parameters: {
             query?: never;
@@ -12804,6 +12929,96 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /** SourcedFile */
+        SourcedFile: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+            /**
+             * Owner Kind
+             * @description `source_system` or `data_warehouse`.
+             */
+            owner_kind: string;
+            /**
+             * Owner Id
+             * Format: uuid
+             */
+            owner_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @description Where it came from: `uploaded`, `generated` (an export a member ran with a button) or `ai_generated` (a file accepted from Suggested).
+             */
+            kind: string;
+            /**
+             * Mime
+             * @description The type found in the content, not the one the client sent.
+             */
+            mime: string;
+            /**
+             * Size
+             * @description Bytes.
+             */
+            size: number;
+            /**
+             * Text Status
+             * @description `extracted`, `no_text_found` (e.g. a scanned PDF) or `none` (an image, or a file whose text is not extracted yet).
+             */
+            text_status: string;
+            /**
+             * Index Status
+             * @description Where indexing for search is: `queued`, `extracting`, `ocr`, `chunking`, `embedding`, then `indexed` or `failed`.
+             */
+            index_status: string;
+            /**
+             * Index Error
+             * @description Why indexing `failed`; null otherwise.
+             */
+            index_error: string | null;
+            /**
+             * Index Note
+             * @description Something worth knowing about the last indexing that did not fail it, e.g. that the self-hosted OCR engine read the scanned pages instead of the Workspace's vision model; null otherwise.
+             */
+            index_note?: string | null;
+            /**
+             * Embedding Error
+             * @description Why some or all passages of an `indexed` file have no vector (search still finds them by full-text); null when every passage is embedded or embedding is off by the Workspace's settings.
+             */
+            embedding_error?: string | null;
+            /**
+             * Text Only
+             * @description Indexed, but no passage has a vector: shown as Text only. False for a partly embedded file (`embedding_error` then says how many passages missed out).
+             * @default false
+             */
+            text_only: boolean;
+            /** Updated By */
+            updated_by: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** @description The file area the file is in. */
+            source: components["schemas"]["FileSourceOut"];
+        };
+        /** SourcedFilePage */
+        SourcedFilePage: {
+            /** Items */
+            items: components["schemas"]["SourcedFile"][];
+            /**
+             * Next Cursor
+             * @description The `cursor` of the next page; null on the last.
+             */
+            next_cursor: string | null;
+        };
         /** StageProgress */
         StageProgress: {
             /**
@@ -13361,6 +13576,62 @@ export interface components {
              * @description DAWAM adds it (key, SCD2 history or audit column).
              */
             dawam: boolean;
+        };
+        /** SuggestedFile */
+        SuggestedFile: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** @description The file area the file is suggested for. */
+            source: components["schemas"]["FileSourceOut"];
+            /** Name */
+            name: string;
+            /** Mime */
+            mime: string;
+            /**
+             * Size
+             * @description Bytes.
+             */
+            size: number;
+            /**
+             * Action
+             * @description `added` (a new file), `updated` (it replaces the file of that name) or `out_of_date` (the file it would replace changed or was deleted after the suggestion; it can only be rejected). Worked out again each time the rows are read.
+             */
+            action: string;
+            /**
+             * Was New
+             * @description It was suggested as a new file; if `action` is `updated`, a file of that name appeared since.
+             */
+            was_new: boolean;
+            /**
+             * Current Kind
+             * @description The `kind` of the file of the same name now; null if there is none.
+             */
+            current_kind: string | null;
+            /** Current Updated At */
+            current_updated_at: string | null;
+            /**
+             * Origin
+             * @description `chat` or `job`: where the Assistant wrote it.
+             */
+            origin: string;
+            /**
+             * Conversation Id
+             * @description The Assistant conversation it came from, if known.
+             */
+            conversation_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** SuggestedFiles */
+        SuggestedFiles: {
+            /** Items */
+            items: components["schemas"]["SuggestedFile"][];
         };
         /** SuggestedIndex */
         SuggestedIndex: {
@@ -14491,7 +14762,7 @@ export interface components {
             name: string;
             /**
              * Kind
-             * @description `uploaded` or `generated`.
+             * @description Where it came from: `uploaded`, `generated` (an export a member ran with a button) or `ai_generated` (a file accepted from Suggested).
              */
             kind: string;
             /**
@@ -22940,6 +23211,253 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FoundFiles"];
                 };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listWorkspaceFiles: {
+        parameters: {
+            query?: {
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page; omit for the first. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcedFilePage"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listSuggestedFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedFiles"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listSourceSystemSuggestedFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                system_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedFiles"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadSuggestedFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptSuggestedFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceFile"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rejectSuggestedFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation error */
             422: {

@@ -175,7 +175,7 @@ describe("the folder tree", () => {
       "Mappings",
       "Checks",
       "Lineage",
-      "Files",
+      "Documents",
       "DDL",
       "Document index",
     ]);

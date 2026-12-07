@@ -119,7 +119,7 @@ describe("Source Systems in the folder tree", () => {
 
     const all = names();
     const start = all.indexOf("Core Banking");
-    expect(all.slice(start, start + 9)).toEqual([
+    expect(all.slice(start, start + 8)).toEqual([
       "Core Banking",
       "Connection",
       "Source schema",
@@ -128,7 +128,6 @@ describe("Source Systems in the folder tree", () => {
       "PII",
       "Documents",
       "KPIs",
-      "Outputs",
     ]);
     expect(screen.getByRole("treeitem", { name: "Core Banking" })).toHaveAttribute(
       "aria-level",

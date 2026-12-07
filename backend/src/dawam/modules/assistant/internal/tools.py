@@ -13,7 +13,6 @@ Every object a tool returns carries a ``link`` (an app path) for the answer to c
 from __future__ import annotations
 
 import dataclasses
-import difflib
 import functools
 import itertools
 import json
@@ -31,7 +30,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from dawam.modules.activity import ActivityService
 from dawam.modules.auth import User
-from dawam.modules.changesets import ChangeSetService, ProposedItem
+from dawam.modules.changesets import ChangeSetService
 from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService, Passage, PassageFilters
 from dawam.modules.jobs import PRIORITY_CHAT, JobService
@@ -402,7 +401,7 @@ class _ListChangeSets(BaseModel):
     origin: str | None = Field(
         default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
     )
-    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `file`.")
+    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `kpi`.")
     this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
     since: datetime | None = Field(default=None, description="Only those created at or after this.")
     with_items: bool = Field(
@@ -660,21 +659,6 @@ class _GenerateFile(BaseModel):
     )
     layer: Literal["staging", "core", "mart"] | None = Field(
         default=None, description="Limit `ddl` or `mapping_sheet` to one Layer."
-    )
-    replace: bool = Field(
-        default=False,
-        description="Set only after the user has seen the diff of an existing file and agreed "
-        "to overwrite it.",
-    )
-
-
-class _UpdateFile(BaseModel):
-    file_id: uuid.UUID = Field(description="The text file's id, from list_files.")
-    content: str = Field(
-        max_length=200_000, description="The file's complete new text, not just the change."
-    )
-    title: str = Field(
-        default="Update file", min_length=1, max_length=200, description="A short title."
     )
 
 
@@ -2999,17 +2983,6 @@ def _run_validation(ctx: ToolContext, args: _RunValidation) -> Any:
     }
 
 
-def _unified_diff(name: str, before: str, after: str) -> str:
-    return "".join(
-        difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"{name} (saved)",
-            tofile=f"{name} (new)",
-        )
-    )[:MAX_FILE_TEXT_CHARS]
-
-
 def _export(ctx: ToolContext, args: _GenerateFile) -> tuple[str, bytes]:
     """The name and bytes of the file: the exporters' for DDL and XLSX, the model's text else."""
     services = ctx.services
@@ -3035,70 +3008,29 @@ def _export(ctx: ToolContext, args: _GenerateFile) -> tuple[str, bytes]:
 
 
 def _generate_file(ctx: ToolContext, args: _GenerateFile) -> Any:
+    """The file is not saved: it waits in the file area's Suggested tab for a member to accept."""
     name, data = _export(ctx, args)
-    files = ctx.services.files
     # DDL and the mapping sheet describe the Data Warehouse, so they go to its file area.
     system_id = None if args.kind in ("ddl", "mapping_sheet") else args.system_id
-    if system_id is None:
-        existing = files.find_in_warehouse(ctx.user, ctx.workspace_id, name)
-    else:
-        existing = files.find_in_system(ctx.user, ctx.workspace_id, system_id, name)
-    if existing is not None:
-        name = existing.name
-    if existing is not None and not args.replace:
-        # Files are overwritten in place with no history, so the user sees the change first.
-        try:
-            before: str | None = files.read_text(ctx.user, ctx.workspace_id, existing.id).content
-        except ApiError:  # a binary file has no text to compare
-            before = None
-        after = data.decode(errors="replace") if args.kind in ("text", "ddl") else None
-        if before is not None and before == after:
-            return {"status": "unchanged", "name": name, "note": "The file already has this text."}
-        diff = None if before is None or after is None else _unified_diff(name, before, after)
-        return {
-            "status": "needs_confirmation",
-            "name": name,
-            "diff": diff,
-            "note": "A file with this name exists and was NOT changed. Show the user "
-            + ("this diff and ask" if diff else "that and ask")
-            + " whether to overwrite it; only if they agree, call generate_file again "
-            "with the same arguments and replace=true.",
-        }
-    if system_id is None:
-        return files.save_generated_to_warehouse(ctx.user, ctx.workspace_id, name=name, data=data)
-    return files.save_generated(ctx.user, ctx.workspace_id, system_id, name=name, data=data)
-
-
-def _update_file(ctx: ToolContext, args: _UpdateFile) -> Any:
-    """The file is not changed: the new text becomes a Change Set the user accepts."""
-    content = redact_text(args.content)
-    current = ctx.services.files.read_text(ctx.user, ctx.workspace_id, args.file_id)
-    if current.content == content:
-        return {"status": "unchanged", "name": current.file.name}
-    detail = ctx.services.change_sets.propose(
+    suggestion = ctx.services.files.suggest(
         ctx.user,
         ctx.workspace_id,
-        origin="ai",
-        scope={"kind": "file", "file_id": str(args.file_id)},
-        title=args.title,
+        system_id,
+        name=name,
+        data=data,
+        origin="job" if ctx.in_job else "chat",
         conversation_id=ctx.conversation_id,
-        items=[
-            ProposedItem(
-                key="file",
-                object_type="file",
-                operation="update",
-                object_id=args.file_id,
-                payload={"content": content},
-                label=current.file.name,
-            )
-        ],
     )
+    folder = "dw/files" if system_id is None else f"systems/{system_id}/documents"
     return {
-        "change_set_id": detail.change_set.id,
-        "status": "proposed",
-        "name": current.file.name,
-        "diff": _unified_diff(current.file.name, current.content, content),
-        "note": "The user reviews this diff; the file has not been changed yet.",
+        "status": "suggested",
+        "name": suggestion.name,
+        "action": suggestion.action,
+        "link": f"?folder={folder}&tab=suggested",
+        "note": f"{suggestion.name} is NOT saved yet: it waits in Documents > Suggested for a "
+        "member to download, accept or reject. A file of that name already there will be "
+        'replaced on accept. Reply with one line and the link, e.g. "Suggested '
+        f"{suggestion.name} in Documents > Suggested\"; do not repeat the file's text.",
     }
 
 
@@ -4011,26 +3943,17 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "generate_file",
-        "Save a file in a file area: text you write (Markdown such as a gaps & enhancements "
-        "report, KPI documentation or a documentation page; never quote sample values), or "
-        "an export (`ddl`, `mapping_sheet`, `data_dictionary`) produced by the exporters. "
-        "Without a system_id it goes to the Data Warehouse's file area. If a file of that name "
-        "exists it is not changed: you get a diff to show the user, and overwrite only after "
-        "they agree (replace=true).",
+        "Suggest a file for a file area: text you write (Markdown such as a gaps & "
+        "enhancements report, KPI documentation or a documentation page; never quote sample "
+        "values), or an export (`ddl`, `mapping_sheet`, `data_dictionary`) produced by the "
+        "exporters. Without a system_id it goes to the Data Warehouse's file area. Nothing is "
+        "saved: the file waits in Documents > Suggested for a member to accept, and a file of "
+        "that name already there is replaced only on accept. Read an existing file first "
+        "and send its complete new text to change it.",
         _GenerateFile,
         "write",
         Action.UPLOAD_FILE,
         _generate_file,
-    ),
-    Tool(
-        "update_file",
-        "Propose a new text for an existing text file. The user sees it as a diff in a Change "
-        "Set and the file is saved only when they accept. Read the file first and send its "
-        "complete new text.",
-        _UpdateFile,
-        "write",
-        Action.UPLOAD_FILE,
-        _update_file,
     ),
     Tool(
         "suggest_kpis",

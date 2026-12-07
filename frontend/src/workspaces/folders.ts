@@ -44,7 +44,6 @@ const SYSTEM_FOLDERS = [
   ],
   ["documents", "Documents", "Uploaded documents and links will appear here."],
   ["kpis", "KPIs", "KPIs based on this system will appear here."],
-  ["outputs", "Outputs", "Generated files will appear here."],
 ] as const;
 
 function systemFolder(system: SystemFolderInfo): Folder {
@@ -159,10 +158,9 @@ export function workspaceFolders(
                 },
                 {
                   id: "dw/files",
-                  label: "Files",
+                  label: "Documents",
                   children: [],
-                  empty:
-                    "Generated and uploaded files of the Data Warehouse appear here.",
+                  empty: "Every file of the Workspace appears here.",
                 },
                 {
                   id: "dw/ddl",

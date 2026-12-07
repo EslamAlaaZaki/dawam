@@ -44,9 +44,8 @@ Workspaces/
     │       │                              descriptions, labels
     │       ├── Profiling
     │       ├── PII findings
-    │       ├── Documents                ← uploaded files + links
-    │       ├── KPIs                     ← KPIs based on this system
-    │       └── Outputs / Files          ← e.g. optional gaps & enhancements report
+    │       ├── Documents                ← the system's files (uploaded, generated, AI generated) + a Suggested tab · links
+    │       └── KPIs                     ← KPIs based on this system
     └── Data Warehouse/
         ├── KPIs/      the KPIs that span systems · Checks (rule-based, scored)
         ├── Staging/   Mappings (source → staging, generated; also its tables) · Checks
@@ -374,7 +373,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 143. As a member, I want to ask questions about uploaded documents (SAD documents, Markdown, DOCX, text-based PDFs) and get answers that cite the document and section, so that I don't have to read everything myself.
 144. As a member, I want to see which tools the assistant used, which queries it ran and what it looked at for each answer, so that I can verify it.
 145. As an editor, I want to ask the assistant to generate files (mapping sheets, DDL, data dictionary, KPI documentation, documentation pages, gaps reports), which are saved to the Workspace's file area, so that deliverables are produced on request.
-146. As an editor, I want to ask the assistant to update an existing file, seeing a diff before it is saved that I accept or reject, so that files evolve without manual editing.
+146. As an editor, I want every file the assistant writes, new or an update of an existing one, to wait in a Suggested tab on Documents until I download it, check it and accept or reject it, so that nothing the AI writes is saved without my approval.
 147. As an editor, I want to ask the assistant to change the design (DW Schema tables and columns, mappings, KPIs, SCD settings, PII hashing), with every change presented as a Change Set, so that nothing changes without my approval.
 148. As an editor, I want to accept all, accept some, or reject the items in a Change Set, so that I stay in control.
 149. As a viewer, I want to ask questions but not run source queries, generate files or propose changes, so that read-only access stays read-only.
@@ -734,8 +733,7 @@ Disabled checks are excluded from the formula and listed separately with their r
 | `evaluate_dw` | read (stores result) | Advisory evaluation of a Layer; allowed for Viewers, blocked in archived Workspaces |
 | `suggest_catalog_entries` | write (job) | Start the data catalog suggestion job for a Source System (§6.19); the member reviews the results in Source schema › Data catalog. Same permissions as starting it there; makes no Change Set, and says so when a run is already going |
 | `find_relationships` | write (job) | Start the Find relationships job (`infer_relationships`, §6.6) for a Source System, the same start as the **Find relationships** button with the same permissions; the result links to Source schema › Relationships › Suggested, where the member accepts or rejects each suggestion. Makes no Change Set, and says so when a run is already going. The AI never accepts or rejects a relationship itself: it reads them with `get_relationships` and gives its view in chat |
-| `generate_file` | write (file) | Create a file (through the exporters for DDL and XLSX; free text for Markdown) |
-| `update_file` | write (file) | Propose a new content for a text file, shown as a diff and saved only when accepted |
+| `generate_file` | write (suggestion) | Suggest a file (through the exporters for DDL and XLSX; free text for Markdown), new or replacing one of the same name. It waits in Documents > Suggested (§6.17); no Change Set, no confirm step |
 
 - **Human in the loop.** Write tools that touch the model never write directly. They create a `ChangeSet` in `pending` state, shown as a diff in the chat. An editor accepts all or some items, which applies them in one transaction and records them in the audit trail. There is no revert (§6.10).
 - **AI privacy** (owner setting, the "AI privacy" tab of the Workspace settings): *metadata* (names, types, keys) is always shared; *profile statistics*, *documents* and *sample rows* (enables `run_source_query`) are three independent opt-ins, all off for a new Workspace, so documents can be shared without profile statistics. They apply to **every model role**: the agent model, the light model and the embedding model. The assistant never receives connection credentials. Protected columns (§6.5) are always masked in sample rows (§6.8) and sent by name and category only. When a Workspace is restricted to internal providers, the restriction also covers every model role and upload-time indexing, so nothing leaves the organisation's network.
@@ -755,7 +753,9 @@ Disabled checks are excluded from the formula and listed separately with their r
 ### 6.17 Files
 
 - Each Source System and the Data Warehouse has a file area for generated and uploaded files, stored in the configured storage backend. A **document** (Epic F) is simply an uploaded file in a Source System's file area that also has extracted text and links to tables or columns; there is one file model, not two. Links (URLs) are a separate, lightweight entity.
-- Files are overwritten in place; there is no file version history. When the assistant updates a file, the user sees a diff and accepts or rejects it before it is saved.
+- Files are overwritten in place; there is no file version history. Every file has an **Origin**: Uploaded, Generated (an export a member ran with a UI button, saved directly) or AI generated (a file accepted from Suggested).
+- **Documents** is the folder of each Source System's files and of the Data Warehouse's; the Data Warehouse's lists every file of the Workspace with its Source (the Source System's name, or Data Warehouse). The Outputs folder no longer exists: generated files live in the file area and show in Documents.
+- **Suggested tab.** Every file the assistant writes (text it writes, and exports it starts: `ddl`, `mapping_sheet`, `data_dictionary`), in chat or in a background job, waits in Suggested; nothing is saved until an owner or editor accepts it. Columns: Action, Name with a one-line note, Source (Data Warehouse page), Type, Size, Suggested (when, and from chat or a background job). The Action is worked out each time rows are read: **Added** (a new file), **Updated** (it replaces the file of that name in that Source, including an Added row whose name was taken since) or **Out of date** (the file it would replace changed or was deleted after the suggestion; it can only be rejected). Any member downloads the suggested file, the only way to check it. Accept saves it (overwriting, no history) and indexes it for search; it shows in Files as AI generated (an updated uploaded file stays Uploaded). Reject deletes the row and remembers nothing. A newer suggestion for the same name in the same Source replaces the pending one. The tab shows a count and an amber dot while anything waits.
 - Text formats (MD, SQL, YAML, CSV, JSON) support in-browser editing. Binary formats (XLSX, DOCX, PDF) can be downloaded and replaced. An exporter-produced XLSX can be regenerated from the current model.
 
 ### 6.18 LLM gateway (pluggable models)

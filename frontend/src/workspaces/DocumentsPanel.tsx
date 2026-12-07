@@ -1,9 +1,11 @@
 "use client";
 
 import { MoreHorizontal, Upload } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 
 import {
+  areaOf,
   areaZipUrl,
   fileDownloadUrl,
   isEditable,
@@ -12,8 +14,11 @@ import {
   useFileText,
   useReplaceFile,
   useSaveFileText,
+  useSuggestedFiles,
   useUploadFile,
+  useWorkspaceFiles,
   type FileArea,
+  type SourcedFile,
   type WorkspaceFile,
 } from "../api/files";
 import { useMembers } from "../api/members";
@@ -39,6 +44,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { toast } from "../components/ui/sonner";
+import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Textarea } from "../components/ui/textarea";
 import {
   Table,
@@ -58,6 +64,8 @@ import {
   monoClasses,
 } from "./parts";
 import { Loading } from "../shell/Loading";
+import { ORIGIN, formatSize, typeLabel } from "./fileLabels";
+import { SuggestedFilesTab } from "./SuggestedFilesTab";
 
 const TEXT_STATUS: Record<string, string> = {
   extracted: "Text extracted",
@@ -74,36 +82,6 @@ const INDEX_STATUS: Record<string, string> = {
   indexed: "Indexed",
   failed: "Failed",
 };
-
-/** Short labels for the MIME types the upload accepts; anything else falls back to its subtype. */
-const TYPE_LABEL: Record<string, string> = {
-  "application/pdf": "PDF",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-    "DOCX",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
-  "text/markdown": "MD",
-  "application/sql": "SQL",
-  "text/x-sql": "SQL",
-  "application/x-yaml": "YAML",
-  "application/yaml": "YAML",
-  "text/yaml": "YAML",
-  "text/csv": "CSV",
-  "application/json": "JSON",
-  "text/plain": "TXT",
-  "image/png": "PNG",
-  "image/jpeg": "JPG",
-  "image/gif": "GIF",
-  "image/webp": "WEBP",
-};
-
-function typeLabel(mime: string): string {
-  const known = TYPE_LABEL[mime];
-  if (known) {
-    return known;
-  }
-  const subtype = mime.split("/")[1] ?? mime;
-  return (subtype.split("+")[0] ?? subtype).replace(/^x-/, "").toUpperCase();
-}
 
 /** The merged Text + Indexing column: the index badge, then one caption line. An indexed
  * file whose passages were not (all) embedded shows a "!" with the reason; with no vector at
@@ -139,16 +117,6 @@ function StatusCell({ file }: { file: WorkspaceFile }) {
       </span>
     </div>
   );
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function TextEditor({
@@ -295,19 +263,21 @@ function RowActions({
 /** One file's row; it owns the replace mutation so its error shows under the name. */
 function FileRow({
   workspaceId,
-  area,
   file,
   author,
   canEdit,
+  showSource,
   onEdit,
 }: {
   workspaceId: string;
-  area: FileArea;
-  file: WorkspaceFile;
+  file: WorkspaceFile & { source?: SourcedFile["source"] };
+  showSource: boolean;
   author: string | null | undefined;
   canEdit: boolean;
   onEdit: () => void;
 }) {
+  // The file's own area, so a change refreshes the lists it appears in.
+  const area = areaOf(file);
   const replace = useReplaceFile(workspaceId, area, file.id);
   const remove = useDeleteFile(workspaceId, area, file.id);
   const [confirming, setConfirming] = useState(false);
@@ -322,6 +292,16 @@ function FileRow({
           {file.name}
         </a>
         {replace.isError && <ErrorText>{replace.error.message}</ErrorText>}
+      </TableCell>
+      {showSource && (
+        <TableCell className="truncate text-muted-foreground">
+          {file.source?.name}
+        </TableCell>
+      )}
+      <TableCell>
+        <Badge variant={(ORIGIN[file.kind] ?? ORIGIN.uploaded!).variant}>
+          {(ORIGIN[file.kind] ?? ORIGIN.uploaded!).label}
+        </Badge>
       </TableCell>
       <TableCell>
         <Badge>{typeLabel(file.mime)}</Badge>
@@ -395,7 +375,21 @@ export function DocumentsPanel({
   /** Keep the title for screen readers only: the breadcrumb already names the page. */
   hideTitle?: boolean;
 }) {
-  const files = useAreaFiles(workspace.id, area);
+  // The Data Warehouse's Documents list every file of the Workspace, with its Source.
+  const wide = area === "data-warehouse";
+  const areaFiles = useAreaFiles(workspace.id, area, !wide);
+  const allFiles = useWorkspaceFiles(workspace.id, wide);
+  const files = wide ? allFiles : areaFiles;
+  const suggestions = useSuggestedFiles(
+    workspace.id,
+    wide ? null : (area as { systemId: string }).systemId,
+  );
+  const searchParams = useSearchParams();
+  // A chat's suggested file links here with `tab=suggested`.
+  const [tab, setTab] = useState<"files" | "suggested">(
+    searchParams.get("tab") === "suggested" ? "suggested" : "files",
+  );
+  const pending = suggestions.data?.length ?? 0;
   const members = useMembers(workspace.id);
   const upload = useUploadFile(workspace.id, area);
   const [editing, setEditing] = useState<string | null>(null);
@@ -405,6 +399,7 @@ export function DocumentsPanel({
     (members.data ?? []).map((m) => [m.user_id, m.display_name]),
   );
   const editedFile = files.data?.find((file) => file.id === editing);
+  const editedArea = editedFile ? areaOf(editedFile) : area;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -429,7 +424,7 @@ export function DocumentsPanel({
         title={<span id="folder-title">{title}</span>}
         hideTitle={hideTitle}
         actions={
-          hasFiles || canEdit ? (
+          tab === "files" && (hasFiles || canEdit) ? (
             <>
               {hasFiles && (
                 <Button asChild>
@@ -452,7 +447,46 @@ export function DocumentsPanel({
           ) : undefined
         }
       />
-      {files.isPending ? (
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(v as "files" | "suggested")}
+      >
+        <TabsList className="px-0">
+          <TabsTrigger
+            value="files"
+            className="flex items-center gap-1.5 text-sm"
+          >
+            Files
+            {files.isSuccess && (
+              <span className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums">
+                {files.data.length}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger
+            value="suggested"
+            className="flex items-center gap-1.5 text-sm"
+          >
+            Suggested
+            {pending > 0 && (
+              <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+            )}
+            {suggestions.isSuccess && (
+              <span className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums">
+                {pending}
+              </span>
+            )}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {tab === "suggested" ? (
+        <SuggestedFilesTab
+          workspaceId={workspace.id}
+          suggestions={suggestions}
+          showSource={wide}
+          canEdit={canEdit}
+        />
+      ) : files.isPending ? (
         <Loading className="p-0" />
       ) : files.isError ? (
         <ErrorText>Could not load the files: {files.error.message}</ErrorText>
@@ -466,6 +500,14 @@ export function DocumentsPanel({
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">Name</TableHead>
+                {wide && (
+                  <TableHead scope="col" className="w-36">
+                    Source
+                  </TableHead>
+                )}
+                <TableHead scope="col" className="w-32">
+                  Origin
+                </TableHead>
                 <TableHead scope="col" className="w-24">
                   Type
                 </TableHead>
@@ -490,7 +532,7 @@ export function DocumentsPanel({
                 <FileRow
                   key={file.id}
                   workspaceId={workspace.id}
-                  area={area}
+                  showSource={wide}
                   file={file}
                   author={file.updated_by && authors.get(file.updated_by)}
                   canEdit={canEdit}
@@ -510,7 +552,7 @@ export function DocumentsPanel({
             <TextEditor
               key={editedFile.id}
               workspaceId={workspace.id}
-              area={area}
+              area={editedArea}
               file={editedFile}
               onClose={() => setEditing(null)}
             />

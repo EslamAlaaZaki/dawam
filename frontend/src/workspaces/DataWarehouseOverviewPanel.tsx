@@ -14,7 +14,7 @@ import { Fragment, type ReactNode } from "react";
 
 import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
 import { useDwTables, type DwTableSummary } from "../api/dwModel";
-import { useAreaFiles } from "../api/files";
+import { useWorkspaceFiles } from "../api/files";
 import { useKpiList } from "../api/kpis";
 import { useCoverage } from "../api/mappings";
 import { useScore } from "../api/score";
@@ -149,7 +149,7 @@ export function DataWarehouseOverviewPanel({
     { systemId: null, workspaceWide: true },
     allows(workspace, "kpi.view_review") ? "all" : "catalog",
   );
-  const files = useAreaFiles(workspace.id, "data-warehouse");
+  const files = useWorkspaceFiles(workspace.id);
 
   const tablesOf = { staging, core, mart };
 
@@ -216,7 +216,7 @@ export function DataWarehouseOverviewPanel({
     },
     {
       folder: "files",
-      name: "Files",
+      name: "Documents",
       icon: Folder,
       text: files.data ? plural(files.data.length, "file", "files") : "",
     },

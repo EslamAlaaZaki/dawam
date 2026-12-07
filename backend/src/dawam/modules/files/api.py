@@ -33,7 +33,8 @@ from dawam.platform.errors import ApiError
 from dawam.platform.pagination import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 
 from .search import DocumentSearchService, Passage, PassageFilters, StageEntry
-from .service import FileService
+from .service import FileService, FileSuggestion
+from .service import SourcedFile as SourcedFileView
 from .service import WorkspaceFile as WorkspaceFileView
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["files"])
@@ -83,7 +84,10 @@ class WorkspaceFile(BaseModel):
     owner_kind: str = Field(description="`source_system` or `data_warehouse`.")
     owner_id: uuid.UUID
     name: str
-    kind: str = Field(description="`uploaded` or `generated`.")
+    kind: str = Field(
+        description="Where it came from: `uploaded`, `generated` (an export a member ran with "
+        "a button) or `ai_generated` (a file accepted from Suggested)."
+    )
     mime: str = Field(description="The type found in the content, not the one the client sent.")
     size: int = Field(description="Bytes.")
     text_status: str = Field(
@@ -131,6 +135,69 @@ class FileSourceOut(BaseModel):
     name: str = Field(description="The Source System's name, or `Data Warehouse`.")
 
 
+class SourcedFile(WorkspaceFile):
+    source: FileSourceOut = Field(description="The file area the file is in.")
+
+
+class SourcedFilePage(BaseModel):
+    items: list[SourcedFile]
+    next_cursor: str | None = Field(description="The `cursor` of the next page; null on the last.")
+
+
+def _sourced(item: SourcedFileView) -> SourcedFile:
+    return SourcedFile(
+        **WorkspaceFile.model_validate(item.file).model_dump(),
+        source=FileSourceOut(kind=item.source.kind, id=item.source.id, name=item.source.name),
+    )
+
+
+class SuggestedFile(BaseModel):
+    id: uuid.UUID
+    source: FileSourceOut = Field(description="The file area the file is suggested for.")
+    name: str
+    mime: str
+    size: int = Field(description="Bytes.")
+    action: str = Field(
+        description="`added` (a new file), `updated` (it replaces the file of that name) or "
+        "`out_of_date` (the file it would replace changed or was deleted after the suggestion; "
+        "it can only be rejected). Worked out again each time the rows are read."
+    )
+    was_new: bool = Field(
+        description="It was suggested as a new file; if `action` is `updated`, a file of "
+        "that name appeared since."
+    )
+    current_kind: str | None = Field(
+        description="The `kind` of the file of the same name now; null if there is none."
+    )
+    current_updated_at: datetime | None
+    origin: str = Field(description="`chat` or `job`: where the Assistant wrote it.")
+    conversation_id: uuid.UUID | None = Field(
+        description="The Assistant conversation it came from, if known."
+    )
+    created_at: datetime
+
+
+class SuggestedFiles(BaseModel):
+    items: list[SuggestedFile]
+
+
+def _suggested(item: FileSuggestion) -> SuggestedFile:
+    return SuggestedFile(
+        id=item.id,
+        source=FileSourceOut(kind=item.source.kind, id=item.source.id, name=item.source.name),
+        name=item.name,
+        mime=item.mime,
+        size=item.size,
+        action=item.action,
+        was_new=item.was_new,
+        current_kind=item.current_kind,
+        current_updated_at=item.current_updated_at,
+        origin=item.origin,
+        conversation_id=item.conversation_id,
+        created_at=item.created_at,
+    )
+
+
 class FoundFile(BaseModel):
     id: uuid.UUID
     path: str = Field(description="The file's name in its area, folders included.")
@@ -175,6 +242,83 @@ def search_workspace_files(
             for m in files.find(user, workspace_id, q, limit=limit)
         ]
     )
+
+
+@router.get("/files", operation_id="listWorkspaceFiles")
+def list_workspace_files(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    files: FileServiceDep,
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
+    cursor: PageCursor = None,
+) -> SourcedFilePage:
+    """The files of every file area, each Source System's and the Data Warehouse's, with
+    the area each is in, by name (any member)."""
+    page = files.list_workspace(user, workspace_id, limit=limit, cursor=cursor)
+    return SourcedFilePage(items=[_sourced(i) for i in page.items], next_cursor=page.next_cursor)
+
+
+@router.get("/files/suggestions", operation_id="listSuggestedFiles")
+def list_suggested_files(
+    workspace_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+) -> SuggestedFiles:
+    """The files the Assistant wrote that wait to be accepted, in every file area, newest
+    first (any member). Nothing is saved until a member accepts one."""
+    return SuggestedFiles(items=[_suggested(s) for s in files.list_suggestions(user, workspace_id)])
+
+
+@router.get("/systems/{system_id}/files/suggestions", operation_id="listSourceSystemSuggestedFiles")
+def list_source_system_suggested_files(
+    workspace_id: uuid.UUID, system_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+) -> SuggestedFiles:
+    """The suggested files of one Source System's file area, newest first (any member)."""
+    return SuggestedFiles(
+        items=[_suggested(s) for s in files.list_suggestions(user, workspace_id, system_id)]
+    )
+
+
+@router.get(
+    "/files/suggestions/{suggestion_id}/download",
+    operation_id="downloadSuggestedFile",
+    response_class=Response,
+    responses={200: {"content": {"application/octet-stream": {}}, "description": "The file."}},
+)
+def download_suggested_file(
+    workspace_id: uuid.UUID, suggestion_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+) -> Response:
+    """A suggested file's content (any member), always as an attachment: the way to check
+    it before accepting."""
+    content = files.suggested_file(user, workspace_id, suggestion_id)
+    return Response(
+        content.data,
+        media_type=content.mime,
+        headers={
+            "Content-Disposition": _attachment(content.name),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/files/suggestions/{suggestion_id}/accept", operation_id="acceptSuggestedFile")
+def accept_suggested_file(
+    workspace_id: uuid.UUID, suggestion_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+) -> WorkspaceFile:
+    """Save a suggested file (owners and editors): it overwrites the file of that name with
+    no history and is indexed for search. 409 `suggestion_out_of_date` for one that can only
+    be rejected."""
+    return _out(files.accept_suggestion(user, workspace_id, suggestion_id))
+
+
+@router.delete(
+    "/files/suggestions/{suggestion_id}", operation_id="rejectSuggestedFile", status_code=204
+)
+def reject_suggested_file(
+    workspace_id: uuid.UUID, suggestion_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+) -> Response:
+    """Delete a suggested file (owners and editors); nothing is remembered."""
+    files.reject_suggestion(user, workspace_id, suggestion_id)
+    return Response(status_code=204)
 
 
 @router.get("/systems/{system_id}/files", operation_id="listSourceSystemFiles")

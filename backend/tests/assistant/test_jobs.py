@@ -1,9 +1,9 @@
 """Long assistant tasks as background jobs (spec §6.16, story 153).
 
 The chat hands a request to a job (``start_job``); the job runs the same agent loop as the
-member with a higher tool-call cap and reports progress; what it proposes is a Change Set of
-its own, as in the chat. Budget exhaustion, a provider failure or cancellation abort it, log
-kept.
+member with a higher tool-call cap and reports progress; the files it writes wait in
+Documents > Suggested, as in the chat. Budget exhaustion, a provider failure or cancellation
+abort it, log kept.
 Jobs run inline in tests, so the fake model is asked for the chat's turn, then the job's,
 then the chat's answer.
 """
@@ -64,6 +64,14 @@ def change_sets(roles: RoleClients) -> list[dict[str, Any]]:
     return response.json()["items"]
 
 
+def suggested_files(roles: RoleClients) -> list[dict[str, Any]]:
+    """The files waiting in the Documents Suggested tab (what a job's file writes become)."""
+    url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions"
+    response = roles.client("owner").get(url)
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
 def job_service(app, services) -> JobService:
     return JobService(app.state.engine, runner=services.jobs, clock=services.clock)
 
@@ -86,31 +94,20 @@ def submit(
     )
 
 
-def propose(key: str, file_id: str, *, valid: bool = True):
-    """An ``update_file`` call that proposes a new text for the file (``key`` is its call id);
-    an invalid one leaves out the text, so its arguments are refused."""
+def propose(key: str, *, valid: bool = True):
+    """A ``generate_file`` call that writes a text file (``key`` is its call id); an invalid
+    one leaves out the name, so it fails."""
+    text = "# Notes\n\nnew\n"
     if not valid:
-        return tool("update_file", key, file_id=file_id)
-    return tool("update_file", key, file_id=file_id, content="# Notes\n\nnew\n")
+        return tool("generate_file", key, content=text)
+    return tool("generate_file", key, name="notes.md", content=text)
 
 
-def staged(roles: RoleClients) -> str:
-    """A Data Warehouse with a text file in its file area, so a job can propose a new text
-    for it: the file's id."""
-    owner = roles.client("owner")
+def staged(roles: RoleClients) -> None:
+    """A Data Warehouse, so a job can suggest a file for its file area."""
     dw = f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse"
-    created = owner.post(dw, json={"target_platform": "postgresql"})
+    created = roles.client("owner").post(dw, json={"target_platform": "postgresql"})
     assert created.status_code == 201, created.text
-    response = owner.post(
-        f"{dw}/files", files={"file": ("notes.md", b"# Notes\n\nold\n", "text/markdown")}
-    )
-    assert response.status_code in (200, 201), response.text
-    return response.json()["id"]
-
-
-def pending(change_set: dict[str, Any]) -> bool:
-    """Every item of the Change Set waits for the member."""
-    return set(change_set["item_counts"]) == {"pending"}
 
 
 # -- handing a request to a job ------------------------------------------------------------
@@ -173,10 +170,10 @@ def test_a_job_has_a_higher_tool_call_cap_than_the_chat(app, services, roles, mo
     assert job.log.count("get_object skipped") == 1
 
 
-# -- Change Sets ------------------------------------------------------------------------
+# -- Suggested files ------------------------------------------------------------------------
 
 
-def test_a_job_without_proposals_creates_no_change_set(roles, model, fake_llm):
+def test_a_job_without_file_writes_suggests_nothing(roles, model, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Look", task="Look around"),)),
         Reply(text="Nothing to change."),
@@ -186,14 +183,14 @@ def test_a_job_without_proposals_creates_no_change_set(roles, model, fake_llm):
 
     ask(owner, roles, conversation(owner, roles), "Look")
 
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
     assert jobs_of(roles)[0]["status"] == "succeeded"
 
 
 # -- abort paths ---------------------------------------------------------------------------
 
 
-def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
+def test_a_provider_failure_aborts_the_job_with_nothing_suggested_and_keeps_the_log(
     roles, model, fake_llm
 ):
     kpi = add_kpi(roles)
@@ -212,7 +209,7 @@ def test_a_provider_failure_aborts_the_job_with_no_change_set_and_keeps_the_log(
     assert job["status"] == "failed"
     assert job["error"] == "The provider refused the API key."
     assert "get_object ok" in job["log"]  # the log is kept
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job failed")]
     assert "The provider refused the API key." in report
@@ -228,7 +225,7 @@ def test_a_spent_budget_aborts_the_job(app, services, roles, model, fake_llm, ad
     job = submit(app, services, roles)
 
     assert job.status == "failed" and "budget" in (job.error or "")
-    assert fake_llm.calls == [] and change_sets(roles) == []
+    assert fake_llm.calls == [] and suggested_files(roles) == []
 
 
 def test_no_assigned_model_aborts_the_job(app, services, roles, fake_llm):
@@ -250,7 +247,7 @@ class _CancellingAdapter(FakeAdapter):
         yield from super().chat(model, messages, tools, stream, json_schema)
 
 
-def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, model):
+def test_cancelling_a_job_aborts_it_with_nothing_suggested(app, services, roles, model):
     kpi = add_kpi(roles)
     owner = roles.user("owner")
     service = job_service(app, services)
@@ -270,14 +267,14 @@ def test_cancelling_a_job_aborts_it_with_no_change_set(app, services, roles, mod
     [job] = jobs_of(roles)
     assert job["status"] == "cancelled"
     assert "get_object ok" in job["log"]
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
 
 
 def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
-    file = staged(roles)
+    staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose("a", file),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="Refused."),
         Reply(text="Started."),
     )
@@ -285,18 +282,18 @@ def test_a_job_started_by_a_viewer_cannot_generate(roles, model, fake_llm):
 
     ask(viewer, roles, conversation(viewer, roles), "Describe")
 
-    assert change_sets(roles) == []
-    assert "update_file refused" in jobs_of(roles, "viewer")[0]["log"]
+    assert suggested_files(roles) == []
+    assert "generate_file refused" in jobs_of(roles, "viewer")[0]["log"]
 
 
-def test_a_bad_proposal_is_reported_to_the_model_and_the_good_one_still_makes_a_change_set(
+def test_a_bad_file_write_is_reported_to_the_model_and_the_good_one_is_suggested(
     roles, model, fake_llm
 ):
-    file = staged(roles)
+    staged(roles)
     fake_llm.script(
         Reply(tool_calls=(tool("start_job", title="Describe", task="Describe tables"),)),
-        Reply(tool_calls=(propose("bad", file, valid=False),)),
-        Reply(tool_calls=(propose("good", file),)),
+        Reply(tool_calls=(propose("bad", valid=False),)),
+        Reply(tool_calls=(propose("good"),)),
         Reply(text="Proposed."),
         Reply(text="Started."),
     )
@@ -304,10 +301,10 @@ def test_a_bad_proposal_is_reported_to_the_model_and_the_good_one_still_makes_a_
 
     ask(owner, roles, conversation(owner, roles), "Describe")
 
-    [created] = change_sets(roles)
-    assert pending(created)
+    [created] = suggested_files(roles)
+    assert (created["name"], created["origin"]) == ("notes.md", "job")
     assert jobs_of(roles)[0]["status"] == "succeeded"
-    assert "update_file error" in jobs_of(roles)[0]["log"]
+    assert "generate_file error" in jobs_of(roles)[0]["log"]
 
 
 def test_a_job_aborts_when_its_requester_is_no_longer_a_member(
@@ -337,7 +334,7 @@ def test_a_job_aborts_when_its_requester_is_no_longer_a_member(
     )
 
     assert job.status == "failed" and fake_llm.calls == []
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
 
 
 # -- resuming after the worker died -------------------------------------------------------
@@ -364,10 +361,10 @@ class _DyingAdapter(FakeAdapter):
 def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
     app, services, roles, model
 ):
-    file = staged(roles)
+    staged(roles)
     kpi = add_kpi(roles)
     adapter = _DyingAdapter(at=3).script(
-        Reply(tool_calls=(propose("a", file),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(tool_calls=(tool("get_object", "c2", kind="kpi", id=kpi),)),
         Reply(tool_calls=(tool("get_object", "c3", kind="kpi", id=kpi),)),  # after the restart
         Reply(text="Described both."),
@@ -386,12 +383,12 @@ def test_a_job_whose_worker_died_resumes_without_repeating_finished_tool_calls(
 
     [resumed] = jobs_of(roles)
     assert resumed["id"] == str(job.id) and resumed["status"] == "succeeded"
-    assert resumed["log"].count("update_file ok") == 1  # not run again
+    assert resumed["log"].count("generate_file ok") == 1  # not run again
     assert resumed["log"].count("get_object ok") == 2
     sent = adapter.calls[-2].messages  # the first model call after the restart
     assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
-    [created] = change_sets(roles)
-    assert pending(created)  # the proposal made before it died
+    [created] = suggested_files(roles)
+    assert created["name"] == "notes.md"  # the file written before it died
 
 
 def test_a_job_checkpoint_is_stored_redacted(app, services, roles, model):
@@ -447,7 +444,7 @@ def test_a_job_pauses_to_ask_the_member_and_resumes_with_the_answer(
     assert "Asked the member" in paused["log"]
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     assert any("waiting for your answer: Which KPIs matter?" in m["content"] for m in messages)
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
 
     response = answer_job(roles, job.id, "  The revenue ones.  ")
 
@@ -530,7 +527,7 @@ def test_an_unanswered_job_can_be_cancelled(app, services, roles, model, fake_ll
     [cancelled] = jobs_of(roles)
     assert cancelled["status"] == "cancelled" and cancelled["question"] is None
     assert answer_job(roles, job.id).status_code == 409
-    assert change_sets(roles) == []
+    assert suggested_files(roles) == []
 
 
 def test_a_paused_job_can_be_answered_from_the_worker_queue(app, services, roles, model, fake_llm):
@@ -666,9 +663,9 @@ def test_a_resumed_job_keeps_the_plan_it_wrote(app, services, roles, model):
 def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
     app, services, roles, model, fake_llm
 ):
-    file = staged(roles)
+    staged(roles)
     fake_llm.script(
-        Reply(tool_calls=(propose("a", file),)),
+        Reply(tool_calls=(propose("a"),)),
         Reply(text="Described the table."),
     )
 
@@ -678,7 +675,7 @@ def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
 
     assert job.status == "succeeded"
     assert job.log.count("run_validation") == 1 and job.log.count("get_score") == 1
-    assert job.log.index("update_file") < job.log.index("run_validation")
+    assert job.log.index("generate_file") < job.log.index("run_validation")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
     assert "Verification: Current warehouse: validation" in report

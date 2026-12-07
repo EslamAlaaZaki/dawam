@@ -1,6 +1,6 @@
-"""Assistant file generation and updates (spec stories 145, 146): ``generate_file`` saves
-exporter output (DDL, XLSX) or free text in a file area; ``update_file`` proposes a new text as
-a Change Set that changes the file only once accepted. The model is the scripted fake."""
+"""Files the Assistant writes become Suggested files (spec stories 145, 146): ``generate_file``
+suggests exporter output (DDL, XLSX) or free text for a file area, and nothing is saved until an
+owner or editor accepts it. The model is the scripted fake."""
 
 from __future__ import annotations
 
@@ -31,53 +31,84 @@ def area_files(roles: RoleClients) -> list[dict[str, Any]]:
     return response.json()["items"]
 
 
+def suggestions(roles: RoleClients, role: str = "owner") -> list[dict[str, Any]]:
+    response = roles.client(role).get(f"{base(roles)}/files/suggestions")
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def suggested_text(roles: RoleClients, suggestion: dict[str, Any], role: str = "viewer") -> str:
+    response = roles.client(role).get(
+        f"{base(roles)}/files/suggestions/{suggestion['id']}/download"
+    )
+    assert response.status_code == 200, response.text
+    return response.text
+
+
 def text_of(roles: RoleClients, file: dict[str, Any]) -> str:
     response = roles.client("owner").get(f"{base(roles)}/files/{file['id']}/content")
     assert response.status_code == 200, response.text
     return response.json()["content"]
 
 
-def a_file(roles: RoleClients, text: str = "# Notes\n\nold\n") -> dict[str, Any]:
+def upload(roles: RoleClients, text: str = "# Notes\n\nold\n", name: str = "notes.md"):
     response = roles.client("owner").post(
         f"{base(roles)}/data-warehouse/files",
-        files={"file": ("notes.md", text.encode(), "text/markdown")},
+        files={"file": (name, text.encode(), "text/markdown")},
     )
     assert response.status_code in (200, 201), response.text
     return response.json()
 
 
-def change_set_ids(roles: RoleClients) -> list[str]:
-    listing = roles.client("editor").get(f"{base(roles)}/change-sets").json()
-    return [c["id"] for c in listing["items"]]
+def suggest(roles, fake_llm, role: str = "editor", **arguments: Any):
+    """Have the model call ``generate_file``; the tool call's status."""
+    status, _ = use(roles, fake_llm, "generate_file", role, **arguments)
+    return status
 
 
-def decide(roles: RoleClients, change_set: str, verb: str):
-    return roles.client("editor").post(f"{base(roles)}/change-sets/{change_set}/{verb}", json={})
+def accept(roles: RoleClients, suggestion: dict[str, Any], role: str = "editor"):
+    return roles.client(role).post(f"{base(roles)}/files/suggestions/{suggestion['id']}/accept")
 
 
-# -- generate_file ---------------------------------------------------------------------------
+def reject(roles: RoleClients, suggestion: dict[str, Any], role: str = "editor"):
+    return roles.client(role).delete(f"{base(roles)}/files/suggestions/{suggestion['id']}")
 
 
-def test_ddl_is_saved_to_the_warehouse_area_through_the_exporter(roles, model, modelled, fake_llm):
-    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
+# -- generate_file suggests ------------------------------------------------------------------
+
+
+def test_ddl_is_suggested_for_the_warehouse_through_the_exporter(roles, model, modelled, fake_llm):
+    status, seen = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
 
     assert status == "ok"
-    [saved] = area_files(roles)
-    assert (saved["name"], saved["kind"]) == ("ddl-data-warehouse.sql", "generated")
+    assert payload(seen)["status"] == "suggested"
+    assert area_files(roles) == []  # nothing is saved until a member accepts
+    [pending] = suggestions(roles)
+    assert (pending["name"], pending["action"], pending["origin"]) == (
+        "ddl-data-warehouse.sql",
+        "added",
+        "chat",
+    )
+    assert pending["source"]["kind"] == "data_warehouse"
     exported = roles.client("viewer").get(f"{base(roles)}/data-warehouse/ddl").text
-    assert text_of(roles, saved) == exported
+    assert suggested_text(roles, pending) == exported
 
 
-def test_the_mapping_sheet_is_saved_as_the_exporters_xlsx(roles, model, warehouse, fake_llm):
-    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="mapping_sheet")
+def test_the_mapping_sheet_is_suggested_as_the_exporters_xlsx(roles, model, warehouse, fake_llm):
+    assert suggest(roles, fake_llm, kind="mapping_sheet") == "ok"
 
-    assert status == "ok"
-    saved = next(f for f in area_files(roles) if f["name"].endswith(".xlsx"))
-    data = roles.client("viewer").get(f"{base(roles)}/files/{saved['id']}/download").content
+    [pending] = suggestions(roles)
+    data = (
+        roles.client("viewer")
+        .get(f"{base(roles)}/files/suggestions/{pending['id']}/download")
+        .content
+    )
     assert "Mapping" in load_workbook(io.BytesIO(data)).sheetnames
 
 
-def test_free_text_goes_to_the_warehouse_area_without_a_system(roles, model, warehouse, fake_llm):
+def test_free_text_is_suggested_for_the_warehouse_without_a_system(
+    roles, model, warehouse, fake_llm
+):
     # `use` takes a tool name as `name`, so the call is scripted here.
     call = test_chat.tool("generate_file", name="kpi-docs.md", content="# KPIs\n")
     fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
@@ -86,118 +117,216 @@ def test_free_text_goes_to_the_warehouse_area_without_a_system(roles, model, war
 
     [(_, shown)] = [e for e in events if e[0] == "tool"]
     assert shown["status"] == "ok"
-    [saved] = area_files(roles)
-    assert text_of(roles, saved) == "# KPIs\n"
-
-
-def test_regenerating_an_export_asks_before_overwriting(roles, model, modelled, fake_llm):
-    use(roles, fake_llm, "generate_file", "editor", kind="ddl")
-
-    _, seen = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
-
-    assert payload(seen)["status"] in ("unchanged", "needs_confirmation")
-
-
-def test_a_viewer_cannot_generate_a_file(roles, model, modelled, fake_llm):
-    status, _ = use(roles, fake_llm, "generate_file", "viewer", kind="ddl")
-
-    assert status == "refused"
+    [pending] = suggestions(roles)
+    assert suggested_text(roles, pending) == "# KPIs\n"
     assert area_files(roles) == []
 
 
-# -- update_file -----------------------------------------------------------------------------
+def test_text_for_a_system_is_listed_on_that_systems_page_only(roles, model, warehouse, fake_llm):
+    system = test_chat.add_system(roles)
+    call = test_chat.tool("generate_file", system_id=system, name="gaps.md", content="# Gaps\n")
+    fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
+    editor = roles.client("editor")
+    test_chat.ask(editor, roles, test_chat.conversation(editor, roles), "Write")
+
+    own = editor.get(f"{base(roles)}/systems/{system}/files/suggestions").json()["items"]
+    other = editor.get(f"{base(roles)}/data-warehouse/files").json()["items"]
+
+    assert [(s["name"], s["source"]["kind"]) for s in own] == [("gaps.md", "source_system")]
+    assert [s["name"] for s in suggestions(roles)] == ["gaps.md"]  # the whole-Workspace list
+    assert other == []
 
 
-def test_an_update_is_a_change_set_with_a_diff_and_the_file_is_unchanged(
+def test_a_path_in_the_name_is_cut_to_the_file_name(roles, model, warehouse, fake_llm):
+    call = test_chat.tool("generate_file", name="reports/report.md", content="x\n")
+    fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
+    editor = roles.client("editor")
+    test_chat.ask(editor, roles, test_chat.conversation(editor, roles), "Write")
+
+    assert [s["name"] for s in suggestions(roles)] == ["report.md"]
+
+
+def test_a_viewer_cannot_generate_a_file(roles, model, modelled, fake_llm):
+    assert suggest(roles, fake_llm, "viewer", kind="ddl") == "refused"
+
+    assert suggestions(roles) == []
+
+
+# -- Added, Updated and Out of date ----------------------------------------------------------
+
+
+def write(roles, fake_llm, text: str = "# Notes\n\nnew\n", name: str = "notes.md") -> None:
+    call = test_chat.tool("generate_file", name=name, content=text)
+    fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
+    editor = roles.client("editor")
+    test_chat.ask(editor, roles, test_chat.conversation(editor, roles), "Write")
+
+
+def test_a_new_name_is_added_and_an_existing_one_is_updated(roles, model, warehouse, fake_llm):
+    upload(roles)
+    write(roles, fake_llm, name="notes.md")
+    write(roles, fake_llm, name="fresh.md")
+
+    by_name = {s["name"]: s for s in suggestions(roles)}
+
+    assert by_name["notes.md"]["action"] == "updated" and not by_name["notes.md"]["was_new"]
+    assert by_name["notes.md"]["current_kind"] == "uploaded"
+    assert by_name["fresh.md"]["action"] == "added" and by_name["fresh.md"]["was_new"]
+
+
+def test_an_added_row_becomes_updated_when_its_name_is_taken_since(
     roles, model, warehouse, fake_llm
 ):
-    file = a_file(roles)
+    write(roles, fake_llm)
+    [pending] = suggestions(roles)
+    assert pending["action"] == "added"
 
-    status, seen = use(
-        roles, fake_llm, "update_file", "editor", file_id=file["id"], content="# Notes\n\nnew\n"
-    )
+    upload(roles, "# Notes\n\nsomeone else\n")
 
-    assert status == "ok"
-    body = payload(seen)
-    assert body["status"] == "proposed" and "+new" in body["diff"] and "-old" in body["diff"]
-    assert text_of(roles, file) == "# Notes\n\nold\n"
-    [proposed] = roles.client("editor").get(f"{base(roles)}/change-sets").json()["items"]
-    assert proposed["origin"] == "ai" and proposed["status"] == "pending"
+    [pending] = suggestions(roles)
+    assert pending["action"] == "updated"
+    assert accept(roles, pending).status_code == 200
+    assert text_of(roles, area_files(roles)[0]) == "# Notes\n\nnew\n"
 
 
-def test_accepting_saves_the_new_text(roles, model, warehouse, fake_llm):
-    file = a_file(roles)
-    use(roles, fake_llm, "update_file", "editor", file_id=file["id"], content="# Notes\n\nnew\n")
-    [change_set] = change_set_ids(roles)
-
-    accepted = decide(roles, change_set, "accept")
-
-    assert accepted.status_code == 200, accepted.text
-    assert text_of(roles, file) == "# Notes\n\nnew\n"
-
-
-def test_rejecting_leaves_the_file_as_it_was(roles, model, warehouse, fake_llm):
-    file = a_file(roles)
-    use(roles, fake_llm, "update_file", "editor", file_id=file["id"], content="# Notes\n\nnew\n")
-    [change_set] = change_set_ids(roles)
-
-    rejected = decide(roles, change_set, "reject")
-
-    assert rejected.status_code == 200, rejected.text
-    assert text_of(roles, file) == "# Notes\n\nold\n"
-
-
-def test_an_edit_made_after_the_proposal_makes_it_stale(roles, model, warehouse, fake_llm):
-    file = a_file(roles)
-    use(roles, fake_llm, "update_file", "editor", file_id=file["id"], content="# Notes\n\nnew\n")
-    [change_set] = change_set_ids(roles)
+def test_an_update_is_out_of_date_once_the_file_was_edited_and_can_only_be_rejected(
+    roles, model, warehouse, fake_llm
+):
+    file = upload(roles)
+    write(roles, fake_llm)
     edited = roles.client("editor").put(
         f"{base(roles)}/files/{file['id']}/content", json={"content": "# Notes\n\nmine\n"}
     )
     assert edited.status_code == 200, edited.text
 
-    accepted = decide(roles, change_set, "accept")
-
-    assert accepted.status_code == 200, accepted.text
-    assert [s["reason"] for s in accepted.json()["skipped"]] == ["stale"]
+    [pending] = suggestions(roles)
+    assert pending["action"] == "out_of_date"
+    refused = accept(roles, pending)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "suggestion_out_of_date"
     assert text_of(roles, file) == "# Notes\n\nmine\n"
+    assert reject(roles, pending).status_code == 204
+    assert suggestions(roles) == []
 
 
-def test_a_viewer_cannot_update_a_file(roles, model, warehouse, fake_llm):
-    file = a_file(roles)
+def test_an_update_is_out_of_date_once_the_file_was_deleted(roles, model, warehouse, fake_llm):
+    file = upload(roles)
+    write(roles, fake_llm)
+    assert roles.client("editor").delete(f"{base(roles)}/files/{file['id']}").status_code == 204
 
-    status, _ = use(
-        roles, fake_llm, "update_file", "viewer", file_id=file["id"], content="# Notes\n\nnew\n"
-    )
+    [pending] = suggestions(roles)
 
-    assert status == "refused"
-    assert change_set_ids(roles) == []
-    assert text_of(roles, file) == "# Notes\n\nold\n"
-
-
-def test_a_binary_file_cannot_be_updated(roles, model, warehouse, fake_llm):
-    use(roles, fake_llm, "generate_file", "editor", kind="mapping_sheet")
-    sheet = next(f for f in area_files(roles) if f["name"].endswith(".xlsx"))
-
-    status, _ = use(roles, fake_llm, "update_file", "editor", file_id=sheet["id"], content="x")
-
-    assert status == "error"
+    assert pending["action"] == "out_of_date"
+    assert accept(roles, pending).status_code == 409
 
 
-def test_an_accepted_update_is_searchable_and_credits_the_accepting_user(
+# -- accept and reject -----------------------------------------------------------------------
+
+
+def test_accepting_saves_a_new_file_as_ai_generated_and_makes_it_searchable(
     roles, model, warehouse, fake_llm
 ):
-    file = a_file(roles, "# Notes\n\nold wording\n")
-    new = "# Notes\n\nzebracrossing\n"
-    use(roles, fake_llm, "update_file", "editor", file_id=file["id"], content=new)
-    [change_set] = change_set_ids(roles)
+    write(roles, fake_llm, "# Notes\n\nzebracrossing\n")
+    [pending] = suggestions(roles)
 
-    assert decide(roles, change_set, "accept").status_code == 200
+    accepted = accept(roles, pending)
 
+    assert accepted.status_code == 200, accepted.text
+    [saved] = area_files(roles)
+    assert (saved["name"], saved["kind"]) == ("notes.md", "ai_generated")
+    assert saved["updated_by"] == str(roles.user("editor").id)
+    assert text_of(roles, saved) == "# Notes\n\nzebracrossing\n"
+    assert suggestions(roles) == []
     found = roles.client("viewer").get(
         f"{base(roles)}/documents/search", params={"q": "zebracrossing"}
     )
     assert found.status_code == 200, found.text
-    assert any(p["file_id"] == file["id"] for p in found.json()["items"])
-    updated = next(f for f in area_files(roles) if f["id"] == file["id"])
-    assert updated["updated_by"] == str(roles.user("editor").id)
+    assert any(p["file_id"] == saved["id"] for p in found.json()["items"])
+
+
+def test_accepting_an_update_overwrites_and_an_uploaded_file_stays_uploaded(
+    roles, model, warehouse, fake_llm
+):
+    file = upload(roles)
+    write(roles, fake_llm)
+    [pending] = suggestions(roles)
+
+    assert accept(roles, pending).status_code == 200
+
+    [saved] = area_files(roles)
+    assert (saved["id"], saved["kind"]) == (file["id"], "uploaded")
+    assert text_of(roles, saved) == "# Notes\n\nnew\n"
+
+
+def test_accepting_an_update_of_a_generated_file_makes_it_ai_generated(
+    roles, model, modelled, fake_llm
+):
+    saved = roles.client("owner").post(f"{base(roles)}/data-warehouse/files/ddl")
+    assert saved.status_code == 201, saved.text
+    write(roles, fake_llm, "-- new ddl\n", name="ddl-data-warehouse.sql")
+    [pending] = suggestions(roles)
+    assert pending["action"] == "updated" and pending["current_kind"] == "generated"
+
+    assert accept(roles, pending).status_code == 200
+
+    [ddl] = [f for f in area_files(roles) if f["name"] == "ddl-data-warehouse.sql"]
+    assert ddl["kind"] == "ai_generated"
+
+
+def test_rejecting_deletes_the_row_and_saves_nothing(roles, model, warehouse, fake_llm):
+    file = upload(roles)
+    write(roles, fake_llm)
+    [pending] = suggestions(roles)
+
+    assert reject(roles, pending).status_code == 204
+
+    assert suggestions(roles) == []
+    assert text_of(roles, file) == "# Notes\n\nold\n"
+    write(roles, fake_llm)  # nothing is remembered: the Assistant may suggest it again
+    assert len(suggestions(roles)) == 1
+
+
+def test_a_newer_suggestion_replaces_the_pending_one_for_the_same_file(
+    roles, model, warehouse, fake_llm
+):
+    write(roles, fake_llm, "# Notes\n\nfirst\n")
+    write(roles, fake_llm, "# Notes\n\nsecond\n")
+
+    [pending] = suggestions(roles)
+
+    assert suggested_text(roles, pending) == "# Notes\n\nsecond\n"
+
+
+# -- who may decide --------------------------------------------------------------------------
+
+
+def test_a_viewer_sees_and_downloads_suggestions_but_cannot_decide(
+    roles, model, warehouse, fake_llm
+):
+    write(roles, fake_llm)
+    [pending] = suggestions(roles, "viewer")
+
+    assert suggested_text(roles, pending, "viewer") == "# Notes\n\nnew\n"
+    assert accept(roles, pending, "viewer").status_code == 403
+    assert reject(roles, pending, "viewer").status_code == 403
+    assert len(suggestions(roles)) == 1 and area_files(roles) == []
+
+
+def test_an_owner_can_accept_and_a_suggestion_of_another_workspace_is_not_found(
+    roles, model, warehouse, fake_llm
+):
+    write(roles, fake_llm)
+    [pending] = suggestions(roles)
+
+    assert accept(roles, pending, "owner").status_code == 200
+    assert accept(roles, pending, "owner").status_code == 404  # gone once accepted
+
+
+def test_the_whole_workspace_list_carries_each_files_area(roles, model, warehouse, fake_llm):
+    upload(roles)
+
+    page = roles.client("viewer").get(f"{base(roles)}/files").json()
+
+    [item] = page["items"]
+    assert item["name"] == "notes.md" and item["kind"] == "uploaded"
+    assert item["source"]["kind"] == "data_warehouse" and item["source"]["name"] == "Data Warehouse"
