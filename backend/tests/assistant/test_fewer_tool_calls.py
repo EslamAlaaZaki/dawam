@@ -425,7 +425,16 @@ def test_get_schema_is_open_to_a_viewer_and_keeps_protected_columns_to_name_and_
 
 
 def test_get_schema_does_not_find_another_workspaces_system(roles, model, fake_llm, source):
-    status, seen = use(roles, fake_llm, "get_schema", system_id=str(uuid.uuid4()))
+    stranger = roles.client("non_member")
+    other = stranger.post(
+        "/api/v1/workspaces", json={"name": "Other", "agent_model_id": model["id"]}
+    ).json()
+    theirs = stranger.post(
+        f"/api/v1/workspaces/{other['id']}/systems", json={"name": "Theirs", "code": "thr"}
+    )
+    assert theirs.status_code == 201, theirs.text
+
+    status, seen = use(roles, fake_llm, "get_schema", system_id=theirs.json()["id"])
 
     assert status == "error" and "not found" in seen
 
