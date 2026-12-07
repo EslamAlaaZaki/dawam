@@ -79,6 +79,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Suggestion blobs in storage are left orphaned; acceptable for a downgrade.
     op.drop_table("file_suggestions")
     op.execute("UPDATE workspace_files SET kind = 'generated' WHERE kind = 'ai_generated'")
     op.drop_constraint(op.f("ck_workspace_files_kind"), "workspace_files", type_="check")

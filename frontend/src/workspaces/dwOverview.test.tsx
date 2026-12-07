@@ -200,7 +200,7 @@ function backend(warehouse: object = WAREHOUSE) {
           rejected_rule_suggestions: [],
           next_cursor: null,
         });
-      case `GET ${API}/data-warehouse/files`:
+      case `GET ${API}/files`:
         return json({
           items: [{ id: "f1", name: "a.sql", mime: "application/sql", index_status: "indexed" }],
           next_cursor: null,

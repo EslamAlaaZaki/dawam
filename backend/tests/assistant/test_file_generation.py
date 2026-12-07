@@ -138,7 +138,7 @@ def test_text_for_a_system_is_listed_on_that_systems_page_only(roles, model, war
 
 
 def test_a_path_in_the_name_is_cut_to_the_file_name(roles, model, warehouse, fake_llm):
-    call = test_chat.tool("generate_file", name="Outputs/report.md", content="x\n")
+    call = test_chat.tool("generate_file", name="reports/report.md", content="x\n")
     fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
     editor = roles.client("editor")
     test_chat.ask(editor, roles, test_chat.conversation(editor, roles), "Write")

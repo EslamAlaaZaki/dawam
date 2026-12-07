@@ -401,7 +401,7 @@ class _ListChangeSets(BaseModel):
     origin: str | None = Field(
         default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
     )
-    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `file`.")
+    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `kpi`.")
     this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
     since: datetime | None = Field(default=None, description="Only those created at or after this.")
     with_items: bool = Field(

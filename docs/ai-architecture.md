@@ -504,9 +504,9 @@ flowchart TD
 
 - A `ToolContext` per run holds the user, Workspace, services, data-sharing policy, a **source-query time budget** (default 120 s per run), proposal collection for jobs, and the run's count-query evidence.
 
-### 6.2 The tool catalogue (43 tools)
+### 6.2 The tool catalogue (42 tools)
 
-There are 43 tools: 41 offered in chat and 2 only in jobs (`reindex_documents`, `ask_member`). Per-system name search and lineage are folded into `search_workspace` (`system_id`) and `explore_graph` (`direction`) (#668); `reindex_documents` is not offered in chat.
+There are 42 tools: 40 offered in chat and 2 only in jobs (`reindex_documents`, `ask_member`). Per-system name search and lineage are folded into `search_workspace` (`system_id`) and `explore_graph` (`direction`) (#668); `reindex_documents` is not offered in chat.
 
 **Read: catalog, profiling, lineage, scoring**
 
@@ -716,7 +716,7 @@ Uploading a file stores its bytes and queues an `index_document` background job;
 
 ```mermaid
 flowchart TD
-    U["Upload, or an accepted file Change Set"] --> D{"Type from the bytes<br/>matches the extension<br/>and is on the allow-list?"}
+    U["Upload, or an accepted suggested file"] --> D{"Type from the bytes<br/>matches the extension<br/>and is on the allow-list?"}
     D -->|no| REJ(["422: not allowed"])
     D -->|yes| Q["Store the bytes, queue the<br/>index_document job: status queued"]
     Q --> T{"File type<br/>(status extracting)"}
