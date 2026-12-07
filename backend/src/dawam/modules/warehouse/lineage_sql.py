@@ -357,13 +357,6 @@ def rename_in_branch(
     return result
 
 
-def expression_reads(sql: str, platform: str, names: Renames) -> bool:
-    """Whether a mapping expression names one of the tables or columns in ``names`` (the
-    new names are ignored)."""
-    tree = _parsed("SELECT " + sql, platform)
-    return tree is not None and bool(_edits(tree, names, platform))
-
-
 def branch_reads(parts: dict[str, str | None], platform: str, names: Renames) -> bool:
     """Whether a branch's SQL parts name one of the tables or columns in ``names``."""
     text = " ".join(

@@ -1401,19 +1401,6 @@ describe("explaining and fixing a failed check", () => {
       },
     });
   });
-
-  it("offers an editor Explain, and no Fix impacts (gone: edits apply downstream at once)", async () => {
-    renderApp(
-      withChecks(["assistant.ask", "change_set.review", "workspace.view"]),
-      `${PATH}?folder=dw/core/checks`,
-    );
-    await openAssistant();
-
-    expect(
-      await screen.findByRole("button", { name: "Explain" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
-  });
 });
 
 const BIG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

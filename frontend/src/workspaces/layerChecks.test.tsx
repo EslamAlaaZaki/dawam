@@ -486,7 +486,7 @@ describe("the results", () => {
     expect(params().get("column")).toBeNull();
   });
 
-  it("opens Mappings for a mapping that reads a removed column (no Fix impacts)", async () => {
+  it("opens Mappings for a mapping that reads a removed column", async () => {
     const failed = [
       failure(
         "no_source_removed_inputs",
@@ -512,9 +512,6 @@ describe("the results", () => {
     expect(
       within(row).getByRole("button", { name: "Edit in Mappings" }),
     ).toBeInTheDocument();
-    expect(
-      within(row).queryByRole("button", { name: "Fix impacts" }),
-    ).not.toBeInTheDocument();
   });
 
   it("lists the passing checks in one collapsed row, then the disabled ones", async () => {

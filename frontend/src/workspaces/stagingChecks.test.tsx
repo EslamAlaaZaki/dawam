@@ -525,15 +525,12 @@ describe("the Staging Checks page", () => {
     );
   });
 
-  it("opens just the Mappings page to drop what is removed (no Fix impacts)", async () => {
+  it("opens just the Mappings page to drop what is removed", async () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const removed = await screen.findByRole("group", {
       name: "Every column still exists in the source",
     });
-    expect(
-      within(removed).queryByRole("button", { name: "Fix impacts" }),
-    ).not.toBeInTheDocument();
     fireEvent.click(
       within(removed).getByRole("button", { name: "Drop in Mappings" }),
     );
@@ -675,7 +672,7 @@ describe("the Staging Checks page", () => {
     expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
   });
 
-  it("does not offer Run checks, Explain or Fix impacts in an archived Workspace", async () => {
+  it("does not offer Run checks or Explain in an archived Workspace", async () => {
     const fake = backend(score(), "editor");
     renderApp((r) => {
       if (r.method === "GET" && r.path === API) {
@@ -697,7 +694,6 @@ describe("the Staging Checks page", () => {
     await screen.findByRole("heading", { name: /Staging checks/ });
     expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
   });
 
   it("is Not scored before Staging exists, with a way to Mappings", async () => {

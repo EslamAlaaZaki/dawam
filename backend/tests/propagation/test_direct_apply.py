@@ -434,6 +434,68 @@ def test_a_measure_appearing_in_the_mart_re_points_its_kpis_at_once(warehouse):
     )
 
 
+def test_a_type_change_follows_the_chain_through_a_copy_that_already_has_the_type(
+    layered, warehouse
+):
+    text = {"type": "text"}
+    edit_column(warehouse, layered["name"], data_type=text)  # Core and Mart become text
+    edit_column(warehouse, layered["name_m"], data_type={"type": "string", "length": 40})
+
+    edit_column(warehouse, layered["stg_name"], data_type=text)
+
+    assert get_column(warehouse, layered["name"])["data_type"]["type"] == "text"
+    assert get_column(warehouse, layered["name_m"])["data_type"]["type"] == "text"
+
+
+def test_now_nullable_follows_the_chain_through_a_copy_already_nullable(layered, warehouse):
+    edit_column(warehouse, layered["stg_name"], is_nullable=False)
+    edit_column(warehouse, layered["name_m"], is_nullable=False)
+    assert get_column(warehouse, layered["name"])["is_nullable"] is True
+
+    edit_column(warehouse, layered["stg_name"], is_nullable=True)
+
+    assert get_column(warehouse, layered["name_m"])["is_nullable"] is True
+
+
+def test_deleting_a_lookup_input_unmaps_the_lookup(layered, warehouse: RoleClients):
+    dim = table(warehouse, "dim_client", "core")
+    column(warehouse, dim["id"], "client_code", role="nk")
+    fact = table(warehouse, "fact_orders", "core", kind="fact")
+    fk = column(
+        warehouse,
+        fact["id"],
+        "client_key",
+        {"type": "bigint"},
+        role="fk",
+        references_table_id=dim["id"],
+    )
+    response = warehouse.client("editor").put(
+        f"{dw(warehouse)}/tables/{fact['id']}/mapping/columns/{fk['id']}",
+        json={
+            "version": 0,
+            "mapping_type": "lookup",
+            "lookup": {"nk_inputs": ["stg_crm_public_customers.name"]},
+        },
+    )
+    assert response.status_code == 200, response.text
+    state = warehouse.app.state
+    removed = StructuralChange("dw_column", uuid.UUID(layered["stg_name"]["id"]), "removed")
+
+    with Session(state.engine) as db, db.begin():
+        plan = state.downstream.apply(
+            db,
+            warehouse.user("editor"),
+            warehouse.workspace_id,
+            [removed],
+            at=state.services.clock(),
+        )
+
+    assert ("core", "unmap", "core.fact_orders.client_key", "lookup reads it; mapping removed") in [
+        (i.layer, i.action, i.label, i.reason) for i in plan.items
+    ]
+    assert mapping_sql(warehouse, fk)[0] == "unmapped"
+
+
 def test_a_source_removal_may_delete_direct_copies(layered, warehouse: RoleClients):
     """#724's Accept of a removed source column deletes direct copies up the chain."""
     state = warehouse.app.state

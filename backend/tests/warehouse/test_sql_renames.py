@@ -7,7 +7,6 @@ import pytest
 from dawam.modules.warehouse.lineage_sql import (
     Renames,
     branch_reads,
-    expression_reads,
     rename_in_branch,
     rename_in_expression,
     rename_in_sql,
@@ -79,11 +78,9 @@ def test_a_kpi_formula_is_respelled_in_its_layer_schema_only():
     )
 
 
-def test_reads_finds_a_removed_table_or_column():
+def test_branch_reads_finds_a_removed_table_or_column():
     removed = Renames(tables={}, columns={("stg_c", "name"): "name"})
 
-    assert expression_reads("COALESCE(stg_c.name, '')", PG, removed)
-    assert not expression_reads("stg_c.id", PG, removed)
     assert branch_reads(
         {"driving_input": "stg_c", "joins": "", "filters": "stg_c.name <> ''"}, PG, removed
     )

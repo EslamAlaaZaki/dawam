@@ -1057,7 +1057,7 @@ GET    /workspaces/{id}/activity   GET /workspaces/{id}/audit
 …/workspaces/{id}/score, /score/history, /score/disabled-checks, /score/report
 …/workspaces/{id}/files
 …/workspaces/{id}/assistant/conversations, /conversations/{cid}/messages (POST → SSE stream), /conversations/{cid}/stop
-…/workspaces/{id}/change-sets/{csid} (GET), /apply, /reject    POST /workspaces/{id}/fix-impacts
+…/workspaces/{id}/change-sets/{csid} (GET), /apply, /reject
 …/workspaces/{id}/notifications
 GET|POST /admin/llm/providers   GET|PUT|DELETE /admin/llm/providers/{id}   GET /admin/llm/providers/{id}/available-models
 POST /admin/llm/providers/{id}/models   PUT|DELETE /admin/llm/models/{id}   POST /admin/llm/models/{id}/test

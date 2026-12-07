@@ -225,6 +225,8 @@ class _Planner:
         self.branches: dict[uuid.UUID, _Branch] = {}
         self.dropped_branches: set[uuid.UUID] = set()
         self.removed_ids: set[uuid.UUID] = set()
+        self.followed: set[tuple[str, uuid.UUID]] = set()
+        """Direct copies a retype or nullability change was followed through (no loop)."""
         self.unlinked: set[uuid.UUID] = set()
 
     # -- reading ----------------------------------------------------------------------
@@ -419,15 +421,18 @@ class _Planner:
             if not direct or down_table.layer != UPPER.get(found[1].layer):
                 self.flag(down_table, copy, "input_type_changed", "input type changed")
                 continue
-            if same_type(copy.data_type, change.new) or ("retype", copy.id) in self.columns:
+            if ("retype", copy.id) in self.followed:
                 continue
-            self.add_column(
-                "retype",
-                down_table,
-                copy,
-                f"direct copy: retyped to {type_label(change.new)}",
-                {"data_type": change.new},
-            )
+            self.followed.add(("retype", copy.id))
+            if not same_type(copy.data_type, change.new):
+                self.add_column(
+                    "retype",
+                    down_table,
+                    copy,
+                    f"direct copy: retyped to {type_label(change.new)}",
+                    {"data_type": change.new},
+                )
+            # Followed through a copy that already has the type: one above may not.
             follow.append(
                 StructuralChange("dw_column", copy.id, "retype", copy.data_type, change.new)
             )
@@ -448,15 +453,18 @@ class _Planner:
                 and down_table.layer == UPPER.get(found[1].layer)
                 and copy.role not in KEY_ROLES
             ):
-                if copy.is_nullable or ("make_nullable", copy.id) in self.columns:
+                if ("make_nullable", copy.id) in self.followed:
                     continue
-                self.add_column(
-                    "make_nullable",
-                    down_table,
-                    copy,
-                    "direct copy: made nullable",
-                    {"is_nullable": True},
-                )
+                self.followed.add(("make_nullable", copy.id))
+                if not copy.is_nullable:
+                    self.add_column(
+                        "make_nullable",
+                        down_table,
+                        copy,
+                        "direct copy: made nullable",
+                        {"is_nullable": True},
+                    )
+                # Followed through a copy already nullable: one above may not be.
                 follow.append(StructuralChange("dw_column", copy.id, "nullability", False, True))
             elif not copy.is_nullable or copy.role in KEY_ROLES:
                 self.flag(down_table, copy, "input_nullable", "input is now nullable")

@@ -129,16 +129,6 @@ describe("archiving a Workspace", () => {
     expect(screen.queryByText(/archived and read-only/)).not.toBeInTheDocument();
   });
 
-  it("offers no Fix impacts once unarchived: edits apply downstream at once", async () => {
-    renderApp(backend({ archived: true }), PATH);
-    await openSettings("Archive & delete");
-
-    fireEvent.click(await screen.findByRole("button", { name: "Unarchive Workspace" }));
-
-    expect(await screen.findByRole("button", { name: "Archive Workspace" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Fix impacts" })).not.toBeInTheDocument();
-  });
-
   it("offers neither to a member the API gives no such permission", async () => {
     renderApp(backend({ archived: false, permissions: ["workspace.view"] }), PATH);
 
