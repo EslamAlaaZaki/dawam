@@ -98,7 +98,8 @@ def test_the_loop_calls_tools_and_feeds_their_results_back_as_quoted_data():
     assert second[2].tool_calls == (call(id=7),)
     assert second[3].tool_call_id == "c1"
     assert second[3].content is not None and "found it" in second[3].content
-    assert second[3].content.startswith("<data") and second[3].content.endswith("</data>")
+    assert second[3].content.startswith("<data")
+    assert second[3].content.endswith("</data>\n[tool calls left: 99]")
     finished = events[-1]
     assert finished.text == "Found at row 7" and finished.prompt_tokens == 20
 
@@ -140,7 +141,8 @@ def test_the_system_prompt_and_history_go_first_and_tools_are_offered():
     run(adapter)
 
     sent = adapter.calls[0]
-    assert sent.messages[0] == Message("system", "SYSTEM")
+    assert (sent.messages[0].content or "").startswith("SYSTEM\n\nTool-call budget")
+    assert sent.messages[0].role == "system"
     assert sent.messages[1] == Message("user", "Where is it?")
     assert [t.name for t in sent.tools] == ["lookup"] and sent.stream is True
 
@@ -446,7 +448,7 @@ def test_a_large_tool_result_is_cut_to_fit_a_small_window():
     run(adapter, Tools(big), gateway=small)
 
     content = adapter.calls[1].messages[3].content or ""
-    assert len(content) < 3000 and "left out" in content and content.endswith("</data>")
+    assert len(content) < 3000 and "left out" in content and "</data>" in content
 
 
 def test_older_turns_are_dropped_to_fit_the_window_but_the_question_is_kept():
@@ -1018,7 +1020,7 @@ def test_with_tool_search_off_nothing_is_added(monkeypatch):
     run(adapter, tools)
 
     assert adapter.calls[0].tools == tuple(tools.specs())
-    assert adapter.calls[0].messages[0].content == "SYSTEM"
+    assert (adapter.calls[0].messages[0].content or "").startswith("SYSTEM")
 
 
 def real_specs() -> list[ToolSpec]:

@@ -97,6 +97,8 @@ def use(
 
 def payload(seen: str) -> Any:
     lines = seen.splitlines()
+    assert lines[-1].startswith("[tool calls left: "), seen  # the footer after the quote
+    lines = lines[: lines.index("</data>") + 1]
     assert lines[0].startswith("<data source=") and lines[-1] == "</data>", seen
     return json.loads("\n".join(lines[1:-1]))
 
@@ -447,13 +449,14 @@ def test_a_routine_definition_is_withheld_below_the_samples_level(roles, model, 
 
 
 def test_a_long_result_is_cut_by_whole_items_and_stays_valid_json():
-    rows = [{"name": f"column_{i}", "note": "x" * 200} for i in range(500)]
+    rows = [{"name": f"column_{i}", "note": "x" * 200} for i in range(1000)]
 
     text = _json({"columns": rows, "name": "big"})
 
     assert len(text) <= MAX_RESULT_CHARS
     cut = json.loads(text)
-    assert cut["truncated"] is True and 0 < len(cut["columns"]) < 500
+    shown = len(cut["columns"])
+    assert cut["truncated"] == {"shown": shown, "total": 1000} and 0 < shown < 1000
     assert all(set(r) == {"name", "note"} for r in cut["columns"])
     assert json.loads(_json(rows))["items"][0]["name"] == "column_0"
 
@@ -663,6 +666,7 @@ def test_read_file_returns_the_document_text_at_the_documents_level(roles, model
 METADATA_TOOLS = {
     "search_workspace",
     "find_columns",
+    "get_schema",
     "get_object",
     "get_snapshot_diff",
     "list_files",

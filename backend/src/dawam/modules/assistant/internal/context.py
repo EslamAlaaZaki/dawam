@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from typing import Any
 
 from dawam.modules.llm import Message, ToolSpec
 
@@ -60,13 +61,79 @@ def request_tokens(messages: Sequence[Message], count: TokenCounter = estimate_t
     return sum(_tokens(m, count) for m in messages)
 
 
+OMITTED_IDS_MAX = 50
+"""A cut list longer than this (a search, not a batch) does not list the ids it left out."""
+
+
+def fit_json(text: str, limit: int) -> str | None:
+    """The JSON ``text`` as JSON of at most ``limit`` characters: the longest lists lose their
+    tail, whole items at a time, and the list's owner gets ``truncated: {"shown", "total"}``.
+    A list of objects with ids (a ``get_object`` batch) also gets ``omitted_ids``. ``None``
+    when ``text`` is not JSON or nothing more can be taken out."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    root = data
+    if isinstance(data, list):
+        root = data = {"items": data}
+    cuts: dict[tuple[int, Any], tuple[int, str]] = {}  # (holder, key) -> size before, note name
+    while len(text) > limit:
+        if not _shrink(data, root, cuts):
+            return None
+        text = json.dumps(data, ensure_ascii=False)
+    return text
+
+
+def _shrink(data: Any, root: Any, cuts: dict[tuple[int, Any], tuple[int, str]]) -> bool:
+    """Halve the biggest list, or cut the longest string; ``False`` if nothing can shrink."""
+    lists: list[tuple[Any, Any]] = []  # (holder, key) of every list with more than one item
+    strings: list[tuple[Any, Any]] = []
+    stack: list[Any] = [data]
+    while stack:
+        node = stack.pop()
+        pairs = node.items() if isinstance(node, dict) else enumerate(node)
+        for key, child in list(pairs):
+            if isinstance(child, list | dict):
+                stack.append(child)
+                if isinstance(child, list) and len(child) > 1 and key != "omitted_ids":
+                    lists.append((node, key))
+            elif isinstance(child, str) and len(child) > 1_000:
+                strings.append((node, key))
+    if lists:
+        holder, key = max(lists, key=lambda p: len(json.dumps(p[0][p[1]], default=str)))
+        items = holder[key]
+        keep = len(items) // 2
+        if isinstance(holder, dict):
+            if (id(holder), key) not in cuts:
+                taken = any(h == id(holder) for h, _ in cuts)
+                cuts[(id(holder), key)] = (len(items), f"truncated_{key}" if taken else "truncated")
+            total, label = cuts[(id(holder), key)]
+            holder[label] = {"shown": keep, "total": total}
+            if holder is root and key == "items" and total <= OMITTED_IDS_MAX:
+                ids = [i["id"] for i in items[keep:] if isinstance(i, dict) and "id" in i]
+                holder["omitted_ids"] = [*ids, *holder.get("omitted_ids", [])]
+        holder[key] = items[:keep]
+        return True
+    if strings:
+        holder, key = max(strings, key=lambda p: len(p[0][p[1]]))
+        holder[key] = holder[key][: len(holder[key]) // 2] + " [truncated]"
+        return True
+    return False
+
+
 def shorten_result(text: str, window: int | None) -> str:
-    """``text`` cut to the share of ``window`` one tool result may use, with a note."""
+    """``text`` cut to the share of ``window`` one tool result may use. A JSON result loses
+    whole list items (and says how many are shown of the total); any other text is cut with a
+    note of the characters left out."""
     if window is None:
         return text
     limit = max(200, int(window * RESULT_SHARE)) * CHARS_PER_TOKEN
     if len(text) <= limit:
         return text
+    fitted = fit_json(text, limit)
+    if fitted is not None:
+        return fitted
     left = len(text) - limit
     return f"{text[:limit]}\n[... {left} characters left out to fit the model's context window]"
 

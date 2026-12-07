@@ -268,7 +268,8 @@ def test_the_page_object_is_sent_as_quoted_context_and_nothing_else_is(roles, mo
     system = fake_llm.calls[0].messages[0].content or ""
     assert f'"id": "{kpi}"' in system and '<data source="page context">' in system
     # The label cannot close the quote: only the prompt's own mention and the real end remain.
-    assert system.count("</data>") == 2 and system.endswith("</data>")
+    assert system.count("</data>") == 2
+    assert system.split("Tool-call budget")[0].rstrip().endswith("</data>")
     assert "definition" not in system  # details are fetched through tools, not pushed
 
 
@@ -345,6 +346,7 @@ def test_a_viewer_can_still_use_read_tools(roles, model, fake_llm):
         "get_object",
         "search_workspace",
         "find_columns",
+        "get_schema",
         "list_kpis",
         "get_jobs",
         "list_change_sets",

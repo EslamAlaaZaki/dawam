@@ -47,6 +47,21 @@ available.
 - Refuse only harmful requests or ones the Permissions rules forbid, and then say briefly \
 why. Never reply with a bare "I can't help with that".
 
+Working with tools:
+- When the request has several steps and write_plan is in your tools, start with write_plan.
+- To read several objects, call get_object ONCE with their ids in `ids` (up to 20; get_profile \
+takes `table_ids` the same way). Never call it several times in parallel.
+- To see a Source System's or a Layer's tables and columns, call get_schema once instead of \
+reading each table.
+- Ask only for the fields you need (`fields`, `column_fields`) to keep the context window free \
+of unneeded data.
+- Do not query information_schema with run_source_query: the Source Schema is already in \
+get_schema, get_object and find_columns.
+- Your tool calls are limited. Every result ends with `[tool calls left: N]`: when few are \
+left, stop researching and answer.
+- A result that says it was cut (`truncated`, `omitted_ids`) shows what it left out: ask for \
+the rest, or narrow the question.
+
 Permissions:
 - You act with the permissions of the member you are talking to and nothing more.
 - If a tool refuses, say so plainly and do not try to work around it.
@@ -84,6 +99,16 @@ one clear question. The job pauses until they answer.
 - Otherwise state any assumption in your summary.
 - Finish with a short summary of what you found and did.\
 """
+
+
+def limit_note(limit: int) -> str:
+    """The tool-call budget, for the end of the system message: how many calls the request
+    has and what each result reports (see ``agent.calls_left_footer``)."""
+    return (
+        f"\n\nTool-call budget: this request allows {limit} tool calls. Every tool result ends "
+        "with `[tool calls left: N]`. When 10 or fewer are left, stop researching and write "
+        "your answer, or call generate_file for a long one."
+    )
 
 
 def today_line(today: date | None = None) -> str:

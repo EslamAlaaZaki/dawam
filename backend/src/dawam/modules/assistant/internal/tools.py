@@ -75,6 +75,7 @@ from dawam.platform.pii_validators import STRUCTURED_KEYS, redact_text
 
 from . import diagrams
 from .agent import ToolOutcome
+from .context import fit_json
 
 if TYPE_CHECKING:
     from ..dw_generation import DwGenerationJobs
@@ -84,8 +85,8 @@ from .file_query import run_file_query
 
 logger = logging.getLogger(__name__)
 
-MAX_RESULT_CHARS = 20_000
-MAX_FILE_TEXT_CHARS = 15_000
+MAX_RESULT_CHARS = 150_000
+MAX_FILE_TEXT_CHARS = 100_000
 MAX_PROPOSED_ITEMS = 200
 ASSISTANT_JOB = "assistant_task"
 """The background job type that runs a long assistant task."""
@@ -204,6 +205,50 @@ class Tool:
 
 
 SYSTEM_ID = "The Source System's id."
+ALWAYS_FIELDS = frozenset({"id", "name", "object"})
+FIELDS_HELP = (
+    "Top-level field names to return: ask only for the fields you need, to keep the context "
+    "window free of unneeded data. `id`, `name` and `object` are always returned; unknown "
+    "names are ignored and the valid ones listed in the result."
+)
+
+
+def _fields_arg(what: str = "") -> Any:
+    return Field(default=None, max_length=50, description=(what + " " + FIELDS_HELP).strip())
+
+
+class _Select:
+    """Picks the asked top-level ``fields`` of each item it is given (all of them when none
+    were asked), and collects the names no item has, to tell the model which are valid."""
+
+    def __init__(self, fields: list[str] | None) -> None:
+        self.fields = list(dict.fromkeys(fields)) if fields else None
+        self.valid: set[str] = set()
+
+    def item(
+        self, item: dict[str, Any], detail: Callable[[], dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """``item`` with only the asked fields; those it lacks come from ``detail()``'s fuller
+        view (what ``get_object`` gives) when there is one."""
+        if self.fields is None:
+            return item
+        self.valid |= item.keys()
+        picked = {k: v for k, v in item.items() if k in ALWAYS_FIELDS or k in self.fields}
+        missing = [f for f in self.fields if f not in item]
+        if missing and detail is not None:
+            full = detail()
+            self.valid |= full.keys()
+            picked.update({f: full[f] for f in missing if f in full})
+        return picked
+
+    def note(self, prefix: str = "") -> dict[str, Any]:
+        unknown = [f for f in self.fields or () if f not in self.valid]
+        if not unknown:
+            return {}
+        return {
+            f"ignored_{prefix}fields": unknown,
+            f"valid_{prefix}fields": sorted(self.valid - ALWAYS_FIELDS) or None,
+        }
 
 
 def _drop_titles(node: Any) -> None:
@@ -236,7 +281,7 @@ class _SearchWorkspace(BaseModel):
         default=None,
         description="Look only in this Source System's tables, views, columns and routines.",
     )
-    limit: int = Field(default=5, ge=1, le=50, description="At most this many per kind.")
+    limit: int = Field(default=20, ge=1, le=200, description="At most this many per kind.")
 
 
 FindLayer = Literal["source", "staging", "core", "mart"]
@@ -255,7 +300,7 @@ FindRole = Literal[
     "row_hash",
 ]
 FindClassification = Literal["master", "transactional", "reference", "log", "landing"]
-FIND_COLUMNS_MAX = 200
+FIND_COLUMNS_MAX = 1_000
 
 
 class _FindColumns(BaseModel):
@@ -289,7 +334,11 @@ class _FindColumns(BaseModel):
     semantic_type: str | None = Field(
         default=None, min_length=1, max_length=64, description="DW columns only."
     )
-    limit: int = Field(default=50, ge=1, le=FIND_COLUMNS_MAX)
+    limit: int = Field(default=200, ge=1, le=FIND_COLUMNS_MAX)
+    fields: list[str] | None = _fields_arg(
+        "Of each row; besides its own fields, any field `get_object` gives for a column "
+        "(so a search replaces follow-up reads)."
+    )
 
 
 GET_OBJECT_MAX = 20
@@ -303,8 +352,9 @@ class _GetObject(BaseModel):
         default=None,
         min_length=1,
         max_length=GET_OBJECT_MAX,
-        description="Several objects' ids, of any kinds: the result is a list in this order, "
-        "each with its own error when not found.",
+        description="Several objects' ids, of any kinds, read in ONE call: the result is a list "
+        "in this order, each with its own error when not found. Never call get_object several "
+        "times in parallel: give all the ids here.",
     )
     kind: Literal["kpi", "table", "column", "routine"] | None = Field(
         default=None, description="Optional: the kind is found from the id."
@@ -317,8 +367,27 @@ class _GetObject(BaseModel):
         description="A Core or Mart table's full mapping: integration rule, match keys, "
         "branches (driving input, joins, filters, GROUP BY, HAVING) and validation errors.",
     )
+    fields: list[str] | None = _fields_arg("Of each object.")
+    column_fields: list[str] | None = _fields_arg("Of each column of a table.")
     sources_only: SkipJsonSchema[bool] = False
     """Set by a KPI suggestion job, never by the model: only source objects are read."""
+
+
+class _GetSchema(BaseModel):
+    system_id: uuid.UUID | None = Field(
+        default=None, description="A Source System's id: its source schema."
+    )
+    system_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="A Source System's name (contains, any case) instead of its id.",
+    )
+    layer: Literal["staging", "core", "mart"] | None = Field(
+        default=None, description="A Data Warehouse Layer: all its tables."
+    )
+    fields: list[str] | None = _fields_arg("Of each table (default: the basics).")
+    column_fields: list[str] | None = _fields_arg("Of each column (default: the basics).")
 
 
 class _CompareObjects(BaseModel):
@@ -374,6 +443,10 @@ class _ListKpis(BaseModel):
     )
     name_contains: str | None = Field(default=None, max_length=200)
     cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
+    fields: list[str] | None = _fields_arg(
+        "Of each KPI; besides its row's fields, any field `get_object` gives for a KPI "
+        "(formula SQL, open threads)."
+    )
 
 
 class _GetJobs(BaseModel):
@@ -462,7 +535,7 @@ class _ExploreGraph(BaseModel):
     )
 
 
-GRAPH_NODE_LIMIT = 100
+GRAPH_NODE_LIMIT = 300
 """The most nodes an ``explore_graph`` result names; the rest are counted."""
 TRACE_PATH_LIMIT = 20
 """The most paths an ``explore_graph`` trace returns."""
@@ -474,7 +547,7 @@ GRAPH_PASSAGE_CHARS = 500
 
 class _GetScore(BaseModel):
     limit: int = Field(
-        default=30, ge=1, le=100, description="At most this many failed checks, errors first."
+        default=30, ge=1, le=500, description="At most this many failed checks, errors first."
     )
 
 
@@ -523,7 +596,7 @@ class _SearchDocuments(BaseModel):
         max_length=50,
         description="Only these files' passages (ids from list_files or the member's mentions).",
     )
-    limit: int = Field(default=5, ge=1, le=20)
+    limit: int = Field(default=10, ge=1, le=50)
 
 
 class _DescribeImage(BaseModel):
@@ -1104,16 +1177,26 @@ def _not_found(what: str) -> ApiError:
 
 def _get_object(ctx: ToolContext, args: _GetObject) -> Any:
     """Any object by id, its kind found from the id: a source table, column or routine, a DW
-    table or column, or a KPI. With ``ids``, a list in that order, each failure in place."""
+    table or column, a KPI or a Source System. With ``ids``, a list in that order, each failure
+    in place."""
     reader = _ObjectReader(ctx, args)
+
+    def read(object_id: uuid.UUID) -> Any:
+        found = reader.read(object_id)
+        columns = _Select(args.column_fields)
+        if args.column_fields and isinstance(found.get("columns"), list):
+            found = {**found, "columns": [columns.item(c) for c in found["columns"]]}
+        selected = _Select(args.fields)
+        return {**selected.item(found), **selected.note(), **columns.note("column_")}
+
     if args.ids is None:
         if args.id is None:
             raise ApiError(422, "id_required", "Give the object's `id`, or several in `ids`.")
-        return reader.read(args.id)
+        return read(args.id)
     results: list[Any] = []
     for object_id in [*([args.id] if args.id else []), *args.ids]:
         try:
-            results.append(reader.read(object_id))
+            results.append(read(object_id))
         except ApiError as exc:
             results.append({"id": object_id, "error": {"code": exc.code, "message": exc.message}})
         except Exception:  # one bad id never costs the others their answer
@@ -1166,9 +1249,39 @@ class _ObjectReader:
         if table is not None:
             return self._dw(table, object_id)
         found = self._source(object_id)
-        if found is not None or kpi_first:
-            return found
-        return self._kpi_or_none(object_id)
+        if found is None and not kpi_first:
+            found = self._kpi_or_none(object_id)
+        return found if found is not None else self._system_or_none(object_id)
+
+    def _system_or_none(self, system_id: uuid.UUID) -> dict[str, Any] | None:
+        """A Source System's overview: its tables (ids, names, kinds), not their columns."""
+        ctx = self._ctx
+        try:
+            system = ctx.services.systems.get(ctx.user, ctx.workspace_id, system_id)
+        except ApiError as exc:
+            if exc.status_code != 404:
+                raise
+            return None
+        view: dict[str, Any] = {
+            "object": "source_system",
+            "id": system.id,
+            "name": system.name,
+            "code": system.code,
+            "link": f"?folder=systems/{system.id}",
+        }
+        try:
+            content = ctx.services.snapshots.source_schema(
+                ctx.user, ctx.workspace_id, system_id
+            ).content
+        except ApiError:
+            return {**view, "note": "No Snapshot yet, so no tables are known."}
+        view["tables"] = [
+            _without_none({"id": t.id, "db_schema": t.db_schema, "name": t.name, "kind": t.kind})
+            for t in content.tables
+        ]
+        view["routine_count"] = len(content.routines)
+        view["note"] = "Read the tables with `get_object` (`ids`) or `get_schema`."
+        return view
 
     def _kpi_or_none(self, kpi_id: uuid.UUID) -> dict[str, Any] | None:
         try:
@@ -1416,6 +1529,73 @@ class _ObjectReader:
                 "resolved_threads": (len(threads) - len(open_threads)) or None,
             }
         )
+
+
+_SCHEMA_TABLE_FIELDS = {
+    "source": ("object", "id", "db_schema", "name", "kind", "description", "row_estimate"),
+    "dw": ("object", "id", "layer", "name", "kind", "description", "status"),
+}
+_SCHEMA_COLUMN_FIELDS = {
+    "source": ("id", "name", "data_type", "is_nullable", "is_pk", "description", "pii_category"),
+    "dw": ("id", "name", "data_type", "nullable", "role", "description", "mapping_type"),
+}
+
+
+def _get_schema(ctx: ToolContext, args: _GetSchema) -> Any:
+    """The tables of one Source System or one DW Layer with their columns, in one call; only
+    the asked ``fields`` (default: the basics)."""
+    named = [a for a in (args.system_id, args.system_name, args.layer) if a is not None]
+    if len(named) != 1:
+        raise ApiError(
+            422,
+            "scope_required",
+            "Give exactly one of `system_id`, `system_name` (a Source System's schema) or "
+            "`layer` (staging, core or mart).",
+        )
+    kind = "dw" if args.layer else "source"
+    tables = _Select(args.fields or list(_SCHEMA_TABLE_FIELDS[kind]))
+    columns = _Select(args.column_fields or list(_SCHEMA_COLUMN_FIELDS[kind]))
+
+    def shown(view: dict[str, Any]) -> dict[str, Any]:
+        out = tables.item({k: v for k, v in view.items() if k != "columns"})
+        tables.valid.add("columns")
+        if "columns" in view and (args.fields is None or "columns" in args.fields):
+            out["columns"] = [columns.item(c) for c in view["columns"]]
+        elif "columns" in view:
+            out["column_count"] = len(view["columns"])
+        return out
+
+    groups: list[dict[str, Any]] = []
+    if args.layer:
+        reader = _ObjectReader(ctx, _GetObject(id=uuid.uuid4(), include_mapping=False))
+        views = []
+        for summary in ctx.services.model.list_tables(ctx.user, ctx.workspace_id, layer=args.layer):
+            table = ctx.services.model.get_table(ctx.user, ctx.workspace_id, summary.id)
+            views.append(reader._dw(table, table.id))
+        groups.append({"layer": args.layer, "tables": [shown(v) for v in views]})
+    else:
+        definitions = ctx.policy.allows(DataSharingLevel.SAMPLES)
+        needle = (args.system_name or "").lower()
+        for system, content in _source_schemas(ctx, args.system_id):
+            if args.system_name and needle not in system.name.lower():
+                continue
+            views = [
+                {"object": "source_table", **_table_view(system.id, t, definitions)}
+                for t in content.tables
+            ]
+            groups.append(
+                {
+                    "system": {"id": system.id, "name": system.name},
+                    "tables": [shown(v) for v in views],
+                }
+            )
+        if not groups:
+            raise _not_found("Source System with a Snapshot")
+    return {
+        "groups": groups,
+        **tables.note(),
+        **columns.note("column_"),
+    }
 
 
 COMPARE_NAMES_MAX = 200
@@ -2479,7 +2659,15 @@ def _list_kpis(ctx: ToolContext, args: _ListKpis) -> Any:
                 "open": _open(k.id),
             }
         )
-    return _without_none({"kpis": rows, "total": page.total, "next_cursor": page.next_cursor})
+    reader = _ObjectReader(ctx, _GetObject(kind="kpi")) if args.fields else None
+    select = _Select(args.fields)
+    rows = [
+        select.item(r, (lambda r=r: reader.read(r["id"])) if reader else None)  # type: ignore[misc]
+        for r in rows
+    ]
+    return _without_none(
+        {"kpis": rows, "total": page.total, "next_cursor": page.next_cursor, **select.note()}
+    )
 
 
 JOBS_PAGE = 25
@@ -2787,7 +2975,14 @@ def _find_columns(ctx: ToolContext, args: _FindColumns) -> Any:
             rows.extend(_find_dw_columns(ctx, args, layer))
     rows.sort(key=lambda r: (r["layer"], r["table"].lower(), r["name"].lower()))
     page = rows[: args.limit]
-    return {"columns": page, "total": len(rows), "truncated": len(rows) > len(page)}
+    reader = _ObjectReader(ctx, _GetObject(id=page[0]["id"])) if page and args.fields else None
+    select = _Select(args.fields)
+    page = [
+        select.item(r, (lambda r=r: reader.read(r["id"])) if reader else None)  # type: ignore[misc]
+        for r in page
+    ]
+    cut = {"shown": len(page), "total": len(rows)} if len(rows) > len(page) else False
+    return {"columns": page, "total": len(rows), "truncated": cut, **select.note()}
 
 
 def _find_source_columns(ctx: ToolContext, args: _FindColumns) -> list[dict[str, Any]]:
@@ -2961,10 +3156,21 @@ def _list_files(ctx: ToolContext, args: _ListFiles) -> Any:
 
 
 def _read_file(ctx: ToolContext, args: _ReadFile) -> Any:
-    text = ctx.services.files.read_text(ctx.user, ctx.workspace_id, args.file_id)
+    try:
+        text = ctx.services.files.read_text(ctx.user, ctx.workspace_id, args.file_id)
+    except ApiError as exc:
+        if exc.code != "not_editable":
+            raise
+        raise ApiError(
+            415,
+            "not_text",
+            "This file is not a text file, so read_file cannot read it. Use search_documents "
+            "to read its content (give its id in `file_ids`).",
+        ) from exc
     content = text.content
     if len(content) > MAX_FILE_TEXT_CHARS:
-        content = content[:MAX_FILE_TEXT_CHARS] + "\n[truncated]"
+        shown = f"first {MAX_FILE_TEXT_CHARS} of {len(content)} characters"
+        content = content[:MAX_FILE_TEXT_CHARS] + f"\n[truncated: {shown}]"
     return {"name": text.file.name, "content": content}
 
 
@@ -3662,15 +3868,30 @@ def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
 TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_object",
-        "Read objects by id, one or up to 20 (`ids`), any kind (found from the id): a "
-        "Source System's table, column or routine; a DW table (with every column's mapping "
+        "Read objects by id, any kind (found from the id): a Source System (its overview) or "
+        "its table, column or routine; a DW table (with every column's mapping "
         "type and SQL expression, and its full mapping) or column; a KPI. Shows pending "
         "catalog suggestions, the Staging object built from a source one, and open comment "
-        "threads.",
+        "threads. To read several objects, put up to 20 ids in `ids` of ONE call: never call "
+        "get_object several times in parallel. Ask only for the fields you need (`fields`, "
+        "and `column_fields` for a table's columns), to keep the context window free of "
+        "unneeded data. A batch cut to fit lists the ids it left out in `omitted_ids`.",
         _GetObject,
         "read",
         Action.VIEW_WORKSPACE,
         _get_object,
+    ),
+    Tool(
+        "get_schema",
+        "The tables of a Source System (`system_id`, or `system_name`) or of a Data Warehouse "
+        "Layer (`layer`: staging, core or mart) with their columns, grouped, in ONE call: use "
+        "it instead of reading each table with get_object. Ask only for the fields you need "
+        "(`fields` for tables, `column_fields` for columns), to keep the context window "
+        "free of unneeded data; the default is the basics (names, types, descriptions).",
+        _GetSchema,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_schema,
     ),
     Tool(
         "compare_objects",
@@ -3688,7 +3909,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_profile",
-        "Read the profile statistics of one or more source tables, whole, in one call (source "
+        "Read the profile statistics of up to 20 source tables, whole, in ONE call: put them "
+        "all in `table_ids`, never call it several times in parallel (source "
         "objects only; get_object reads Data Warehouse objects) (null share, distinct count, "
         "lengths, patterns). Most frequent values, min and max come only when the Workspace shares "
         "samples. A Protected Column is given by name and PII category only.",
@@ -3747,7 +3969,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_score",
         "The Data Warehouse's rule-based design score (0-100) and grade, each Layer's score, "
-        "and the failed checks with severity, the object at fault and a fix hint.",
+        "and the failed checks (up to 500) with severity, the object at fault and a fix hint.",
         _GetScore,
         "read",
         Action.VIEW_WORKSPACE,
@@ -3804,8 +4026,11 @@ TOOLS: tuple[Tool, ...] = (
         "expression (`:pii_salt` is a bind parameter, never a value). Prefer it to "
         "search_workspace when the question is about what columns are (hashed, PII, nullable, "
         "undescribed, of a type) rather than what they are called. Never returns values. Each "
-        "row carries an `open` call (get_object reads it, source or DW). "
-        "At most `limit` rows (default 50, max 200); `total` and `truncated` say if more match.",
+        "row carries an `open` call (get_object reads it, source or DW). Ask only for the "
+        "`fields` you need, to keep the context window free of unneeded data: a row can carry "
+        "any detail field get_object gives, so a search replaces follow-up reads. "
+        "At most `limit` rows (default 200, max 1000); `total` and `truncated` "
+        "({shown, total}) say if more match.",
         _FindColumns,
         "read",
         Action.VIEW_WORKSPACE,
@@ -3819,6 +4044,8 @@ TOOLS: tuple[Tool, ...] = (
         "name_contains. Each row carries the definition, formula text, whether formula SQL "
         "exists, unit, aggregation, owner, refresh frequency, status, review state, its scope "
         "and its linked DW columns, plus an `open` call (get_object reads the formula SQL). "
+        "Ask only for the `fields` you need, to keep the context window free of unneeded data "
+        "(a row can carry any KPI field get_object gives). "
         "50 a page by name; `total` counts all matches, `next_cursor` (pass it as `cursor`) "
         'gets the next page. "Which KPIs have no formula SQL?" is has_formula_sql: false.',
         _ListKpis,
@@ -3902,7 +4129,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "read_file",
-        "Read a text file or document from a file area.",
+        "Read a text file (up to 100,000 characters) from a file area. A PDF, a spreadsheet or "
+        "another non-text file is read with search_documents instead.",
         _ReadFile,
         "read",
         Action.VIEW_WORKSPACE,
@@ -4137,60 +4365,26 @@ TOOLS: tuple[Tool, ...] = (
 
 def _json(value: Any) -> str:
     """The result as JSON of at most ``MAX_RESULT_CHARS``: too long, the longest lists lose
-    their tail (the list's owner says ``truncated: true``), so it is always valid JSON."""
+    their tail, whole items at a time (the list's owner says ``truncated: {shown, total}``), so
+    it is always valid JSON."""
 
     def plain(item: Any) -> Any:
         if dataclasses.is_dataclass(item) and not isinstance(item, type):
             return dataclasses.asdict(item)
         return str(item)
 
-    def dump(data: Any) -> str:
-        return json.dumps(data, default=plain, ensure_ascii=False)
-
-    text = dump(value)
+    text = json.dumps(value, default=plain, ensure_ascii=False)
     if len(text) <= MAX_RESULT_CHARS:
         return text
-    data = json.loads(text)
-    if isinstance(data, list):
-        data = {"items": data}
-    while len(text) > MAX_RESULT_CHARS:
-        if not _shrink(data):
-            return dump({"truncated": True, "note": "The result is too large to show."})
-        text = dump(data)
-    return text
-
-
-def _shrink(data: Any) -> bool:
-    """Halve the biggest list, or cut the longest string; ``False`` if nothing can shrink."""
-    lists: list[tuple[Any, Any]] = []  # (holder, key) of every list with more than one item
-    strings: list[tuple[Any, Any]] = []
-    stack: list[Any] = [data]
-    while stack:
-        node = stack.pop()
-        pairs = node.items() if isinstance(node, dict) else enumerate(node)
-        for key, child in list(pairs):
-            if isinstance(child, list | dict):
-                stack.append(child)
-                if isinstance(child, list) and len(child) > 1:
-                    lists.append((node, key))
-            elif isinstance(child, str) and len(child) > 1_000:
-                strings.append((node, key))
-    if lists:
-        holder, key = max(lists, key=lambda p: len(json.dumps(p[0][p[1]], default=str)))
-        holder[key] = holder[key][: len(holder[key]) // 2]
-        if isinstance(holder, dict):
-            holder["truncated"] = True
-        return True
-    if strings:
-        holder, key = max(strings, key=lambda p: len(p[0][p[1]]))
-        holder[key] = holder[key][: len(holder[key]) // 2] + " [truncated]"
-        return True
-    return False
+    return fit_json(text, MAX_RESULT_CHARS) or json.dumps(
+        {"truncated": True, "note": "The result is too large to show."}
+    )
 
 
 BASE_TOOLS = frozenset(
     {
         "get_object",
+        "get_schema",
         "workspace_overview",
         "search_workspace",
         "find_columns",
