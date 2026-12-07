@@ -293,7 +293,8 @@ const rowClasses = "grid items-center gap-x-3 gap-y-1 px-4 py-3";
 /**
  * The Core or Mart Layer's Checks page: its rule-based score, the trend and
  * the checks it is scored on. Each failing check lists the objects at fault, with Explain and
- * the button that opens Model or Mappings ready to fix it where there is one. Run checks scores again (owners and editors).
+ * the button that opens Model or Mappings ready to fix it where there is one. Run checks
+ * scores again (owners and editors).
  */
 export function LayerChecksPanel({
   workspace,

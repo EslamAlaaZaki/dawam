@@ -1414,10 +1414,9 @@ describe("explaining and fixing a failed check", () => {
         context: { type: "failed_check", id: CHECK.object_id },
       },
     });
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
   });
 
-  it("offers an editor Explain, and no Propose fix, for a design-change check", async () => {
+  it("offers an editor Explain, and no Fix impacts, for a design-change check", async () => {
     renderApp(
       withChecks(["assistant.ask", "change_set.review", "workspace.view"]),
       `${PATH}?folder=dw/core/checks`,
@@ -1427,7 +1426,6 @@ describe("explaining and fixing a failed check", () => {
     expect(
       await screen.findByRole("button", { name: "Explain" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Propose fix" })).toBeNull();
     // This check is a design change, not about a change's impacts: nothing for propagation to fix.
     expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
   });

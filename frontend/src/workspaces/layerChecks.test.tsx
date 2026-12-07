@@ -423,7 +423,6 @@ describe("the results", () => {
     const design = screen.getByRole("group", {
       name: "Every fact has at least one dimension foreign key",
     });
-    expect(design).not.toHaveTextContent("Propose fix");
     expect(
       within(design).queryByRole("button", { name: /in Model/ }),
     ).toBeNull();

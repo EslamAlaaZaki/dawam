@@ -375,7 +375,7 @@ Actors: **Visitor** (not signed in), **User**, **Admin**, **Owner**, **Editor**,
 144. As a member, I want to see which tools the assistant used, which queries it ran and what it looked at for each answer, so that I can verify it.
 145. As an editor, I want to ask the assistant to generate files (mapping sheets, DDL, data dictionary, KPI documentation, documentation pages, gaps reports), which are saved to the Workspace's file area, so that deliverables are produced on request.
 146. As an editor, I want to ask the assistant to update an existing file, seeing a diff before it is saved that I accept or reject, so that files evolve without manual editing.
-147. As an editor, I want to ask the assistant to change the design (DW Schema tables and columns, mappings, KPIs, SCD settings, PII hashing, fixes for score issues), with every change presented as a Change Set, so that nothing changes without my approval.
+147. As an editor, I want to ask the assistant to change the design (DW Schema tables and columns, mappings, KPIs, SCD settings, PII hashing), with every change presented as a Change Set, so that nothing changes without my approval.
 148. As an editor, I want to accept all, accept some, or reject the items in a Change Set, so that I stay in control.
 149. As a viewer, I want to ask questions but not run source queries, generate files or propose changes, so that read-only access stays read-only.
 150. As a member, I want the assistant to act with my permissions only and never see connection credentials, so that it can't do anything I couldn't do myself.
