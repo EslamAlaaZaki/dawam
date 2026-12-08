@@ -33,7 +33,7 @@ const ACTIONS: Record<
 };
 
 /**
- * What a delete does at once downstream, by Layer (spec §6.10, #727): each item with its
+ * What a delete does at once downstream, by Layer (spec §6.10): each item with its
  * action, its object (table and column names in mono, KPIs by name) and the reason. Shown in
  * the delete confirm while it is open; nothing waits for review afterwards.
  */

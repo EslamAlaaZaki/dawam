@@ -1,4 +1,4 @@
-// Staging > Mappings > Source changes (spec §6.7, stories 52a, 86, 86a; #724).
+// Staging > Mappings > Source changes (spec §6.7, stories 52a, 86, 86a).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
