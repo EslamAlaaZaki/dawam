@@ -274,7 +274,9 @@ def _edits(tree: exp.Expression, renames: Renames, platform: str) -> dict[int, t
             in_schema = (
                 not column.db or renames.schema is None or column.db.lower() == renames.schema
             )
-            if qualifier not in aliases and owner in renames.tables and in_schema:
+            if qualifier not in aliases and not in_schema:
+                continue  # a same-named table of another schema
+            if qualifier not in aliases and owner in renames.tables:
                 edit(column.args.get("table"), renames.tables[owner])
             new = renames.columns.get((owner, name))
         else:

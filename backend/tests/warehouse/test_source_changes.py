@@ -804,3 +804,73 @@ def test_the_staging_check_follows_the_rows_without_a_design_change(layered, war
     decide(warehouse, "reject", row(warehouse, "removed_column"))
 
     assert removal_failures() == []
+
+
+def test_a_column_staged_before_its_source_name_was_recorded_keeps_a_pending_rename(
+    layered, warehouse
+):
+    stg_name = columns_of(warehouse, layered["stg"])["name"]["id"]
+    run(warehouse, "update dw_columns set generated = null where id = :id", id=stg_name)
+    source = layered["ids"]["customers"]["columns"]["name"]
+    remove_source(warehouse, "column", source)
+    added = add_source_column(
+        warehouse, layered["ids"]["customers"]["id"], "full_name", "varchar(40)"
+    )
+    merged = warehouse.client("editor").post(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{layered['system']}/renames",
+        json={"object_type": "column", "removed_id": str(source), "added_id": str(added)},
+    )
+    assert merged.status_code == 200, merged.text
+
+    snapshot(warehouse, layered["system"])
+
+    [found] = rows(warehouse)
+    assert (found["kind"], found["before"], found["after"]) == ("renamed", "name", "full_name")
+
+
+def test_a_legacy_column_with_an_edited_expression_is_no_rename(layered, warehouse):
+    stg_name = columns_of(warehouse, layered["stg"])["name"]["id"]
+    run(warehouse, "update dw_columns set generated = null where id = :id", id=stg_name)
+    run(
+        warehouse,
+        "update column_mappings set sql_expression = :expr where dw_column_id = :id",
+        expr="UPPER(public.customers.nm)",
+        id=stg_name,
+    )
+
+    snapshot(warehouse, layered["system"])
+
+    assert rows(warehouse) == []
+
+
+def test_opening_a_row_writes_nothing_even_when_the_source_moved_on(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    remove_source(warehouse, "column", source)
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "removed_column")
+    run(warehouse, "update src_columns set status = 'present' where id = :id", id=source)
+    before = query(warehouse, "select id, kind, status from staging_source_changes")
+
+    assert impact(warehouse, found) == []  # nothing differs any more
+
+    assert query(warehouse, "select id, kind, status from staging_source_changes") == before
+
+
+def test_a_rename_rewrites_only_its_own_schema_in_an_edited_expression(layered, warehouse):
+    stg_name = columns_of(warehouse, layered["stg"])["name"]["id"]
+    run(
+        warehouse,
+        "update column_mappings set sql_expression = :expr where dw_column_id = :id",
+        expr="COALESCE(public.customers.name, archive.customers.name)",
+        id=stg_name,
+    )
+    found = renamed_in_source(warehouse, layered)
+
+    decide(warehouse, "accept", found)
+
+    [[sql]] = query(
+        warehouse,
+        "select sql_expression from column_mappings where dw_column_id = :id",
+        id=stg_name,
+    )
+    assert sql == "COALESCE(public.customers.full_name, archive.customers.name)"

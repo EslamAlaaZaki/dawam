@@ -53,7 +53,7 @@ from .downstream import Downstream, DownstreamItem, StructuralChange, type_label
 from .lineage_sql import Renames, rename_in_expression
 from .model_service import column_removed, editing_rules, table_removed
 from .pii_hashing import HASHED_TYPE, hashed_sql, unhashed_sql
-from .platforms import TargetPlatform
+from .platforms import SAFE_IDENTIFIER, TargetPlatform
 from .service import NamingRules
 from .staging_naming import TYPE_FLAGS, NameInput, column_names, needs_placeholder
 from .staging_rows import _quote, _Rows, build_staging, staged_from, write_rows
@@ -201,9 +201,37 @@ def _renamed_sql(
         plain = _source_sql(table, new)
     else:
         plain = rename_in_expression(
-            sql, platform, Renames({}, {(table.name.lower(), old.lower()): new})
+            sql,
+            platform,
+            # Only this source table: a same-named one in another schema is not touched.
+            Renames({}, {(table.name.lower(), old.lower()): new}, table.db_schema.lower()),
         )
     return hashed_sql(platform, plain) if hashed else plain
+
+
+def _plain_reference(
+    platform: TargetPlatform, table: StagingTable, mapping: ColumnMappingRecord | None
+) -> str | None:
+    """The source column a load SQL names when it is DAWAM's plain reference to a column of
+    ``table`` (direct, or hashed around one); ``None`` for anything a user wrote."""
+    if mapping is None or mapping.mapping_type not in ("direct", "hashed"):
+        return None
+    sql = mapping.sql_expression or ""
+    if mapping.mapping_type == "hashed":
+        try:
+            sql = unhashed_sql(platform, sql)
+        except ValueError:
+            return None
+    prefix = f"{_quote(table.db_schema)}.{_quote(table.name)}."
+    if not sql.startswith(prefix):
+        return None
+    rest = sql[len(prefix) :]
+    if SAFE_IDENTIFIER.fullmatch(rest):
+        return rest
+    if len(rest) > 2 and rest[0] == rest[-1] == '"' and '"' not in rest[1:-1].replace('""', ""):
+        name = rest[1:-1].replace('""', '"')
+        return name if _quote(name) == rest else None
+    return None
 
 
 def _renamed_name(
@@ -220,10 +248,16 @@ def _renamed_name(
 
 
 def plan_rows(
-    db: Session, warehouse: DataWarehouseRecord, system: StagingSystem, now: datetime
+    db: Session,
+    warehouse: DataWarehouseRecord,
+    system: StagingSystem,
+    now: datetime,
+    *,
+    write: bool = True,
 ) -> list[dict[str, Any]]:
     """The Source changes of ``system`` (read with its removed objects, placeholders
-    assigned): the rows to store, without their ids, Snapshot or status."""
+    assigned): the rows to store, without their ids, Snapshot or status. With ``write``,
+    a Staging column staged before its source name was recorded gets it recorded."""
     platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
     rules = NamingRules(**warehouse.naming_rules)
     staged = _read_staged(db, warehouse.id, [t.id for t in system.tables])
@@ -298,9 +332,16 @@ def plan_rows(
             hashed = mapping is not None and mapping.mapping_type == "hashed"
             staged_name = _staged_name(dwc)
             if staged_name is None:
-                # Staged before the name was recorded: what the source says now is the base.
-                dwc.generated = {**(dwc.generated or {}), **staged_from(column.name)}  # type: ignore[dict-item]
-            elif staged_name != column.name:
+                # Staged before the name was recorded: the base is the column its load SQL
+                # names, when that SQL is still DAWAM's plain reference and that name is gone
+                # from the table (the column, the same identity, was renamed); otherwise, a
+                # user's own expression, the source's name now.
+                named = _plain_reference(platform, table, mapping)
+                present = {c.name for c in table.columns if c.status == "present"}
+                staged_name = named if named is not None and named not in present else column.name
+                if write:
+                    dwc.generated = {**(dwc.generated or {}), **staged_from(staged_name)}  # type: ignore[dict-item]
+            if staged_name != column.name:
                 row(
                     "renamed",
                     table,
@@ -539,16 +580,16 @@ class SourceChangesService:
         self, user: User, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]
     ) -> list[DownstreamItem]:
         """What accepting the rows does, by Layer, computed now from the model as it is
-        (any member; nothing changes). 404 ``not_found`` for a row that is not waiting."""
+        (any member; nothing is written: a row the source moved on from since it was listed
+        is explained as the source is now, without listing it again). 404 ``not_found`` for
+        a row that is not waiting."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
-        change_ids = self._current(workspace_id, change_ids)
-        if not change_ids:
-            return []
         with Session(self._engine) as db:
             warehouse = _warehouse(db, workspace_id)
             if warehouse is None:
                 raise _not_found()
             records = self._load(db, warehouse.id, change_ids)
+            records = self._as_now(db, workspace_id, warehouse, records)
             plan = _Plan(db, warehouse, records, self._sources_of(workspace_id, records))
             items = plan.staging_items()
             if self._downstream is not None and plan.changes:
@@ -662,6 +703,51 @@ class SourceChangesService:
         self._refresh(workspace_id, removed.source_system_id)
 
     # -- helpers -----------------------------------------------------------------------
+
+    def _as_now(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        warehouse: DataWarehouseRecord,
+        records: list[StagingSourceChangeRecord],
+    ) -> list[StagingSourceChangeRecord]:
+        """``records`` as the source is now, without writing anything: a row of a Source
+        System the source moved on from is replaced by unsaved rows planned again for the
+        same object (none when nothing differs any more). The session is never committed."""
+        stale = set(_stale_systems(db, records))
+        if not stale:
+            return records
+        planned: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for system_id in stale:
+            found = self._sources.read(workspace_id, system_id=system_id, include_removed=True)
+            if found:
+                planned[system_id] = plan_rows(db, warehouse, found[0], self._clock(), write=False)
+        now: list[StagingSourceChangeRecord] = []
+        for record in records:
+            if record.source_system_id not in stale:
+                now.append(record)
+                continue
+            rows = planned.get(record.source_system_id, [])
+            same = [p for p in rows if _key(p) == _key(record)] or [
+                p
+                for p in rows
+                if (p["source_table_id"], p["source_column_id"])
+                == (record.source_table_id, record.source_column_id)
+            ]
+            now.extend(
+                StagingSourceChangeRecord(
+                    id=record.id if i == 0 else uuid.uuid4(),
+                    data_warehouse_id=warehouse.id,
+                    source_system_id=record.source_system_id,
+                    snapshot_id=record.snapshot_id,
+                    snapshot_taken_at=record.snapshot_taken_at,
+                    status="waiting",
+                    created_at=record.created_at,
+                    **values,
+                )
+                for i, values in enumerate(same)
+            )
+        return now
 
     def _current(self, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
         """``change_ids`` checked against the source as it is now: when the source moved on
