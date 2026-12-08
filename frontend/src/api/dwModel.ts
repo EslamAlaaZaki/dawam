@@ -199,32 +199,6 @@ export function useCreateDwTable(workspaceId: string) {
   });
 }
 
-/**
- * Propose a Change Set that drops the `source_removed` Staging tables and columns nothing
- * reads (owners and editors). Nothing changes until it is approved; `change_set_id` is null
- * when nothing can be dropped yet.
- */
-export function useDropRemovedStaging(workspaceId: string) {
-  const client = useApiClient();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async () => {
-      const { data, error, response } = await client.POST(
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/drop-removed",
-        { params: { path: { workspace_id: workspaceId } } },
-      );
-      if (error) {
-        throw new ApiError(response.status, error.error);
-      }
-      return data;
-    },
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: ["workspace", workspaceId, "change-sets"],
-      }),
-  });
-}
-
 /** Generate the Staging Layer from the Source Schema; running it again adds only what is new. */
 export function useGenerateStaging(workspaceId: string) {
   const client = useApiClient();

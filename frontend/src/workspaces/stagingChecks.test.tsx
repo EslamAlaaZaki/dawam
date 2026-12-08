@@ -325,9 +325,7 @@ describe("the Staging Checks page", () => {
     expect(band).toHaveTextContent("88");
     expect(band).toHaveTextContent("/ 100");
     // 88.2 against 85 in the run before: up 3.
-    expect(band).toHaveTextContent(
-      "Up 3 since the last run.",
-    );
+    expect(band).toHaveTextContent("Up 3 since the last run.");
     expect(
       within(band).getByRole("img", {
         name: "Staging checks score over the last 4 runs, from 100 to 88",
@@ -525,17 +523,17 @@ describe("the Staging Checks page", () => {
     );
   });
 
-  it("opens just the Mappings page to drop what is removed", async () => {
+  it("opens the Source changes tab to decide a removal", async () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const removed = await screen.findByRole("group", {
       name: "Every column still exists in the source",
     });
     fireEvent.click(
-      within(removed).getByRole("button", { name: "Drop in Mappings" }),
+      within(removed).getByRole("button", { name: "Decide in Source changes" }),
     );
     expect(currentLocation()).toBe(
-      `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmappings`,
+      `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmappings&tab=source-changes`,
     );
   });
 

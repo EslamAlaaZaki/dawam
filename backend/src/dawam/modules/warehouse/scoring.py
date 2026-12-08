@@ -103,8 +103,8 @@ class DesignColumn:
     """A system column (surrogate key, SCD housekeeping, audit): always covered."""
     mappings: tuple[MappingFact, ...] = ()
     description: str = ""
-    status: str = "present"
-    """``source_removed``: a staging column whose source column is gone (still scored)."""
+    removal_waiting: bool = False
+    """A staging column removed from the source, its Removed row waiting in Source changes."""
     review_flags: tuple[Mapping[str, Any], ...] = ()
     """What staging generation flagged for review: ``{"code", "message"}``."""
     edited_fields: tuple[str, ...] = ()
@@ -130,8 +130,8 @@ class DesignTable:
     description: str = ""
     columns: tuple[DesignColumn, ...] = ()
     branches: tuple[DesignBranch, ...] = ()
-    status: str = "present"
-    """``source_removed``: a Staging Table whose source is gone (still scored)."""
+    removal_waiting: bool = False
+    """A Staging Table removed from the source, its Removed row waiting in Source changes."""
     review_flags: tuple[Mapping[str, Any], ...] = ()
     edited_fields: tuple[str, ...] = ()
 

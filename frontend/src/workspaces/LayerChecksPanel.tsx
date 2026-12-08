@@ -201,7 +201,7 @@ const CHECKS: Check[] = [
     code: "no_source_removed_inputs",
     category: "Traceability",
     title: "No mapping reads a column removed from the source",
-    hint: "Remap or drop what reads the removed column.",
+    hint: "Accept or reject the removal in Staging > Mappings > Source changes; accepting also fixes what reads it.",
     fix: EDIT_MAPPINGS,
   },
   {

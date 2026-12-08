@@ -394,27 +394,6 @@ def test_a_staging_rename_travels_through_core_mart_and_kpis(layered, warehouse)
     assert problems(warehouse, "broken_reference") == []
 
 
-def test_an_applied_sync_is_applied_downstream_at_once(layered, warehouse: RoleClients):
-    from tests.warehouse.test_staging_sync import run, sync
-
-    run(
-        warehouse,
-        "update src_columns set current_definition = cast(:d as json) where id = :id",
-        d='{"data_type": "varchar(80)", "is_nullable": true}',
-        id=layered["ids"]["customers"]["columns"]["name"],
-    )
-    synced = sync(warehouse, layered["system"])
-    accepted = warehouse.client("editor").post(
-        f"/api/v1/workspaces/{warehouse.workspace_id}/change-sets/{synced['change_set_id']}/accept",
-        json={},
-    )
-    assert accepted.status_code == 200, accepted.text
-
-    assert get_column(warehouse, layered["name"])["data_type"]["length"] == 80
-    assert get_column(warehouse, layered["name_m"])["data_type"]["length"] == 80
-    assert [c["origin"] for c in change_sets(warehouse)] == ["sync"]
-
-
 def test_a_measure_appearing_in_the_mart_re_points_its_kpis_at_once(warehouse):
     measure = {"type": "decimal", "precision": 18, "scale": 2}
     fact = table(warehouse, "fact_sales", "core", "fact")

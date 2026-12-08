@@ -69,10 +69,11 @@ def plan_kpi_downstream(
                 )
             )
         )
+    removals = _merged(plan.kpi_removals)
     for kpi in kpis:
         if kpi.id in unlinked or not kpi.formula_sql:
             continue
-        if any(sql_reads(kpi.formula_sql, plan.platform, names) for names in plan.kpi_removals):
+        if any(sql_reads(kpi.formula_sql, plan.platform, names) for names in removals):
             unlinked.add(kpi.id)
     items = [
         _item(kpi, "not_linked", "links and formula removed", {"links": [], "formula_sql": None})
@@ -94,6 +95,17 @@ def plan_kpi_downstream(
         action = "repoint" if "links" in values else "rewrite"
         items.append(_item(kpi, action, "; ".join(why), values))
     return items
+
+
+def _merged(names: Sequence[Renames]) -> list[Renames]:
+    """``names`` as one ``Renames`` per schema, so a formula is read once whatever the
+    number of removals (many at once when Source changes are accepted together)."""
+    by_schema: dict[str | None, Renames] = {}
+    for entry in names:
+        merged = by_schema.setdefault(entry.schema, Renames({}, {}, entry.schema))
+        merged.tables.update(entry.tables)
+        merged.columns.update(entry.columns)
+    return list(by_schema.values())
 
 
 def _repoint(

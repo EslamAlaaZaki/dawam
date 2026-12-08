@@ -45,6 +45,7 @@ from .scoring import (
     grade_of,
 )
 from .service import NamingRules
+from .source_changes import waiting_removals
 from .staging_types import translate_type
 from .tables import (
     ColumnMappingRecord,
@@ -524,6 +525,7 @@ class ScoreService:
         source_types = self._source_types(
             db, warehouse.target_platform, [c for cs in columns.values() for c in cs]
         )
+        removals = waiting_removals(db, warehouse.id)
         return Design(
             platform=warehouse.target_platform,
             naming_rules=NamingRules(**warehouse.naming_rules),
@@ -540,7 +542,7 @@ class ScoreService:
                     scd_type=t.scd_type,
                     is_conformed=t.is_conformed,
                     description=t.description,
-                    status=t.status,
+                    removal_waiting=t.id in removals,
                     review_flags=tuple(t.review_flags or ()),
                     edited_fields=tuple(t.edited_fields or ()),
                     columns=tuple(
@@ -556,7 +558,7 @@ class ScoreService:
                             needs_no_mapping=c.is_system or c.role in SYSTEM_ROLES,
                             mappings=tuple(column_mappings.get(c.id, ())),
                             description=c.description,
-                            status=c.status,
+                            removal_waiting=c.id in removals,
                             review_flags=tuple(c.review_flags or ()),
                             edited_fields=tuple(c.edited_fields or ()),
                             pii_derived=c.id in pii_derived,

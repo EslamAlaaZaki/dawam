@@ -48,10 +48,11 @@ export function useWorkspaceFolders(
   function select(
     id: string,
     tableId?: string,
-    open?: { column?: string; rename?: boolean },
+    open?: { column?: string; rename?: boolean; tab?: string },
   ) {
     const params = new URLSearchParams({
       folder: id,
+      ...(open?.tab ? { tab: open.tab } : {}),
       ...(tableId ? { table: tableId } : {}),
       ...(tableId && open?.column ? { column: open.column } : {}),
       ...(tableId && open?.rename ? { rename: "1" } : {}),
@@ -71,7 +72,9 @@ export function useWorkspaceFolders(
 
   /** The Data Warehouse's KPIs on their Link suggestions tab. */
   function openLinkSuggestions() {
-    router.push(`${pathname}?${new URLSearchParams({ folder: "dw/kpis", tab: "link-suggestions" })}`);
+    router.push(
+      `${pathname}?${new URLSearchParams({ folder: "dw/kpis", tab: "link-suggestions" })}`,
+    );
   }
 
   return {

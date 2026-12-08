@@ -31,8 +31,8 @@ from dawam.platform.clock import Clock
 
 def structural_changes(changes: Sequence[AppliedChange]) -> list[StructuralChange]:
     """What applied Change Set items changed structurally in the DW Schema: renames, type and
-    nullability changes, and tables or columns flagged ``source_removed``. Creates (new
-    inputs) never reach anything, and a delete is of something nothing reads."""
+    nullability changes. Creates (new inputs) never reach anything, and a delete is of
+    something nothing reads."""
     found: list[StructuralChange] = []
     for change in changes:
         if change.entity_type == "mapping_branch" and change.new:
@@ -43,12 +43,7 @@ def structural_changes(changes: Sequence[AppliedChange]) -> list[StructuralChang
                 for i in change.new.get("mapped_column_ids") or ()
             )
             continue
-        kind = {
-            "staging_table": "dw_table",
-            "dw_table": "dw_table",
-            "staging_column": "dw_column",
-            "dw_column": "dw_column",
-        }.get(change.entity_type)
+        kind = {"dw_table": "dw_table", "dw_column": "dw_column"}.get(change.entity_type)
         if kind is None or change.old is None or change.new is None:
             continue
         object_id = uuid.UUID(str(change.entity_id))
@@ -69,8 +64,6 @@ def structural_changes(changes: Sequence[AppliedChange]) -> list[StructuralChang
                     new["is_nullable"],
                 )
             )
-        if new.get("status") == "source_removed" and old.get("status") != "source_removed":
-            found.append(StructuralChange(kind, object_id, "removed"))  # type: ignore[arg-type]
     return found
 
 

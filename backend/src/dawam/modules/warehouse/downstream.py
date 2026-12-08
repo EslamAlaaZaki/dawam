@@ -14,10 +14,11 @@ any other mapping, or a table's join, filter, GROUP BY or HAVING):
 - **Now nullable**: direct copies are made nullable, up the chain (a key is flagged
   instead); keys and NOT NULL columns fed through derived mappings are flagged
   ``input_nullable``. **Now NOT NULL** changes nothing.
-- **Removed** (deleted, or flagged ``source_removed``): derived columns that read it are
-  unmapped, and tables whose join, filter or driving input reads it lose that branch
-  (unmapped). Direct copies keep their column and lose their mapping, or, when the caller asks
-  (``delete_direct_copies``, a source removal), are deleted and removed in turn.
+- **Removed** (deleted, or removed from the source and accepted in Source changes): derived
+  columns that read it are unmapped, and tables whose join, filter or driving input reads it
+  lose that branch (unmapped). Direct copies keep their column and lose their mapping, or,
+  when the caller asks (``delete_direct_copies``, a source removal), are deleted and removed
+  in turn.
 - **Mapped** (a Mart column newly mapped ``direct`` from Core): KPIs linked to the Core column
   are re-pointed (the kpis module does it from ``repoints``).
 
@@ -61,9 +62,11 @@ from .tables import (
 
 StructuralKind = Literal["rename", "retype", "nullability", "removed", "mapped"]
 Action = Literal[
+    "add",
     "rename",
     "retype",
     "make_nullable",
+    "make_not_null",
     "rewrite",
     "unmap",
     "delete",
@@ -86,8 +89,8 @@ class StructuralChange:
     """A structural change made to a DW table or column (applied, or about to be).
 
     ``rename``: ``old``/``new`` names. ``retype``: ``old``/``new`` neutral types.
-    ``nullability``: ``old``/``new`` ``is_nullable``. ``removed``: deleted, or flagged
-    ``source_removed``. ``mapped``: a Mart column's mapping was saved (KPIs linked to the
+    ``nullability``: ``old``/``new`` ``is_nullable``. ``removed``: deleted (or about to
+    be). ``mapped``: a Mart column's mapping was saved (KPIs linked to the
     Core column it reads may be re-pointed). A deleted object may no longer exist, so its
     ``layer``, ``table_name`` and ``column_name`` (``None`` for a table) are given."""
 

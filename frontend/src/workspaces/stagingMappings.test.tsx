@@ -49,7 +49,6 @@ function column(
     data_type: { type: "string", length: 40 },
     is_system: mapping_type === "system",
     role: mapping_type === "system" ? "audit" : "attribute",
-    status: "present",
     review_flags: [],
     mapping_type,
     source_column_name: mapping_type === "system" ? null : name,
@@ -71,7 +70,6 @@ const MAPPINGS = {
     {
       table_id: "a0000000-0000-4000-8000-000000000001",
       table_name: "stg_cbs_customers",
-      status: "present",
       review_flags: [],
       system_id: SYSTEM_ID,
       system_name: "Core Banking",
@@ -95,7 +93,6 @@ const MAPPINGS = {
     {
       table_id: "a0000000-0000-4000-8000-000000000002",
       table_name: "stg_cbs_accounts",
-      status: "present",
       review_flags: [],
       system_id: SYSTEM_ID,
       system_name: "Core Banking",
@@ -120,7 +117,11 @@ const MAPPINGS = {
   },
 };
 
-function backend(mappings: object, role: "viewer" | "editor" = "viewer") {
+function backend(
+  mappings: object,
+  role: "viewer" | "editor" = "viewer",
+  changes: object[] = [],
+) {
   return (r: ApiRequest) => {
     if (r.method === "PATCH" || r.path.endsWith("/staging/generate")) {
       return json({
@@ -167,6 +168,8 @@ function backend(mappings: object, role: "viewer" | "editor" = "viewer") {
         return json({ items: [], next_cursor: null });
       case `GET ${API}/data-warehouse/staging/mappings`:
         return json(mappings);
+      case `GET ${API}/data-warehouse/staging/source-changes`:
+        return json({ items: changes });
     }
     return undefined;
   };
@@ -761,81 +764,262 @@ describe("the Staging Mappings page", () => {
   });
 });
 
-describe("the Drop removed columns strip", () => {
-  const CHANGE_SET = "cc000000-0000-4000-8000-000000000001";
-  const removed = () => {
-    const mappings = structuredClone(MAPPINGS);
-    mappings.tables[0]!.columns[0] = {
-      ...mappings.tables[0]!.columns[0]!,
-      status: "source_removed",
-    } as never;
-    mappings.tables[1]!.columns[0] = {
-      ...mappings.tables[1]!.columns[0]!,
-      status: "source_removed",
-    } as never;
-    return mappings;
-  };
-  const withDrop = (mappings: object, role: "viewer" | "editor") => {
-    const inner = backend(mappings, role);
-    return (r: ApiRequest) =>
-      r.method === "POST" && r.path.endsWith("/staging/drop-removed")
-        ? json({ change_set_id: CHANGE_SET, items: 2, conflicts: 0 })
-        : inner(r);
-  };
-
-  it("names what is gone and proposes the Change Set once", async () => {
-    const requests = renderApp(withDrop(removed(), "editor"), PATH);
-
-    const strip = await screen.findByRole("status", {
-      name: "Removed from the source",
-    });
-    expect(strip).toHaveTextContent("2 columns are gone from the source");
-    expect(strip).toHaveTextContent(
-      "stg_cbs_customers.customer_id, stg_cbs_accounts.account_id",
-    );
-    expect(strip).toHaveTextContent(
-      "Fix what reads them in Core and Mart first, then drop them from Staging.",
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Drop removed columns" }),
-    );
-
-    expect(await screen.findByText("Change Set proposed")).toBeInTheDocument();
-    expect(
-      screen.getByRole("status", { name: "Removed from the source" }),
-    ).toHaveTextContent(
-      "drop 2 columns from Staging. Nothing changes until it is approved.",
-    );
-    expect(
-      screen.getByRole("link", { name: "Review Change Set" }),
-    ).toHaveAttribute(
-      "href",
-      `/workspaces/${WORKSPACE_ID}/change-sets/${CHANGE_SET}`,
-    );
-    expect(
-      requests.filter((r) => r.path.endsWith("/staging/drop-removed")),
-    ).toHaveLength(1);
+describe("the Source changes tab", () => {
+  const change = (id: string, kind: string, label: string, extra = {}) => ({
+    id: `c0000000-0000-4000-8000-00000000000${id}`,
+    source_system_id: SYSTEM_ID,
+    system_name: "Core Banking",
+    system_code: "cbs",
+    snapshot_id: "d0000000-0000-4000-8000-000000000001",
+    snapshot_taken_at: "2026-03-02T09:30:00Z",
+    kind,
+    object_label: label,
+    before: null,
+    after: null,
+    source_table_id: "e0000000-0000-4000-8000-000000000001",
+    source_column_id: null,
+    dw_table_id: "a0000000-0000-4000-8000-000000000001",
+    dw_column_id: null,
+    ...extra,
   });
-
-  it("is hidden from a viewer", async () => {
-    renderApp(withDrop(removed(), "viewer"), PATH);
-
-    await screen.findByRole("region", {
-      name: "Mappings of stg_cbs_customers",
-    });
-    expect(screen.queryByText(/gone from the source/)).not.toBeInTheDocument();
+  const REMOVED = change("1", "removed_column", "stg_cbs_customers.full_name", {
+    before: "string(40) null",
   });
+  const ADDED = change("2", "new_column", "stg_cbs_customers.name", {
+    after: "string(80) null",
+  });
+  const RETYPED = change("3", "retyped", "stg_cbs_accounts.account_id", {
+    before: "string(40)",
+    after: "string(80)",
+  });
+  const item = (layer: string, action: string, label: string, reason = "") => ({
+    layer,
+    action,
+    object_type: layer === "kpi" ? "kpi" : "dw_column",
+    object_id: `${layer}:${label}`,
+    label,
+    reason,
+  });
+  const IMPACT: Record<string, object[]> = {
+    [REMOVED.id]: [
+      item("staging", "delete", "stg_cbs_customers.full_name"),
+      item(
+        "core",
+        "delete",
+        "core.dim_customer.full_name",
+        "direct copy: deleted",
+      ),
+      item(
+        "mart",
+        "delete",
+        "mart.dim_customer_m.full_name",
+        "direct copy: deleted",
+      ),
+      item(
+        "mart",
+        "unmap",
+        "mart.dim_customer_m.initials",
+        "its expression reads it",
+      ),
+      item("kpi", "not_linked", "Customers", "links and formula removed"),
+    ],
+    [ADDED.id]: [item("staging", "add", "stg_cbs_customers.name")],
+    [RETYPED.id]: [
+      item("staging", "retype", "stg_cbs_accounts.account_id", "string(80)"),
+    ],
+  };
+  const api = (
+    role: "viewer" | "editor",
+    changes = [REMOVED, ADDED, RETYPED],
+  ) => {
+    const inner = backend(MAPPINGS, role, changes);
+    return (r: ApiRequest) => {
+      if (r.path === `${API}/data-warehouse/staging/source-changes/impact`) {
+        return json({ items: IMPACT[r.query.ids!] ?? [] });
+      }
+      if (r.method === "POST" && r.path.endsWith("/source-changes/accept")) {
+        return json({
+          decided: (r.body as { change_ids: string[] }).change_ids.length,
+        });
+      }
+      if (r.method === "POST" && r.path.endsWith("/source-changes/reject")) {
+        return json({
+          decided: (r.body as { change_ids: string[] }).change_ids.length,
+        });
+      }
+      if (r.method === "POST" && r.path.endsWith("/rename")) {
+        return new Response(null, { status: 204 });
+      }
+      return inner(r);
+    };
+  };
+  const SOURCE = `${PATH}&tab=source-changes`;
+  const rowOf = async (label: string) =>
+    (await screen.findByText(label)).closest("tr") as HTMLElement;
 
-  it("is not shown when no object is removed", async () => {
-    renderApp(withDrop(MAPPINGS, "editor"), PATH);
+  it("lists each change by Source System with what it reaches, and opens the impact", async () => {
+    renderApp(api("viewer"), SOURCE);
 
-    await screen.findByRole("region", {
-      name: "Mappings of stg_cbs_customers",
-    });
-    expect(screen.queryByText(/gone from the source/)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Drop removed columns" }),
+      await screen.findByRole("tab", { name: /Source changess*3/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByText(/Nothing is applied until you accept/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3 changes")).toBeInTheDocument();
+    const removed = await rowOf("stg_cbs_customers.full_name");
+    expect(within(removed).getByText("Removed column")).toBeInTheDocument();
+    expect(within(removed).getByText("string(40) null")).toBeInTheDocument();
+    const reaches = await within(removed).findByRole("button", {
+      name: "1 Core · 2 Mart · 1 KPI",
+    });
+    expect(
+      within(await rowOf("stg_cbs_customers.name")).getByText("New column"),
+    ).toBeInTheDocument();
+    expect(
+      await within(await rowOf("stg_cbs_accounts.account_id")).findByRole(
+        "button",
+        {
+          name: "Staging only",
+        },
+      ),
+    ).toBeInTheDocument();
+    // A viewer reads the rows but cannot decide them.
+    expect(
+      screen.queryByRole("button", { name: "Accept" }),
     ).not.toBeInTheDocument();
+
+    fireEvent.click(reaches);
+
+    expect(reaches).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByText("Accept will do all of this at once"),
+    ).toBeInTheDocument();
+    const list = screen.getByLabelText("What accepting it does");
+    expect(
+      within(list).getByText("core.dim_customer.full_name"),
+    ).toBeInTheDocument();
+    expect(within(list).getByText("Not linked")).toBeInTheDocument();
+  });
+
+  it("accepts an addition at once and says what changed", async () => {
+    const requests = renderApp(api("editor"), SOURCE);
+
+    fireEvent.click(
+      within(await rowOf("stg_cbs_customers.name")).getByRole("button", {
+        name: "Accept",
+      }),
+    );
+
+    expect(await screen.findByText("Accepted 1 change")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Staging, Core, Mart and KPIs updated as shown/),
+    ).toBeInTheDocument();
+    expect(
+      requests.find((r) => r.path.endsWith("/source-changes/accept"))!.body,
+    ).toEqual({ change_ids: [ADDED.id] });
+  });
+
+  it("confirms a removal with its impact before it deletes", async () => {
+    const requests = renderApp(api("editor"), SOURCE);
+
+    fireEvent.click(
+      within(await rowOf("stg_cbs_customers.full_name")).getByRole("button", {
+        name: "Accept",
+      }),
+    );
+
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent(
+      "Accept removal of stg_cbs_customers.full_name?",
+    );
+    expect(confirm).toHaveTextContent(
+      "Accepting deletes these from the Data Warehouse and unlinks what read them.",
+    );
+    expect(
+      await within(confirm).findByText("mart.dim_customer_m.initials"),
+    ).toBeInTheDocument();
+    expect(confirm).toHaveTextContent(
+      /If full_name was renamed rather than removed/,
+    );
+    expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
+
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Accept and delete" }),
+    );
+
+    expect(await screen.findByText("Accepted 1 change")).toBeInTheDocument();
+    expect(
+      requests.find((r) => r.path.endsWith("/source-changes/accept"))!.body,
+    ).toEqual({ change_ids: [REMOVED.id] });
+  });
+
+  it("marks a removed column as renamed to a new column of the same table", async () => {
+    const requests = renderApp(api("editor"), SOURCE);
+    const removed = await rowOf("stg_cbs_customers.full_name");
+    expect(removed).toHaveTextContent(
+      "Possibly renamed: a new column appeared in the same table.",
+    );
+
+    fireEvent.click(
+      within(removed).getByRole("button", { name: "Mark as rename" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mark as rename",
+    });
+    const option = within(dialog).getByRole("radio");
+    expect(option).toBeChecked();
+    expect(dialog).toHaveTextContent("name");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mark as rename" }),
+    );
+
+    expect(await screen.findByText("Marked as rename")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "stg_cbs_customers.full_name → name. The rename is confirmed on the Core Banking Source schema.",
+    );
+    const sent = requests.find((r) => r.path.endsWith("/rename"))!;
+    expect(sent.path).toBe(
+      `${API}/data-warehouse/staging/source-changes/${REMOVED.id}/rename`,
+    );
+    expect(sent.body).toEqual({ new_change_id: ADDED.id });
+  });
+
+  it("rejects the selected rows from the bulk bar", async () => {
+    const requests = renderApp(api("editor"), SOURCE);
+    for (const label of [
+      "stg_cbs_customers.name",
+      "stg_cbs_accounts.account_id",
+    ]) {
+      fireEvent.click(
+        within(await rowOf(label)).getByRole("checkbox", {
+          name: "Select this change",
+        }),
+      );
+    }
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reject selected" }));
+
+    expect(await screen.findByText("Rejected 2 changes")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Rejected additions come back with the next Snapshot/),
+    ).toBeInTheDocument();
+    expect(
+      requests.find((r) => r.path.endsWith("/source-changes/reject"))!.body,
+    ).toEqual({ change_ids: [ADDED.id, RETYPED.id] });
+  });
+
+  it("says when nothing waits", async () => {
+    renderApp(api("editor", []), SOURCE);
+
+    expect(
+      await screen.findByText("No source changes waiting."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The next Snapshot lists what it changes here."),
+    ).toBeInTheDocument();
   });
 });
 

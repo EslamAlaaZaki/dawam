@@ -33,7 +33,6 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
 
     [table] = body["tables"]
     assert table["table_id"] == graph["stg"]["id"]
-    assert table["status"] == "present"
     assert (table["system_code"], table["system_name"]) == ("crm", "crm")
     assert (table["source_db_schema"], table["source_table_name"]) == ("dbo", "orders")
     columns = {c["column_name"]: c for c in table["columns"]}
@@ -50,7 +49,6 @@ def test_each_staging_table_lists_its_columns_with_their_source(graph, roles):
     }
     assert amount["data_type"]["type"] == "decimal"
     assert amount["is_system"] is False
-    assert amount["status"] == "present"
     assert amount["review_flags"] == []
     audit = [c for c in table["columns"] if c["is_system"]]
     assert len(audit) == 2
@@ -89,27 +87,21 @@ def test_a_hashed_column_is_counted_as_hashed(graph, roles):
     assert body["totals"]["pii"] == 1
 
 
-def test_review_flags_and_removed_sources_count_as_to_review(graph, roles):
+def test_review_flags_count_as_to_review(graph, roles):
     run(
         roles,
         'update dw_columns set review_flags = cast(\'[{"code": "lossy_type",'
         ' "message": "m"}]\' as json) where id = \'' + graph["stg_amount"] + "'",
     )
-    run(
-        roles, f"update dw_columns set status = 'source_removed' where id = '{graph['stg_status']}'"
-    )
-    run(roles, f"update dw_tables set status = 'source_removed' where id = '{graph['stg']['id']}'")
 
     body = listing(roles)
 
     [table] = body["tables"]
-    assert table["status"] == "source_removed"
     columns = {c["column_name"]: c for c in table["columns"]}
     assert columns["amount"]["review_flags"] == [
         {"code": "lossy_type", "message": "m", "reviewed_by": None, "reviewed_at": None}
     ]
-    assert columns["status"]["status"] == "source_removed"
-    assert body["totals"]["to_review"] == 2
+    assert body["totals"]["to_review"] == 1
 
 
 def test_columns_and_tables_carry_what_the_page_edits(graph, roles):

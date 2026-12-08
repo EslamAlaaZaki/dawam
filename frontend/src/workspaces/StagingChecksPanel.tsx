@@ -44,7 +44,7 @@ import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { openFlags } from "./stagingReview";
 import { misfit } from "./stagingTypeFit";
 
-type Fix = "rename" | "review" | "drop" | "edit" | null;
+type Fix = "rename" | "review" | "source_changes" | "edit" | null;
 
 /** The five checks Staging is scored on, in the order they are listed. */
 const CHECKS: {
@@ -76,8 +76,8 @@ const CHECKS: {
     title: "Every column still exists in the source",
     group: "Source",
     severity: "warning",
-    hint: "The column is gone from the latest Snapshot. Fix what reads it in Core and Mart, then drop it from Staging.",
-    fix: "drop",
+    hint: "The latest Snapshot removed it, and the removal waits in Source changes. Accept it there, with what it reaches in Core, Mart and KPIs, or reject it.",
+    fix: "source_changes",
   },
   {
     code: "review_flags_resolved",
@@ -100,12 +100,16 @@ const CHECKS: {
 const FIX_LABELS: Record<Exclude<Fix, null>, string> = {
   rename: "Rename in Mappings",
   review: "Review in Mappings",
-  drop: "Drop in Mappings",
+  source_changes: "Decide in Source changes",
   edit: "Edit in Mappings",
 };
 
 /** What a fix button opens in Mappings: a column's Edit dialog, or the table's Rename. */
-export type MappingsTarget = { column?: string; rename?: boolean };
+export type MappingsTarget = {
+  column?: string;
+  rename?: boolean;
+  tab?: string;
+};
 
 /**
  * The first object of a failed table the fix opens, found in the Mappings: the table's own
@@ -258,7 +262,8 @@ export function StagingChecksPanel({
     return s == null ? [] : [s];
   });
   const previous = runs.length > 1 ? runs[runs.length - 2] : undefined;
-  const delta = previous === undefined ? null : Math.floor(value) - Math.floor(previous);
+  const delta =
+    previous === undefined ? null : Math.floor(value) - Math.floor(previous);
   const failedAt = score.data.last_failure_at;
   const tablesById = new Map<string, StagingMappingTable>(
     (mappings.data?.tables ?? []).map((t) => [t.table_id, t]),
@@ -492,8 +497,8 @@ function CheckRow({
                       size="sm"
                       title="Opens Staging Mappings with this ready to fix"
                       onClick={() =>
-                        check.fix === "drop"
-                          ? onOpenMappings()
+                        check.fix === "source_changes"
+                          ? onOpenMappings(undefined, { tab: "source-changes" })
                           : onOpenMappings(item.table_id, found?.target)
                       }
                     >

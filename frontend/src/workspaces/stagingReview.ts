@@ -45,10 +45,9 @@ export const namingLabel = (v: {
       ? `Over ${v.expected} bytes`
       : "Not lower case";
 
-/** Everything a column has to review: open flags, a removed source, naming issues. */
+/** Everything a column has to review: open flags and naming issues. */
 export const reviewLabels = (column: StagingMappingColumn): string[] => [
   ...openFlags(column).map((f) => flagLabel(f.code)),
-  ...(column.status === "source_removed" ? ["Source removed"] : []),
   ...column.naming_violations.map(namingLabel),
 ];
 

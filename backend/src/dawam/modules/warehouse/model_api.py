@@ -130,10 +130,6 @@ class DwColumn(BaseModel):
     review_flags: list[ReviewFlag] = Field(
         description="What staging generation flagged on a staging column (empty otherwise)."
     )
-    status: Literal["present", "source_removed"] = Field(
-        default="present",
-        description="`source_removed`: the source column is gone; the column stays, flagged.",
-    )
     pii_note: str | None = Field(
         default=None, description="An optional handling note on a PII-derived column."
     )
@@ -190,10 +186,6 @@ class DwTableSummary(BaseModel):
     naming_violation_count: int = Field(
         description="How many naming rules the table's own name breaks."
     )
-    status: Literal["present", "source_removed"] = Field(
-        default="present",
-        description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
-    )
     measure_count: int = Field(default=0, description="Its measure columns.")
     fk_count: int = Field(default=0, description="Its foreign keys.")
     references: list[uuid.UUID] = Field(
@@ -226,10 +218,6 @@ class DwTable(BaseModel):
     naming_violations: list[NamingViolation]
     review_flags: list[ReviewFlag] = Field(
         description="What staging generation flagged on a Staging Table (empty otherwise)."
-    )
-    status: Literal["present", "source_removed"] = Field(
-        default="present",
-        description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
     )
     edited_fields: list[str] = Field(
         default_factory=list,
@@ -466,19 +454,27 @@ def delete_table(
 class DownstreamItemOut(BaseModel):
     layer: Literal["staging", "core", "mart", "kpi"]
     action: Literal[
+        "add",
         "rename",
         "retype",
         "make_nullable",
+        "make_not_null",
         "rewrite",
         "unmap",
         "delete",
         "flag",
         "not_linked",
         "repoint",
-    ] = Field(description="What it does: `unmap` and `not_linked` for a delete.")
+    ] = Field(
+        description="What it does: `unmap` and `not_linked` for a delete; `add` and "
+        "`make_not_null` only in Staging, for a Source change."
+    )
     object_type: Literal["dw_column", "dw_table", "kpi"]
     object_id: uuid.UUID
-    label: str = Field(description="`layer.table.column`, `layer.table` or the KPI's name.")
+    label: str = Field(
+        description="`layer.table.column`, `layer.table` or the KPI's name (in Staging, "
+        "`table.column` or `table`)."
+    )
     reason: str
 
 

@@ -29,15 +29,15 @@ Public interface. Other modules import only what is re-exported here:
   (software only): one Staging Table per source base table (and per opted-in view), named
   ``stg_<system code>_<database schema>_<table>``, translated types, audit columns, ``direct``
   mappings and lineage; ``StagingResult`` lists what was flagged for review.
-  ``POST .../data-warehouse/staging/generate``. ``sync`` proposes what a new Snapshot changes
-  as a ``sync`` Change Set (staging only: new tables and columns created, changed columns
-  updated, dropped ones kept and flagged ``source_removed``; a Staging Table deleted for good
-  is proposed again; an overridden field is a conflict item) and alerts the
-  owners and editors; ``drop_removed`` proposes owner-only deletes of ``source_removed``
-  staging objects nothing reads. ``POST .../data-warehouse/staging/sync`` and
-  ``.../staging/drop-removed``.
-- ``StagingTableHandler`` / ``StagingColumnHandler``: the ``changesets`` engine's handlers for
-  ``staging_table`` and ``staging_column`` items; the composition root registers them.
+  ``POST .../data-warehouse/staging/generate``.
+- ``SourceChangesService``: what a new Snapshot changed, waiting in Staging > Mappings >
+  Source changes (a new Snapshot never changes Staging by itself). ``refresh`` (no permission
+  check; the composition root runs it after every Snapshot) lists one System's rows, replacing
+  those still waiting, and notifies the owners and editors; any member lists them and reads a
+  row's impact, computed now; owners and editors ``accept`` (Staging, then everything it
+  reaches in Core, Mart and the KPIs through the ``Downstream`` port, at once), ``reject``,
+  or ``mark_rename`` a Removed column as a New one (confirmed on the Source schema).
+  ``.../data-warehouse/staging/source-changes``.
 - ``plan_downstream`` / ``apply_downstream`` (in the caller's session, no permission
   check): what ``StructuralChange``s (rename, retype, nullability, removal; a Mart column newly
   mapped) do to the Layers above, per the rule table of spec §6.10, as a ``DownstreamPlan`` of
@@ -255,9 +255,9 @@ from .score_trigger import uninstall as uninstall_score_recalculation
 from .scoring import DesignKpi
 from .service import DataWarehouse, DataWarehouseService, DateDimension, LayerSchemas, NamingRules
 from .skipped_actions import SkippedAction, SkippedActionService
+from .source_changes import SourceChangesService
 from .staging_mappings import StagingMappingsService
 from .staging_service import StagingFlag, StagingResult, StagingService
-from .staging_sync import StagingColumnHandler, StagingTableHandler
 from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
@@ -339,13 +339,12 @@ __all__ = [
     "SheetLayer",
     "SkippedAction",
     "SkippedActionService",
-    "StagingColumnHandler",
+    "SourceChangesService",
     "StagingDeletion",
     "StagingFlag",
     "StagingMappingsService",
     "StagingResult",
     "StagingService",
-    "StagingTableHandler",
     "StructuralChange",
     "TargetPlatform",
     "ValidationReport",

@@ -1,0 +1,693 @@
+"""Staging > Mappings > Source changes (spec §6.7, §6.10, stories 52a, 86, 86a; #724).
+
+A new Snapshot never changes Staging by itself: it lists its changes, and each row is
+accepted (applied in Staging, Core, Mart and the KPIs at once) or rejected there. One test
+per row of the cases table, for Accept and for Reject, through the HTTP API. The Source
+Schema is seeded straight in the sources module's tables; a Snapshot row is added and the
+real after-Snapshot hook runs, as an extraction would.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from dawam.modules.warehouse.source_changes import waiting_removals
+from tests.lineage.test_lineage import accept_pii
+from tests.propagation.test_direct_apply import (
+    column,
+    get_column,
+    get_kpi,
+    kpi,
+    map_column,
+    mapping_sql,
+    table,
+)
+from tests.roles import RoleClients
+from tests.warehouse.test_staging_generation import (
+    add_system,
+    base,
+    columns_of,
+    generate,
+    query,
+    seed,
+    staging_tables,
+)
+
+CUSTOMER = [("id", "integer"), ("name", "varchar(40)")]
+
+
+@pytest.fixture
+def warehouse(roles: RoleClients) -> RoleClients:
+    response = roles.client("editor").post(base(roles), json={"target_platform": "postgresql"})
+    assert response.status_code == 201, response.text
+    return roles
+
+
+def run(roles: RoleClients, sql: str, **params) -> None:
+    with roles.app.state.engine.begin() as connection:
+        connection.execute(sa.text(sql), params)
+
+
+def snapshot(roles: RoleClients, system: uuid.UUID) -> None:
+    """A new latest Snapshot of ``system``, followed by the after-Snapshot hook."""
+    snapshot_id = uuid.uuid4()
+    run(roles, "update snapshots set is_latest = false where source_system_id = :s", s=system)
+    run(
+        roles,
+        "insert into snapshots (id, source_system_id, origin, taken_at, is_latest, content_hash,"
+        " schema_count, table_count, column_count, routine_count)"
+        " values (:id, :s, 'import', now(), true, :h, 0, 0, 0, 0)",
+        id=snapshot_id,
+        s=system,
+        h=hashlib.sha256(snapshot_id.bytes).hexdigest(),
+    )
+    roles.app.state.on_snapshot_created(uuid.UUID(str(roles.workspace_id)), system, None)
+
+
+def path(roles: RoleClients) -> str:
+    return f"{base(roles)}/staging/source-changes"
+
+
+def rows(roles: RoleClients, role: str = "viewer") -> list[dict]:
+    response = roles.client(role).get(path(roles))
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def row(roles: RoleClients, kind: str) -> dict:
+    [found] = [r for r in rows(roles) if r["kind"] == kind]
+    return found
+
+
+def impact(roles: RoleClients, *found: dict) -> list[tuple[str, str, str, str]]:
+    response = roles.client("viewer").get(
+        f"{path(roles)}/impact", params={"ids": [r["id"] for r in found]}
+    )
+    assert response.status_code == 200, response.text
+    return [(i["layer"], i["action"], i["label"], i["reason"]) for i in response.json()["items"]]
+
+
+def decide(roles: RoleClients, verb: str, *found: dict, role: str = "editor") -> int:
+    response = roles.client(role).post(
+        f"{path(roles)}/{verb}", json={"change_ids": [r["id"] for r in found]}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["decided"]
+
+
+def set_definition(roles: RoleClients, column_id: uuid.UUID, data_type: str, nullable: bool):
+    run(
+        roles,
+        "update src_columns set current_definition = cast(:d as json) where id = :id",
+        d=f'{{"data_type": "{data_type}", "is_nullable": {str(nullable).lower()}}}',
+        id=column_id,
+    )
+
+
+def add_source_column(
+    roles: RoleClients, table_id: uuid.UUID, name: str, data_type: str = "varchar(120)"
+) -> uuid.UUID:
+    column_id = uuid.uuid4()
+    run(
+        roles,
+        "insert into src_columns (id, table_id, name, current_definition, status, version)"
+        " values (:id, :t, :n, cast(:d as json), 'present', 1)",
+        id=column_id,
+        t=table_id,
+        n=name,
+        d=f'{{"data_type": "{data_type}", "is_nullable": true}}',
+    )
+    return column_id
+
+
+def remove_source(roles: RoleClients, kind: str, object_id: uuid.UUID) -> None:
+    run(roles, f"update src_{kind}s set status = 'source_removed' where id = :id", id=object_id)
+
+
+@pytest.fixture
+def layered(warehouse: RoleClients) -> dict:
+    """Staging ``stg_crm_public_customers`` (id, name), Core ``dim_customer.name`` (a direct
+    copy) and ``name_upper`` (derived), Mart ``dim_customer_m.name`` (a direct copy of
+    Core), and a KPI linked to the Mart column."""
+    system = add_system(warehouse)
+    ids = seed(warehouse, system, "public", {"customers": CUSTOMER})
+    assert generate(warehouse).status_code == 200
+    snapshot(warehouse, system)
+    stg = staging_tables(warehouse)["stg_crm_public_customers"]
+    core = table(warehouse, "dim_customer", "core")
+    mart = table(warehouse, "dim_customer_m", "mart")
+    name = column(warehouse, core["id"], "name", is_nullable=False)
+    upper = column(warehouse, core["id"], "name_upper", is_nullable=False)
+    name_m = column(warehouse, mart["id"], "name", is_nullable=False)
+    map_column(warehouse, name, "stg_crm_public_customers.name")
+    map_column(warehouse, upper, "UPPER(stg_crm_public_customers.name)", "derived")
+    map_column(warehouse, name_m, "dim_customer.name")
+    names = kpi(warehouse, "Names", "SELECT COUNT(DISTINCT name) FROM dim_customer_m", [name_m])
+    return {
+        "system": system,
+        "ids": ids,
+        "stg": stg,
+        "name": name,
+        "upper": upper,
+        "name_m": name_m,
+        "kpi": names,
+    }
+
+
+def test_nothing_waits_when_staging_matches_the_source(layered, warehouse):
+    assert rows(warehouse) == []
+
+
+# -- 1 New table --------------------------------------------------------------------------
+
+
+def test_a_new_table_is_listed_and_added_only_when_accepted(warehouse: RoleClients):
+    system = add_system(warehouse)
+    seed(warehouse, system, "public", {"customers": CUSTOMER})
+
+    snapshot(warehouse, system)
+
+    found = row(warehouse, "new_table")
+    assert (found["object_label"], found["before"], found["after"]) == (
+        "stg_crm_public_customers",
+        None,
+        "2 columns",
+    )
+    assert (found["system_code"], found["system_name"]) == ("crm", "crm")
+    assert staging_tables(warehouse) == {}  # a Snapshot never changes Staging by itself
+    assert impact(warehouse, found) == [("staging", "add", "stg_crm_public_customers", "2 columns")]
+
+    assert decide(warehouse, "accept", found) == 1
+
+    tables = staging_tables(warehouse)
+    columns = columns_of(warehouse, tables["stg_crm_public_customers"])
+    assert list(columns) == ["id", "name", "load_ts", "source_system"]
+    assert rows(warehouse) == []
+
+
+def test_a_rejected_new_table_is_not_added_and_comes_back_with_the_next_snapshot(
+    warehouse: RoleClients,
+):
+    system = add_system(warehouse)
+    seed(warehouse, system, "public", {"customers": CUSTOMER})
+    snapshot(warehouse, system)
+
+    assert decide(warehouse, "reject", row(warehouse, "new_table")) == 1
+
+    assert staging_tables(warehouse) == {}
+    assert rows(warehouse) == []
+    snapshot(warehouse, system)
+    assert [r["kind"] for r in rows(warehouse)] == ["new_table"]
+
+
+# -- 2 New column -------------------------------------------------------------------------
+
+
+def test_a_new_column_is_added_on_accept_hashed_when_accepted_pii(layered, warehouse):
+    from dawam.modules.warehouse.pii_hashing import hashed_sql
+
+    email = add_source_column(warehouse, layered["ids"]["customers"]["id"], "email")
+    accept_pii(warehouse, str(email))
+    snapshot(warehouse, layered["system"])
+
+    found = row(warehouse, "new_column")
+    assert (found["object_label"], found["after"]) == (
+        "stg_crm_public_customers.email",
+        "string(120) null",
+    )
+    assert impact(warehouse, found) == [
+        ("staging", "add", "stg_crm_public_customers.email", "PII: hashed")
+    ]
+    decide(warehouse, "accept", found)
+
+    columns = columns_of(warehouse, layered["stg"])
+    assert list(columns) == ["id", "name", "email", "load_ts", "source_system"]
+    assert columns["email"]["data_type"]["length"] == 64
+    [mapping] = query(
+        warehouse,
+        "select m.mapping_type, m.sql_expression from column_mappings m"
+        " join dw_columns c on c.id = m.dw_column_id where c.name = 'email'",
+    )
+    assert tuple(mapping) == ("hashed", hashed_sql("postgresql", "public.customers.email"))
+
+
+def test_a_rejected_new_column_stays_out_until_the_next_snapshot(layered, warehouse):
+    add_source_column(warehouse, layered["ids"]["customers"]["id"], "email")
+    snapshot(warehouse, layered["system"])
+
+    decide(warehouse, "reject", row(warehouse, "new_column"))
+
+    assert "email" not in columns_of(warehouse, layered["stg"])
+    assert rows(warehouse) == []  # listing again keeps it rejected
+    snapshot(warehouse, layered["system"])
+    assert [r["kind"] for r in rows(warehouse)] == ["new_column"]
+
+
+# -- 3 Removed column ---------------------------------------------------------------------
+
+
+def test_accepting_a_removed_column_deletes_direct_copies_unmaps_derived_and_unlinks_kpis(
+    layered, warehouse
+):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "removed_column")
+    assert (found["object_label"], found["before"], found["after"]) == (
+        "stg_crm_public_customers.name",
+        "string(40) null",
+        None,
+    )
+
+    assert impact(warehouse, found) == [
+        ("staging", "delete", "stg_crm_public_customers.name", ""),
+        ("core", "delete", "core.dim_customer.name", "direct copy: deleted"),
+        (
+            "core",
+            "unmap",
+            "core.dim_customer.name_upper",
+            "its expression reads it; mapping removed",
+        ),
+        ("mart", "delete", "mart.dim_customer_m.name", "direct copy: deleted"),
+        ("kpi", "not_linked", "Names", "links and formula removed"),
+    ]
+
+    decide(warehouse, "accept", found)
+
+    assert "name" not in columns_of(warehouse, layered["stg"])
+    core = warehouse.client("viewer").get(f"{base(warehouse)}/tables/{layered['name']['table_id']}")
+    assert "name" not in [c["name"] for c in core.json()["columns"]]
+    assert mapping_sql(warehouse, layered["upper"])[0] == "unmapped"
+    mart = warehouse.client("viewer").get(
+        f"{base(warehouse)}/tables/{layered['name_m']['table_id']}"
+    )
+    assert "name" not in [c["name"] for c in mart.json()["columns"]]
+    names = get_kpi(warehouse, layered["kpi"])
+    assert names["formula_sql"] in ("", None)
+    assert rows(warehouse) == []
+
+
+def test_a_rejected_removed_column_is_kept(layered, warehouse):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    snapshot(warehouse, layered["system"])
+
+    decide(warehouse, "reject", row(warehouse, "removed_column"))
+
+    assert "name" in columns_of(warehouse, layered["stg"])
+    assert get_column(warehouse, layered["name"])["name"] == "name"
+
+
+def test_a_waiting_removal_is_what_the_staging_check_reports(layered, warehouse):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    snapshot(warehouse, layered["system"])
+    [[warehouse_id]] = query(warehouse, "select id from data_warehouses")
+    stg_name = uuid.UUID(columns_of(warehouse, layered["stg"])["name"]["id"])
+
+    with Session(warehouse.app.state.engine) as db:
+        assert waiting_removals(db, warehouse_id) == {stg_name}
+    decide(warehouse, "accept", row(warehouse, "removed_column"))
+    with Session(warehouse.app.state.engine) as db:
+        assert waiting_removals(db, warehouse_id) == set()
+
+
+# -- 4 Removed table ----------------------------------------------------------------------
+
+
+def test_accepting_a_removed_table_deletes_it_and_what_copies_it(layered, warehouse):
+    remove_source(warehouse, "table", layered["ids"]["customers"]["id"])
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "removed_table")
+    assert (found["object_label"], found["before"]) == ("stg_crm_public_customers", "2 columns")
+    assert [r["kind"] for r in rows(warehouse)] == ["removed_table"]
+
+    listed = impact(warehouse, found)
+    assert listed[0] == ("staging", "delete", "stg_crm_public_customers", "and its 2 columns")
+    assert ("core", "delete", "core.dim_customer.name", "direct copy: deleted") in listed
+    assert ("kpi", "not_linked", "Names", "links and formula removed") in listed
+
+    decide(warehouse, "accept", found)
+
+    assert staging_tables(warehouse) == {}
+    assert mapping_sql(warehouse, layered["upper"])[0] == "unmapped"
+    assert rows(warehouse) == []
+
+
+def test_a_rejected_removed_table_is_kept(layered, warehouse):
+    remove_source(warehouse, "table", layered["ids"]["customers"]["id"])
+    snapshot(warehouse, layered["system"])
+
+    decide(warehouse, "reject", row(warehouse, "removed_table"))
+
+    assert "stg_crm_public_customers" in staging_tables(warehouse)
+
+
+# -- 5 Type changed -----------------------------------------------------------------------
+
+
+def test_accepting_a_type_change_retypes_direct_copies_and_flags_derived(layered, warehouse):
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(80)", True)
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "retyped")
+    assert (found["before"], found["after"]) == ("string(40)", "string(80)")
+
+    assert impact(warehouse, found) == [
+        ("staging", "retype", "stg_crm_public_customers.name", "string(80)"),
+        ("core", "retype", "core.dim_customer.name", "direct copy: retyped to string(80)"),
+        ("core", "flag", "core.dim_customer.name_upper", "input type changed"),
+        ("mart", "retype", "mart.dim_customer_m.name", "direct copy: retyped to string(80)"),
+    ]
+    decide(warehouse, "accept", found)
+
+    assert columns_of(warehouse, layered["stg"])["name"]["data_type"]["length"] == 80
+    assert get_column(warehouse, layered["name"])["data_type"]["length"] == 80
+    assert get_column(warehouse, layered["name_m"])["data_type"]["length"] == 80
+    assert "input_type_changed" in [
+        f["code"] for f in get_column(warehouse, layered["upper"])["review_flags"]
+    ]
+
+
+def test_a_rejected_type_change_keeps_the_old_type(layered, warehouse):
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(80)", True)
+    snapshot(warehouse, layered["system"])
+
+    decide(warehouse, "reject", row(warehouse, "retyped"))
+
+    assert columns_of(warehouse, layered["stg"])["name"]["data_type"]["length"] == 40
+    assert get_column(warehouse, layered["name"])["data_type"]["length"] == 40
+
+
+def test_a_type_change_on_a_hashed_column_is_no_row(layered, warehouse):
+    name = layered["ids"]["customers"]["columns"]["name"]
+    accept_pii(warehouse, str(name))
+    stg_name = columns_of(warehouse, layered["stg"])["name"]
+    mapping = warehouse.client("viewer").get(
+        f"{base(warehouse)}/staging/columns/{stg_name['id']}/mapping"
+    )
+    hashed = warehouse.client("editor").put(
+        f"{base(warehouse)}/staging/columns/{stg_name['id']}/mapping",
+        json={"mapping_type": "hashed", "version": mapping.json()["version"]},
+    )
+    assert hashed.status_code == 200, hashed.text
+    set_definition(warehouse, name, "varchar(80)", True)
+
+    snapshot(warehouse, layered["system"])
+
+    assert rows(warehouse) == []
+
+
+# -- 6 and 7 Nullability ------------------------------------------------------------------
+
+
+def test_accepting_now_nullable_makes_direct_copies_nullable_and_flags_derived(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    set_definition(warehouse, source, "varchar(40)", False)
+    snapshot(warehouse, layered["system"])
+    decide(warehouse, "accept", row(warehouse, "now_not_null"))
+    assert not columns_of(warehouse, layered["stg"])["name"]["is_nullable"]
+
+    set_definition(warehouse, source, "varchar(40)", True)
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "now_nullable")
+    assert (found["before"], found["after"]) == ("not null", "null")
+    assert impact(warehouse, found) == [
+        ("staging", "make_nullable", "stg_crm_public_customers.name", ""),
+        ("core", "make_nullable", "core.dim_customer.name", "direct copy: made nullable"),
+        ("core", "flag", "core.dim_customer.name_upper", "input is now nullable"),
+        ("mart", "make_nullable", "mart.dim_customer_m.name", "direct copy: made nullable"),
+    ]
+
+    decide(warehouse, "accept", found)
+
+    assert columns_of(warehouse, layered["stg"])["name"]["is_nullable"]
+    assert get_column(warehouse, layered["name"])["is_nullable"]
+    assert get_column(warehouse, layered["name_m"])["is_nullable"]
+
+
+def test_a_rejected_now_nullable_stays_not_null(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    set_definition(warehouse, source, "varchar(40)", False)
+    snapshot(warehouse, layered["system"])
+    decide(warehouse, "accept", row(warehouse, "now_not_null"))
+    set_definition(warehouse, source, "varchar(40)", True)
+    snapshot(warehouse, layered["system"])
+
+    decide(warehouse, "reject", row(warehouse, "now_nullable"))
+
+    assert not columns_of(warehouse, layered["stg"])["name"]["is_nullable"]
+
+
+def test_now_not_null_changes_staging_only(layered, warehouse):
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(40)", False)
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "now_not_null")
+
+    assert impact(warehouse, found) == [
+        ("staging", "make_not_null", "stg_crm_public_customers.name", "")
+    ]
+    decide(warehouse, "accept", found)
+
+    assert not columns_of(warehouse, layered["stg"])["name"]["is_nullable"]
+    assert not get_column(warehouse, layered["name"])["is_nullable"]  # as it was
+
+
+def test_a_rejected_now_not_null_stays_nullable(layered, warehouse):
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(40)", False)
+    snapshot(warehouse, layered["system"])
+
+    decide(warehouse, "reject", row(warehouse, "now_not_null"))
+
+    assert columns_of(warehouse, layered["stg"])["name"]["is_nullable"]
+
+
+# -- 8 Renamed ----------------------------------------------------------------------------
+
+
+def renamed_in_source(roles: RoleClients, layered: dict) -> dict:
+    """``name`` dropped and ``full_name`` added, then marked as a rename: one Renamed row."""
+    remove_source(roles, "column", layered["ids"]["customers"]["columns"]["name"])
+    add_source_column(roles, layered["ids"]["customers"]["id"], "full_name", "varchar(40)")
+    snapshot(roles, layered["system"])
+    assert sorted(r["kind"] for r in rows(roles)) == ["new_column", "removed_column"]
+    response = roles.client("editor").post(
+        f"{path(roles)}/{row(roles, 'removed_column')['id']}/rename",
+        json={"new_change_id": row(roles, "new_column")["id"]},
+    )
+    assert response.status_code == 204, response.text
+    [found] = rows(roles)
+    return found
+
+
+def test_mark_as_rename_confirms_it_on_the_source_schema_and_makes_one_renamed_row(
+    layered, warehouse
+):
+    found = renamed_in_source(warehouse, layered)
+
+    assert (found["kind"], found["object_label"], found["before"], found["after"]) == (
+        "renamed",
+        "stg_crm_public_customers.name",
+        "name",
+        "full_name",
+    )
+    [source] = query(
+        warehouse,
+        "select name, status from src_columns where id = :id",
+        id=layered["ids"]["customers"]["columns"]["name"],
+    )
+    assert tuple(source) == ("full_name", "present")
+
+
+def test_accepting_a_rename_renames_staging_and_direct_copies_and_rewrites_the_rest(
+    layered, warehouse
+):
+    found = renamed_in_source(warehouse, layered)
+    listed = impact(warehouse, found)
+    assert listed[0] == (
+        "staging",
+        "rename",
+        "stg_crm_public_customers.name → full_name",
+        "load SQL fixed",
+    )
+
+    decide(warehouse, "accept", found)
+
+    stg = columns_of(warehouse, layered["stg"])
+    assert "full_name" in stg and "name" not in stg
+    [sql] = query(
+        warehouse,
+        "select m.sql_expression from column_mappings m where m.dw_column_id = :id",
+        id=stg["full_name"]["id"],
+    )[0]
+    assert sql == "public.customers.full_name"
+    assert get_column(warehouse, layered["name"])["name"] == "full_name"
+    assert mapping_sql(warehouse, layered["upper"]) == (
+        "derived",
+        "UPPER(stg_crm_public_customers.full_name)",
+    )
+    assert get_column(warehouse, layered["name_m"])["name"] == "full_name"
+    assert get_kpi(warehouse, layered["kpi"])["formula_sql"] == (
+        "SELECT COUNT(DISTINCT full_name) FROM dim_customer_m"
+    )
+    assert rows(warehouse) == []
+
+
+def test_a_rejected_rename_keeps_the_name_and_still_fixes_the_load_sql(layered, warehouse):
+    found = renamed_in_source(warehouse, layered)
+
+    decide(warehouse, "reject", found)
+
+    stg = columns_of(warehouse, layered["stg"])
+    assert "name" in stg
+    [sql] = query(
+        warehouse,
+        "select m.sql_expression from column_mappings m where m.dw_column_id = :id",
+        id=stg["name"]["id"],
+    )[0]
+    assert sql == "public.customers.full_name"
+    assert get_column(warehouse, layered["name"])["name"] == "name"
+    snapshot(warehouse, layered["system"])
+    assert rows(warehouse) == []  # nothing differs any more
+
+
+def test_a_rename_confirmed_on_the_source_page_turns_the_rows_into_a_renamed_row(
+    layered, warehouse
+):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    added = add_source_column(
+        warehouse, layered["ids"]["customers"]["id"], "full_name", "varchar(40)"
+    )
+    snapshot(warehouse, layered["system"])
+    merged = warehouse.client("editor").post(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{layered['system']}/renames",
+        json={
+            "object_type": "column",
+            "removed_id": str(layered["ids"]["customers"]["columns"]["name"]),
+            "added_id": str(added),
+        },
+    )
+    assert merged.status_code == 200, merged.text
+
+    assert [r["kind"] for r in rows(warehouse)] == ["renamed"]
+
+
+def test_only_a_removed_and_a_new_column_of_one_table_can_be_marked_as_a_rename(layered, warehouse):
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(80)", True)
+    add_source_column(warehouse, layered["ids"]["customers"]["id"], "email")
+    snapshot(warehouse, layered["system"])
+
+    response = warehouse.client("editor").post(
+        f"{path(warehouse)}/{row(warehouse, 'retyped')['id']}/rename",
+        json={"new_change_id": row(warehouse, "new_column")["id"]},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_rename"
+
+
+# -- Snapshots, freshness, notifications, permissions -------------------------------------
+
+
+def test_a_newer_snapshot_replaces_the_rows_still_waiting(layered, warehouse):
+    email = add_source_column(warehouse, layered["ids"]["customers"]["id"], "email")
+    snapshot(warehouse, layered["system"])
+    first = row(warehouse, "new_column")
+
+    run(warehouse, "delete from src_columns where id = :id", id=email)
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(80)", True)
+    snapshot(warehouse, layered["system"])
+
+    listed = rows(warehouse)
+    assert [r["kind"] for r in listed] == ["retyped"]
+    assert listed[0]["snapshot_id"] != first["snapshot_id"]
+    missing = warehouse.client("editor").post(
+        f"{path(warehouse)}/accept", json={"change_ids": [first["id"]]}
+    )
+    assert missing.status_code == 404
+
+
+def test_accept_applies_the_impact_as_it_is_then_not_as_it_was_opened(layered, warehouse):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "removed_column")
+    opened = impact(warehouse, found)
+    assert not any(label == "core.dim_customer.name_lower" for _, _, label, _ in opened)
+    # A derived column starts reading it after the row was opened.
+    lower = column(warehouse, layered["name"]["table_id"], "name_lower")
+    map_column(warehouse, lower, "LOWER(stg_crm_public_customers.name)", "derived")
+
+    decide(warehouse, "accept", found)
+
+    assert mapping_sql(warehouse, lower)[0] == "unmapped"
+
+
+def test_a_snapshot_that_adds_rows_notifies_owners_and_editors(layered, warehouse):
+    warehouse.client("viewer")
+    add_source_column(warehouse, layered["ids"]["customers"]["id"], "email")
+
+    snapshot(warehouse, layered["system"])
+
+    for role, expected in (("editor", 1), ("owner", 1), ("viewer", 0)):
+        unread = warehouse.client(role).get("/api/v1/notifications").json()["items"]
+        found = [n for n in unread if n["kind"] == "source_changes"]
+        assert len(found) == expected, role
+        if expected:
+            assert found[0]["ref_type"] == "staging_source_changes"
+            assert found[0]["ref_id"] == str(layered["system"])
+
+
+def test_a_viewer_reads_but_cannot_decide(layered, warehouse):
+    add_source_column(warehouse, layered["ids"]["customers"]["id"], "email")
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "new_column")
+
+    for verb in ("accept", "reject"):
+        response = warehouse.client("viewer").post(
+            f"{path(warehouse)}/{verb}", json={"change_ids": [found["id"]]}
+        )
+        assert response.status_code == 403
+    assert rows(warehouse) == [found]
+
+
+def test_accept_selected_applies_every_row_at_once(layered, warehouse):
+    customers = layered["ids"]["customers"]
+    add_source_column(warehouse, customers["id"], "email")
+    set_definition(warehouse, customers["columns"]["id"], "bigint", True)
+    snapshot(warehouse, layered["system"])
+
+    assert decide(warehouse, "accept", *rows(warehouse)) == 2
+
+    columns = columns_of(warehouse, layered["stg"])
+    assert "email" in columns and columns["id"]["data_type"]["type"] == "bigint"
+    assert rows(warehouse) == []
+
+
+def test_a_real_extraction_lists_its_source_changes_and_notifies(
+    warehouse: RoleClients, sample_source
+):
+    from tests.sources.test_extraction import add_system as add_extraction_system
+    from tests.sources.test_extraction import connect, extract
+
+    system = add_extraction_system(warehouse)
+    connect(warehouse, system, sample_source.connection_body())
+
+    job = extract(warehouse, system)
+
+    assert job["status"] == "succeeded"
+    assert {r["kind"] for r in rows(warehouse)} == {"new_table"}
+    assert staging_tables(warehouse) == {}
+    unread = warehouse.client("editor").get("/api/v1/notifications").json()["items"]
+    assert [n["kind"] for n in unread if n["kind"] == "source_changes"] == ["source_changes"]
+
+
+def test_a_failing_snapshot_hook_is_logged_and_does_not_raise(caplog: pytest.LogCaptureFixture):
+    from dawam.platform.hooks import notify_snapshot_created
+
+    def broken(*_args) -> None:
+        raise RuntimeError("boom")
+
+    notify_snapshot_created(broken, uuid.uuid4(), uuid.uuid4(), None)
+
+    assert "following a new Snapshot failed" in caplog.text

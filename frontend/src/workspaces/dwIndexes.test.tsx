@@ -61,7 +61,6 @@ function column(n: number, name: string): DwColumn {
     version: 1,
     naming_violations: [],
     review_flags: [],
-    status: "present",
   };
 }
 
@@ -99,7 +98,6 @@ const SALES: DwTable = {
   version: 1,
   naming_violations: [],
   review_flags: [],
-  status: "present",
   indexes: [BY_CUSTOMER],
 };
 
@@ -118,7 +116,6 @@ function summary(t: DwTable): DwTableSummary {
     column_count: t.columns.length,
     version: t.version,
     naming_violation_count: 0,
-    status: "present",
     measure_count: 0,
     fk_count: 0,
     references: [],

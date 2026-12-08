@@ -408,7 +408,7 @@ class WorkspaceService:
 
     def reviewer_ids(self, workspace_id: uuid.UUID) -> list[uuid.UUID]:
         """The owners and editors of the Workspace: who reviews what DAWAM proposes (e.g. a
-        sync Change Set). Authorizes nothing: callers have."""
+        Snapshot's Source changes). Authorizes nothing: callers have."""
         with Session(self._engine) as db:
             return list(
                 db.scalars(

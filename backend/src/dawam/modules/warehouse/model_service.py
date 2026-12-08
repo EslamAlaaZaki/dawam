@@ -231,7 +231,6 @@ class ModelColumn:
     version: int
     naming_violations: list[NamingViolation]
     review_flags: list[dict[str, str]]
-    status: str = "present"
     pii_note: str | None = None
     edited_fields: list[str] = dataclasses.field(default_factory=list)
     lookup: dict[str, Any] | None = None
@@ -254,7 +253,6 @@ class ModelTableSummary:
     column_count: int
     version: int
     naming_violation_count: int
-    status: str = "present"
     measure_count: int = 0
     fk_count: int = 0
     references: list[uuid.UUID] = dataclasses.field(default_factory=list)
@@ -283,7 +281,6 @@ class ModelTable:
     version: int
     naming_violations: list[NamingViolation]
     review_flags: list[dict[str, str]]
-    status: str = "present"
     edited_fields: list[str] = dataclasses.field(default_factory=list)
     source_tables: list[str] = dataclasses.field(default_factory=list)
     """The tables of the Layer below its mapping reads."""
@@ -406,7 +403,6 @@ def _column_view(
             rules, layer=layer, name=record.name, is_system=record.is_system
         ),
         review_flags=list(record.review_flags or []),
-        status=record.status,
         pii_note=record.pii_note,
         edited_fields=list(record.edited_fields or []),
         lookup=(
@@ -451,7 +447,6 @@ def _table_view(
             rules, layer=record.layer, kind=record.kind, name=record.name
         ),
         review_flags=list(record.review_flags or []),
-        status=record.status,
         edited_fields=list(record.edited_fields or []),
         source_tables=source_tables or [],
         indexes=indexes or [],
@@ -590,7 +585,6 @@ class ModelService:
                 naming_violation_count=len(
                     check_table_name(rules, layer=t.layer, kind=t.kind, name=t.name)
                 ),
-                status=t.status,
                 measure_count=stats.get(t.id, empty)["measure"],
                 fk_count=stats.get(t.id, empty)["fk"],
                 references=stats.get(t.id, empty)["refs"],

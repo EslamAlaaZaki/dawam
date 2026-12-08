@@ -223,8 +223,17 @@ def test_staging_is_scored_apart_and_core_mappings_are_traced(warehouse: RoleCli
     staging_id = _staging_table(engine, _warehouse_id(engine), "stg_crm_dbo_orders", ["amt", "old"])
     flag = '[{"code": "lossy_type", "message": "NUMBER became numeric(38,10)."}]'
     with engine.begin() as conn:
+        # The source dropped "old": its Removed row waits in Source changes.
         conn.execute(
-            sa.text("update dw_columns set status = 'source_removed' where name = 'old'"),
+            sa.text(
+                "insert into staging_source_changes (id, data_warehouse_id, source_system_id,"
+                " snapshot_id, snapshot_taken_at, kind, status, source_table_id,"
+                " source_column_id, dw_table_id, dw_column_id, object_label, created_at)"
+                " select gen_random_uuid(), t.data_warehouse_id, gen_random_uuid(),"
+                " gen_random_uuid(), now(), 'removed_column', 'waiting', gen_random_uuid(),"
+                " gen_random_uuid(), t.id, c.id, 'stg_crm_dbo_orders.old', now()"
+                " from dw_columns c join dw_tables t on t.id = c.table_id where c.name = 'old'"
+            ),
         )
         conn.execute(
             sa.text(f"update dw_columns set review_flags = '{flag}' where name = 'amt'"),
@@ -264,8 +273,8 @@ def test_staging_is_scored_apart_and_core_mappings_are_traced(warehouse: RoleCli
     assert retyped.status_code == 200, retyped.text
     assert not failed(score(warehouse), "review_flags_resolved")
 
-    # A renamed staging column no longer matches its mapping, and the rename is recorded as
-    # an override (which resolves a name flag the same way).
+    # A renamed staging column is recorded as an override (which resolves a name flag the
+    # same way), and the Core mapping that reads it follows the rename at once.
     renamed = warehouse.client("editor").patch(
         f"{base(warehouse)}/tables/{staging_id}/columns/{amt}",
         json={"version": 2, "name": "amount"},
@@ -276,8 +285,13 @@ def test_staging_is_scored_apart_and_core_mappings_are_traced(warehouse: RoleCli
             sa.text("select edited_fields from dw_columns where id = :id"), {"id": amt}
         ).scalar_one()
     assert set(edited) == {"data_type", "name"}
-    [missing] = failed(score(warehouse), "inputs_exist")
-    assert "stg_crm_dbo_orders.amt" in missing["message"]
+    assert not failed(score(warehouse), "inputs_exist")
+    with engine.connect() as conn:
+        sql = conn.execute(
+            sa.text("select sql_expression from column_mappings where dw_column_id = :id"),
+            {"id": amount["id"]},
+        ).scalar_one()
+    assert sql == "stg_crm_dbo_orders.amount + stg_crm_dbo_orders.old"
 
 
 def test_each_run_adds_a_summary_but_only_the_latest_results_are_kept(warehouse: RoleClients, app):

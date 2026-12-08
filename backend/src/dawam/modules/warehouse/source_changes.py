@@ -1,0 +1,1256 @@
+"""Source changes: what a new Snapshot changed, waiting to be taken into Staging (spec §6.7,
+§6.10, stories 52a, 86, 86a).
+
+A new Snapshot never changes Staging by itself. ``list_changes`` compares one Source
+System's latest Source Schema with its Staging Tables and lists one row per difference:
+a new table or column, a removed table or column, a changed type or nullability, and a
+renamed column (its load SQL still names the old source column). The rows are stored per
+Source System and Snapshot; a newer Snapshot replaces the ones still waiting. A type change
+on a hashed PII column is no row (the hashed type stays), and keys, defaults, column order
+and descriptions are not compared.
+
+Each row is accepted or rejected in Staging > Mappings > Source changes only. Accepting
+applies it in Staging and, in the same transaction, everything it reaches in Core, Mart and
+the KPIs through the ``Downstream`` port (a removal deletes direct copies up the chain). What
+a row reaches is never stored: ``impact`` computes it from the model as it is now, and
+accepting computes it again. Rejecting keeps Staging as it is (a renamed column's load SQL
+is still fixed); the row is kept as rejected so that listing the same Snapshot again does
+not bring it back, and the next Snapshot lists it again if the source still differs.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from dawam.modules.activity import record_activity
+from dawam.modules.audit import record_audit
+from dawam.modules.auth import User
+from dawam.modules.notifications import NotificationService
+from dawam.modules.sources import (
+    RenameService,
+    StagingSourceService,
+    StagingSystem,
+    StagingTable,
+    accepted_pii_column_ids,
+)
+from dawam.modules.workspaces import Action, WorkspaceService
+from dawam.platform.clock import Clock
+from dawam.platform.errors import ApiError
+
+from .downstream import Downstream, DownstreamItem, StructuralChange, type_label
+from .model_service import column_removed, editing_rules, table_removed
+from .pii_hashing import HASHED_TYPE, hashed_sql, unhashed_sql
+from .platforms import TargetPlatform
+from .service import NamingRules
+from .staging_naming import TYPE_FLAGS, NameInput, column_names, needs_placeholder
+from .staging_rows import _quote, _Rows, build_staging, write_rows
+from .staging_types import translate_type
+from .tables import (
+    DELETED,
+    NAME_MAX_LENGTH,
+    ColumnMappingRecord,
+    DataWarehouseRecord,
+    DwColumnRecord,
+    DwTableRecord,
+    StagingSourceChangeRecord,
+    TableMappingRecord,
+)
+
+REMOVALS = ("removed_table", "removed_column")
+
+# The sources module's tables, read by name (never imported): what a row's source object
+# is now, and the Snapshot that listed it.
+_SYSTEMS = sa.table(
+    "source_systems", sa.column("id", sa.Uuid), sa.column("name"), sa.column("code")
+)
+_SNAPSHOTS = sa.table(
+    "snapshots",
+    sa.column("id", sa.Uuid),
+    sa.column("source_system_id", sa.Uuid),
+    sa.column("taken_at", sa.DateTime(timezone=True)),
+    sa.column("is_latest", sa.Boolean),
+)
+_SRC_TABLES = sa.table("src_tables", sa.column("id", sa.Uuid), sa.column("status"))
+_SRC_COLUMNS = sa.table("src_columns", sa.column("id", sa.Uuid), sa.column("status"))
+
+
+@dataclass(frozen=True)
+class SourceChange:
+    id: uuid.UUID
+    source_system_id: uuid.UUID
+    system_name: str
+    system_code: str
+    snapshot_id: uuid.UUID
+    snapshot_taken_at: datetime
+    kind: str
+    object_label: str
+    before: str | None
+    after: str | None
+    source_table_id: uuid.UUID
+    source_column_id: uuid.UUID | None
+    dw_table_id: uuid.UUID | None
+    dw_column_id: uuid.UUID | None
+
+
+def _nullable(value: bool) -> str:
+    return "null" if value else "not null"
+
+
+def _column_text(data_type: Any, nullable: bool) -> str:
+    return f"{type_label(data_type)} {_nullable(nullable)}"
+
+
+def _columns_text(n: int) -> str:
+    return f"{n} {'column' if n == 1 else 'columns'}"
+
+
+def _plain_sql(platform: TargetPlatform, mapping: ColumnMappingRecord) -> str:
+    sql = mapping.sql_expression or ""
+    if mapping.mapping_type == "hashed":
+        try:
+            return unhashed_sql(platform, sql)
+        except ValueError:
+            return sql
+    return sql
+
+
+def _source_sql(table: StagingTable, column_name: str) -> str:
+    return ".".join(_quote(p) for p in (table.db_schema, table.name, column_name))
+
+
+@dataclass
+class _Staged:
+    """One Source System's Staging Tables, read once."""
+
+    tables: dict[uuid.UUID, DwTableRecord]
+    """By Source Table."""
+    soft_deleted: set[uuid.UUID]
+    """Source Tables whose Staging Table is in the Deleted list (it holds their place)."""
+    columns: dict[uuid.UUID, list[DwColumnRecord]]
+    """By Staging Table."""
+    mappings: dict[uuid.UUID, ColumnMappingRecord]
+    """By staging column."""
+
+
+def _read_staged(db: Session, warehouse_id: uuid.UUID, source_ids: list[uuid.UUID]) -> _Staged:
+    tables: dict[uuid.UUID, DwTableRecord] = {}
+    soft_deleted: set[uuid.UUID] = set()
+    for table in db.scalars(
+        sa.select(DwTableRecord).where(
+            DwTableRecord.data_warehouse_id == warehouse_id,
+            DwTableRecord.layer == "staging",
+            DwTableRecord.source_table_id.in_(source_ids),
+        )
+    ):
+        if table.status == DELETED:
+            soft_deleted.add(table.source_table_id)  # type: ignore[arg-type]
+        else:
+            tables[table.source_table_id] = table  # type: ignore[index]
+    columns: dict[uuid.UUID, list[DwColumnRecord]] = {}
+    for column in db.scalars(
+        sa.select(DwColumnRecord)
+        .where(DwColumnRecord.table_id.in_([t.id for t in tables.values()]))
+        .order_by(DwColumnRecord.ordinal)
+    ):
+        columns.setdefault(column.table_id, []).append(column)
+    mappings = {
+        m.dw_column_id: m
+        for m in db.scalars(
+            sa.select(ColumnMappingRecord).where(
+                ColumnMappingRecord.dw_column_id.in_([c.id for cs in columns.values() for c in cs]),
+                ColumnMappingRecord.branch_id.is_(None),
+            )
+        )
+    }
+    return _Staged(tables, soft_deleted, columns, mappings)
+
+
+def _renamed_name(
+    platform: TargetPlatform, column: Any, siblings: list[DwColumnRecord], own: DwColumnRecord
+) -> str:
+    """The staging name a renamed source column gets (among its table's other columns)."""
+    named = column_names(
+        platform,
+        columns=[NameInput(str(column.id), column.name, column.placeholder_no)],
+        taken={c.name for c in siblings if c.id != own.id},
+        max_length=NAME_MAX_LENGTH,
+    )
+    return named[str(column.id)].name
+
+
+def plan_rows(
+    db: Session, warehouse: DataWarehouseRecord, system: StagingSystem, now: datetime
+) -> list[dict[str, Any]]:
+    """The Source changes of ``system`` (read with its removed objects, placeholders
+    assigned): the rows to store, without their ids, Snapshot or status."""
+    platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
+    rules = NamingRules(**warehouse.naming_rules)
+    staged = _read_staged(db, warehouse.id, [t.id for t in system.tables])
+    rows: list[dict[str, Any]] = []
+
+    def row(kind: str, table: StagingTable, label: str, **values: Any) -> None:
+        rows.append(
+            {
+                "kind": kind,
+                "source_table_id": table.id,
+                "source_column_id": values.get("source_column_id"),
+                "dw_table_id": values.get("dw_table_id"),
+                "dw_column_id": values.get("dw_column_id"),
+                "object_label": label[:300],
+                "before": values.get("before"),
+                "after": values.get("after"),
+            }
+        )
+
+    new_tables: list[StagingTable] = []
+    for table in system.tables:
+        dw = staged.tables.get(table.id)
+        if dw is None:
+            if table.status == "present" and table.id not in staged.soft_deleted:
+                new_tables.append(table)
+            continue
+        columns = staged.columns.get(dw.id, [])
+        if table.status != "present":
+            sourced = [c for c in columns if c.source_column_id]
+            row(
+                "removed_table",
+                table,
+                dw.name,
+                dw_table_id=dw.id,
+                before=_columns_text(len(sourced)),
+            )
+            continue
+        by_source = {c.source_column_id: c for c in columns if c.source_column_id}
+        fresh = [c for c in table.columns if c.id not in by_source and c.status == "present"]
+        named = column_names(
+            platform,
+            columns=[NameInput(str(c.id), c.name, c.placeholder_no) for c in fresh],
+            taken={c.name for c in columns},
+            max_length=NAME_MAX_LENGTH,
+        )
+        for column in fresh:
+            translated = translate_type(platform, column.data_type, engine=system.engine)
+            row(
+                "new_column",
+                table,
+                f"{dw.name}.{named[str(column.id)].name}",
+                source_column_id=column.id,
+                dw_table_id=dw.id,
+                after=_column_text(translated.data_type, column.is_nullable),
+            )
+        for column in table.columns:
+            dwc = by_source.get(column.id)
+            if dwc is None:
+                continue
+            label = f"{dw.name}.{dwc.name}"
+            ids = {"source_column_id": column.id, "dw_table_id": dw.id, "dw_column_id": dwc.id}
+            if column.status != "present":
+                row(
+                    "removed_column",
+                    table,
+                    label,
+                    before=_column_text(dwc.data_type, dwc.is_nullable),
+                    **ids,
+                )
+                continue
+            mapping = staged.mappings.get(dwc.id)
+            hashed = mapping is not None and mapping.mapping_type == "hashed"
+            if mapping is not None and not _plain_sql(platform, mapping).endswith(
+                "." + _quote(column.name)
+            ):
+                row(
+                    "renamed",
+                    table,
+                    label,
+                    before=dwc.name,
+                    after=_renamed_name(platform, column, columns, dwc),
+                    **ids,
+                )
+            translated = translate_type(platform, column.data_type, engine=system.engine)
+            # A hashed column keeps char(64) whatever its source type becomes.
+            if not hashed and translated.data_type != dwc.data_type:
+                row(
+                    "retyped",
+                    table,
+                    label,
+                    before=type_label(dwc.data_type),
+                    after=type_label(translated.data_type),
+                    **ids,
+                )
+            if column.is_nullable != dwc.is_nullable:
+                row(
+                    "now_nullable" if column.is_nullable else "now_not_null",
+                    table,
+                    label,
+                    before=_nullable(dwc.is_nullable),
+                    after=_nullable(column.is_nullable),
+                    **ids,
+                )
+    if new_tables:
+        taken = {
+            n.lower()
+            for n in db.scalars(
+                sa.select(DwTableRecord.name).where(
+                    DwTableRecord.data_warehouse_id == warehouse.id,
+                    DwTableRecord.layer == "staging",
+                )
+            )
+        }
+        built, _ = build_staging(
+            None,
+            warehouse.id,
+            platform,
+            (rules.load_ts_column, rules.source_system_column),
+            [StagingSystem(system.id, system.code, system.engine, new_tables)],
+            taken,
+            now,
+        )
+        by_source = {t["source_table_id"]: t["name"] for t in built.tables}
+        for table in new_tables:
+            row(
+                "new_table",
+                table,
+                by_source[table.id],
+                after=_columns_text(sum(1 for c in table.columns if c.status == "present")),
+            )
+    return rows
+
+
+class SourceChangesService:
+    """Lists, explains, accepts and rejects Source changes. Every member reads them; owners
+    and editors decide. ``refresh`` follows a new Snapshot and authorizes nothing."""
+
+    def __init__(
+        self,
+        engine: sa.Engine,
+        *,
+        workspaces: WorkspaceService,
+        clock: Clock,
+        downstream: Downstream | None = None,
+        notifications: NotificationService | None = None,
+        sources: StagingSourceService | None = None,
+    ) -> None:
+        self._engine = engine
+        self._workspaces = workspaces
+        self._clock = clock
+        self._downstream = downstream
+        self._notifications = notifications or NotificationService(engine, clock=clock)
+        self._sources = sources or StagingSourceService(engine)
+
+    # -- listing ------------------------------------------------------------------------
+
+    def refresh(self, workspace_id: uuid.UUID, system_id: uuid.UUID) -> int:
+        """List what the Source System's latest Snapshot changed, replacing its rows (a
+        newer Snapshot drops the rejected ones too, so they are listed again); the owners
+        and editors are told when it lists new rows. Returns how many rows wait. Nothing
+        before the Data Warehouse is set up."""
+        added = self._refresh(workspace_id, system_id)
+        if added is None or not added[1]:
+            return 0 if added is None else added[0]
+        waiting, new, code = added
+        self._notifications.notify(
+            self._workspaces.reviewer_ids(workspace_id),
+            kind="source_changes",
+            message=(
+                f"A new Snapshot of {code} lists {new} source "
+                f"{'change' if new == 1 else 'changes'} for Staging. Accept or reject them in "
+                "Staging > Mappings > Source changes."
+            ),
+            workspace_id=workspace_id,
+            ref_type="staging_source_changes",
+            ref_id=system_id,
+        )
+        return waiting
+
+    def _refresh(
+        self, workspace_id: uuid.UUID, system_id: uuid.UUID
+    ) -> tuple[int, int, str] | None:
+        """(waiting rows, rows not waiting before, System Code), or ``None``."""
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                return None
+            db.expunge(warehouse)
+        found = self._sources.read(workspace_id, system_id=system_id, include_removed=True)
+        with Session(self._engine) as db, db.begin():
+            snapshot = db.execute(
+                sa.select(_SNAPSHOTS.c.id, _SNAPSHOTS.c.taken_at).where(
+                    _SNAPSHOTS.c.source_system_id == system_id, _SNAPSHOTS.c.is_latest
+                )
+            ).first()
+            existing = list(
+                db.scalars(
+                    sa.select(StagingSourceChangeRecord)
+                    .where(
+                        StagingSourceChangeRecord.data_warehouse_id == warehouse.id,
+                        StagingSourceChangeRecord.source_system_id == system_id,
+                    )
+                    .with_for_update()
+                )
+            )
+            if not found or snapshot is None:
+                for record in existing:
+                    db.delete(record)
+                return None
+        system = self._with_placeholders(workspace_id, system_id, found[0])
+        now = self._clock()
+        with Session(self._engine) as db, db.begin():
+            planned = plan_rows(db, warehouse, system, now)
+            existing = list(
+                db.scalars(
+                    sa.select(StagingSourceChangeRecord)
+                    .where(
+                        StagingSourceChangeRecord.data_warehouse_id == warehouse.id,
+                        StagingSourceChangeRecord.source_system_id == system_id,
+                    )
+                    .with_for_update()
+                )
+            )
+            same = [r for r in existing if r.snapshot_id == snapshot.id]
+            rejected = {_key(r) for r in same if r.status == "rejected"}
+            known = {_key(r) for r in same if r.status == "waiting"}
+            for record in existing:
+                if record.snapshot_id != snapshot.id or record.status == "waiting":
+                    db.delete(record)
+            db.flush()
+            waiting = [p for p in planned if _key(p) not in rejected]
+            for values in waiting:
+                db.add(
+                    StagingSourceChangeRecord(
+                        data_warehouse_id=warehouse.id,
+                        source_system_id=system_id,
+                        snapshot_id=snapshot.id,
+                        snapshot_taken_at=snapshot.taken_at,
+                        status="waiting",
+                        created_at=now,
+                        **values,
+                    )
+                )
+            new = sum(1 for p in waiting if _key(p) not in known)
+            return len(waiting), new, system.code
+
+    def list_changes(self, user: User, workspace_id: uuid.UUID) -> list[SourceChange]:
+        """The rows waiting, by Source System, in the order the source lists them (any
+        member). A row whose source object changed since (a rename confirmed on the Source
+        schema, say) has its Source System listed again first."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                return []
+            stale = _stale_systems(db, list(self._waiting(db, warehouse.id)))
+        for system_id in stale:
+            self._refresh(workspace_id, system_id)
+        with Session(self._engine) as db:
+            return self._views(db, list(self._waiting(db, warehouse.id)))
+
+    def _waiting(
+        self, db: Session, warehouse_id: uuid.UUID, ids: Sequence[uuid.UUID] | None = None
+    ) -> Any:
+        query = sa.select(StagingSourceChangeRecord).where(
+            StagingSourceChangeRecord.data_warehouse_id == warehouse_id,
+            StagingSourceChangeRecord.status == "waiting",
+        )
+        if ids is not None:
+            query = query.where(StagingSourceChangeRecord.id.in_(list(ids)))
+        return db.scalars(query.order_by(StagingSourceChangeRecord.created_at))
+
+    def _views(self, db: Session, records: list[StagingSourceChangeRecord]) -> list[SourceChange]:
+        systems = {
+            r.id: (r.name, r.code)
+            for r in db.execute(
+                sa.select(_SYSTEMS.c.id, _SYSTEMS.c.name, _SYSTEMS.c.code).where(
+                    _SYSTEMS.c.id.in_({r.source_system_id for r in records})
+                )
+            )
+        }
+        views = [
+            SourceChange(
+                id=r.id,
+                source_system_id=r.source_system_id,
+                system_name=systems.get(r.source_system_id, ("", ""))[0],
+                system_code=systems.get(r.source_system_id, ("", ""))[1],
+                snapshot_id=r.snapshot_id,
+                snapshot_taken_at=r.snapshot_taken_at,
+                kind=r.kind,
+                object_label=r.object_label,
+                before=r.before,
+                after=r.after,
+                source_table_id=r.source_table_id,
+                source_column_id=r.source_column_id,
+                dw_table_id=r.dw_table_id,
+                dw_column_id=r.dw_column_id,
+            )
+            for r in records
+        ]
+        return sorted(views, key=lambda v: v.system_code)  # stable: keeps the source's order
+
+    # -- impact ------------------------------------------------------------------------
+
+    def impact(
+        self, user: User, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]
+    ) -> list[DownstreamItem]:
+        """What accepting the rows does, by Layer, computed now from the model as it is
+        (any member; nothing changes). 404 ``not_found`` for a row that is not waiting."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                raise _not_found()
+            records = self._load(db, warehouse.id, change_ids)
+            plan = _Plan(db, warehouse, records, self._sources_of(workspace_id, records))
+            items = plan.staging_items()
+            if self._downstream is not None and plan.changes:
+                items += self._downstream.plan(
+                    db, workspace_id, plan.changes, delete_direct_copies=True
+                ).items
+            return items
+
+    # -- deciding ----------------------------------------------------------------------
+
+    def accept(self, user: User, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]) -> int:
+        """Accept the rows (owners and editors): apply each in Staging and, in the same
+        transaction, what it reaches in Core, Mart and the KPIs, computed now. Returns how
+        many were accepted. 404 ``not_found`` for a row that is not waiting."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                raise _not_found()
+            records = self._load(db, warehouse.id, change_ids)
+        systems = self._sources_of(workspace_id, records, placeholders=True)
+        with Session(self._engine) as db, db.begin():
+            warehouse = _warehouse(db, workspace_id)
+            assert warehouse is not None
+            records = self._load(db, warehouse.id, change_ids, lock=True)
+            now = self._clock()
+            plan = _Plan(db, warehouse, records, systems)
+            if self._downstream is not None and plan.changes:
+                self._downstream.apply(
+                    db, user, workspace_id, plan.changes, at=now, delete_direct_copies=True
+                )
+            plan.apply(user, workspace_id, now, self._clock)
+            gone = {r.dw_table_id for r in records if r.kind == "removed_table"}
+            # A deleted column took its rows with it; a removed table's other rows go too.
+            db.execute(
+                sa.delete(StagingSourceChangeRecord)
+                .where(
+                    sa.or_(
+                        StagingSourceChangeRecord.id.in_([r.id for r in records]),
+                        StagingSourceChangeRecord.dw_table_id.in_(gone),
+                    )
+                )
+                .execution_options(synchronize_session=False)
+            )
+            return len(records)
+
+    def reject(self, user: User, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]) -> int:
+        """Reject the rows (owners and editors): Staging stays as it is, except that a
+        renamed column's load SQL is fixed to read the new source name. 404 ``not_found``
+        for a row that is not waiting."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                raise _not_found()
+            records = self._load(db, warehouse.id, change_ids)
+        renamed = [r for r in records if r.kind == "renamed"]
+        systems = self._sources_of(workspace_id, renamed) if renamed else {}
+        with Session(self._engine) as db, db.begin():
+            warehouse = _warehouse(db, workspace_id)
+            assert warehouse is not None
+            records = self._load(db, warehouse.id, change_ids, lock=True)
+            now = self._clock()
+            plan = _Plan(db, warehouse, [r for r in records if r.kind == "renamed"], systems)
+            plan.fix_load_sql(user, workspace_id, now)
+            for record in records:
+                record.status = "rejected"
+            return len(records)
+
+    def mark_rename(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        change_id: uuid.UUID,
+        new_change_id: uuid.UUID,
+    ) -> None:
+        """A Removed column row is a rename of a New column row of the same table: confirm
+        the rename on the Source schema (as confirming a rename candidate does), then list
+        the Source System again, so the two rows become one Renamed row. 422
+        ``invalid_rename`` for any other pair; 404 ``not_found``."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                raise _not_found()
+            removed, added = self._load(db, warehouse.id, [change_id, new_change_id])
+        if (
+            removed.kind != "removed_column"
+            or added.kind != "new_column"
+            or removed.source_table_id != added.source_table_id
+            or removed.source_column_id is None
+            or added.source_column_id is None
+        ):
+            raise ApiError(
+                422,
+                "invalid_rename",
+                "Mark a removed column as renamed to a new column of the same table.",
+            )
+        RenameService(self._engine, workspaces=self._workspaces, clock=self._clock).merge(
+            user,
+            workspace_id,
+            removed.source_system_id,
+            object_type="column",
+            removed_id=removed.source_column_id,
+            added_id=added.source_column_id,
+        )
+        self._refresh(workspace_id, removed.source_system_id)
+
+    # -- helpers -----------------------------------------------------------------------
+
+    def _load(
+        self,
+        db: Session,
+        warehouse_id: uuid.UUID,
+        change_ids: Sequence[uuid.UUID],
+        *,
+        lock: bool = False,
+    ) -> list[StagingSourceChangeRecord]:
+        wanted = list(dict.fromkeys(change_ids))
+        query = sa.select(StagingSourceChangeRecord).where(
+            StagingSourceChangeRecord.data_warehouse_id == warehouse_id,
+            StagingSourceChangeRecord.status == "waiting",
+            StagingSourceChangeRecord.id.in_(wanted),
+        )
+        if lock:
+            query = query.with_for_update()
+        found = {r.id: r for r in db.scalars(query)}
+        if not wanted or len(found) != len(wanted):
+            raise _not_found()
+        return [found[i] for i in wanted]
+
+    def _sources_of(
+        self,
+        workspace_id: uuid.UUID,
+        records: Sequence[StagingSourceChangeRecord],
+        *,
+        placeholders: bool = False,
+    ) -> dict[uuid.UUID, StagingSystem]:
+        """The Source Systems of ``records`` as they are now (with removed objects); a
+        removal needs nothing of the source, so it reads none."""
+        systems: dict[uuid.UUID, StagingSystem] = {}
+        needed = (r.source_system_id for r in records if r.kind not in REMOVALS)
+        for system_id in dict.fromkeys(needed):
+            found = self._sources.read(workspace_id, system_id=system_id, include_removed=True)
+            if found:
+                system = found[0]
+                if placeholders:
+                    system = self._with_placeholders(workspace_id, system_id, system)
+                systems[system_id] = system
+        return systems
+
+    def _with_placeholders(
+        self, workspace_id: uuid.UUID, system_id: uuid.UUID, system: StagingSystem
+    ) -> StagingSystem:
+        """``system`` with placeholder numbers given to the non-Latin names it may stage."""
+        present = [t for t in system.tables if t.status == "present"]
+        tables = [t.id for t in present if t.placeholder_no is None and needs_placeholder(t.name)]
+        columns = [
+            c.id
+            for t in present
+            for c in t.columns
+            if c.status == "present" and c.placeholder_no is None and needs_placeholder(c.name)
+        ]
+        if not tables and not columns:
+            return system
+        self._sources.assign_placeholders(workspace_id, tables=tables, columns=columns)
+        return self._sources.read(workspace_id, system_id=system_id, include_removed=True)[0]
+
+
+def _key(row: Any) -> tuple[str, Any, Any]:
+    if isinstance(row, dict):
+        return (row["kind"], row["source_table_id"], row["source_column_id"])
+    return (row.kind, row.source_table_id, row.source_column_id)
+
+
+def _not_found() -> ApiError:
+    return ApiError(404, "not_found", "Source change not found: it was decided or replaced.")
+
+
+def _warehouse(db: Session, workspace_id: uuid.UUID) -> DataWarehouseRecord | None:
+    return db.scalars(
+        sa.select(DataWarehouseRecord).where(DataWarehouseRecord.workspace_id == workspace_id)
+    ).first()
+
+
+def _stale_systems(db: Session, records: list[StagingSourceChangeRecord]) -> list[uuid.UUID]:
+    """The Source Systems with a waiting row that no longer says what the source and
+    Staging are: its source object is gone or back, or its Staging Table was deleted."""
+    if not records:
+        return []
+    tables = dict(
+        db.execute(
+            sa.select(_SRC_TABLES.c.id, _SRC_TABLES.c.status).where(
+                _SRC_TABLES.c.id.in_({r.source_table_id for r in records})
+            )
+        ).all()
+    )
+    columns = dict(
+        db.execute(
+            sa.select(_SRC_COLUMNS.c.id, _SRC_COLUMNS.c.status).where(
+                _SRC_COLUMNS.c.id.in_({r.source_column_id for r in records if r.source_column_id})
+            )
+        ).all()
+    )
+    deleted = set(
+        db.scalars(
+            sa.select(DwTableRecord.id).where(
+                DwTableRecord.id.in_({r.dw_table_id for r in records if r.dw_table_id}),
+                DwTableRecord.status == DELETED,
+            )
+        )
+    )
+    stale: dict[uuid.UUID, None] = {}
+    for r in records:
+        status = (
+            columns.get(r.source_column_id)
+            if r.source_column_id is not None
+            else tables.get(r.source_table_id)
+        )
+        removal = r.kind in REMOVALS
+        if (
+            status is None
+            or (removal and status == "present")
+            or (not removal and status != "present")
+            or r.dw_table_id in deleted
+        ):
+            stale[r.source_system_id] = None
+    return list(stale)
+
+
+def waiting_removals(db: Session, warehouse_id: uuid.UUID) -> set[uuid.UUID]:
+    """The Staging Tables and columns whose Removed row waits in Source changes."""
+    found: set[uuid.UUID] = set()
+    for kind, table_id, column_id in db.execute(
+        sa.select(
+            StagingSourceChangeRecord.kind,
+            StagingSourceChangeRecord.dw_table_id,
+            StagingSourceChangeRecord.dw_column_id,
+        ).where(
+            StagingSourceChangeRecord.data_warehouse_id == warehouse_id,
+            StagingSourceChangeRecord.status == "waiting",
+            StagingSourceChangeRecord.kind.in_(REMOVALS),
+        )
+    ):
+        found.add(column_id if kind == "removed_column" else table_id)
+    return found
+
+
+class _Plan:
+    """What accepting rows does in Staging, from the source and Staging as they are now,
+    and the structural changes the ``Downstream`` port follows up the chain."""
+
+    def __init__(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        records: Sequence[StagingSourceChangeRecord],
+        systems: dict[uuid.UUID, StagingSystem],
+    ) -> None:
+        self.db = db
+        self.warehouse = warehouse
+        self.platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
+        self.records = list(records)
+        self.systems = systems
+        self.source_tables = {t.id: (s, t) for s in systems.values() for t in s.tables}
+        self.source_columns = {
+            c.id: (t, c) for s in systems.values() for t in s.tables for c in t.columns
+        }
+        adds = any(r.kind in ("new_table", "new_column") for r in records)
+        self.pii = accepted_pii_column_ids(db, warehouse.workspace_id) if adds else set()
+        self.changes: list[StructuralChange] = []
+        self.steps: list[tuple[StagingSourceChangeRecord, dict[str, Any]]] = []
+        for record in self.records:
+            step = self._step(record)
+            if step is not None:
+                self.steps.append((record, step))
+
+    def _column(self, record: StagingSourceChangeRecord) -> tuple[DwTableRecord, DwColumnRecord]:
+        column = self.db.get(DwColumnRecord, record.dw_column_id)
+        table = self.db.get(DwTableRecord, record.dw_table_id)
+        assert column is not None and table is not None  # the row goes with them
+        return table, column
+
+    def _step(self, record: StagingSourceChangeRecord) -> dict[str, Any] | None:
+        """What the row sets in Staging (``None``: nothing, the source moved on)."""
+        kind = record.kind
+        if kind == "new_table":
+            found = self.source_tables.get(record.source_table_id)
+            if found is None or found[1].status != "present":
+                return None
+            return {"table": found[1], "system": found[0]}
+        if kind == "removed_table":
+            table = self.db.get(DwTableRecord, record.dw_table_id)
+            if table is None or table.status == DELETED:
+                return None
+            self.changes.append(table_removed(table))
+            return {"table": table}
+        if kind == "new_column":
+            found = self.source_columns.get(record.source_column_id)  # type: ignore[arg-type]
+            table = self.db.get(DwTableRecord, record.dw_table_id)
+            if found is None or found[1].status != "present" or table is None:
+                return None
+            return {"table": table, "source_table": found[0], "source": found[1]}
+        table, column = self._column(record)
+        if kind == "removed_column":
+            self.changes.append(column_removed(table, column))
+            return {"table": table, "column": column}
+        found = self.source_columns.get(record.source_column_id)  # type: ignore[arg-type]
+        if found is None or found[1].status != "present":
+            return None
+        source_table, source = found
+        system = self.source_tables[source_table.id][0]
+        if kind == "retyped":
+            translated = translate_type(self.platform, source.data_type, engine=system.engine)
+            if translated.data_type == column.data_type:
+                return None
+            kept = [f for f in column.review_flags if f.get("code") not in TYPE_FLAGS]
+            flags = [{"code": f.code, "message": f.message} for f in translated.flags]
+            self.changes.append(
+                StructuralChange(
+                    "dw_column", column.id, "retype", column.data_type, translated.data_type
+                )
+            )
+            return {
+                "table": table,
+                "column": column,
+                "set": {"data_type": translated.data_type, "review_flags": [*kept, *flags]},
+            }
+        if kind in ("now_nullable", "now_not_null"):
+            if source.is_nullable == column.is_nullable:
+                return None
+            self.changes.append(
+                StructuralChange(
+                    "dw_column", column.id, "nullability", column.is_nullable, source.is_nullable
+                )
+            )
+            return {"table": table, "column": column, "set": {"is_nullable": source.is_nullable}}
+        # renamed
+        siblings = list(
+            self.db.scalars(sa.select(DwColumnRecord).where(DwColumnRecord.table_id == table.id))
+        )
+        name = _renamed_name(self.platform, source, siblings, column)
+        if name != column.name:
+            self.changes.append(
+                StructuralChange("dw_column", column.id, "rename", column.name, name)
+            )
+        return {
+            "table": table,
+            "column": column,
+            "set": {"name": name} if name != column.name else {},
+            "sql": _source_sql(source_table, source.name),
+        }
+
+    def staging_items(self) -> list[DownstreamItem]:
+        """The Staging part of the impact (each row's own change)."""
+        items: list[DownstreamItem] = []
+        for record, step in self.steps:
+            kind = record.kind
+            label = record.object_label
+            if kind == "new_table":
+                table = step["table"]
+                present = [c for c in table.columns if c.status == "present"]
+                hashed = sum(1 for c in present if c.id in self.pii)
+                reason = _columns_text(len(present))
+                if hashed:
+                    reason += f", {hashed} PII {'column' if hashed == 1 else 'columns'} hashed"
+                items.append(_item("add", "dw_table", record.id, label, reason))
+            elif kind == "new_column":
+                reason = "PII: hashed" if step["source"].id in self.pii else ""
+                items.append(_item("add", "dw_column", record.id, label, reason))
+            elif kind == "removed_table":
+                n = sum(1 for c in self._columns_of(step["table"].id) if c.source_column_id)
+                reason = f"and its {_columns_text(n)}"
+                items.append(_item("delete", "dw_table", step["table"].id, label, reason))
+            elif kind == "removed_column":
+                items.append(_item("delete", "dw_column", step["column"].id, label, ""))
+            elif kind == "retyped":
+                after = type_label(step["set"]["data_type"])
+                items.append(_item("retype", "dw_column", step["column"].id, label, after))
+            elif kind in ("now_nullable", "now_not_null"):
+                action = "make_nullable" if kind == "now_nullable" else "make_not_null"
+                items.append(_item(action, "dw_column", step["column"].id, label, ""))
+            else:
+                column = step["column"]
+                new = step["set"].get("name", column.name)
+                items.append(
+                    _item(
+                        "rename",
+                        "dw_column",
+                        column.id,
+                        f"{step['table'].name}.{column.name} → {new}",
+                        "load SQL fixed",
+                    )
+                )
+        return items
+
+    def _columns_of(self, table_id: uuid.UUID) -> list[DwColumnRecord]:
+        return list(
+            self.db.scalars(
+                sa.select(DwColumnRecord)
+                .where(DwColumnRecord.table_id == table_id)
+                .order_by(DwColumnRecord.ordinal, DwColumnRecord.id)
+            )
+        )
+
+    # -- applying ----------------------------------------------------------------------
+
+    def apply(self, user: User, workspace_id: uuid.UUID, now: datetime, clock: Clock) -> None:
+        """Apply the Staging part (after the ``Downstream`` port applied what it reaches)."""
+        rules = editing_rules(clock)
+        new_tables: list[tuple[StagingSystem, StagingTable]] = []
+        for record, step in self.steps:
+            kind = record.kind
+            if kind == "new_table":
+                new_tables.append((step["system"], step["table"]))
+            elif kind == "removed_table":
+                rules._soft_delete_table(self.db, user, workspace_id, step["table"], now)
+            elif kind == "removed_column":
+                column = step["column"]
+                if self.db.get(DwColumnRecord, column.id) is not None:
+                    rules._delete_column(self.db, user, workspace_id, step["table"], column, now)
+            elif kind == "new_column":
+                self._add_column(user, workspace_id, step, now)
+            else:
+                self._set_column(user, workspace_id, step, now)
+                if kind == "renamed":
+                    self._set_sql(user, workspace_id, step["column"], step["sql"], now)
+            self.db.flush()
+        if new_tables:
+            self._add_tables(user, workspace_id, new_tables, now)
+
+    def fix_load_sql(self, user: User, workspace_id: uuid.UUID, now: datetime) -> None:
+        """A rejected rename: the column keeps its name, its load SQL reads the new one."""
+        for record, step in self.steps:
+            if record.kind == "renamed":
+                self._set_sql(user, workspace_id, step["column"], step["sql"], now)
+
+    def _set_column(
+        self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
+    ) -> None:
+        column, table, fields = step["column"], step["table"], step["set"]
+        if not fields:
+            return
+        old = {f: getattr(column, f) for f in fields}
+        for field, value in fields.items():
+            setattr(column, field, value)
+        # Taking the source's value ends the user's override of it.
+        column.edited_fields = [f for f in column.edited_fields if f not in fields]
+        column.version += 1
+        column.updated_at = now
+        self.db.flush()
+        record_audit(
+            self.db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type="dw_column",
+            entity_id=column.id,
+            old=old,
+            new=dict(fields),
+            at=now,
+        )
+        _activity(
+            self.db, user, workspace_id, "dw_column.updated", column.id, column.name, table, now
+        )
+
+    def _set_sql(
+        self, user: User, workspace_id: uuid.UUID, column: DwColumnRecord, plain: str, now: datetime
+    ) -> None:
+        mapping = self.db.scalars(
+            sa.select(ColumnMappingRecord)
+            .where(
+                ColumnMappingRecord.dw_column_id == column.id,
+                ColumnMappingRecord.branch_id.is_(None),
+            )
+            .with_for_update()
+        ).first()
+        if mapping is None:  # pragma: no cover - every staging column has its mapping
+            return
+        sql = hashed_sql(self.platform, plain) if mapping.mapping_type == "hashed" else plain
+        if sql == mapping.sql_expression:
+            return
+        old = {"sql_expression": mapping.sql_expression}
+        mapping.sql_expression = sql
+        mapping.updated_by = user.id
+        mapping.version += 1
+        mapping.updated_at = now
+        self.db.flush()
+        record_audit(
+            self.db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type="column_mapping",
+            entity_id=mapping.id,
+            old=old,
+            new={"sql_expression": sql},
+            at=now,
+        )
+
+    def _add_column(
+        self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
+    ) -> None:
+        table, source_table, source = step["table"], step["source_table"], step["source"]
+        system = self.source_tables[source_table.id][0]
+        if self.db.scalar(
+            sa.select(DwColumnRecord.id).where(
+                DwColumnRecord.table_id == table.id,
+                DwColumnRecord.source_column_id == source.id,
+            )
+        ):
+            return  # staged in the meantime
+        columns = self._columns_of(table.id)
+        name = column_names(
+            self.platform,
+            columns=[NameInput(str(source.id), source.name, source.placeholder_no)],
+            taken={c.name for c in columns},
+            max_length=NAME_MAX_LENGTH,
+        )[str(source.id)]
+        translated = translate_type(self.platform, source.data_type, engine=system.engine)
+        hashed = source.id in self.pii
+        plain = _source_sql(source_table, source.name)
+        # New source columns go before the audit columns, which stay last.
+        audits = [c for c in columns if c.role == "audit"]
+        ordinal = max((c.ordinal for c in columns if c.role != "audit"), default=0) + 1
+        for shift, audit in enumerate(audits, start=1):
+            audit.ordinal = ordinal + shift
+        self.db.flush()
+        mapping_id = self.db.scalar(
+            sa.select(TableMappingRecord.id).where(TableMappingRecord.dw_table_id == table.id)
+        )
+        rows = _Rows()
+        _column_rows(
+            rows,
+            table.id,
+            mapping_id,  # type: ignore[arg-type]
+            ordinal,
+            {
+                "name": name.name,
+                # Accepted PII starts hashed, as when the Staging Layer is generated.
+                "data_type": dict(HASHED_TYPE) if hashed else translated.data_type,
+                "is_nullable": source.is_nullable,
+                "role": "attribute",
+                "is_system": False,
+                "source_column_id": source.id,
+                "review_flags": [
+                    {"code": f.code, "message": f.message}
+                    for f in [*name.flags, *(() if hashed else translated.flags)]
+                ],
+                "mapping_type": "hashed" if hashed else "direct",
+                "sql_expression": hashed_sql(self.platform, plain) if hashed else plain,
+            },
+            now,
+            user.id,
+        )
+        write_rows(self.db, rows)
+        table.version += 1
+        table.updated_at = now
+        column_id = rows.columns[0]["id"]
+        record_audit(
+            self.db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type="dw_column",
+            entity_id=column_id,
+            old=None,
+            new={"name": name.name, "data_type": rows.columns[0]["data_type"]},
+            at=now,
+        )
+        _activity(
+            self.db, user, workspace_id, "dw_column.created", column_id, name.name, table, now
+        )
+
+    def _add_tables(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        tables: list[tuple[StagingSystem, StagingTable]],
+        now: datetime,
+    ) -> None:
+        rules = NamingRules(**self.warehouse.naming_rules)
+        taken = {
+            n.lower()
+            for n in self.db.scalars(
+                sa.select(DwTableRecord.name).where(
+                    DwTableRecord.data_warehouse_id == self.warehouse.id,
+                    DwTableRecord.layer == "staging",
+                )
+            )
+        }
+        staged = set(
+            self.db.scalars(
+                sa.select(DwTableRecord.source_table_id).where(
+                    DwTableRecord.data_warehouse_id == self.warehouse.id,
+                    DwTableRecord.layer == "staging",
+                    DwTableRecord.source_table_id.in_([t.id for _, t in tables]),
+                )
+            )
+        )
+        by_system: dict[uuid.UUID, tuple[StagingSystem, list[StagingTable]]] = {}
+        for system, table in tables:
+            if table.id not in staged:  # staged in the meantime otherwise
+                by_system.setdefault(system.id, (system, []))[1].append(table)
+        systems = [
+            StagingSystem(
+                s.id,
+                s.code,
+                s.engine,
+                [
+                    StagingTable(
+                        t.id,
+                        t.db_schema_id,
+                        t.db_schema,
+                        t.name,
+                        t.kind,
+                        t.placeholder_no,
+                        [c for c in t.columns if c.status == "present"],
+                    )
+                    for t in ts
+                ],
+            )
+            for s, ts in by_system.values()
+        ]
+        if not systems:
+            return
+        rows, _ = build_staging(
+            user.id,
+            self.warehouse.id,
+            self.platform,
+            (rules.load_ts_column, rules.source_system_column),
+            systems,
+            taken,
+            now,
+            self.pii,
+        )
+        write_rows(self.db, rows)
+        for table in rows.tables:
+            record_audit(
+                self.db,
+                workspace_id=workspace_id,
+                actor_id=user.id,
+                entity_type="dw_table",
+                entity_id=table["id"],
+                old=None,
+                new={"name": table["name"], "layer": "staging"},
+                at=now,
+            )
+            record_activity(
+                self.db,
+                workspace_id=workspace_id,
+                actor_id=user.id,
+                verb="dw_table.created",
+                object_type="dw_table",
+                object_id=table["id"],
+                object_label=table["name"],
+                details={"layer": "staging", "source_change": True},
+                at=now,
+            )
+
+
+def _item(
+    action: Any, object_type: str, object_id: uuid.UUID, label: str, reason: str
+) -> DownstreamItem:
+    return DownstreamItem("staging", action, object_type, object_id, label, reason)
+
+
+def _activity(
+    db: Session,
+    user: User,
+    workspace_id: uuid.UUID,
+    verb: str,
+    object_id: uuid.UUID,
+    label: str,
+    table: DwTableRecord,
+    at: datetime,
+) -> None:
+    record_activity(
+        db,
+        workspace_id=workspace_id,
+        actor_id=user.id,
+        verb=verb,
+        object_type="dw_column",
+        object_id=object_id,
+        object_label=label,
+        details={"layer": "staging", "table_id": str(table.id), "source_change": True},
+        at=at,
+    )
+
+
+def _column_rows(
+    rows: _Rows,
+    table_id: uuid.UUID,
+    mapping_id: uuid.UUID,
+    ordinal: int,
+    spec: dict[str, Any],
+    at: datetime,
+    actor_id: uuid.UUID,
+) -> None:
+    column_id = uuid.uuid4()
+    rows.columns.append(
+        {
+            "id": column_id,
+            "table_id": table_id,
+            "name": spec["name"],
+            "ordinal": ordinal,
+            "data_type": spec["data_type"],
+            "is_nullable": spec["is_nullable"],
+            "role": spec["role"],
+            "description": "",
+            "is_system": spec["is_system"],
+            "source_column_id": spec["source_column_id"],
+            "review_flags": spec["review_flags"],
+            "created_at": at,
+            "updated_at": at,
+            "version": 1,
+        }
+    )
+    column_mapping_id = uuid.uuid4()
+    rows.column_mappings.append(
+        {
+            "id": column_mapping_id,
+            "table_mapping_id": mapping_id,
+            "dw_column_id": column_id,
+            "mapping_type": spec["mapping_type"],
+            "rule_text": "",
+            "sql_expression": spec["sql_expression"],
+            "validation": {"unparsed": False, "errors": []},
+            "updated_by": actor_id,
+            "updated_at": at,
+            "version": 1,
+        }
+    )
+    rows.edges.append(
+        {
+            "id": uuid.uuid4(),
+            "kind": "value",
+            "from_type": "src_column",
+            "from_id": spec["source_column_id"],
+            "to_type": "dw_column",
+            "to_id": column_id,
+            "mapping_id": column_mapping_id,
+        }
+    )
+
+
+__all__ = [
+    "SourceChange",
+    "SourceChangesService",
+    "plan_rows",
+    "waiting_removals",
+]

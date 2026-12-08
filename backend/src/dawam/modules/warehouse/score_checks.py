@@ -61,7 +61,6 @@ def _is_generated(table: DesignTable) -> bool:
 
 LAYER_BELOW = {"core": "staging", "mart": "core"}
 """The Layer a Layer's data inputs come from (staging is fed by the sources)."""
-_SOURCE_REMOVED = "source_removed"
 
 
 @lru_cache(maxsize=8192)
@@ -107,7 +106,8 @@ class Input:
 
     @property
     def source_removed(self) -> bool:
-        return any(o is not None and o.status == _SOURCE_REMOVED for o in (self.table, self.column))
+        """Removed from the source, its Removed row still waiting in Source changes."""
+        return any(o is not None and o.removal_waiting for o in (self.table, self.column))
 
 
 @dataclass(frozen=True)
@@ -648,7 +648,7 @@ def no_duplicate_direct_inputs(table: DesignTable, design: Design) -> Outcome | 
 )
 def inputs_exist(table: DesignTable, design: Design) -> Outcome | None:
     if _is_generated(table) or table.layer == "staging":
-        return None  # staging reads the Source Schema; a source gone is source_removed
+        return None  # staging reads the Source Schema; a source gone is a Source change
     read = table_inputs(table, design).read
     if not read:
         return None
@@ -663,16 +663,19 @@ def inputs_exist(table: DesignTable, design: Design) -> Outcome | None:
     category="traceability",
     severity="error",
     layers=ALL_LAYERS,
-    hint="Map the column from something still in the source, or retire it.",
-    title="No mapping references a column flagged source_removed",
+    hint="Accept or reject the removal in Staging > Mappings > Source changes.",
+    title="No mapping reads what a Snapshot removed from the source",
 )
 def no_source_removed_inputs(table: DesignTable, design: Design) -> Outcome | None:
     if table.layer == "staging":
-        # A staging object's mapping is its source: gone from the source, it is a warning.
-        removed = [table.name] if table.status == _SOURCE_REMOVED else []
-        removed += [f"{table.name}.{c.name}" for c in table.columns if c.status == _SOURCE_REMOVED]
+        # A staging object's mapping is its source: a Removed row waiting is a warning.
+        removed = [table.name] if table.removal_waiting else []
+        removed += [f"{table.name}.{c.name}" for c in table.columns if c.removal_waiting]
         if removed:
-            return fail(f"Removed from the source: {', '.join(removed)}.", severity="warning")
+            return fail(
+                f"Removed from the source, waiting in Source changes: {', '.join(removed)}.",
+                severity="warning",
+            )
         return PASS
     if _is_generated(table):
         return None

@@ -24,7 +24,7 @@ from dawam.platform.pagination import decode_cursor, encode_cursor
 from .tables import MESSAGE_MAX_LENGTH, NotificationRecord
 
 NotificationKind = Literal[
-    "mention", "sync_alert", "ownership", "job", "needs_owner", "regeneration"
+    "mention", "source_changes", "ownership", "job", "needs_owner", "regeneration"
 ]
 NOTIFICATION_KINDS: tuple[NotificationKind, ...] = get_args(NotificationKind)
 

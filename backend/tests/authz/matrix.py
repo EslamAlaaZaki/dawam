@@ -491,6 +491,64 @@ def change_set_id(roles: RoleClients) -> uuid.UUID:
     return detail.change_set.id
 
 
+_RENAME_TARGETS: dict[str, str] = {}
+"""The New column row each Removed column row of ``source_change_rename`` pairs with."""
+
+
+def source_change_id(roles: RoleClients, **values: object) -> str:
+    """A Source changes row waiting, written straight into its table (fresh per request,
+    since deciding it takes it away): by default a New table row for a source table that is
+    gone again, so accepting it adds nothing."""
+    ensure_data_warehouse(roles)
+    change = uuid.uuid4()
+    row = {
+        "kind": "new_table",
+        "source_table_id": uuid.uuid4(),
+        "source_column_id": None,
+        "object_label": "stg_cbs_dbo_gone",
+    } | values
+    with roles.app.state.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO staging_source_changes (id, data_warehouse_id, source_system_id,"
+                " snapshot_id, snapshot_taken_at, kind, status, source_table_id,"
+                " source_column_id, object_label, created_at) SELECT :id, d.id, :system,"
+                " :snapshot, now(), :kind, 'waiting', :table, :column, :label, now()"
+                " FROM data_warehouses d WHERE d.workspace_id = :workspace"
+            ),
+            {
+                "id": change,
+                "system": values.get("source_system_id", uuid.uuid4()),
+                "snapshot": uuid.uuid4(),
+                "kind": row["kind"],
+                "table": row["source_table_id"],
+                "column": row["source_column_id"],
+                "label": row["object_label"],
+                "workspace": roles.workspace_id,
+            },
+        )
+    return str(change)
+
+
+def source_change_rename(roles: RoleClients) -> str:
+    """A Removed column row and a New column row of the stand-in table (a fresh rename pair
+    each request), so marking them as a rename succeeds; returns the Removed one."""
+    _, removed, added = rename_pair(roles)
+    pair = {"source_system_id": system_id(roles), "source_table_id": uuid.UUID(table_id(roles))}
+    removed_row = source_change_id(
+        roles, kind="removed_column", source_column_id=removed, object_label="t.old", **pair
+    )
+    _RENAME_TARGETS[removed_row] = source_change_id(
+        roles, kind="new_column", source_column_id=added, object_label="t.new", **pair
+    )
+    return removed_row
+
+
+def source_change_rename_body(roles: RoleClients) -> dict[str, str]:
+    """The New column row the last ``source_change_rename`` made."""
+    return {"new_change_id": list(_RENAME_TARGETS.values())[-1]}
+
+
 def ensure_data_warehouse(roles: RoleClients) -> None:
     """Sets the Data Warehouse up through the API unless it already is."""
     owner = roles.client("owner")

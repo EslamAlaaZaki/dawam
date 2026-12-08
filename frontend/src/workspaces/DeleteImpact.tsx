@@ -14,16 +14,21 @@ const LAYERS: { layer: DownstreamItem["layer"]; name: string }[] = [
 
 const ACTIONS: Record<
   DownstreamItem["action"],
-  { label: string; variant: "warning" | "danger" | "neutral" | "info" }
+  {
+    label: string;
+    variant: "success" | "warning" | "danger" | "neutral" | "info";
+  }
 > = {
   unmap: { label: "Unmap", variant: "warning" },
   not_linked: { label: "Not linked", variant: "danger" },
   delete: { label: "Delete", variant: "danger" },
+  add: { label: "Add", variant: "success" },
   rename: { label: "Rename", variant: "info" },
   rewrite: { label: "Rewrite", variant: "info" },
   retype: { label: "Retype", variant: "info" },
   make_nullable: { label: "Make nullable", variant: "info" },
-  flag: { label: "Flag", variant: "warning" },
+  make_not_null: { label: "Make NOT NULL", variant: "info" },
+  flag: { label: "Flag", variant: "neutral" },
   repoint: { label: "Re-point", variant: "info" },
 };
 
@@ -48,59 +53,92 @@ export function DeleteImpact({
     return <ErrorText>{impact.error.message}</ErrorText>;
   }
   if (!impact.data) {
-    return <p className="m-0 text-sm text-muted-foreground">Checking what reads it…</p>;
+    return (
+      <p className="m-0 text-sm text-muted-foreground">
+        Checking what reads it…
+      </p>
+    );
   }
   const items = impact.data;
   return (
     <div className="flex flex-col gap-4">
       {items.length === 0 ? (
-        <p className="m-0 text-sm text-muted-foreground">Nothing downstream reads it.</p>
+        <p className="m-0 text-sm text-muted-foreground">
+          Nothing downstream reads it.
+        </p>
       ) : (
         <>
           <p className="m-0 text-sm text-muted-foreground">
             Deleting it also changes what reads it, at once:
           </p>
-          <div
-            aria-label="What the delete changes"
-            className="flex flex-col gap-3 rounded-lg border border-border bg-surface px-4 py-3"
-          >
-            {LAYERS.map(({ layer, name }) => {
-              const inLayer = items.filter((i) => i.layer === layer);
-              if (inLayer.length === 0) {
-                return null;
-              }
-              return (
-                <div key={layer} className="flex gap-3">
-                  <span className="w-14 shrink-0 pt-0.5 text-xs font-medium text-muted-foreground">
-                    {name}
-                  </span>
-                  <ul className="m-0 flex min-w-0 flex-col gap-1.5 p-0 text-sm">
-                    {inLayer.map((item) => {
-                      const action = ACTIONS[item.action];
-                      return (
-                        <li
-                          key={`${item.action}:${item.object_id}`}
-                          className="flex flex-wrap items-center gap-2"
-                        >
-                          <Badge variant={action.variant}>{action.label}</Badge>
-                          <span className={cn(item.object_type !== "kpi" && monoClasses, "break-all")}>
-                            {item.label}
-                          </span>
-                          <span className="text-muted-foreground">{item.reason}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
+          <ImpactList items={items} label="What the delete changes" />
         </>
       )}
       <p className="m-0 text-xs text-muted-foreground">
-        Direct copies are kept, only their mapping is removed. Nothing is waiting for review
-        afterwards.
+        Direct copies are kept, only their mapping is removed. Nothing is
+        waiting for review afterwards.
       </p>
+    </div>
+  );
+}
+
+/**
+ * Downstream items by Layer (Staging, Core, Mart, KPIs): each with its action badge, its
+ * object (table and column names in mono, KPIs by name) and the reason. Shared by the delete
+ * confirm and Staging > Mappings > Source changes.
+ */
+export function ImpactList({
+  items,
+  label,
+  className,
+}: {
+  items: DownstreamItem[];
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div
+      aria-label={label}
+      className={cn(
+        "flex flex-col gap-3 rounded-lg border border-border bg-surface px-4 py-3",
+        className,
+      )}
+    >
+      {LAYERS.map(({ layer, name }) => {
+        const inLayer = items.filter((i) => i.layer === layer);
+        if (inLayer.length === 0) {
+          return null;
+        }
+        return (
+          <div key={layer} className="flex gap-3">
+            <span className="w-14 shrink-0 pt-0.5 text-xs font-medium text-muted-foreground">
+              {name}
+            </span>
+            <ul className="m-0 flex min-w-0 flex-col gap-1.5 p-0 text-sm">
+              {inLayer.map((item) => {
+                const action = ACTIONS[item.action];
+                return (
+                  <li
+                    key={`${item.action}:${item.object_id}`}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <Badge variant={action.variant}>{action.label}</Badge>
+                    <span
+                      className={cn(
+                        item.object_type !== "kpi" && monoClasses,
+                        "break-all",
+                      )}
+                    >
+                      {item.label}
+                    </span>
+                    <span className="text-muted-foreground">{item.reason}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 }
