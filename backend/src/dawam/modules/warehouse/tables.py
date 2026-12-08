@@ -202,7 +202,9 @@ class DwColumnRecord(Base):
     generation_key: Mapped[str | None] = mapped_column(sa.String(GENERATION_KEY_MAX_LENGTH))
     """Issued by DAWAM to every column the AI generator creates."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
-    """The last generated value of each field."""
+    """The last generated value of each field. On a staging column, ``{"source_name"}``: the
+    source column name it was staged from, so a rename confirmed on the Source schema is a
+    Renamed row in Source changes."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     version: Mapped[int] = mapped_column()

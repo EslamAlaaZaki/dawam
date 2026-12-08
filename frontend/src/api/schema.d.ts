@@ -1475,15 +1475,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * Source Changes Impact
-         * @description What accepting the rows does, by Layer (any member): in Staging, and what it reaches
-         *     in Core, Mart and the KPIs, computed now from the model as it is. Never stored, so it is
-         *     what Accept does. 404 `not_found` for a row that is not waiting.
+         * @description What accepting the rows does, by Layer (any member; nothing changes): in Staging, and
+         *     what it reaches in Core, Mart and the KPIs, computed now from the model as it is. Never
+         *     stored, so it is what Accept does. A POST so a large selection fits. 404 `not_found` for
+         *     a row that is not waiting.
          */
-        get: operations["getSourceChangesImpact"];
-        put?: never;
-        post?: never;
+        post: operations["getSourceChangesImpact"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11760,7 +11761,7 @@ export interface components {
             reviewed_by?: string | null;
             /**
              * Reviewed At
-             * @description When it was marked reviewed; a reviewed flag counts as resolved. A sync that raises the flag again for a new source change brings it back unreviewed.
+             * @description When it was marked reviewed; a reviewed flag counts as resolved. An accepted Source change that raises the flag again brings it back unreviewed.
              */
             reviewed_at?: string | null;
         };
@@ -12780,6 +12781,8 @@ export interface components {
             dw_table_id: string | null;
             /** Dw Column Id */
             dw_column_id: string | null;
+            /** @description What the list's Reaches column counts, for every row at once: the Core and Mart columns that read it (through direct copies up the chain) and, for a removal or a rename, the KPIs linked to them. The impact gives the exact list. */
+            reaches: components["schemas"]["SourceChangeReach"];
         };
         /** SourceChangeDecision */
         SourceChangeDecision: {
@@ -12809,6 +12812,15 @@ export interface components {
              * @description The rows waiting, by Source System, in the source's order.
              */
             items: components["schemas"]["SourceChange"][];
+        };
+        /** SourceChangeReach */
+        SourceChangeReach: {
+            /** Core */
+            core: number;
+            /** Mart */
+            mart: number;
+            /** Kpi */
+            kpi: number;
         };
         /** SourceLink */
         SourceLink: {
@@ -18335,16 +18347,18 @@ export interface operations {
     };
     getSourceChangesImpact: {
         parameters: {
-            query: {
-                ids: string[];
-            };
+            query?: never;
             header?: never;
             path: {
                 workspace_id: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceChangeIds"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

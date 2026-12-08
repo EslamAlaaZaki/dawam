@@ -85,8 +85,8 @@ def row(roles: RoleClients, kind: str) -> dict:
 
 
 def impact(roles: RoleClients, *found: dict) -> list[tuple[str, str, str, str]]:
-    response = roles.client("viewer").get(
-        f"{path(roles)}/impact", params={"ids": [r["id"] for r in found]}
+    response = roles.client("viewer").post(
+        f"{path(roles)}/impact", json={"change_ids": [r["id"] for r in found]}
     )
     assert response.status_code == 200, response.text
     return [(i["layer"], i["action"], i["label"], i["reason"]) for i in response.json()["items"]]
@@ -691,3 +691,116 @@ def test_a_failing_snapshot_hook_is_logged_and_does_not_raise(caplog: pytest.Log
     notify_snapshot_created(broken, uuid.uuid4(), uuid.uuid4(), None)
 
     assert "following a new Snapshot failed" in caplog.text
+
+
+def test_each_row_says_what_it_reaches(layered, warehouse):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    set_definition(warehouse, layered["ids"]["customers"]["columns"]["id"], "bigint", True)
+    snapshot(warehouse, layered["system"])
+
+    assert row(warehouse, "removed_column")["reaches"] == {"core": 2, "mart": 1, "kpi": 1}
+    assert row(warehouse, "retyped")["reaches"] == {"core": 0, "mart": 0, "kpi": 0}
+
+
+def test_an_edited_load_expression_is_no_rename(layered, warehouse):
+    stg_name = columns_of(warehouse, layered["stg"])["name"]["id"]
+    run(
+        warehouse,
+        "update column_mappings set sql_expression = :expr where dw_column_id = :id",
+        expr='CAST("public"."customers"."name" AS varchar(40))',
+        id=stg_name,
+    )
+
+    snapshot(warehouse, layered["system"])
+
+    assert rows(warehouse) == []
+
+
+def test_a_rename_rewrites_the_name_in_an_edited_load_expression(layered, warehouse):
+    stg_name = columns_of(warehouse, layered["stg"])["name"]["id"]
+    run(
+        warehouse,
+        "update column_mappings set sql_expression = :expr where dw_column_id = :id",
+        expr='CAST("public"."customers"."name" AS varchar(40))',
+        id=stg_name,
+    )
+    found = renamed_in_source(warehouse, layered)
+
+    decide(warehouse, "reject", found)
+
+    [[sql]] = query(
+        warehouse,
+        "select sql_expression from column_mappings where dw_column_id = :id",
+        id=stg_name,
+    )
+    assert sql == 'CAST("public"."customers"."full_name" AS varchar(40))'
+    snapshot(warehouse, layered["system"])
+    assert rows(warehouse) == []
+
+
+def test_a_row_cannot_be_marked_as_a_rename_of_itself(layered, warehouse):
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    snapshot(warehouse, layered["system"])
+    removed = row(warehouse, "removed_column")
+
+    response = warehouse.client("editor").post(
+        f"{path(warehouse)}/{removed['id']}/rename", json={"new_change_id": removed["id"]}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_rename"
+
+
+def test_accept_checks_the_source_again_and_deletes_nothing_that_came_back(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    remove_source(warehouse, "column", source)
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "removed_column")
+    # The column is back in the source after the list was loaded.
+    run(warehouse, "update src_columns set status = 'present' where id = :id", id=source)
+
+    assert decide(warehouse, "accept", found) == 0
+
+    assert "name" in columns_of(warehouse, layered["stg"])
+    assert get_column(warehouse, layered["name"])["name"] == "name"
+    assert rows(warehouse) == []
+
+
+def test_accept_takes_a_rename_confirmed_after_the_list_was_loaded(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    remove_source(warehouse, "column", source)
+    added = add_source_column(
+        warehouse, layered["ids"]["customers"]["id"], "full_name", "varchar(40)"
+    )
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "removed_column")
+    merged = warehouse.client("editor").post(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{layered['system']}/renames",
+        json={"object_type": "column", "removed_id": str(source), "added_id": str(added)},
+    )
+    assert merged.status_code == 200, merged.text
+
+    assert decide(warehouse, "accept", found) == 0  # not deleted: it is a Renamed row now
+
+    assert "name" in columns_of(warehouse, layered["stg"])
+    assert [r["kind"] for r in rows(warehouse)] == ["renamed"]
+
+
+def test_the_staging_check_follows_the_rows_without_a_design_change(layered, warehouse):
+    def removal_failures() -> list[dict]:
+        response = warehouse.client("viewer").get(f"{base(warehouse)}/score")
+        assert response.status_code == 200, response.text
+        return [
+            f
+            for f in response.json()["failed_checks"]
+            if f["check_code"] == "no_source_removed_inputs"
+        ]
+
+    assert removal_failures() == []
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    snapshot(warehouse, layered["system"])
+    assert removal_failures()
+
+    decide(warehouse, "reject", row(warehouse, "removed_column"))
+
+    assert removal_failures() == []

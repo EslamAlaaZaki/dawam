@@ -4,8 +4,10 @@
 A new Snapshot never changes Staging by itself. ``list_changes`` compares one Source
 System's latest Source Schema with its Staging Tables and lists one row per difference:
 a new table or column, a removed table or column, a changed type or nullability, and a
-renamed column (its load SQL still names the old source column). The rows are stored per
-Source System and Snapshot; a newer Snapshot replaces the ones still waiting. A type change
+renamed column (a rename confirmed on the Source schema: the source column, the same
+identity, now has another name than the one its Staging column was staged from; a user's
+edit of the load SQL is never taken for one). The rows are stored per Source System and
+Snapshot; a newer Snapshot replaces the ones still waiting. A type change
 on a hashed PII column is no row (the hashed type stays), and keys, defaults, column order
 and descriptions are not compared.
 
@@ -13,9 +15,11 @@ Each row is accepted or rejected in Staging > Mappings > Source changes only. Ac
 applies it in Staging and, in the same transaction, everything it reaches in Core, Mart and
 the KPIs through the ``Downstream`` port (a removal deletes direct copies up the chain). What
 a row reaches is never stored: ``impact`` computes it from the model as it is now, and
-accepting computes it again. Rejecting keeps Staging as it is (a renamed column's load SQL
-is still fixed); the row is kept as rejected so that listing the same Snapshot again does
-not bring it back, and the next Snapshot lists it again if the source still differs.
+accepting computes it again, after checking each row against the source as it is then (a
+removed column that came back, or was renamed, is listed again instead of deleted).
+Rejecting keeps Staging as it is (a renamed column's load SQL is still fixed); the row is
+kept as rejected so that listing the same Snapshot again does not bring it back, and the
+next Snapshot lists it again if the source still differs.
 """
 
 from __future__ import annotations
@@ -44,13 +48,15 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from . import score_trigger
 from .downstream import Downstream, DownstreamItem, StructuralChange, type_label
+from .lineage_sql import Renames, rename_in_expression
 from .model_service import column_removed, editing_rules, table_removed
 from .pii_hashing import HASHED_TYPE, hashed_sql, unhashed_sql
 from .platforms import TargetPlatform
 from .service import NamingRules
 from .staging_naming import TYPE_FLAGS, NameInput, column_names, needs_placeholder
-from .staging_rows import _quote, _Rows, build_staging, write_rows
+from .staging_rows import _quote, _Rows, build_staging, staged_from, write_rows
 from .staging_types import translate_type
 from .tables import (
     DELETED,
@@ -59,6 +65,7 @@ from .tables import (
     DataWarehouseRecord,
     DwColumnRecord,
     DwTableRecord,
+    LineageEdgeRecord,
     StagingSourceChangeRecord,
     TableMappingRecord,
 )
@@ -79,6 +86,10 @@ _SNAPSHOTS = sa.table(
 )
 _SRC_TABLES = sa.table("src_tables", sa.column("id", sa.Uuid), sa.column("status"))
 _SRC_COLUMNS = sa.table("src_columns", sa.column("id", sa.Uuid), sa.column("status"))
+# The kpis module's links, read by name: the KPIs a reached column feeds.
+_KPI_LINKS = sa.table("kpi_links", sa.column("kpi_id", sa.Uuid), sa.column("dw_column_id", sa.Uuid))
+# What reaches no Layer above Staging (the propagation table's "Nothing" rows).
+STAGING_ONLY = ("new_table", "new_column", "now_not_null")
 
 
 @dataclass(frozen=True)
@@ -97,6 +108,8 @@ class SourceChange:
     source_column_id: uuid.UUID | None
     dw_table_id: uuid.UUID | None
     dw_column_id: uuid.UUID | None
+    reaches: dict[str, int]
+    """How many Core and Mart columns and KPIs it reaches (``core``, ``mart``, ``kpi``)."""
 
 
 def _nullable(value: bool) -> str:
@@ -109,16 +122,6 @@ def _column_text(data_type: Any, nullable: bool) -> str:
 
 def _columns_text(n: int) -> str:
     return f"{n} {'column' if n == 1 else 'columns'}"
-
-
-def _plain_sql(platform: TargetPlatform, mapping: ColumnMappingRecord) -> str:
-    sql = mapping.sql_expression or ""
-    if mapping.mapping_type == "hashed":
-        try:
-            return unhashed_sql(platform, sql)
-        except ValueError:
-            return sql
-    return sql
 
 
 def _source_sql(table: StagingTable, column_name: str) -> str:
@@ -170,6 +173,37 @@ def _read_staged(db: Session, warehouse_id: uuid.UUID, source_ids: list[uuid.UUI
         )
     }
     return _Staged(tables, soft_deleted, columns, mappings)
+
+
+def _staged_name(column: DwColumnRecord) -> str | None:
+    """The source column name a Staging column was staged from (``None`` for a column staged
+    before it was recorded, which ``plan_rows`` records)."""
+    return (column.generated or {}).get("source_name")
+
+
+def _renamed_sql(
+    platform: TargetPlatform,
+    mapping: ColumnMappingRecord,
+    table: StagingTable,
+    old: str,
+    new: str,
+) -> str:
+    """The load SQL reading ``new`` instead of ``old``: the generated reference respelled,
+    or the name rewritten in a user's own expression (the rest kept as written)."""
+    hashed = mapping.mapping_type == "hashed"
+    sql = mapping.sql_expression or ""
+    if hashed:
+        try:
+            sql = unhashed_sql(platform, sql)
+        except ValueError:
+            hashed = False
+    if sql == _source_sql(table, old):
+        plain = _source_sql(table, new)
+    else:
+        plain = rename_in_expression(
+            sql, platform, Renames({}, {(table.name.lower(), old.lower()): new})
+        )
+    return hashed_sql(platform, plain) if hashed else plain
 
 
 def _renamed_name(
@@ -262,9 +296,11 @@ def plan_rows(
                 continue
             mapping = staged.mappings.get(dwc.id)
             hashed = mapping is not None and mapping.mapping_type == "hashed"
-            if mapping is not None and not _plain_sql(platform, mapping).endswith(
-                "." + _quote(column.name)
-            ):
+            staged_name = _staged_name(dwc)
+            if staged_name is None:
+                # Staged before the name was recorded: what the source says now is the base.
+                dwc.generated = {**(dwc.generated or {}), **staged_from(column.name)}  # type: ignore[dict-item]
+            elif staged_name != column.name:
                 row(
                     "renamed",
                     table,
@@ -398,6 +434,7 @@ class SourceChangesService:
             if not found or snapshot is None:
                 for record in existing:
                     db.delete(record)
+                score_trigger.touch(db, "warehouse", warehouse.id)
                 return None
         system = self._with_placeholders(workspace_id, system_id, found[0])
         now = self._clock()
@@ -434,6 +471,8 @@ class SourceChangesService:
                     )
                 )
             new = sum(1 for p in waiting if _key(p) not in known)
+            # The Staging check counts the Removed rows waiting: the score follows them.
+            score_trigger.touch(db, "warehouse", warehouse.id)
             return len(waiting), new, system.code
 
     def list_changes(self, user: User, workspace_id: uuid.UUID) -> list[SourceChange]:
@@ -463,6 +502,7 @@ class SourceChangesService:
         return db.scalars(query.order_by(StagingSourceChangeRecord.created_at))
 
     def _views(self, db: Session, records: list[StagingSourceChangeRecord]) -> list[SourceChange]:
+        reached = reaches(db, records)
         systems = {
             r.id: (r.name, r.code)
             for r in db.execute(
@@ -487,6 +527,7 @@ class SourceChangesService:
                 source_column_id=r.source_column_id,
                 dw_table_id=r.dw_table_id,
                 dw_column_id=r.dw_column_id,
+                reaches=reached.get(r.id, {"core": 0, "mart": 0, "kpi": 0}),
             )
             for r in records
         ]
@@ -500,6 +541,9 @@ class SourceChangesService:
         """What accepting the rows does, by Layer, computed now from the model as it is
         (any member; nothing changes). 404 ``not_found`` for a row that is not waiting."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        change_ids = self._current(workspace_id, change_ids)
+        if not change_ids:
+            return []
         with Session(self._engine) as db:
             warehouse = _warehouse(db, workspace_id)
             if warehouse is None:
@@ -518,8 +562,12 @@ class SourceChangesService:
     def accept(self, user: User, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]) -> int:
         """Accept the rows (owners and editors): apply each in Staging and, in the same
         transaction, what it reaches in Core, Mart and the KPIs, computed now. Returns how
-        many were accepted. 404 ``not_found`` for a row that is not waiting."""
+        many were accepted. 404 ``not_found`` for a row that is not waiting. A row the
+        source moved on from since it was listed is listed again, not applied."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        change_ids = self._current(workspace_id, change_ids)
+        if not change_ids:
+            return 0
         with Session(self._engine) as db:
             warehouse = _warehouse(db, workspace_id)
             if warehouse is None:
@@ -537,6 +585,7 @@ class SourceChangesService:
                     db, user, workspace_id, plan.changes, at=now, delete_direct_copies=True
                 )
             plan.apply(user, workspace_id, now, self._clock)
+            score_trigger.touch(db, "warehouse", warehouse.id)
             gone = {r.dw_table_id for r in records if r.kind == "removed_table"}
             # A deleted column took its rows with it; a removed table's other rows go too.
             db.execute(
@@ -572,6 +621,7 @@ class SourceChangesService:
             plan.fix_load_sql(user, workspace_id, now)
             for record in records:
                 record.status = "rejected"
+            score_trigger.touch(db, "warehouse", warehouse.id)
             return len(records)
 
     def mark_rename(
@@ -586,6 +636,8 @@ class SourceChangesService:
         the Source System again, so the two rows become one Renamed row. 422
         ``invalid_rename`` for any other pair; 404 ``not_found``."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        if change_id == new_change_id:
+            raise _invalid_rename()
         with Session(self._engine) as db:
             warehouse = _warehouse(db, workspace_id)
             if warehouse is None:
@@ -598,11 +650,7 @@ class SourceChangesService:
             or removed.source_column_id is None
             or added.source_column_id is None
         ):
-            raise ApiError(
-                422,
-                "invalid_rename",
-                "Mark a removed column as renamed to a new column of the same table.",
-            )
+            raise _invalid_rename()
         RenameService(self._engine, workspaces=self._workspaces, clock=self._clock).merge(
             user,
             workspace_id,
@@ -614,6 +662,30 @@ class SourceChangesService:
         self._refresh(workspace_id, removed.source_system_id)
 
     # -- helpers -----------------------------------------------------------------------
+
+    def _current(self, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+        """``change_ids`` checked against the source as it is now: when the source moved on
+        from a row since it was listed (a removed column back, a rename confirmed), its Source
+        System is listed again and the row stands for its new self, or for nothing (the row
+        is left out). 404 ``not_found`` for a row that is not waiting."""
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                raise _not_found()
+            records = self._load(db, warehouse.id, change_ids)
+            stale = _stale_systems(db, records)
+            if not stale:
+                return [r.id for r in records]
+            keys = [(r.id, r.source_system_id, _key(r)) for r in records]
+        for system_id in stale:
+            self._refresh(workspace_id, system_id)
+        with Session(self._engine) as db:
+            waiting = {_key(r): r.id for r in self._waiting(db, warehouse.id)}
+        return [
+            record_id if system_id not in stale else waiting[key]
+            for record_id, system_id, key in keys
+            if system_id not in stale or key in waiting
+        ]
 
     def _load(
         self,
@@ -680,6 +752,14 @@ def _key(row: Any) -> tuple[str, Any, Any]:
     return (row.kind, row.source_table_id, row.source_column_id)
 
 
+def _invalid_rename() -> ApiError:
+    return ApiError(
+        422,
+        "invalid_rename",
+        "Mark a removed column as renamed to a new column of the same table.",
+    )
+
+
 def _not_found() -> ApiError:
     return ApiError(404, "not_found", "Source change not found: it was decided or replaced.")
 
@@ -733,6 +813,91 @@ def _stale_systems(db: Session, records: list[StagingSourceChangeRecord]) -> lis
         ):
             stale[r.source_system_id] = None
     return list(stale)
+
+
+def reaches(
+    db: Session, records: Sequence[StagingSourceChangeRecord]
+) -> dict[uuid.UUID, dict[str, int]]:
+    """For each row, the Core and Mart columns that read its Staging object, followed up the
+    chain through direct copies, and (for a removal or a rename) the KPIs linked to them:
+    what the list's Reaches column counts, for every row in one pass over the lineage edges
+    (one query per Layer). Opening a row computes the exact impact."""
+    starts: dict[uuid.UUID, set[uuid.UUID]] = {}
+    tables = [r.dw_table_id for r in records if r.kind == "removed_table" and r.dw_table_id]
+    columns_of: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for column_id, table_id in db.execute(
+        sa.select(DwColumnRecord.id, DwColumnRecord.table_id).where(
+            DwColumnRecord.table_id.in_(tables)
+        )
+    ):
+        columns_of.setdefault(table_id, []).append(column_id)
+    for r in records:
+        if r.kind in STAGING_ONLY:
+            continue
+        if r.kind == "removed_table":
+            starts[r.id] = set(columns_of.get(r.dw_table_id, []))  # type: ignore[arg-type]
+        elif r.dw_column_id is not None:
+            starts[r.id] = {r.dw_column_id}
+    reached: dict[uuid.UUID, dict[uuid.UUID, str]] = {r: {} for r in starts}
+    frontier = {r: set(ids) for r, ids in starts.items()}
+    for _ in range(2):  # Staging -> Core -> Mart
+        wanted = {c for ids in frontier.values() for c in ids}
+        if not wanted:
+            break
+        readers: dict[uuid.UUID, list[tuple[uuid.UUID, str, bool]]] = {}
+        for from_id, column_id, layer, mapping_type, kind in db.execute(
+            sa.select(
+                LineageEdgeRecord.from_id,
+                DwColumnRecord.id,
+                DwTableRecord.layer,
+                ColumnMappingRecord.mapping_type,
+                LineageEdgeRecord.kind,
+            )
+            .join(ColumnMappingRecord, ColumnMappingRecord.id == LineageEdgeRecord.mapping_id)
+            .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
+            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+            .where(
+                LineageEdgeRecord.from_id.in_(wanted),
+                LineageEdgeRecord.kind.in_(("value", "uses")),
+                DwTableRecord.status != DELETED,
+            )
+        ):
+            direct = kind == "value" and mapping_type == "direct"
+            readers.setdefault(from_id, []).append((column_id, layer, direct))
+        next_frontier: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for row_id, ids in frontier.items():
+            for from_id in ids:
+                for column_id, layer, direct in readers.get(from_id, []):
+                    if column_id in reached[row_id]:
+                        continue
+                    reached[row_id][column_id] = layer
+                    if direct:
+                        next_frontier.setdefault(row_id, set()).add(column_id)
+        frontier = next_frontier
+    kpi_rows = [r for r in records if r.id in reached and r.kind in (*REMOVALS, "renamed")]
+    linked: dict[uuid.UUID, set[uuid.UUID]] = {}
+    wanted = {c for r in kpi_rows for c in reached[r.id]}
+    if wanted:
+        for kpi_id, column_id in db.execute(
+            sa.select(_KPI_LINKS.c.kpi_id, _KPI_LINKS.c.dw_column_id).where(
+                _KPI_LINKS.c.dw_column_id.in_(wanted)
+            )
+        ):
+            linked.setdefault(column_id, set()).add(kpi_id)
+    counts: dict[uuid.UUID, dict[str, int]] = {}
+    for r in records:
+        found = reached.get(r.id, {})
+        kpis = (
+            {k for c in found for k in linked.get(c, ())}
+            if r.kind in (*REMOVALS, "renamed")
+            else set()
+        )
+        counts[r.id] = {
+            "core": sum(1 for layer in found.values() if layer == "core"),
+            "mart": sum(1 for layer in found.values() if layer == "mart"),
+            "kpi": len(kpis),
+        }
+    return counts
 
 
 def waiting_removals(db: Session, warehouse_id: uuid.UUID) -> set[uuid.UUID]:
@@ -855,7 +1020,8 @@ class _Plan:
             "table": table,
             "column": column,
             "set": {"name": name} if name != column.name else {},
-            "sql": _source_sql(source_table, source.name),
+            "source_table": source_table,
+            "source_name": source.name,
         }
 
     def staging_items(self) -> list[DownstreamItem]:
@@ -931,7 +1097,7 @@ class _Plan:
             else:
                 self._set_column(user, workspace_id, step, now)
                 if kind == "renamed":
-                    self._set_sql(user, workspace_id, step["column"], step["sql"], now)
+                    self._take_rename(user, workspace_id, step, now)
             self.db.flush()
         if new_tables:
             self._add_tables(user, workspace_id, new_tables, now)
@@ -940,7 +1106,19 @@ class _Plan:
         """A rejected rename: the column keeps its name, its load SQL reads the new one."""
         for record, step in self.steps:
             if record.kind == "renamed":
-                self._set_sql(user, workspace_id, step["column"], step["sql"], now)
+                self._take_rename(user, workspace_id, step, now)
+
+    def _take_rename(
+        self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
+    ) -> None:
+        """The load SQL reads the source column's new name, which becomes the name the
+        column is staged from (so the rename is not listed again)."""
+        column: DwColumnRecord = step["column"]
+        old = _staged_name(column)
+        new = step["source_name"]
+        if old is not None and old != new:
+            self._set_sql(user, workspace_id, column, step["source_table"], old, new, now)
+        column.generated = {**(column.generated or {}), **staged_from(new)}  # type: ignore[dict-item]
 
     def _set_column(
         self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
@@ -971,7 +1149,14 @@ class _Plan:
         )
 
     def _set_sql(
-        self, user: User, workspace_id: uuid.UUID, column: DwColumnRecord, plain: str, now: datetime
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        column: DwColumnRecord,
+        source_table: StagingTable,
+        old: str,
+        new: str,
+        now: datetime,
     ) -> None:
         mapping = self.db.scalars(
             sa.select(ColumnMappingRecord)
@@ -983,7 +1168,7 @@ class _Plan:
         ).first()
         if mapping is None:  # pragma: no cover - every staging column has its mapping
             return
-        sql = hashed_sql(self.platform, plain) if mapping.mapping_type == "hashed" else plain
+        sql = _renamed_sql(self.platform, mapping, source_table, old, new)
         if sql == mapping.sql_expression:
             return
         old = {"sql_expression": mapping.sql_expression}
@@ -1054,6 +1239,7 @@ class _Plan:
                 ],
                 "mapping_type": "hashed" if hashed else "direct",
                 "sql_expression": hashed_sql(self.platform, plain) if hashed else plain,
+                "source_name": source.name,
             },
             now,
             user.id,
@@ -1215,6 +1401,7 @@ def _column_rows(
             "is_system": spec["is_system"],
             "source_column_id": spec["source_column_id"],
             "review_flags": spec["review_flags"],
+            "generated": staged_from(spec["source_name"]),
             "created_at": at,
             "updated_at": at,
             "version": 1,

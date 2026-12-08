@@ -5097,13 +5097,13 @@
       }
     },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/impact": {
-      "get": {
+      "post": {
         "tags": [
           "data-warehouse",
           "data-warehouse-staging"
         ],
         "summary": "Source Changes Impact",
-        "description": "What accepting the rows does, by Layer (any member): in Staging, and what it reaches\nin Core, Mart and the KPIs, computed now from the model as it is. Never stored, so it is\nwhat Accept does. 404 `not_found` for a row that is not waiting.",
+        "description": "What accepting the rows does, by Layer (any member; nothing changes): in Staging, and\nwhat it reaches in Core, Mart and the KPIs, computed now from the model as it is. Never\nstored, so it is what Accept does. A POST so a large selection fits. 404 `not_found` for\na row that is not waiting.",
         "operationId": "getSourceChangesImpact",
         "parameters": [
           {
@@ -5115,23 +5115,18 @@
               "format": "uuid",
               "title": "Workspace Id"
             }
-          },
-          {
-            "name": "ids",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "minItems": 1,
-              "maxItems": 500,
-              "title": "Ids"
-            }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceChangeIds"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -34385,7 +34380,7 @@
               }
             ],
             "title": "Reviewed At",
-            "description": "When it was marked reviewed; a reviewed flag counts as resolved. A sync that raises the flag again for a new source change brings it back unreviewed."
+            "description": "When it was marked reviewed; a reviewed flag counts as resolved. An accepted Source change that raises the flag again brings it back unreviewed."
           }
         },
         "type": "object",
@@ -36876,6 +36871,10 @@
               }
             ],
             "title": "Dw Column Id"
+          },
+          "reaches": {
+            "$ref": "#/components/schemas/SourceChangeReach",
+            "description": "What the list's Reaches column counts, for every row at once: the Core and Mart columns that read it (through direct copies up the chain) and, for a removal or a rename, the KPIs linked to them. The impact gives the exact list."
           }
         },
         "type": "object",
@@ -36893,7 +36892,8 @@
           "source_table_id",
           "source_column_id",
           "dw_table_id",
-          "dw_column_id"
+          "dw_column_id",
+          "reaches"
         ],
         "title": "SourceChange"
       },
@@ -36963,6 +36963,29 @@
           "items"
         ],
         "title": "SourceChangeList"
+      },
+      "SourceChangeReach": {
+        "properties": {
+          "core": {
+            "type": "integer",
+            "title": "Core"
+          },
+          "mart": {
+            "type": "integer",
+            "title": "Mart"
+          },
+          "kpi": {
+            "type": "integer",
+            "title": "Kpi"
+          }
+        },
+        "type": "object",
+        "required": [
+          "core",
+          "mart",
+          "kpi"
+        ],
+        "title": "SourceChangeReach"
       },
       "SourceLink": {
         "properties": {

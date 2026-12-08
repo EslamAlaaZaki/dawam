@@ -780,10 +780,12 @@ describe("the Source changes tab", () => {
     source_column_id: null,
     dw_table_id: "a0000000-0000-4000-8000-000000000001",
     dw_column_id: null,
+    reaches: { core: 0, mart: 0, kpi: 0 },
     ...extra,
   });
   const REMOVED = change("1", "removed_column", "stg_cbs_customers.full_name", {
     before: "string(40) null",
+    reaches: { core: 1, mart: 2, kpi: 1 },
   });
   const ADDED = change("2", "new_column", "stg_cbs_customers.name", {
     after: "string(80) null",
@@ -835,7 +837,8 @@ describe("the Source changes tab", () => {
     const inner = backend(MAPPINGS, role, changes);
     return (r: ApiRequest) => {
       if (r.path === `${API}/data-warehouse/staging/source-changes/impact`) {
-        return json({ items: IMPACT[r.query.ids!] ?? [] });
+        const ids = (r.body as { change_ids: string[] }).change_ids;
+        return json({ items: ids.flatMap((id) => IMPACT[id] ?? []) });
       }
       if (r.method === "POST" && r.path.endsWith("/source-changes/accept")) {
         return json({
@@ -895,7 +898,7 @@ describe("the Source changes tab", () => {
     expect(
       screen.getByText("Accept will do all of this at once"),
     ).toBeInTheDocument();
-    const list = screen.getByLabelText("What accepting it does");
+    const list = await screen.findByLabelText("What accepting it does");
     expect(
       within(list).getByText("core.dim_customer.full_name"),
     ).toBeInTheDocument();
@@ -940,7 +943,7 @@ describe("the Source changes tab", () => {
       await within(confirm).findByText("mart.dim_customer_m.initials"),
     ).toBeInTheDocument();
     expect(confirm).toHaveTextContent(
-      /If full_name was renamed rather than removed/,
+      /If stg_cbs_customers.full_name was renamed rather than removed/,
     );
     expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
 
@@ -977,7 +980,7 @@ describe("the Source changes tab", () => {
 
     expect(await screen.findByText("Marked as rename")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "stg_cbs_customers.full_name → name. The rename is confirmed on the Core Banking Source schema.",
+      "full_name → name. The rename is confirmed on the Core Banking Source schema.",
     );
     const sent = requests.find((r) => r.path.endsWith("/rename"))!;
     expect(sent.path).toBe(
@@ -1015,11 +1018,28 @@ describe("the Source changes tab", () => {
     renderApp(api("editor", []), SOURCE);
 
     expect(
-      await screen.findByText("No source changes waiting."),
+      await screen.findByText(
+        "No source changes waiting. The next Snapshot lists what it changes here.",
+      ),
     ).toBeInTheDocument();
+  });
+
+  it("asks for a row's impact only when it opens, in one request", async () => {
+    const requests = renderApp(api("viewer"), SOURCE);
+    const removed = await rowOf("stg_cbs_customers.full_name");
+    expect(requests.some((r) => r.path.endsWith("/impact"))).toBe(false);
+
+    fireEvent.click(
+      within(removed).getByRole("button", { name: "1 Core · 2 Mart · 1 KPI" }),
+    );
+
     expect(
-      screen.getByText("The next Snapshot lists what it changes here."),
+      await screen.findByText("core.dim_customer.full_name"),
     ).toBeInTheDocument();
+    const asked = requests.filter((r) => r.path.endsWith("/impact"));
+    expect(asked.map((r) => [r.method, r.body])).toEqual([
+      ["POST", { change_ids: [REMOVED.id] }],
+    ]);
   });
 });
 

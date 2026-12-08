@@ -1034,11 +1034,11 @@ ROWS: list[Row] = [
         setup=ensure_data_warehouse,
     ),
     Row(
-        "GET",
+        "POST",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/impact",
-        "Open Workspace content (what accepting a Source change does)",
+        "Open Workspace content (what accepting a Source change does; changes nothing)",
         workspace(admin=False, owner=True, editor=True, viewer=True),
-        query=lambda roles: {"ids": source_change_id(roles)},
+        json=lambda roles: {"change_ids": [source_change_id(roles)]},
     ),
     Row(
         "POST",

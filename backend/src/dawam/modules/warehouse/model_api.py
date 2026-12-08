@@ -94,8 +94,8 @@ class ReviewFlag(BaseModel):
     )
     reviewed_at: datetime | None = Field(
         default=None,
-        description="When it was marked reviewed; a reviewed flag counts as resolved. A sync "
-        "that raises the flag again for a new source change brings it back unreviewed.",
+        description="When it was marked reviewed; a reviewed flag counts as resolved. An "
+        "accepted Source change that raises the flag again brings it back unreviewed.",
     )
 
 

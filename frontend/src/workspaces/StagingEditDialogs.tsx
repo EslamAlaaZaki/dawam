@@ -312,8 +312,8 @@ function ColumnForm({
       </div>
       <Hint className="text-xs text-subtle-foreground">
         Lower case, up to {limit} bytes. Your edits are kept: when a later
-        Snapshot changes this source column, the sync shows it as a conflict
-        instead of overwriting.
+        Snapshot changes this source column, Source changes lists it for you to
+        accept or reject.
       </Hint>
       {shown.other && <ErrorText>{shown.other}</ErrorText>}
       <DialogFooter>

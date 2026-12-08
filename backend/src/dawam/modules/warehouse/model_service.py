@@ -136,7 +136,8 @@ COLUMN_FIELDS = (
 )
 
 SYNCED_FIELDS = ("data_type", "is_nullable")
-"""The fields of a staging column a sync can change, so a user edit of one is an override."""
+"""The fields of a staging column an accepted Source change can set, so a user edit of one
+is an override."""
 OVERRIDABLE = (*SYNCED_FIELDS, "name")
 """The fields of a staging object whose user edit is recorded; a name or type edit also
 resolves what generation flagged for review about it (the score's review-flags check)."""

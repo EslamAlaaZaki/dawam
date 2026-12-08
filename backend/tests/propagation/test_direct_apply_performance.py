@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.kpis.tables import KpiRecord
-from dawam.modules.warehouse import StructuralChange
+from dawam.modules.warehouse import StructuralChange, score_trigger
 from dawam.modules.warehouse.tables import (
     ColumnMappingRecord,
     DataWarehouseRecord,
@@ -39,8 +39,16 @@ def _name(layer: str, i: int) -> str:
 
 
 @pytest.fixture
-def big(roles: RoleClients) -> dict[tuple[str, int, int], uuid.UUID]:
-    """The column ids by (layer, table, column)."""
+def quiet_score(roles: RoleClients, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No rescore on commit: outside tests it runs later, off the request, so it is not what
+    these tests time; scoring 3,000 tables on the committing thread would swamp them."""
+    idle = score_trigger.ScoreScheduler(lambda _: None, debounce_seconds=0)
+    monkeypatch.setitem(score_trigger._SCHEDULERS, roles.app.state.engine, idle)
+
+
+@pytest.fixture
+def big(roles: RoleClients, quiet_score: None) -> dict[tuple[str, int, int], uuid.UUID]:
+    """The column ids by (layer, table, column), with the rescore on commit off."""
     response = roles.client("editor").post(
         f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse",
         json={"target_platform": "postgresql"},

@@ -39,7 +39,7 @@ import {
 import { cn } from "../lib/utils";
 import { dateTime, plural } from "./checksParts";
 import { ImpactList } from "./DeleteImpact";
-import { Callout, EmptyState, ErrorText, monoClasses } from "./parts";
+import { Callout, ErrorText, monoClasses } from "./parts";
 
 const KINDS: Record<
   SourceChangeKind,
@@ -181,7 +181,7 @@ export function useSourceChangeDecisions(
             setConfirming(null);
             setOutcome({
               kind: "renamed",
-              from: change.object_label,
+              from: columnName(change),
               to: columnName(target),
               system: change.system_name,
             });
@@ -243,70 +243,70 @@ export function SourceChangesTab({
       {decisions.error && !decisions.confirming && !decisions.renaming && (
         <ErrorText>{decisions.error.message}</ErrorText>
       )}
-      {changes.length === 0 ? (
-        <EmptyState title="No source changes waiting.">
-          The next Snapshot lists what it changes here.
-        </EmptyState>
-      ) : (
-        <div className="overflow-hidden rounded-lg border border-border">
-          <Table aria-label="Source changes">
-            <TableHeader>
-              <TableRow>
-                {canDecide && (
-                  <TableHead className="w-8">
-                    <Checkbox
-                      aria-label="Select all changes"
-                      checked={
-                        selected.size === 0
-                          ? false
-                          : selected.size === changes.length
-                            ? true
-                            : "indeterminate"
-                      }
-                      onCheckedChange={(checked) =>
-                        setSelected(
-                          checked === true
-                            ? new Set(changes.map((c) => c.id))
-                            : new Set(),
-                        )
-                      }
-                    />
-                  </TableHead>
+      <div className="overflow-hidden rounded-lg border border-border">
+        <Table aria-label="Source changes">
+          <TableHeader>
+            <TableRow>
+              {canDecide && (
+                <TableHead className="w-8">
+                  <Checkbox
+                    aria-label="Select all changes"
+                    checked={
+                      selected.size === 0
+                        ? false
+                        : selected.size === changes.length
+                          ? true
+                          : "indeterminate"
+                    }
+                    onCheckedChange={(checked) =>
+                      setSelected(
+                        checked === true
+                          ? new Set(changes.map((c) => c.id))
+                          : new Set(),
+                      )
+                    }
+                  />
+                </TableHead>
+              )}
+              <TableHead className="w-32">Change</TableHead>
+              <TableHead>Object</TableHead>
+              <TableHead>Before → after</TableHead>
+              <TableHead className="w-52">Reaches</TableHead>
+              <TableHead className="w-48 text-right">Decision</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {groups.map(([systemId, rows]) => (
+              <SystemGroup
+                key={systemId}
+                rows={rows}
+                columns={columns}
+                render={(change) => (
+                  <ChangeRow
+                    key={change.id}
+                    workspaceId={workspaceId}
+                    change={change}
+                    changes={changes}
+                    canDecide={canDecide}
+                    decisions={decisions}
+                    columns={columns}
+                    selected={selected.has(change.id)}
+                    onSelect={() => setSelected((s) => toggle(s, change.id))}
+                    open={open.has(change.id)}
+                    onToggle={() => setOpen((s) => toggle(s, change.id))}
+                  />
                 )}
-                <TableHead className="w-32">Change</TableHead>
-                <TableHead>Object</TableHead>
-                <TableHead>Before → after</TableHead>
-                <TableHead className="w-52">Reaches</TableHead>
-                <TableHead className="w-48 text-right">Decision</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {groups.map(([systemId, rows]) => (
-                <SystemGroup
-                  key={systemId}
-                  rows={rows}
-                  columns={columns}
-                  render={(change) => (
-                    <ChangeRow
-                      key={change.id}
-                      workspaceId={workspaceId}
-                      change={change}
-                      changes={changes}
-                      canDecide={canDecide}
-                      decisions={decisions}
-                      columns={columns}
-                      selected={selected.has(change.id)}
-                      onSelect={() => setSelected((s) => toggle(s, change.id))}
-                      open={open.has(change.id)}
-                      onToggle={() => setOpen((s) => toggle(s, change.id))}
-                    />
-                  )}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+              />
+            ))}
+          </TableBody>
+        </Table>
+        {changes.length === 0 && (
+          <p className="m-0 px-4 py-6 text-sm text-muted-foreground">
+            No source changes waiting. The next Snapshot lists what it changes
+            here.
+          </p>
+        )}
+      </div>
       <RemovalConfirm
         workspaceId={workspaceId}
         changes={changes}
@@ -348,13 +348,11 @@ function SystemGroup({
 }
 
 /** "1 Core · 2 Mart · 1 KPI", or "Staging only" when nothing above Staging reads it. */
-function reaches(items: { layer: string }[]) {
-  const count = (layer: string) =>
-    items.filter((i) => i.layer === layer).length;
+function reaches({ core, mart, kpi }: SourceChange["reaches"]) {
   const parts = [
-    count("core") > 0 && `${count("core")} Core`,
-    count("mart") > 0 && `${count("mart")} Mart`,
-    count("kpi") > 0 && plural(count("kpi"), "KPI", "KPIs"),
+    core > 0 && `${core} Core`,
+    mart > 0 && `${mart} Mart`,
+    kpi > 0 && plural(kpi, "KPI", "KPIs"),
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "Staging only";
 }
@@ -382,7 +380,8 @@ function ChangeRow({
   open: boolean;
   onToggle: () => void;
 }) {
-  const impact = useSourceChangesImpact(workspaceId, [change.id]);
+  // The list counts what each row reaches; the exact impact is fetched when it opens.
+  const impact = useSourceChangesImpact(workspaceId, [change.id], open);
   const kind = KINDS[change.kind];
   const renameable = canDecide && renameTargets(change, changes).length > 0;
   const panelId = `source-change-${change.id}`;
@@ -433,11 +432,7 @@ function ChangeRow({
             aria-controls={panelId}
             onClick={onToggle}
           >
-            {impact.data
-              ? reaches(impact.data)
-              : impact.isError
-                ? "Could not check"
-                : "Checking…"}
+            {reaches(change.reaches)}
             <ChevronRight
               aria-hidden
               className={cn("transition-transform", open && "rotate-90")}
@@ -591,7 +586,7 @@ function RemovalConfirm({
         {renameable && (
           <Callout tone="warning" icon={<TriangleAlert aria-hidden />}>
             A new column appeared in the same table. If{" "}
-            <span className={monoClasses}>{columnName(renameable)}</span> was
+            <span className={monoClasses}>{renameable.object_label}</span> was
             renamed rather than removed, mark it as a rename: nothing downstream
             is deleted, the name is rewritten instead.
           </Callout>

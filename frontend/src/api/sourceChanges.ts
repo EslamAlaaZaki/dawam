@@ -35,11 +35,12 @@ export function useSourceChanges(workspaceId: string) {
 /**
  * What accepting `ids` does at once in Staging, Core, Mart and the KPIs, as the Data
  * Warehouse stands now (Accept works it out again, so it is never stale when applied).
+ * Fetched only while `enabled`: a row is open, or the removal confirm is.
  */
 export function useSourceChangesImpact(
   workspaceId: string,
   ids: string[],
-  enabled = true,
+  enabled: boolean,
 ) {
   const client = useApiClient();
   const sorted = [...ids].sort();
@@ -48,8 +49,10 @@ export function useSourceChangesImpact(
     enabled: enabled && sorted.length > 0,
     staleTime: 0,
     queryFn: async () => {
-      const { data, error, response } = await client.GET(`${PATH}/impact`, {
-        params: { path: { workspace_id: workspaceId }, query: { ids: sorted } },
+      // A POST so that a large selection fits (no query-string limit).
+      const { data, error, response } = await client.POST(`${PATH}/impact`, {
+        params: { path: { workspace_id: workspaceId } },
+        body: { change_ids: sorted },
       });
       if (error) {
         throw new ApiError(response.status, error.error);

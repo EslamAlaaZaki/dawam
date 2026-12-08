@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from dawam.modules.auth import CurrentUser
@@ -281,6 +281,12 @@ SourceChangeKind = Literal[
 ]
 
 
+class SourceChangeReach(BaseModel):
+    core: int
+    mart: int
+    kpi: int
+
+
 class SourceChange(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -301,6 +307,11 @@ class SourceChange(BaseModel):
     source_column_id: uuid.UUID | None
     dw_table_id: uuid.UUID | None = Field(description="The Staging Table; null for a new one.")
     dw_column_id: uuid.UUID | None
+    reaches: SourceChangeReach = Field(
+        description="What the list's Reaches column counts, for every row at once: the Core "
+        "and Mart columns that read it (through direct copies up the chain) and, for a removal "
+        "or a rename, the KPIs linked to them. The impact gives the exact list."
+    )
 
 
 class SourceChangeList(BaseModel):
@@ -309,8 +320,12 @@ class SourceChangeList(BaseModel):
     )
 
 
+MAX_CHANGE_IDS = 5000
+"""How many rows one request may name (impact, accept, reject)."""
+
+
 class SourceChangeIds(BaseModel):
-    change_ids: list[uuid.UUID] = Field(min_length=1, max_length=5000)
+    change_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_CHANGE_IDS)
 
 
 class SourceChangeDecision(BaseModel):
@@ -342,16 +357,18 @@ def list_source_changes(
     )
 
 
-@router.get("/source-changes/impact", operation_id="getSourceChangesImpact")
+@router.post("/source-changes/impact", operation_id="getSourceChangesImpact")
 def source_changes_impact(
     workspace_id: uuid.UUID,
     user: CurrentUser,
     changes: SourceChangesServiceDep,
-    ids: Annotated[list[uuid.UUID], Query(min_length=1, max_length=500)],
+    body: SourceChangeIds,
 ) -> SourceChangeImpact:
-    """What accepting the rows does, by Layer (any member): in Staging, and what it reaches
-    in Core, Mart and the KPIs, computed now from the model as it is. Never stored, so it is
-    what Accept does. 404 `not_found` for a row that is not waiting."""
+    """What accepting the rows does, by Layer (any member; nothing changes): in Staging, and
+    what it reaches in Core, Mart and the KPIs, computed now from the model as it is. Never
+    stored, so it is what Accept does. A POST so a large selection fits. 404 `not_found` for
+    a row that is not waiting."""
+    ids = body.change_ids
     return SourceChangeImpact(
         items=[
             DownstreamItemOut(
