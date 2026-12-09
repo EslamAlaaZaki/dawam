@@ -1139,17 +1139,62 @@ def test_a_table_rename_confirmed_on_the_source_page_turns_the_rows_into_a_renam
     assert (found["kind"], found["after"]) == ("renamed", "stg_crm_public_clients")
 
 
-def test_a_table_rename_needs_a_new_table_of_the_same_schema(layered, warehouse):
+@pytest.mark.parametrize("other", ["system", "schema", "column"])
+def test_a_removed_table_is_marked_only_as_renamed_to_a_new_table_of_its_schema(
+    layered, warehouse, other
+):
+    if other == "column":  # a New column of another staged table of the schema
+        orders = seed(warehouse, layered["system"], "public", {"orders": CUSTOMER})
+        snapshot(warehouse, layered["system"])
+        decide(warehouse, "accept", row(warehouse, "new_table"))
+        add_source_column(warehouse, orders["orders"]["id"], "email")
     remove_source(warehouse, "table", layered["ids"]["customers"]["id"])
-    seed(warehouse, layered["system"], "sales", {"clients": CUSTOMER})
+    if other == "system":
+        erp = add_system(warehouse, "erp")
+        seed(warehouse, erp, "public", {"clients": CUSTOMER})
+        snapshot(warehouse, erp)
+    elif other == "schema":
+        seed(warehouse, layered["system"], "sales", {"clients": CUSTOMER})
     snapshot(warehouse, layered["system"])
+    added = row(warehouse, "new_column" if other == "column" else "new_table")
 
     response = warehouse.client("editor").post(
         f"{path(warehouse)}/{row(warehouse, 'removed_table')['id']}/rename",
-        json={"new_change_id": row(warehouse, "new_table")["id"]},
+        json={"new_change_id": added["id"]},
     )
 
     assert response.status_code == 422
+
+
+def test_a_table_rename_and_a_column_rename_in_it_are_accepted_together(layered, warehouse):
+    mark_table_rename(warehouse, layered)
+    remove_source(warehouse, "column", layered["ids"]["customers"]["columns"]["name"])
+    add_source_column(warehouse, layered["ids"]["customers"]["id"], "full_name", "varchar(40)")
+    snapshot(warehouse, layered["system"])
+    response = warehouse.client("editor").post(
+        f"{path(warehouse)}/{row(warehouse, 'removed_column')['id']}/rename",
+        json={"new_change_id": row(warehouse, "new_column")["id"]},
+    )
+    assert response.status_code == 204, response.text
+    found = rows(warehouse)
+    assert sorted((r["kind"], r["dw_column_id"] is None) for r in found) == [
+        ("renamed", False),
+        ("renamed", True),
+    ]
+
+    decide(warehouse, "accept", *found)
+
+    tables = staging_tables(warehouse)
+    assert tables["stg_crm_public_clients"]["id"] == layered["stg"]["id"]
+    sql = load_sql(warehouse, layered["stg"]["id"])
+    assert sql["full_name"] == "public.clients.full_name"
+    assert sql["id"] == "public.clients.id"
+    assert get_column(warehouse, layered["name"])["name"] == "full_name"
+    assert mapping_sql(warehouse, layered["upper"]) == (
+        "derived",
+        "UPPER(stg_crm_public_clients.full_name)",
+    )
+    assert rows(warehouse) == []
 
 
 def test_a_table_staged_before_its_source_name_was_recorded_keeps_a_pending_rename(

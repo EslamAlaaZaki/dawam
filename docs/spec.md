@@ -569,7 +569,7 @@ A **direct** copy is a downstream column mapped `direct` from the changed column
 | Now nullable | Direct copies made nullable, up the chain (a key is listed as Needs review instead). Keys and NOT NULL columns fed through derived mappings are kept and listed as Needs review. | Nothing |
 | Now NOT NULL | Nothing | Nothing |
 | Renamed (column or table) | Direct copies with the same name renamed. The name is rewritten in every derived mapping, lookup, join and filter, and a table's in FROM (via sqlglot, the rest of the text as written). An accepted source rename (§6.7) is followed the same way; nothing is deleted. | The name is rewritten in formulas |
-| Column or table deleted | Derived columns and tables that read it are unmapped. Direct copies are kept, and only their mapping is removed. | KPIs based on it, directly or indirectly (linked to it or to what it feeds, or naming it in their formula), become Not linked |
+| Column or table deleted | Derived columns and tables that read it are unmapped. Direct copies are kept, and only their mapping is removed. An accepted source removal (§6.7) deletes direct copies instead, up the chain, and a removed source table deletes those of each of its columns, even in a table mapped from it. | KPIs based on it, directly or indirectly (linked to it or to what it feeds, or naming it in their formula), become Not linked |
 | Mart column newly mapped `direct` from Core | Nothing | Links and formula identifiers re-pointed from the Core column to it |
 | New input (column or table) | Nothing; it appears as unmapped coverage and, for staging, as a New row in Source changes. | Nothing |
 

@@ -371,7 +371,11 @@ class _Planner:
             table = self.table(change.object_id)
             if table is None:
                 return []
-            names = Renames(tables={str(change.old).lower(): str(change.new)}, columns={})
+            # Only this Layer's table: a same-named one in another Layer's schema is not it.
+            names = self.with_schema(
+                Renames(tables={str(change.old).lower(): str(change.new)}, columns={}),
+                table.layer,
+            )
             readers, branches = self.reading(self.table_columns(table.id))
             branches = self.with_naming(branches, table.layer, str(change.old))
         else:
@@ -494,7 +498,9 @@ class _Planner:
             if table is not None:
                 layer, table_name = table.layer, table.name
             ids = self.table_columns(change.object_id)
-            names = Renames(tables={table_name.lower(): table_name}, columns={})
+            names = self.with_schema(
+                Renames(tables={table_name.lower(): table_name}, columns={}), layer
+            )
         else:
             found = self.column(change.object_id)
             if found is not None:
@@ -519,11 +525,10 @@ class _Planner:
             if copy.id in self.removed_ids or record.mapping_type == "unmapped":
                 continue
             direct = record.mapping_type == "direct" and kind == "value"
-            # A source removal deletes direct copies even in a branch it unmaps (a table
-            # mapped FROM the removed one stays, unmapped, without them).
-            if record.branch_id in self.dropped_branches and not (
-                direct and self.delete_direct_copies
-            ):
+            # A source table removal deletes direct copies even in a branch it unmaps (a
+            # table mapped FROM the removed one stays, unmapped, without them).
+            in_table_removal = change.object_type == "dw_table" and self.delete_direct_copies
+            if record.branch_id in self.dropped_branches and not (direct and in_table_removal):
                 continue
             if direct:
                 if self.delete_direct_copies:
