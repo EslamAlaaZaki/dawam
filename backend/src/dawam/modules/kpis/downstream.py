@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -45,14 +46,17 @@ def _item(kpi: KpiRecord, action: Any, reason: str, values: dict[str, Any]) -> D
     return DownstreamItem("kpi", action, "kpi", kpi.id, kpi.name, reason, values)
 
 
-def plan_kpi_downstream(
-    db: Session, workspace_id: uuid.UUID, plan: DownstreamPlan
-) -> list[DownstreamItem]:
-    """The KPI items of ``plan`` (Not linked first, by KPI name)."""
-    if not plan.platform or not (
-        plan.kpi_renames or plan.kpi_removals or plan.unlinked_columns or plan.repoints
-    ):
-        return []
+@dataclass
+class KpiReads:
+    """The Workspace's KPIs and their links, read once for several plans (``plan_each``)."""
+
+    kpis: list[KpiRecord]
+    """By name."""
+    linked: dict[uuid.UUID, set[uuid.UUID]]
+    """The KPIs linked to each column."""
+
+
+def read_kpis(db: Session, workspace_id: uuid.UUID) -> KpiReads:
     kpis = list(
         db.scalars(
             sa.select(KpiRecord)
@@ -60,15 +64,46 @@ def plan_kpi_downstream(
             .order_by(KpiRecord.name, KpiRecord.id)
         )
     )
+    linked: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for kpi_id, column_id in db.execute(
+        sa.select(KpiLinkRecord.kpi_id, KpiLinkRecord.dw_column_id).where(
+            KpiLinkRecord.kpi_id.in_([k.id for k in kpis])
+        )
+    ):
+        linked.setdefault(column_id, set()).add(kpi_id)
+    return KpiReads(kpis, linked)
+
+
+def plan_kpi_downstream(
+    db: Session, workspace_id: uuid.UUID, plan: DownstreamPlan, reads: KpiReads | None = None
+) -> list[DownstreamItem]:
+    """The KPI items of ``plan`` (Not linked first, by KPI name); ``reads``, when several
+    plans share them."""
+    if not plan.platform or not (
+        plan.kpi_renames or plan.kpi_removals or plan.unlinked_columns or plan.repoints
+    ):
+        return []
     unlinked: set[uuid.UUID] = set()
-    if plan.unlinked_columns:
-        unlinked.update(
+    if reads is not None:
+        kpis = reads.kpis
+        for column_id in plan.unlinked_columns:
+            unlinked.update(reads.linked.get(column_id, ()))
+    else:
+        kpis = list(
             db.scalars(
-                sa.select(KpiLinkRecord.kpi_id).where(
-                    KpiLinkRecord.dw_column_id.in_(list(plan.unlinked_columns))
-                )
+                sa.select(KpiRecord)
+                .where(KpiRecord.workspace_id == workspace_id)
+                .order_by(KpiRecord.name, KpiRecord.id)
             )
         )
+        if plan.unlinked_columns:
+            unlinked.update(
+                db.scalars(
+                    sa.select(KpiLinkRecord.kpi_id).where(
+                        KpiLinkRecord.dw_column_id.in_(list(plan.unlinked_columns))
+                    )
+                )
+            )
     removals = _merged(plan.kpi_removals)
     for kpi in kpis:
         if kpi.id in unlinked or not kpi.formula_sql:

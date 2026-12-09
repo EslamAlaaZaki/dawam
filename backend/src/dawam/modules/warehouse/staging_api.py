@@ -316,9 +316,9 @@ class SourceChange(BaseModel):
     dw_table_id: uuid.UUID | None = Field(description="The Staging Table; null for a new one.")
     dw_column_id: uuid.UUID | None
     reaches: SourceChangeReach = Field(
-        description="What the list's Reaches column counts, for every row at once: the Core "
-        "and Mart columns that read it (through direct copies up the chain) and, for a removal "
-        "or a rename, the KPIs linked to them. The impact gives the exact list."
+        description="What the list's Reaches column counts: the Core and Mart objects and "
+        "the KPIs the row's impact lists, so the count is exactly what Accept does (one plan "
+        "per row, the model read once for all of them)."
     )
 
 

@@ -10,6 +10,7 @@ be both.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 import sqlglot
@@ -306,6 +307,13 @@ def _parsed(text: str, platform: str) -> exp.Expression | None:
     return trees[0] if len(trees) == 1 else None
 
 
+@functools.lru_cache(maxsize=4096)
+def _read_only_parse(text: str, platform: str) -> exp.Expression | None:
+    """``_parsed``, kept: every KPI formula is read once per removal planned (each Source
+    change's own plan, when the list counts what each reaches). Never change the tree."""
+    return _parsed(text, platform)
+
+
 def rename_in_sql(sql: str, platform: str, renames: Renames) -> str:
     """A whole statement (a KPI's formula SQL) with ``renames`` respelled in place, so the
     rest of the text (layout, case, functions) stays as written; unchanged when it does not
@@ -370,5 +378,5 @@ def branch_reads(parts: dict[str, str | None], platform: str, names: Renames) ->
 
 def sql_reads(sql: str, platform: str, names: Renames) -> bool:
     """Whether a whole statement (a KPI's formula SQL) names one of ``names``."""
-    tree = _parsed(sql, platform)
+    tree = _read_only_parse(sql, platform)
     return tree is not None and bool(_edits(tree, names, platform))

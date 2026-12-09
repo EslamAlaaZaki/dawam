@@ -154,6 +154,18 @@ class Downstream(Protocol):
         delete_direct_copies: bool = False,
     ) -> DownstreamPlan: ...
 
+    def plan_each(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        changes: Sequence[Sequence[StructuralChange]],
+        *,
+        delete_direct_copies: bool = False,
+    ) -> list[DownstreamPlan]:
+        """One plan per entry of ``changes``, each as ``plan`` makes it alone, with the
+        model and the KPIs read once for all of them."""
+        ...
+
     def apply(
         self,
         db: Session,
@@ -213,12 +225,145 @@ class _Branch:
     item: DownstreamItem | None = None
 
 
+_Edge = tuple[str, uuid.UUID | None, uuid.UUID | None, str, uuid.UUID]
+"""(kind, mapping id, branch id, to type, to id) of a lineage edge."""
+
+
+class PlanReads:
+    """What planning reads of the model, loaded in batches and kept: one plan's, or those
+    of several plans made one by one (``plan_each_downstream``), which then cost one load."""
+
+    def __init__(self, db: Session, warehouse: DataWarehouseRecord) -> None:
+        self.db = db
+        self.warehouse = warehouse
+        self.columns: dict[uuid.UUID, tuple[DwColumnRecord, DwTableRecord] | None] = {}
+        self.tables: dict[uuid.UUID, DwTableRecord | None] = {}
+        self.table_columns: dict[uuid.UUID, list[uuid.UUID]] = {}
+        self.edges: dict[uuid.UUID, list[_Edge]] = {}
+        self.mappings: dict[
+            uuid.UUID, tuple[ColumnMappingRecord, DwColumnRecord, DwTableRecord] | None
+        ] = {}
+        self.branches: dict[uuid.UUID, tuple[MappingBranchRecord, DwTableRecord] | None] = {}
+
+    def load_columns(self, ids: Iterable[uuid.UUID]) -> None:
+        missing = list({i for i in ids if i not in self.columns})
+        if not missing:
+            return
+        self.columns.update(dict.fromkeys(missing))
+        for column, table in self.db.execute(
+            sa.select(DwColumnRecord, DwTableRecord)
+            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+            .where(
+                DwColumnRecord.id.in_(missing),
+                DwTableRecord.data_warehouse_id == self.warehouse.id,
+            )
+        ):
+            self.columns[column.id] = (column, table)
+            self.tables[table.id] = table
+
+    def column(self, column_id: uuid.UUID) -> tuple[DwColumnRecord, DwTableRecord] | None:
+        self.load_columns([column_id])
+        return self.columns[column_id]
+
+    def table(self, table_id: uuid.UUID) -> DwTableRecord | None:
+        if table_id not in self.tables:
+            self.tables[table_id] = self.db.scalars(
+                sa.select(DwTableRecord).where(
+                    DwTableRecord.id == table_id,
+                    DwTableRecord.data_warehouse_id == self.warehouse.id,
+                )
+            ).first()
+        return self.tables[table_id]
+
+    def columns_of(self, table_id: uuid.UUID) -> list[uuid.UUID]:
+        if table_id not in self.table_columns:
+            self.table_columns[table_id] = list(
+                self.db.scalars(
+                    sa.select(DwColumnRecord.id).where(DwColumnRecord.table_id == table_id)
+                )
+            )
+        return self.table_columns[table_id]
+
+    def edges_from(self, ids: Iterable[uuid.UUID]) -> list[_Edge]:
+        """The lineage edges from ``ids`` (every kind), in the order they were loaded."""
+        ids = list(dict.fromkeys(ids))
+        missing = [i for i in ids if i not in self.edges]
+        if missing:
+            for i in missing:
+                self.edges[i] = []
+            for from_id, *edge in self.db.execute(
+                sa.select(
+                    LineageEdgeRecord.from_id,
+                    LineageEdgeRecord.kind,
+                    LineageEdgeRecord.mapping_id,
+                    LineageEdgeRecord.branch_id,
+                    LineageEdgeRecord.to_type,
+                    LineageEdgeRecord.to_id,
+                ).where(LineageEdgeRecord.from_id.in_(missing))
+            ):
+                self.edges[from_id].append(tuple(edge))  # type: ignore[arg-type]
+        return [e for i in ids for e in self.edges[i]]
+
+    def load_mappings(self, ids: Iterable[uuid.UUID]) -> None:
+        missing = list({i for i in ids if i not in self.mappings})
+        if not missing:
+            return
+        self.mappings.update(dict.fromkeys(missing))
+        for record, column, table in self.db.execute(
+            sa.select(ColumnMappingRecord, DwColumnRecord, DwTableRecord)
+            .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
+            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+            .where(ColumnMappingRecord.id.in_(missing), DwTableRecord.status != DELETED)
+        ):
+            self.mappings[record.id] = (record, column, table)
+            self.columns.setdefault(column.id, (column, table))
+            self.tables.setdefault(table.id, table)
+
+    def load_branches(self, ids: Iterable[uuid.UUID]) -> None:
+        missing = list({i for i in ids if i not in self.branches})
+        if not missing:
+            return
+        self.branches.update(dict.fromkeys(missing))
+        for branch, table in self.db.execute(
+            sa.select(MappingBranchRecord, DwTableRecord)
+            .join(TableMappingRecord, TableMappingRecord.id == MappingBranchRecord.table_mapping_id)
+            .join(DwTableRecord, DwTableRecord.id == TableMappingRecord.dw_table_id)
+            .where(MappingBranchRecord.id.in_(missing), DwTableRecord.status != DELETED)
+        ):
+            self.branches[branch.id] = (branch, table)
+
+    def warm(self, column_ids: Iterable[uuid.UUID]) -> None:
+        """Load, a Layer at a time, what planning from ``column_ids`` may read: the columns,
+        the edges from them and from everything they feed, and the mappings and branches
+        those edges belong to (a few queries for any number of plans)."""
+        frontier = set(column_ids)
+        seen: set[uuid.UUID] = set()
+        while frontier:
+            self.load_columns(frontier)
+            seen |= frontier
+            edges = self.edges_from(frontier)
+            self.load_mappings(m for _, m, _, _, _ in edges if m is not None)
+            self.load_branches(b for _, _, b, _, _ in edges if b is not None)
+            self.load_branches(
+                found[0].branch_id
+                for found in self.mappings.values()
+                if found is not None and found[0].branch_id is not None
+            )
+            frontier = {t for _, _, _, kind, t in edges if kind == "dw_column"} - seen
+
+
 class _Planner:
     def __init__(
-        self, db: Session, warehouse: DataWarehouseRecord, *, delete_direct_copies: bool
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        *,
+        delete_direct_copies: bool,
+        reads: PlanReads | None = None,
     ) -> None:
         self.db = db
         self.warehouse = warehouse
+        self.reads = reads or PlanReads(db, warehouse)
         self.platform = warehouse.target_platform
         self.schemas = dict(warehouse.layer_physical_schemas)
         self.delete_direct_copies = delete_direct_copies
@@ -235,28 +380,13 @@ class _Planner:
     # -- reading ----------------------------------------------------------------------
 
     def column(self, column_id: uuid.UUID) -> tuple[DwColumnRecord, DwTableRecord] | None:
-        row = self.db.execute(
-            sa.select(DwColumnRecord, DwTableRecord)
-            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-            .where(
-                DwColumnRecord.id == column_id,
-                DwTableRecord.data_warehouse_id == self.warehouse.id,
-            )
-        ).first()
-        return None if row is None else (row[0], row[1])
+        return self.reads.column(column_id)
 
     def table(self, table_id: uuid.UUID) -> DwTableRecord | None:
-        return self.db.scalars(
-            sa.select(DwTableRecord).where(
-                DwTableRecord.id == table_id,
-                DwTableRecord.data_warehouse_id == self.warehouse.id,
-            )
-        ).first()
+        return self.reads.table(table_id)
 
     def table_columns(self, table_id: uuid.UUID) -> list[uuid.UUID]:
-        return list(
-            self.db.scalars(sa.select(DwColumnRecord.id).where(DwColumnRecord.table_id == table_id))
-        )
+        return self.reads.columns_of(table_id)
 
     def reading(
         self, column_ids: Sequence[uuid.UUID]
@@ -265,33 +395,27 @@ class _Planner:
         any of ``column_ids``, from the lineage edges; only those are loaded."""
         if not column_ids:
             return [], []
-        edges = self.db.execute(
-            sa.select(
-                LineageEdgeRecord.kind, LineageEdgeRecord.mapping_id, LineageEdgeRecord.branch_id
-            ).where(
-                LineageEdgeRecord.from_id.in_(list(column_ids)),
-                LineageEdgeRecord.kind.in_(("value", "uses")),
-            )
-        ).all()
         kinds: dict[uuid.UUID, str] = {}
         branch_ids: dict[uuid.UUID, None] = {}
-        for kind, mapping_id, branch_id in edges:
+        for kind, mapping_id, branch_id, _, _ in self.reads.edges_from(column_ids):
+            if kind not in ("value", "uses"):
+                continue
             if mapping_id is not None and kinds.get(mapping_id) != "value":
                 kinds[mapping_id] = kind
             if branch_id is not None:
                 branch_ids[branch_id] = None
-        missing = [m for m in kinds if m not in self.readers]
-        if missing:
-            for record, column, table in self.db.execute(
-                sa.select(ColumnMappingRecord, DwColumnRecord, DwTableRecord)
-                .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
-                .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-                .where(ColumnMappingRecord.id.in_(missing), DwTableRecord.status != DELETED)
-                .order_by(DwTableRecord.name, DwColumnRecord.ordinal, ColumnMappingRecord.id)
-            ):
-                self.readers[record.id] = _Reader(
-                    record, column, table, record.sql_expression or "", record.lookup
-                )
+        self.reads.load_mappings(kinds)
+        new = [
+            found
+            for m in kinds
+            if m not in self.readers and (found := self.reads.mappings[m]) is not None
+        ]
+        # In the order the plan lists them (by table, then column).
+        new.sort(key=lambda f: (f[2].name, f[1].ordinal, str(f[0].id)))
+        for record, column, table in new:
+            self.readers[record.id] = _Reader(
+                record, column, table, record.sql_expression or "", record.lookup
+            )
         readers = [(self.readers[m], kind) for m, kind in kinds.items() if m in self.readers]
         readers.sort(key=lambda r: (r[0].table.name, r[0].column.ordinal, str(r[0].record.id)))
         for reader, _ in readers:
@@ -300,19 +424,13 @@ class _Planner:
         return readers, self.load_branches(list(branch_ids))
 
     def load_branches(self, ids: list[uuid.UUID]) -> list[_Branch]:
-        missing = [b for b in ids if b not in self.branches]
-        if missing:
-            for branch, table in self.db.execute(
-                sa.select(MappingBranchRecord, DwTableRecord)
-                .join(
-                    TableMappingRecord,
-                    TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
-                )
-                .join(DwTableRecord, DwTableRecord.id == TableMappingRecord.dw_table_id)
-                .where(MappingBranchRecord.id.in_(missing), DwTableRecord.status != DELETED)
-            ):
+        self.reads.load_branches(ids)
+        for branch_id in ids:
+            found = self.reads.branches[branch_id]
+            if found is not None and branch_id not in self.branches:
+                branch, table = found
                 parts = {part: getattr(branch, part) for part in BRANCH_PARTS}
-                self.branches[branch.id] = _Branch(branch, table, parts)
+                self.branches[branch_id] = _Branch(branch, table, parts)
         found = [self.branches[b] for b in ids if b in self.branches]
         return sorted(found, key=lambda b: (b.table.name, b.record.ordinal))
 
@@ -724,15 +842,14 @@ class _Planner:
         """The Core and Mart names of ``column_ids``: a KPI formula naming one is based on a
         removed input, indirectly."""
         by_layer: dict[str, dict[tuple[str, str], str]] = {}
-        for name, table_name, layer in self.db.execute(
-            sa.select(DwColumnRecord.name, DwTableRecord.name, DwTableRecord.layer)
-            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-            .where(
-                DwColumnRecord.id.in_(list(column_ids)),
-                DwTableRecord.layer.in_(("core", "mart")),
-            )
-        ):
-            by_layer.setdefault(layer, {})[(table_name.lower(), name.lower())] = name
+        self.reads.load_columns(column_ids)
+        for column_id in sorted(column_ids):
+            found = self.reads.columns[column_id]
+            if found is None or found[1].layer not in ("core", "mart"):
+                continue
+            column, table = found
+            names = by_layer.setdefault(table.layer, {})
+            names[(table.name.lower(), column.name.lower())] = column.name
         return [self.with_schema(Renames({}, names), layer) for layer, names in by_layer.items()]
 
     def downstream_of(self, column_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
@@ -742,11 +859,9 @@ class _Planner:
         frontier = list(seen)
         while frontier:
             found: set[uuid.UUID] = set()
-            for kind, to_type, to_id in self.db.execute(
-                sa.select(
-                    LineageEdgeRecord.kind, LineageEdgeRecord.to_type, LineageEdgeRecord.to_id
-                ).where(LineageEdgeRecord.from_id.in_(frontier), LineageEdgeRecord.kind != "lookup")
-            ):
+            for kind, _, _, to_type, to_id in self.reads.edges_from(frontier):
+                if kind == "lookup":
+                    continue
                 if to_type == "dw_column":
                     found.add(to_id)
                 elif to_type == "dw_table" and kind == "uses":
@@ -788,6 +903,39 @@ def plan_downstream(
         return DownstreamPlan()
     planner = _Planner(db, warehouse, delete_direct_copies=delete_direct_copies)
     return planner.run(changes)
+
+
+def plan_each_downstream(
+    db: Session,
+    workspace_id: uuid.UUID,
+    changes: Sequence[Sequence[StructuralChange]],
+    *,
+    delete_direct_copies: bool = False,
+) -> list[DownstreamPlan]:
+    """One plan per entry of ``changes``, each as ``plan_downstream`` makes it alone, with
+    the model read once for all of them (what each Source change reaches, say)."""
+    warehouse = _warehouse(db, workspace_id)
+    if warehouse is None:
+        return [DownstreamPlan() for _ in changes]
+    reads = PlanReads(db, warehouse)
+    reads.warm(c.object_id for entry in changes for c in entry if c.object_type == "dw_column")
+    tables = [c.object_id for entry in changes for c in entry if c.object_type == "dw_table"]
+    if tables:
+        for column_id, table_id in db.execute(
+            sa.select(DwColumnRecord.id, DwColumnRecord.table_id).where(
+                DwColumnRecord.table_id.in_(tables)
+            )
+        ):
+            reads.table_columns.setdefault(table_id, []).append(column_id)
+        for table_id in tables:
+            reads.table_columns.setdefault(table_id, [])
+        reads.warm(c for t in tables for c in reads.table_columns[t])
+    return [
+        _Planner(db, warehouse, delete_direct_copies=delete_direct_copies, reads=reads).run(entry)
+        if entry
+        else DownstreamPlan()
+        for entry in changes
+    ]
 
 
 # -- applying ---------------------------------------------------------------------------

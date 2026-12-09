@@ -170,6 +170,7 @@ from .downstream import (
     StructuralChange,
     apply_downstream,
     plan_downstream,
+    plan_each_downstream,
 )
 from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
 from .evaluation_service import AiEvaluation, EvaluationService, Finding
@@ -369,6 +370,7 @@ __all__ = [
     "pii_notes",
     "pii_origins",
     "plan_downstream",
+    "plan_each_downstream",
     "platform_profile",
     "propagate_pii",
     "purge_dw_table",

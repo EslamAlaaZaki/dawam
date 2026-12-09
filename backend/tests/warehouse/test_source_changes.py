@@ -1042,7 +1042,10 @@ def test_marking_a_table_rename_confirms_it_on_the_source_schema_and_makes_one_r
         "stg_crm_public_clients",
     )
     assert (found["source_column_id"], found["dw_column_id"]) == (None, None)
-    assert found["reaches"] == {"core": 2, "mart": 1, "kpi": 1}
+    # The Core mappings that name the Staging Table are rewritten; Mart and the KPI read
+    # Core, which keeps its names.
+    assert found["reaches"] == {"core": 2, "mart": 0, "kpi": 0}
+    assert found["reaches"] == reach_of(impact(warehouse, found))
     [source] = query(
         warehouse,
         "select name, status from src_tables where id = :id",
@@ -1205,3 +1208,39 @@ def test_a_table_staged_before_its_source_name_was_recorded_keeps_a_pending_rena
     found = mark_table_rename(warehouse, layered)
 
     assert (found["kind"], found["after"]) == ("renamed", "stg_crm_public_clients")
+
+
+def reach_of(listed: list[tuple[str, str, str, str]]) -> dict[str, int]:
+    return {layer: sum(1 for i in listed if i[0] == layer) for layer in ("core", "mart", "kpi")}
+
+
+def test_reaches_counts_what_the_impact_lists_not_every_reader(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    set_definition(warehouse, source, "varchar(40)", False)
+    snapshot(warehouse, layered["system"])
+    decide(warehouse, "accept", row(warehouse, "now_not_null"))
+    core = layered["name"]["table_id"]
+    # Readers a nullability change leaves as they are: an already-nullable direct copy and
+    # a nullable derived column.
+    copy = column(warehouse, core, "name_copy", is_nullable=True)
+    map_column(warehouse, copy, "stg_crm_public_customers.name")
+    lower = column(warehouse, core, "name_lower", is_nullable=True)
+    map_column(warehouse, lower, "LOWER(stg_crm_public_customers.name)", "derived")
+    set_definition(warehouse, source, "varchar(40)", True)
+    snapshot(warehouse, layered["system"])
+
+    found = row(warehouse, "now_nullable")
+
+    assert (
+        found["reaches"]
+        == reach_of(impact(warehouse, found))
+        == {
+            "core": 2,
+            "mart": 1,
+            "kpi": 0,
+        }
+    )
+    remove_source(warehouse, "column", source)
+    snapshot(warehouse, layered["system"])
+    removed = row(warehouse, "removed_column")
+    assert removed["reaches"] == reach_of(impact(warehouse, removed))

@@ -12841,7 +12841,7 @@ export interface components {
             dw_table_id: string | null;
             /** Dw Column Id */
             dw_column_id: string | null;
-            /** @description What the list's Reaches column counts, for every row at once: the Core and Mart columns that read it (through direct copies up the chain) and, for a removal or a rename, the KPIs linked to them. The impact gives the exact list. */
+            /** @description What the list's Reaches column counts: the Core and Mart objects and the KPIs the row's impact lists, so the count is exactly what Accept does (one plan per row, the model read once for all of them). */
             reaches: components["schemas"]["SourceChangeReach"];
         };
         /** SourceChangeDecision */

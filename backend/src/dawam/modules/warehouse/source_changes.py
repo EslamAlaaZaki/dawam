@@ -66,7 +66,6 @@ from .tables import (
     DataWarehouseRecord,
     DwColumnRecord,
     DwTableRecord,
-    LineageEdgeRecord,
     StagingSourceChangeRecord,
     TableMappingRecord,
 )
@@ -90,9 +89,7 @@ _SRC_TABLES = sa.table(
 )
 _SRC_SCHEMAS = sa.table("src_db_schemas", sa.column("id", sa.Uuid), sa.column("name"))
 _SRC_COLUMNS = sa.table("src_columns", sa.column("id", sa.Uuid), sa.column("status"))
-# The kpis module's links, read by name: the KPIs a reached column feeds.
-_KPI_LINKS = sa.table("kpi_links", sa.column("kpi_id", sa.Uuid), sa.column("dw_column_id", sa.Uuid))
-# What reaches no Layer above Staging (the propagation table's "Nothing" rows).
+# What reaches no Layer above Staging (the propagation table's "Nothing" rows): not planned.
 STAGING_ONLY = ("new_table", "new_column", "now_not_null")
 
 
@@ -650,7 +647,7 @@ class SourceChangesService:
             warehouse = _warehouse(db, workspace_id)
             if warehouse is None:
                 return []
-            return self._views(db, list(self._waiting(db, warehouse.id)))
+            return self._views(db, warehouse, list(self._waiting(db, warehouse.id)))
 
     def _waiting(
         self, db: Session, warehouse_id: uuid.UUID, ids: Sequence[uuid.UUID] | None = None
@@ -663,8 +660,13 @@ class SourceChangesService:
             query = query.where(StagingSourceChangeRecord.id.in_(list(ids)))
         return db.scalars(query.order_by(StagingSourceChangeRecord.created_at))
 
-    def _views(self, db: Session, records: list[StagingSourceChangeRecord]) -> list[SourceChange]:
-        reached = reaches(db, records)
+    def _views(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        records: list[StagingSourceChangeRecord],
+    ) -> list[SourceChange]:
+        reached = self._reaches(db, warehouse, records)
         systems = {
             r.id: (r.name, r.code)
             for r in db.execute(
@@ -697,11 +699,51 @@ class SourceChangesService:
                 source_column_id=r.source_column_id,
                 dw_table_id=r.dw_table_id,
                 dw_column_id=r.dw_column_id,
-                reaches=reached.get(r.id, {"core": 0, "mart": 0, "kpi": 0}),
+                reaches=reached.get(r.id, _nothing()),
             )
             for r in records
         ]
         return sorted(views, key=lambda v: v.system_code)  # stable: keeps the source's order
+
+    def _reaches(
+        self,
+        db: Session,
+        warehouse: DataWarehouseRecord,
+        records: list[StagingSourceChangeRecord],
+    ) -> dict[uuid.UUID, dict[str, int]]:
+        """For each row, the Core and Mart objects and the KPIs its impact lists: the same
+        ``Downstream`` plan as opening the row, so the count is what Accept does. The
+        Source Systems are read once for every row; nothing is written."""
+        reached: dict[uuid.UUID, dict[str, int]] = {}
+        planned = [r for r in records if r.kind not in STAGING_ONLY]
+        if self._downstream is None or not planned:
+            return reached
+        systems = self._sources_of(warehouse.workspace_id, planned)
+        # Into the session, once: each row's plan then finds its Staging objects there.
+        list(
+            db.scalars(
+                sa.select(DwTableRecord).where(
+                    DwTableRecord.id.in_({r.dw_table_id for r in planned if r.dw_table_id})
+                )
+            )
+        )
+        list(
+            db.scalars(
+                sa.select(DwColumnRecord).where(
+                    DwColumnRecord.id.in_({r.dw_column_id for r in planned if r.dw_column_id})
+                )
+            )
+        )
+        changes = [_Plan(db, warehouse, [r], systems).changes for r in planned]
+        plans = self._downstream.plan_each(
+            db, warehouse.workspace_id, changes, delete_direct_copies=True
+        )
+        for record, plan in zip(planned, plans, strict=True):
+            reached[record.id] = {
+                layer: len({(i.object_type, i.object_id) for i in plan.items if i.layer == layer})
+                for layer in ("core", "mart", "kpi")
+            }
+        return reached
 
     # -- impact ------------------------------------------------------------------------
 
@@ -1077,89 +1119,8 @@ def _stale_systems(db: Session, records: list[StagingSourceChangeRecord]) -> lis
     return list(stale)
 
 
-def reaches(
-    db: Session, records: Sequence[StagingSourceChangeRecord]
-) -> dict[uuid.UUID, dict[str, int]]:
-    """For each row, the Core and Mart columns that read its Staging object, followed up the
-    chain through direct copies, and (for a removal or a rename) the KPIs linked to them:
-    what the list's Reaches column counts, for every row in one pass over the lineage edges
-    (one query per Layer). Opening a row computes the exact impact."""
-    starts: dict[uuid.UUID, set[uuid.UUID]] = {}
-    tables = [r.dw_table_id for r in records if _whole_table(r) and r.dw_table_id]
-    columns_of: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for column_id, table_id in db.execute(
-        sa.select(DwColumnRecord.id, DwColumnRecord.table_id).where(
-            DwColumnRecord.table_id.in_(tables)
-        )
-    ):
-        columns_of.setdefault(table_id, []).append(column_id)
-    for r in records:
-        if r.kind in STAGING_ONLY:
-            continue
-        if _whole_table(r):
-            starts[r.id] = set(columns_of.get(r.dw_table_id, []))  # type: ignore[arg-type]
-        elif r.dw_column_id is not None:
-            starts[r.id] = {r.dw_column_id}
-    reached: dict[uuid.UUID, dict[uuid.UUID, str]] = {r: {} for r in starts}
-    frontier = {r: set(ids) for r, ids in starts.items()}
-    for _ in range(2):  # Staging -> Core -> Mart
-        wanted = {c for ids in frontier.values() for c in ids}
-        if not wanted:
-            break
-        readers: dict[uuid.UUID, list[tuple[uuid.UUID, str, bool]]] = {}
-        for from_id, column_id, layer, mapping_type, kind in db.execute(
-            sa.select(
-                LineageEdgeRecord.from_id,
-                DwColumnRecord.id,
-                DwTableRecord.layer,
-                ColumnMappingRecord.mapping_type,
-                LineageEdgeRecord.kind,
-            )
-            .join(ColumnMappingRecord, ColumnMappingRecord.id == LineageEdgeRecord.mapping_id)
-            .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
-            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-            .where(
-                LineageEdgeRecord.from_id.in_(wanted),
-                LineageEdgeRecord.kind.in_(("value", "uses")),
-                DwTableRecord.status != DELETED,
-            )
-        ):
-            direct = kind == "value" and mapping_type == "direct"
-            readers.setdefault(from_id, []).append((column_id, layer, direct))
-        next_frontier: dict[uuid.UUID, set[uuid.UUID]] = {}
-        for row_id, ids in frontier.items():
-            for from_id in ids:
-                for column_id, layer, direct in readers.get(from_id, []):
-                    if column_id in reached[row_id]:
-                        continue
-                    reached[row_id][column_id] = layer
-                    if direct:
-                        next_frontier.setdefault(row_id, set()).add(column_id)
-        frontier = next_frontier
-    kpi_rows = [r for r in records if r.id in reached and r.kind in (*REMOVALS, "renamed")]
-    linked: dict[uuid.UUID, set[uuid.UUID]] = {}
-    wanted = {c for r in kpi_rows for c in reached[r.id]}
-    if wanted:
-        for kpi_id, column_id in db.execute(
-            sa.select(_KPI_LINKS.c.kpi_id, _KPI_LINKS.c.dw_column_id).where(
-                _KPI_LINKS.c.dw_column_id.in_(wanted)
-            )
-        ):
-            linked.setdefault(column_id, set()).add(kpi_id)
-    counts: dict[uuid.UUID, dict[str, int]] = {}
-    for r in records:
-        found = reached.get(r.id, {})
-        kpis = (
-            {k for c in found for k in linked.get(c, ())}
-            if r.kind in (*REMOVALS, "renamed")
-            else set()
-        )
-        counts[r.id] = {
-            "core": sum(1 for layer in found.values() if layer == "core"),
-            "mart": sum(1 for layer in found.values() if layer == "mart"),
-            "kpi": len(kpis),
-        }
-    return counts
+def _nothing() -> dict[str, int]:
+    return {"core": 0, "mart": 0, "kpi": 0}
 
 
 def waiting_removals(db: Session, warehouse_id: uuid.UUID) -> set[uuid.UUID]:

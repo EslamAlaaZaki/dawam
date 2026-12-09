@@ -19,12 +19,13 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
 from dawam.modules.changesets import AppliedChange, AppliedChangeSet
-from dawam.modules.kpis import apply_kpi_downstream, plan_kpi_downstream
+from dawam.modules.kpis import apply_kpi_downstream, plan_kpi_downstream, read_kpis
 from dawam.modules.warehouse import (
     DownstreamPlan,
     StructuralChange,
     apply_downstream,
     plan_downstream,
+    plan_each_downstream,
 )
 from dawam.platform.clock import Clock
 
@@ -88,6 +89,24 @@ class DownstreamService:
         plan = plan_downstream(db, workspace_id, changes, delete_direct_copies=delete_direct_copies)
         plan.items.extend(plan_kpi_downstream(db, workspace_id, plan))
         return plan
+
+    def plan_each(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        changes: Sequence[Sequence[StructuralChange]],
+        *,
+        delete_direct_copies: bool = False,
+    ) -> list[DownstreamPlan]:
+        """One plan per entry of ``changes``, each as ``plan`` makes it alone, with the
+        model and the KPIs read once for all of them."""
+        plans = plan_each_downstream(
+            db, workspace_id, changes, delete_direct_copies=delete_direct_copies
+        )
+        kpis = read_kpis(db, workspace_id) if plans else None
+        for plan in plans:
+            plan.items.extend(plan_kpi_downstream(db, workspace_id, plan, kpis))
+        return plans
 
     def apply(
         self,

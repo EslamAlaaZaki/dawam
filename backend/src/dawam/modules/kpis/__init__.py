@@ -73,7 +73,7 @@ from fastapi import APIRouter
 
 from .api import router as kpis_router
 from .deletion import KpiRef, SystemKpis, kpis_linked_to, release_system_kpis, system_kpis
-from .downstream import apply_kpi_downstream, plan_kpi_downstream
+from .downstream import KpiReads, apply_kpi_downstream, plan_kpi_downstream, read_kpis
 from .formula_check import kpi_formulas_check
 from .link_changes import KpiLinkHandler
 from .link_suggestion_api import router as link_suggestion_router
@@ -122,6 +122,7 @@ __all__ = [
     "KpiLinkSuggestionService",
     "KpiLinks",
     "KpiPage",
+    "KpiReads",
     "KpiRef",
     "KpiService",
     "KpiSuggestion",
@@ -137,6 +138,7 @@ __all__ = [
     "kpis_for_score",
     "kpis_linked_to",
     "plan_kpi_downstream",
+    "read_kpis",
     "release_system_kpis",
     "router",
     "schema_version",
