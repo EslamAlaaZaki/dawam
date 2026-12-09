@@ -777,6 +777,7 @@ describe("the Source changes tab", () => {
     before: null,
     after: null,
     source_table_id: "e0000000-0000-4000-8000-000000000001",
+    source_schema: "public",
     source_column_id: null,
     dw_table_id: "a0000000-0000-4000-8000-000000000001",
     dw_column_id: null,
@@ -984,6 +985,60 @@ describe("the Source changes tab", () => {
       `${API}/data-warehouse/staging/source-changes/${REMOVED.id}/rename`,
     );
     expect(sent.body).toEqual({ new_change_id: ADDED.id });
+  });
+
+  it("marks a removed table as renamed to a new table of the same schema", async () => {
+    const GONE = change("4", "removed_table", "stg_cbs_public_clients", {
+      before: "2 columns",
+      reaches: { core: 2, mart: 1, kpi: 1 },
+    });
+    const NEW = change("5", "new_table", "stg_cbs_public_customers", {
+      source_table_id: "e0000000-0000-4000-8000-000000000002",
+      dw_table_id: null,
+      after: "2 columns",
+    });
+    const OTHER = change("6", "new_table", "stg_cbs_sales_orders", {
+      source_table_id: "e0000000-0000-4000-8000-000000000003",
+      source_schema: "sales",
+      dw_table_id: null,
+      after: "3 columns",
+    });
+    const requests = renderApp(api("editor", [GONE, NEW, OTHER]), SOURCE);
+    const removed = await rowOf("stg_cbs_public_clients");
+    expect(removed).toHaveTextContent(
+      "Possibly renamed: a new table appeared in the same schema.",
+    );
+
+    fireEvent.click(within(removed).getByRole("button", { name: "Accept" }));
+
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent(
+      /A new table appeared in the same schema. If stg_cbs_public_clients was renamed rather than removed/,
+    );
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Mark as rename" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mark as rename",
+    });
+    expect(dialog).toHaveTextContent("New tables in the same schema");
+    // Only the new table of the same schema is offered.
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(1);
+    expect(dialog).toHaveTextContent("stg_cbs_public_customers");
+    expect(dialog).not.toHaveTextContent("stg_cbs_sales_orders");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mark as rename" }),
+    );
+
+    expect(await screen.findByText("Marked as rename")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "stg_cbs_public_clients → stg_cbs_public_customers.",
+    );
+    expect(requests.find((r) => r.path.endsWith("/rename"))!.body).toEqual({
+      new_change_id: NEW.id,
+    });
+    expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
   });
 
   it("rejects the selected rows from the bulk bar", async () => {

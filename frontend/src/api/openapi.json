@@ -37002,7 +37002,7 @@
               "renamed"
             ],
             "title": "Kind",
-            "description": "`renamed` is a column whose source column was renamed (a rename confirmed on the Source schema)."
+            "description": "`renamed` is a column whose source column, or a table whose source table, was renamed (a rename confirmed on the Source schema); a table's has no column ids."
           },
           "object_label": {
             "type": "string",
@@ -37037,6 +37037,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Source Table Id"
+          },
+          "source_schema": {
+            "type": "string",
+            "title": "Source Schema",
+            "description": "The source table's database schema: a removed table can be marked as renamed to a new table of the same Source System and schema."
           },
           "source_column_id": {
             "anyOf": [
@@ -37093,6 +37098,7 @@
           "before",
           "after",
           "source_table_id",
+          "source_schema",
           "source_column_id",
           "dw_table_id",
           "dw_column_id",

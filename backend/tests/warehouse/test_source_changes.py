@@ -952,3 +952,211 @@ def decide_status(roles: RoleClients, verb: str, *found: dict) -> int:
         .post(f"{path(roles)}/{verb}", json={"change_ids": [r["id"] for r in found]})
         .status_code
     )
+
+
+def test_a_removed_table_deletes_the_direct_copies_of_its_columns_in_a_table_mapped_from_it(
+    warehouse: RoleClients,
+):
+    system = add_system(warehouse)
+    ids = seed(warehouse, system, "sales", {"legacy_notes": [("id", "integer"), ("note", "text")]})
+    assert generate(warehouse).status_code == 200
+    snapshot(warehouse, system)
+    notes = table(warehouse, "dim_customer_note", "core")
+    branch = warehouse.client("editor").post(
+        f"{base(warehouse)}/tables/{notes['id']}/mapping/branches",
+        json={"name": "Notes", "driving_input": "stg_crm_sales_legacy_notes"},
+    )
+    assert branch.status_code == 201, branch.text
+    note = column(warehouse, notes["id"], "note")
+    map_column(warehouse, note, "stg_crm_sales_legacy_notes.note")
+    noted = kpi(warehouse, "Notes", "SELECT COUNT(note) FROM dim_customer_note", [note])
+    remove_source(warehouse, "table", ids["legacy_notes"]["id"])
+    snapshot(warehouse, system)
+    found = row(warehouse, "removed_table")
+
+    listed = impact(warehouse, found)
+
+    assert listed[0][:3] == ("staging", "delete", "stg_crm_sales_legacy_notes")
+    assert ("core", "delete", "core.dim_customer_note.note", "direct copy: deleted") in listed
+    assert ("core", "unmap", "core.dim_customer_note") in [i[:3] for i in listed]
+    assert ("kpi", "not_linked", "Notes", "links and formula removed") in listed
+    assert found["reaches"]["core"] >= 1 and found["reaches"]["kpi"] == 1
+
+    decide(warehouse, "accept", found)
+
+    kept = warehouse.client("viewer").get(f"{base(warehouse)}/tables/{notes['id']}")
+    assert kept.status_code == 200  # the table stays, unmapped
+    assert "note" not in [c["name"] for c in kept.json()["columns"]]
+    assert get_kpi(warehouse, noted)["formula_sql"] in ("", None)
+
+
+def renamed_table_in_source(roles: RoleClients, layered: dict) -> dict:
+    """``customers`` dropped and ``clients`` added in the same schema: two rows."""
+    remove_source(roles, "table", layered["ids"]["customers"]["id"])
+    seed(roles, layered["system"], "public", {"clients": CUSTOMER})
+    snapshot(roles, layered["system"])
+    assert sorted(r["kind"] for r in rows(roles)) == ["new_table", "removed_table"]
+    return {"removed": row(roles, "removed_table"), "added": row(roles, "new_table")}
+
+
+def mark_table_rename(roles: RoleClients, layered: dict) -> dict:
+    pair = renamed_table_in_source(roles, layered)
+    response = roles.client("editor").post(
+        f"{path(roles)}/{pair['removed']['id']}/rename",
+        json={"new_change_id": pair["added"]["id"]},
+    )
+    assert response.status_code == 204, response.text
+    [found] = rows(roles)
+    return found
+
+
+def load_sql(roles: RoleClients, table_id: str) -> dict[str, str]:
+    return {
+        name: sql
+        for name, sql in query(
+            roles,
+            "select c.name, m.sql_expression from dw_columns c join column_mappings m"
+            " on m.dw_column_id = c.id where c.table_id = :t and m.branch_id is null",
+            t=table_id,
+        )
+    }
+
+
+def test_a_removed_and_a_new_table_of_one_schema_list_the_schema_for_the_rename_picker(
+    layered, warehouse
+):
+    pair = renamed_table_in_source(warehouse, layered)
+
+    assert pair["removed"]["source_schema"] == pair["added"]["source_schema"] == "public"
+
+
+def test_marking_a_table_rename_confirms_it_on_the_source_schema_and_makes_one_renamed_row(
+    layered, warehouse
+):
+    found = mark_table_rename(warehouse, layered)
+
+    assert (found["kind"], found["object_label"], found["before"], found["after"]) == (
+        "renamed",
+        "stg_crm_public_customers",
+        "stg_crm_public_customers",
+        "stg_crm_public_clients",
+    )
+    assert (found["source_column_id"], found["dw_column_id"]) == (None, None)
+    assert found["reaches"] == {"core": 2, "mart": 1, "kpi": 1}
+    [source] = query(
+        warehouse,
+        "select name, status from src_tables where id = :id",
+        id=layered["ids"]["customers"]["id"],
+    )
+    assert tuple(source) == ("clients", "present")
+
+
+def test_accepting_a_table_rename_renames_staging_fixes_the_load_and_rewrites_downstream(
+    layered, warehouse
+):
+    branch = warehouse.client("editor").post(
+        f"{base(warehouse)}/tables/{layered['name']['table_id']}/mapping/branches",
+        json={
+            "name": "All",
+            "driving_input": "stg_crm_public_customers",
+            "filters": "stg_crm_public_customers.id > 0",
+        },
+    )
+    assert branch.status_code == 201, branch.text
+    found = mark_table_rename(warehouse, layered)
+    assert impact(warehouse, found)[0] == (
+        "staging",
+        "rename",
+        "stg_crm_public_customers → stg_crm_public_clients",
+        "load SQL fixed",
+    )
+
+    decide(warehouse, "accept", found)
+
+    tables = staging_tables(warehouse)
+    assert "stg_crm_public_clients" in tables and "stg_crm_public_customers" not in tables
+    assert tables["stg_crm_public_clients"]["id"] == layered["stg"]["id"]  # the same table
+    sql = load_sql(warehouse, layered["stg"]["id"])
+    assert (sql["id"], sql["name"]) == ("public.clients.id", "public.clients.name")
+    assert mapping_sql(warehouse, layered["name"]) == ("direct", "stg_crm_public_clients.name")
+    assert mapping_sql(warehouse, layered["upper"]) == (
+        "derived",
+        "UPPER(stg_crm_public_clients.name)",
+    )
+    [saved] = (
+        warehouse.client("viewer")
+        .get(f"{base(warehouse)}/tables/{layered['name']['table_id']}/mapping")
+        .json()["branches"]
+    )
+    assert (saved["driving_input"], saved["filters"]) == (
+        "stg_crm_public_clients",
+        "stg_crm_public_clients.id > 0",
+    )
+    assert get_column(warehouse, layered["name"])["name"] == "name"  # nothing deleted
+    assert get_kpi(warehouse, layered["kpi"])["formula_sql"] == (
+        "SELECT COUNT(DISTINCT name) FROM dim_customer_m"
+    )
+    broken = query(
+        warehouse,
+        "select count(*) from column_mappings where cast(validation as text) like '%broken%'",
+    )
+    assert broken[0][0] == 0
+    assert rows(warehouse) == []
+    snapshot(warehouse, layered["system"])
+    assert rows(warehouse) == []  # nothing differs any more
+
+
+def test_a_rejected_table_rename_keeps_the_name_and_still_fixes_the_load_sql(layered, warehouse):
+    found = mark_table_rename(warehouse, layered)
+
+    decide(warehouse, "reject", found)
+
+    assert "stg_crm_public_customers" in staging_tables(warehouse)
+    sql = load_sql(warehouse, layered["stg"]["id"])
+    assert sql["name"] == "public.clients.name"
+    assert mapping_sql(warehouse, layered["name"]) == ("direct", "stg_crm_public_customers.name")
+    snapshot(warehouse, layered["system"])
+    assert rows(warehouse) == []
+
+
+def test_a_table_rename_confirmed_on_the_source_page_turns_the_rows_into_a_renamed_row(
+    layered, warehouse
+):
+    remove_source(warehouse, "table", layered["ids"]["customers"]["id"])
+    added = seed(warehouse, layered["system"], "public", {"clients": CUSTOMER})
+    snapshot(warehouse, layered["system"])
+    merged = warehouse.client("editor").post(
+        f"/api/v1/workspaces/{warehouse.workspace_id}/systems/{layered['system']}/renames",
+        json={
+            "object_type": "table",
+            "removed_id": str(layered["ids"]["customers"]["id"]),
+            "added_id": str(added["clients"]["id"]),
+        },
+    )
+    assert merged.status_code == 200, merged.text
+
+    [found] = rows(warehouse)
+    assert (found["kind"], found["after"]) == ("renamed", "stg_crm_public_clients")
+
+
+def test_a_table_rename_needs_a_new_table_of_the_same_schema(layered, warehouse):
+    remove_source(warehouse, "table", layered["ids"]["customers"]["id"])
+    seed(warehouse, layered["system"], "sales", {"clients": CUSTOMER})
+    snapshot(warehouse, layered["system"])
+
+    response = warehouse.client("editor").post(
+        f"{path(warehouse)}/{row(warehouse, 'removed_table')['id']}/rename",
+        json={"new_change_id": row(warehouse, "new_table")["id"]},
+    )
+
+    assert response.status_code == 422
+
+
+def test_a_table_staged_before_its_source_name_was_recorded_keeps_a_pending_rename(
+    layered, warehouse
+):
+    run(warehouse, "update dw_tables set generated = null where id = :id", id=layered["stg"]["id"])
+
+    found = mark_table_rename(warehouse, layered)
+
+    assert (found["kind"], found["after"]) == ("renamed", "stg_crm_public_clients")

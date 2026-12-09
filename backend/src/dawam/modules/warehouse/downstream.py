@@ -516,11 +516,16 @@ class _Planner:
         follow: list[StructuralChange] = []
         for reader, kind in readers:
             record, copy, down_table = reader.record, reader.column, reader.table
-            if record.branch_id in self.dropped_branches or copy.id in self.removed_ids:
+            if copy.id in self.removed_ids or record.mapping_type == "unmapped":
                 continue
-            if record.mapping_type == "unmapped":
+            direct = record.mapping_type == "direct" and kind == "value"
+            # A source removal deletes direct copies even in a branch it unmaps (a table
+            # mapped FROM the removed one stays, unmapped, without them).
+            if record.branch_id in self.dropped_branches and not (
+                direct and self.delete_direct_copies
+            ):
                 continue
-            if record.mapping_type == "direct" and kind == "value":
+            if direct:
                 if self.delete_direct_copies:
                     self.add_column("delete", down_table, copy, "direct copy: deleted", {})
                     follow.append(

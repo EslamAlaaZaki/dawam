@@ -58,19 +58,44 @@ const KINDS: Record<
 const removal = (change: SourceChange) =>
   change.kind === "removed_table" || change.kind === "removed_column";
 
-const columnName = (change: SourceChange) =>
-  change.object_label.slice(change.object_label.lastIndexOf(".") + 1);
+const isTable = (change: SourceChange) =>
+  change.kind === "removed_table" || change.kind === "new_table";
 
-/** The New column rows of the same source table a Removed column row may be renamed to. */
-const renameTargets = (change: SourceChange, changes: SourceChange[]) =>
-  change.kind === "removed_column"
-    ? changes.filter(
-        (c) =>
-          c.kind === "new_column" &&
-          c.source_system_id === change.source_system_id &&
-          c.source_table_id === change.source_table_id,
-      )
-    : [];
+/** The name a rename shows: a table's whole name, a column's name without its table. */
+const renameName = (change: SourceChange) =>
+  isTable(change)
+    ? change.object_label
+    : change.object_label.slice(change.object_label.lastIndexOf(".") + 1);
+
+/**
+ * The rows a Removed row may be renamed to: New columns of the same source table, or New
+ * tables of the same Source System and schema.
+ */
+const renameTargets = (change: SourceChange, changes: SourceChange[]) => {
+  if (change.kind === "removed_column") {
+    return changes.filter(
+      (c) =>
+        c.kind === "new_column" &&
+        c.source_system_id === change.source_system_id &&
+        c.source_table_id === change.source_table_id,
+    );
+  }
+  if (change.kind === "removed_table") {
+    return changes.filter(
+      (c) =>
+        c.kind === "new_table" &&
+        c.source_system_id === change.source_system_id &&
+        c.source_schema === change.source_schema,
+    );
+  }
+  return [];
+};
+
+/** Where the new object of a possible rename appeared. */
+const appeared = (change: SourceChange) =>
+  isTable(change)
+    ? "A new table appeared in the same schema"
+    : "A new column appeared in the same table";
 
 type Outcome =
   | { kind: "accepted"; count: number }
@@ -181,8 +206,8 @@ export function useSourceChangeDecisions(
             setConfirming(null);
             setOutcome({
               kind: "renamed",
-              from: columnName(change),
-              to: columnName(target),
+              from: renameName(change),
+              to: renameName(target),
               system: change.system_name,
             });
           },
@@ -406,7 +431,7 @@ function ChangeRow({
             </span>
             {renameable && (
               <span className="flex flex-wrap items-center gap-2 text-xs text-warning-strong">
-                Possibly renamed: a new column appeared in the same table.
+                Possibly renamed: {appeared(change).toLowerCase()}.
                 <Button
                   type="button"
                   variant="ghost"
@@ -600,7 +625,7 @@ function RemovalConfirm({
         )}
         {renameable && (
           <Callout tone="warning" icon={<TriangleAlert aria-hidden />}>
-            A new column appeared in the same table. If{" "}
+            {appeared(renameable)}. If{" "}
             <span className={monoClasses}>{renameable.object_label}</span> was
             renamed rather than removed, mark it as a rename: nothing downstream
             is deleted, the name is rewritten instead.
@@ -638,7 +663,7 @@ function RemovalConfirm({
   );
 }
 
-/** Which New column of the same table a Removed column was renamed to. */
+/** Which New column (or table) a Removed column (or table) was renamed to. */
 function RenameDialog({
   changes,
   decisions,
@@ -665,13 +690,16 @@ function RenameDialog({
           <DialogTitle>Mark as rename</DialogTitle>
           <DialogDescription>
             Removed <span className={monoClasses}>{change?.object_label}</span>.
-            Which new column is its new name? This confirms the rename on the
-            Source schema too, and the two rows become one Renamed row.
+            Which new {change && isTable(change) ? "table" : "column"} is its
+            new name? This confirms the rename on the Source schema too, and the
+            two rows become one Renamed row.
           </DialogDescription>
         </DialogHeader>
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-1.5 p-0 text-sm font-medium">
-            New columns in the same table
+            {change && isTable(change)
+              ? "New tables in the same schema"
+              : "New columns in the same table"}
           </legend>
           {targets.map((t) => (
             <label
@@ -685,7 +713,7 @@ function RenameDialog({
                 onChange={() => setChosen(t.id)}
                 className="accent-primary"
               />
-              <span className={monoClasses}>{columnName(t)}</span>
+              <span className={monoClasses}>{renameName(t)}</span>
               <span className="text-muted-foreground">{t.after}</span>
             </label>
           ))}

@@ -300,13 +300,18 @@ class SourceChange(BaseModel):
     snapshot_id: uuid.UUID = Field(description="The Snapshot that listed it: the latest one.")
     snapshot_taken_at: datetime
     kind: SourceChangeKind = Field(
-        description="`renamed` is a column whose source column was renamed (a rename "
-        "confirmed on the Source schema)."
+        description="`renamed` is a column whose source column, or a table whose source "
+        "table, was renamed (a rename confirmed on the Source schema); a table's has no "
+        "column ids."
     )
     object_label: str = Field(description="The Staging object: `table` or `table.column`.")
     before: str | None = Field(description="What Staging has now; null for an addition.")
     after: str | None = Field(description="What the source has now; null for a removal.")
     source_table_id: uuid.UUID
+    source_schema: str = Field(
+        description="The source table's database schema: a removed table can be marked as "
+        "renamed to a new table of the same Source System and schema."
+    )
     source_column_id: uuid.UUID | None
     dw_table_id: uuid.UUID | None = Field(description="The Staging Table; null for a new one.")
     dw_column_id: uuid.UUID | None

@@ -55,9 +55,9 @@ def _quote(part: str) -> str:
 
 
 def staged_from(source_name: str | None) -> dict[str, str] | None:
-    """A staging column's ``generated`` value: the source column name it was staged from,
-    so a rename confirmed on the Source schema is told from the column's identity (a user's
-    edit of the load SQL never is)."""
+    """A Staging Table's or column's ``generated`` value: the source name it was staged
+    from, so a rename confirmed on the Source schema is told from the object's identity (a
+    user's edit of the load SQL never is)."""
     return None if source_name is None else {"source_name": source_name}
 
 
@@ -151,6 +151,7 @@ def _stage_table(
             "description": "",
             "source_table_id": table.id,
             "review_flags": _dict(named.flags),
+            "generated": staged_from(table.name),
             "created_by": actor_id,
             "created_at": now,
             "updated_at": now,

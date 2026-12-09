@@ -12803,7 +12803,7 @@ export interface components {
             snapshot_taken_at: string;
             /**
              * Kind
-             * @description `renamed` is a column whose source column was renamed (a rename confirmed on the Source schema).
+             * @description `renamed` is a column whose source column, or a table whose source table, was renamed (a rename confirmed on the Source schema); a table's has no column ids.
              * @enum {string}
              */
             kind: "new_table" | "new_column" | "removed_table" | "removed_column" | "retyped" | "now_nullable" | "now_not_null" | "renamed";
@@ -12827,6 +12827,11 @@ export interface components {
              * Format: uuid
              */
             source_table_id: string;
+            /**
+             * Source Schema
+             * @description The source table's database schema: a removed table can be marked as renamed to a new table of the same Source System and schema.
+             */
+            source_schema: string;
             /** Source Column Id */
             source_column_id: string | null;
             /**

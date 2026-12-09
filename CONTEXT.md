@@ -170,7 +170,7 @@ Applying what a structural change (rename, type change, now nullable, delete…)
 _Avoid_: Cascade, sync (sync means following a new Snapshot), propagation Change Set, Fix impacts (both gone)
 
 **Source change**:
-One thing a Source System's latest Snapshot changed for Staging (New table, New column, Removed table, Removed column, Type changed, Now nullable, Now NOT NULL, Renamed), waiting in Staging > Mappings > Source changes until an owner or editor accepts it (applied in Staging, with what it reaches in Core, Mart and KPIs at once; a removal is confirmed first) or rejects it (kept out until the next Snapshot). A newer Snapshot replaces the waiting rows. A Removed column next to a New column of the same table can be marked as a rename.
+One thing a Source System's latest Snapshot changed for Staging (New table, New column, Removed table, Removed column, Type changed, Now nullable, Now NOT NULL, Renamed), waiting in Staging > Mappings > Source changes until an owner or editor accepts it (applied in Staging, with what it reaches in Core, Mart and KPIs at once; a removal is confirmed first) or rejects it (kept out until the next Snapshot). A newer Snapshot replaces the waiting rows. A Removed column next to a New column of the same table, or a Removed table next to a New table of the same schema, can be marked as a rename.
 _Avoid_: Sync Change Set, drop removed, `source_removed` (on a Staging object)
 
 **Direct copy**:

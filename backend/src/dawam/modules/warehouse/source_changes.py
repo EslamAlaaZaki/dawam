@@ -4,9 +4,9 @@
 A new Snapshot never changes Staging by itself. ``list_changes`` compares one Source
 System's latest Source Schema with its Staging Tables and lists one row per difference:
 a new table or column, a removed table or column, a changed type or nullability, and a
-renamed column (a rename confirmed on the Source schema: the source column, the same
-identity, now has another name than the one its Staging column was staged from; a user's
-edit of the load SQL is never taken for one). The rows are stored per Source System and
+renamed table or column (a rename confirmed on the Source schema: the source object, the
+same identity, now has another name than the one its Staging object was staged from; a
+user's edit of the load SQL is never taken for one). The rows are stored per Source System and
 Snapshot; a newer Snapshot replaces the ones still waiting. A type change
 on a hashed PII column is no row (the hashed type stays), and keys, defaults, column order
 and descriptions are not compared.
@@ -17,13 +17,14 @@ the KPIs through the ``Downstream`` port (a removal deletes direct copies up the
 a row reaches is never stored: ``impact`` computes it from the model as it is now, and
 accepting computes it again, after checking each row against the source as it is then (a
 removed column that came back, or was renamed, is listed again instead of deleted).
-Rejecting keeps Staging as it is (a renamed column's load SQL is still fixed); the row is
+Rejecting keeps Staging as it is (a renamed object's load SQL is still fixed); the row is
 kept as rejected so that listing the same Snapshot again does not bring it back, and the
 next Snapshot lists it again if the source still differs.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -55,7 +56,7 @@ from .model_service import column_removed, editing_rules, table_removed
 from .pii_hashing import HASHED_TYPE, hashed_sql, unhashed_sql
 from .platforms import SAFE_IDENTIFIER, TargetPlatform
 from .service import NamingRules
-from .staging_naming import TYPE_FLAGS, NameInput, column_names, needs_placeholder
+from .staging_naming import TYPE_FLAGS, NameInput, column_names, needs_placeholder, table_names
 from .staging_rows import _quote, _Rows, build_staging, staged_from, write_rows
 from .staging_types import translate_type
 from .tables import (
@@ -84,7 +85,10 @@ _SNAPSHOTS = sa.table(
     sa.column("taken_at", sa.DateTime(timezone=True)),
     sa.column("is_latest", sa.Boolean),
 )
-_SRC_TABLES = sa.table("src_tables", sa.column("id", sa.Uuid), sa.column("status"))
+_SRC_TABLES = sa.table(
+    "src_tables", sa.column("id", sa.Uuid), sa.column("db_schema_id", sa.Uuid), sa.column("status")
+)
+_SRC_SCHEMAS = sa.table("src_db_schemas", sa.column("id", sa.Uuid), sa.column("name"))
 _SRC_COLUMNS = sa.table("src_columns", sa.column("id", sa.Uuid), sa.column("status"))
 # The kpis module's links, read by name: the KPIs a reached column feeds.
 _KPI_LINKS = sa.table("kpi_links", sa.column("kpi_id", sa.Uuid), sa.column("dw_column_id", sa.Uuid))
@@ -105,6 +109,7 @@ class SourceChange:
     before: str | None
     after: str | None
     source_table_id: uuid.UUID
+    source_schema: str
     source_column_id: uuid.UUID | None
     dw_table_id: uuid.UUID | None
     dw_column_id: uuid.UUID | None
@@ -175,10 +180,17 @@ def _read_staged(db: Session, warehouse_id: uuid.UUID, source_ids: list[uuid.UUI
     return _Staged(tables, soft_deleted, columns, mappings)
 
 
-def _staged_name(column: DwColumnRecord) -> str | None:
-    """The source column name a Staging column was staged from (``None`` for a column staged
+def _staged_name(staged: DwTableRecord | DwColumnRecord) -> str | None:
+    """The source name a Staging Table or column was staged from (``None`` for one staged
     before it was recorded, which ``plan_rows`` records)."""
-    return (column.generated or {}).get("source_name")
+    return (staged.generated or {}).get("source_name")
+
+
+def _whole_table(record: Any) -> bool:
+    """A removed or renamed table's row: it reaches what reads any of the table's columns."""
+    return record.kind == "removed_table" or (
+        record.kind == "renamed" and record.dw_column_id is None
+    )
 
 
 def _renamed_sql(
@@ -214,24 +226,93 @@ def _plain_reference(
 ) -> str | None:
     """The source column a load SQL names when it is DAWAM's plain reference to a column of
     ``table`` (direct, or hashed around one); ``None`` for anything a user wrote."""
+    sql = _unhashed(platform, mapping)
+    prefix = f"{_quote(table.db_schema)}.{_quote(table.name)}."
+    if sql is None or not sql.startswith(prefix):
+        return None
+    return _unquoted(sql[len(prefix) :])
+
+
+def _plain_table(
+    platform: TargetPlatform, schema: str, mapping: ColumnMappingRecord | None
+) -> str | None:
+    """The source table a load SQL names when it is DAWAM's plain reference to a column of
+    a table of ``schema``; ``None`` for anything a user wrote."""
+    sql = _unhashed(platform, mapping)
+    prefix = f"{_quote(schema)}."
+    if sql is None or not sql.startswith(prefix):
+        return None
+    found = _REFERENCE.fullmatch(sql[len(prefix) :])
+    if found is None or _unquoted(found[2]) is None:
+        return None
+    return _unquoted(found[1])
+
+
+# ``table.column``, each part bare or double-quoted.
+_PART = r'[A-Za-z_][A-Za-z0-9_]*|"(?:[^"]|"")+"'
+_REFERENCE = re.compile(rf"({_PART})\.({_PART})")
+
+
+def _unhashed(platform: TargetPlatform, mapping: ColumnMappingRecord | None) -> str | None:
+    """A direct or hashed load SQL without its hashing; ``None`` for any other mapping."""
     if mapping is None or mapping.mapping_type not in ("direct", "hashed"):
         return None
     sql = mapping.sql_expression or ""
     if mapping.mapping_type == "hashed":
         try:
-            sql = unhashed_sql(platform, sql)
+            return unhashed_sql(platform, sql)
         except ValueError:
             return None
-    prefix = f"{_quote(table.db_schema)}.{_quote(table.name)}."
-    if not sql.startswith(prefix):
-        return None
-    rest = sql[len(prefix) :]
-    if SAFE_IDENTIFIER.fullmatch(rest):
-        return rest
-    if len(rest) > 2 and rest[0] == rest[-1] == '"' and '"' not in rest[1:-1].replace('""', ""):
-        name = rest[1:-1].replace('""', '"')
-        return name if _quote(name) == rest else None
+    return sql
+
+
+def _unquoted(part: str) -> str | None:
+    """The name one identifier spells as DAWAM writes it; ``None`` for anything else."""
+    if SAFE_IDENTIFIER.fullmatch(part):
+        return part
+    if len(part) > 2 and part[0] == part[-1] == '"' and '"' not in part[1:-1].replace('""', ""):
+        name = part[1:-1].replace('""', '"')
+        return name if _quote(name) == part else None
     return None
+
+
+def _retabled_sql(
+    platform: TargetPlatform, mapping: ColumnMappingRecord, schema: str, old: str, new: str
+) -> str:
+    """The load SQL reading the source table ``new`` instead of ``old`` (of ``schema``): the
+    generated reference respelled, or the name rewritten in a user's own expression."""
+    hashed = mapping.mapping_type == "hashed"
+    sql = mapping.sql_expression or ""
+    if hashed:
+        try:
+            sql = unhashed_sql(platform, sql)
+        except ValueError:
+            hashed = False
+    prefix = f"{_quote(schema)}.{_quote(old)}."
+    if _plain_table(platform, schema, mapping) == old and sql.startswith(prefix):
+        plain = f"{_quote(schema)}.{_quote(new)}.{sql[len(prefix) :]}"
+    else:
+        plain = rename_in_expression(sql, platform, Renames({old.lower(): new}, {}, schema.lower()))
+    return hashed_sql(platform, plain) if hashed else plain
+
+
+def _renamed_table_name(
+    platform: TargetPlatform, system_code: str, table: StagingTable, taken: set[str]
+) -> str:
+    """The Staging name a renamed source table gets (among the other Staging Tables)."""
+    named = table_names(
+        platform,
+        tables=[
+            (
+                system_code,
+                NameInput(str(table.db_schema_id), table.db_schema),
+                NameInput(str(table.id), table.name, table.placeholder_no),
+            )
+        ],
+        taken=taken,
+        max_length=NAME_MAX_LENGTH,
+    )
+    return named[str(table.id)].name
 
 
 def _renamed_name(
@@ -257,10 +338,19 @@ def plan_rows(
 ) -> list[dict[str, Any]]:
     """The Source changes of ``system`` (read with its removed objects, placeholders
     assigned): the rows to store, without their ids, Snapshot or status. With ``write``,
-    a Staging column staged before its source name was recorded gets it recorded."""
+    a Staging Table or column staged before its source name was recorded gets it recorded."""
     platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
     rules = NamingRules(**warehouse.naming_rules)
     staged = _read_staged(db, warehouse.id, [t.id for t in system.tables])
+    taken = {
+        n.lower()
+        for n in db.scalars(
+            sa.select(DwTableRecord.name).where(
+                DwTableRecord.data_warehouse_id == warehouse.id,
+                DwTableRecord.layer == "staging",
+            )
+        )
+    }
     rows: list[dict[str, Any]] = []
 
     def row(kind: str, table: StagingTable, label: str, **values: Any) -> None:
@@ -295,6 +385,40 @@ def plan_rows(
                 before=_columns_text(len(sourced)),
             )
             continue
+        staged_table = _staged_name(dw)
+        if staged_table is None:
+            # Staged before the name was recorded: the base is the table its columns' load
+            # SQL names, when that SQL is DAWAM's plain reference and that name is gone from
+            # the schema (the table, the same identity, was renamed).
+            named_table = next(
+                (
+                    n
+                    for c in columns
+                    if (n := _plain_table(platform, table.db_schema, staged.mappings.get(c.id)))
+                ),
+                None,
+            )
+            present_tables = {
+                t.name
+                for t in system.tables
+                if t.status == "present" and t.db_schema_id == table.db_schema_id
+            }
+            staged_table = (
+                named_table
+                if named_table is not None and named_table not in present_tables
+                else table.name
+            )
+            if write:
+                dw.generated = {**(dw.generated or {}), **staged_from(staged_table)}  # type: ignore[dict-item]
+        if staged_table != table.name:
+            row(
+                "renamed",
+                table,
+                dw.name,
+                dw_table_id=dw.id,
+                before=dw.name,
+                after=_renamed_table_name(platform, system.code, table, taken - {dw.name.lower()}),
+            )
         by_source = {c.source_column_id: c for c in columns if c.source_column_id}
         fresh = [c for c in table.columns if c.id not in by_source and c.status == "present"]
         named = column_names(
@@ -371,15 +495,6 @@ def plan_rows(
                     **ids,
                 )
     if new_tables:
-        taken = {
-            n.lower()
-            for n in db.scalars(
-                sa.select(DwTableRecord.name).where(
-                    DwTableRecord.data_warehouse_id == warehouse.id,
-                    DwTableRecord.layer == "staging",
-                )
-            )
-        }
         built, _ = build_staging(
             None,
             warehouse.id,
@@ -561,6 +676,13 @@ class SourceChangesService:
                 )
             )
         }
+        schemas = dict(
+            db.execute(
+                sa.select(_SRC_TABLES.c.id, _SRC_SCHEMAS.c.name)
+                .join(_SRC_SCHEMAS, _SRC_SCHEMAS.c.id == _SRC_TABLES.c.db_schema_id)
+                .where(_SRC_TABLES.c.id.in_({r.source_table_id for r in records}))
+            ).all()
+        )
         views = [
             SourceChange(
                 id=r.id,
@@ -574,6 +696,7 @@ class SourceChangesService:
                 before=r.before,
                 after=r.after,
                 source_table_id=r.source_table_id,
+                source_schema=schemas.get(r.source_table_id, ""),
                 source_column_id=r.source_column_id,
                 dw_table_id=r.dw_table_id,
                 dw_column_id=r.dw_column_id,
@@ -630,6 +753,7 @@ class SourceChangesService:
             records = self._load(db, warehouse.id, change_ids, lock=True)
             now = self._clock()
             plan = _Plan(db, warehouse, records, systems)
+            plan.rename_tables(user, workspace_id, now)
             if self._downstream is not None and plan.changes:
                 self._downstream.apply(
                     db, user, workspace_id, plan.changes, at=now, delete_direct_copies=True
@@ -652,7 +776,7 @@ class SourceChangesService:
 
     def reject(self, user: User, workspace_id: uuid.UUID, change_ids: Sequence[uuid.UUID]) -> int:
         """Reject the rows (owners and editors): Staging stays as it is, except that a
-        renamed column's load SQL is fixed to read the new source name. 404 ``not_found``
+        renamed table's or column's load SQL is fixed to read the new source name. 404 ``not_found``
         for a row that is not waiting."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         with Session(self._engine) as db:
@@ -681,7 +805,8 @@ class SourceChangesService:
         change_id: uuid.UUID,
         new_change_id: uuid.UUID,
     ) -> None:
-        """A Removed column row is a rename of a New column row of the same table: confirm
+        """A Removed column row is a rename of a New column row of the same table, or a
+        Removed table row of a New table row of the same Source System and schema: confirm
         the rename on the Source schema (as confirming a rename candidate does), then list
         the Source System again, so the two rows become one Renamed row. 422
         ``invalid_rename`` for any other pair; 404 ``not_found``."""
@@ -693,21 +818,38 @@ class SourceChangesService:
             if warehouse is None:
                 raise _not_found()
             removed, added = self._load(db, warehouse.id, [change_id, new_change_id])
-        if (
-            removed.kind != "removed_column"
-            or added.kind != "new_column"
-            or removed.source_table_id != added.source_table_id
-            or removed.source_column_id is None
-            or added.source_column_id is None
-        ):
+            schemas = dict(
+                db.execute(
+                    sa.select(_SRC_TABLES.c.id, _SRC_TABLES.c.db_schema_id).where(
+                        _SRC_TABLES.c.id.in_([removed.source_table_id, added.source_table_id])
+                    )
+                ).all()
+            )
+        if (removed.kind, added.kind) == ("removed_column", "new_column"):
+            if (
+                removed.source_table_id != added.source_table_id
+                or removed.source_column_id is None
+                or added.source_column_id is None
+            ):
+                raise _invalid_rename()
+            object_type = "column"
+            pair = (removed.source_column_id, added.source_column_id)
+        elif (removed.kind, added.kind) == ("removed_table", "new_table"):
+            if removed.source_system_id != added.source_system_id or schemas.get(
+                removed.source_table_id
+            ) != schemas.get(added.source_table_id):
+                raise _invalid_rename()
+            object_type = "table"
+            pair = (removed.source_table_id, added.source_table_id)
+        else:
             raise _invalid_rename()
         RenameService(self._engine, workspaces=self._workspaces, clock=self._clock).merge(
             user,
             workspace_id,
             removed.source_system_id,
-            object_type="column",
-            removed_id=removed.source_column_id,
-            added_id=added.source_column_id,
+            object_type=object_type,
+            removed_id=pair[0],
+            added_id=pair[1],
         )
         self._refresh(workspace_id, removed.source_system_id)
 
@@ -851,7 +993,8 @@ def _invalid_rename() -> ApiError:
     return ApiError(
         422,
         "invalid_rename",
-        "Mark a removed column as renamed to a new column of the same table.",
+        "Mark a removed column as renamed to a new column of the same table, or a removed "
+        "table as renamed to a new table of the same schema.",
     )
 
 
@@ -945,7 +1088,7 @@ def reaches(
     what the list's Reaches column counts, for every row in one pass over the lineage edges
     (one query per Layer). Opening a row computes the exact impact."""
     starts: dict[uuid.UUID, set[uuid.UUID]] = {}
-    tables = [r.dw_table_id for r in records if r.kind == "removed_table" and r.dw_table_id]
+    tables = [r.dw_table_id for r in records if _whole_table(r) and r.dw_table_id]
     columns_of: dict[uuid.UUID, list[uuid.UUID]] = {}
     for column_id, table_id in db.execute(
         sa.select(DwColumnRecord.id, DwColumnRecord.table_id).where(
@@ -956,7 +1099,7 @@ def reaches(
     for r in records:
         if r.kind in STAGING_ONLY:
             continue
-        if r.kind == "removed_table":
+        if _whole_table(r):
             starts[r.id] = set(columns_of.get(r.dw_table_id, []))  # type: ignore[arg-type]
         elif r.dw_column_id is not None:
             starts[r.id] = {r.dw_column_id}
@@ -1103,6 +1246,8 @@ class _Plan:
             if found is None or found[1].status != "present" or table is None:
                 return None
             return {"table": table, "source_table": found[0], "source": found[1]}
+        if _whole_table(record):
+            return self._table_rename(record)
         table, column = self._column(record)
         if kind == "removed_column":
             self.changes.append(column_removed(table, column))
@@ -1154,6 +1299,40 @@ class _Plan:
             "source_name": source.name,
         }
 
+    def _table_rename(self, record: StagingSourceChangeRecord) -> dict[str, Any] | None:
+        """A renamed source table: its Staging Table takes the name the naming rules give
+        the new source name; its columns stay, their load SQL reads the new name."""
+        table = self.db.get(DwTableRecord, record.dw_table_id)
+        found = self.source_tables.get(record.source_table_id)
+        if table is None or table.status == DELETED or found is None:
+            return None
+        system, source_table = found
+        old_source = _staged_name(table)
+        if source_table.status != "present" or old_source in (None, source_table.name):
+            return None
+        taken = {
+            n.lower()
+            for n in self.db.scalars(
+                sa.select(DwTableRecord.name).where(
+                    DwTableRecord.data_warehouse_id == self.warehouse.id,
+                    DwTableRecord.layer == "staging",
+                    DwTableRecord.id != table.id,
+                )
+            )
+        }
+        try:
+            name = _renamed_table_name(self.platform, system.code, source_table, taken)
+        except ValueError:  # a non-Latin name not given its placeholder yet: as listed
+            name = record.after or table.name
+        if name != table.name:
+            self.changes.append(StructuralChange("dw_table", table.id, "rename", table.name, name))
+        return {
+            "table": table,
+            "set": {"name": name} if name != table.name else {},
+            "source_table": source_table,
+            "old_source": old_source,
+        }
+
     def staging_items(self) -> list[DownstreamItem]:
         """The Staging part of the impact (each row's own change)."""
         items: list[DownstreamItem] = []
@@ -1183,6 +1362,11 @@ class _Plan:
             elif kind in ("now_nullable", "now_not_null"):
                 action = "make_nullable" if kind == "now_nullable" else "make_not_null"
                 items.append(_item(action, "dw_column", step["column"].id, label, ""))
+            elif "old_source" in step:
+                table = step["table"]
+                new = step["set"].get("name", table.name)
+                label = f"{table.name} → {new}"
+                items.append(_item("rename", "dw_table", table.id, label, "load SQL fixed"))
             else:
                 column = step["column"]
                 new = step["set"].get("name", column.name)
@@ -1224,6 +1408,8 @@ class _Plan:
                     rules._delete_column(self.db, user, workspace_id, step["table"], column, now)
             elif kind == "new_column":
                 self._add_column(user, workspace_id, step, now)
+            elif "old_source" in step:
+                continue  # renamed first, by ``rename_tables``
             else:
                 self._set_column(user, workspace_id, step, now)
                 if kind == "renamed":
@@ -1232,11 +1418,76 @@ class _Plan:
         if new_tables:
             self._add_tables(user, workspace_id, new_tables, now)
 
+    def rename_tables(self, user: User, workspace_id: uuid.UUID, now: datetime) -> None:
+        """Rename the Staging Tables of renamed source tables, before the ``Downstream``
+        port applies what reaches them: the mappings it rewrites resolve the new names."""
+        for _record, step in self.steps:
+            if "old_source" in step:
+                self._set_table(user, workspace_id, step, now)
+                self._take_table_rename(user, workspace_id, step, now)
+        self.db.flush()
+
     def fix_load_sql(self, user: User, workspace_id: uuid.UUID, now: datetime) -> None:
-        """A rejected rename: the column keeps its name, its load SQL reads the new one."""
+        """A rejected rename: the table or column keeps its name, its load SQL reads the new
+        one."""
         for record, step in self.steps:
-            if record.kind == "renamed":
+            if "old_source" in step:
+                self._take_table_rename(user, workspace_id, step, now)
+            elif record.kind == "renamed":
                 self._take_rename(user, workspace_id, step, now)
+
+    def _take_table_rename(
+        self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
+    ) -> None:
+        """Every column's load SQL reads the source table's new name, which becomes the
+        name the table is staged from (so the rename is not listed again)."""
+        table: DwTableRecord = step["table"]
+        source_table: StagingTable = step["source_table"]
+        old, new = step["old_source"], source_table.name
+        for mapping in self.db.scalars(
+            sa.select(ColumnMappingRecord)
+            .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
+            .where(DwColumnRecord.table_id == table.id, ColumnMappingRecord.branch_id.is_(None))
+            .with_for_update(of=ColumnMappingRecord)
+        ):
+            sql = _retabled_sql(self.platform, mapping, source_table.db_schema, old, new)
+            self._write_sql(user, workspace_id, mapping, sql, now)
+        table.generated = {**(table.generated or {}), **staged_from(new)}  # type: ignore[dict-item]
+
+    def _set_table(
+        self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
+    ) -> None:
+        table, fields = step["table"], step["set"]
+        if not fields:
+            return
+        old = {f: getattr(table, f) for f in fields}
+        for field, value in fields.items():
+            setattr(table, field, value)
+        table.edited_fields = [f for f in table.edited_fields if f not in fields]
+        table.version += 1
+        table.updated_at = now
+        self.db.flush()
+        record_audit(
+            self.db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            entity_type="dw_table",
+            entity_id=table.id,
+            old=old,
+            new=dict(fields),
+            at=now,
+        )
+        record_activity(
+            self.db,
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            verb="dw_table.updated",
+            object_type="dw_table",
+            object_id=table.id,
+            object_label=table.name,
+            details={"layer": "staging", "source_change": True},
+            at=now,
+        )
 
     def _take_rename(
         self, user: User, workspace_id: uuid.UUID, step: dict[str, Any], now: datetime
@@ -1299,6 +1550,16 @@ class _Plan:
         if mapping is None:  # pragma: no cover - every staging column has its mapping
             return
         sql = _renamed_sql(self.platform, mapping, source_table, old, new)
+        self._write_sql(user, workspace_id, mapping, sql, now)
+
+    def _write_sql(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        mapping: ColumnMappingRecord,
+        sql: str,
+        now: datetime,
+    ) -> None:
         if sql == mapping.sql_expression:
             return
         old = {"sql_expression": mapping.sql_expression}

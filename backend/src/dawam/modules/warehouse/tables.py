@@ -135,7 +135,8 @@ class DwTableRecord(Base):
     generation_key: Mapped[str | None] = mapped_column(sa.String(GENERATION_KEY_MAX_LENGTH))
     """Issued by DAWAM to every table the AI generator creates; stable across renames."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
-    """The last generated value of each field (provenance, not history)."""
+    """The last generated value of each field (provenance, not history). On a Staging
+    Table, ``{"source_name"}``: the source table name it was staged from."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
