@@ -80,7 +80,7 @@ UPPER = {"staging": "core", "core": "mart"}
 LAYERS = ("staging", "core", "mart", "kpi")
 """How items are ordered and grouped, upstream first."""
 KEY_ROLES = ("sk", "nk", "fk")
-COLUMN_ACTIONS = ("rename", "retype", "make_nullable", "delete", "needs_review")
+COLUMN_ACTIONS = ("rename", "retype", "make_nullable", "delete")
 """Applied before the mapping changes of the same Layer, which may read their new names."""
 
 

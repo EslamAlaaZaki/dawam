@@ -348,7 +348,9 @@ def test_a_rejected_removed_table_is_kept(layered, warehouse):
 # -- 5 Type changed -----------------------------------------------------------------------
 
 
-def test_accepting_a_type_change_retypes_direct_copies_and_flags_derived(layered, warehouse):
+def test_accepting_a_type_change_retypes_direct_copies_and_marks_derived_for_review(
+    layered, warehouse
+):
     set_definition(warehouse, layered["ids"]["customers"]["columns"]["name"], "varchar(80)", True)
     snapshot(warehouse, layered["system"])
     found = row(warehouse, "retyped")
@@ -406,7 +408,9 @@ def test_a_type_change_on_a_hashed_column_is_no_row(layered, warehouse):
 # -- 6 and 7 Nullability ------------------------------------------------------------------
 
 
-def test_accepting_now_nullable_makes_direct_copies_nullable_and_flags_derived(layered, warehouse):
+def test_accepting_now_nullable_makes_direct_copies_nullable_and_marks_derived_for_review(
+    layered, warehouse
+):
     source = layered["ids"]["customers"]["columns"]["name"]
     set_definition(warehouse, source, "varchar(40)", False)
     snapshot(warehouse, layered["system"])

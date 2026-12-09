@@ -179,7 +179,7 @@ export function EditImpactConfirm({
 }) {
   return (
     <Dialog open={items !== null} onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="w-[min(600px,calc(100%-2rem))]">
+      <DialogContent className="w-full max-w-xl">
         <DialogHeader>
           <DialogTitle>Save this change?</DialogTitle>
           <DialogDescription className="sr-only">
