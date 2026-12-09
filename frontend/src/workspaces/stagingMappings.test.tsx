@@ -528,7 +528,7 @@ describe("the Staging Mappings page", () => {
     fireEvent.change(within(dialog).getByLabelText("Name"), {
       target: { value: "customer_id" },
     });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Not null" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Nullable" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

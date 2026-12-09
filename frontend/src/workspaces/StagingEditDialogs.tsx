@@ -191,7 +191,7 @@ function ColumnForm({
   const hashed = column.mapping_type === "hashed";
   const [name, setName] = useState(column.column_name);
   const [type, setType] = useState(column.data_type.type);
-  const [notNull, setNotNull] = useState(!column.is_nullable);
+  const [nullable, setNullable] = useState(column.is_nullable);
   const [typed, setTyped] = useState<DataType>(column.data_type);
   const flags = openFlags(column);
   const [kept, keep] = useKept();
@@ -221,8 +221,8 @@ function ColumnForm({
         body.data_type = dataType;
       }
     }
-    if (notNull === column.is_nullable) {
-      body.is_nullable = !notNull;
+    if (nullable !== column.is_nullable) {
+      body.is_nullable = nullable;
     }
     if (kept.size > 0) {
       body.keep_flags = [...kept];
@@ -304,11 +304,11 @@ function ColumnForm({
       )}
       <div className="flex items-center gap-2">
         <Checkbox
-          id="staging-not-null"
-          checked={notNull}
-          onCheckedChange={(checked) => setNotNull(checked === true)}
+          id="staging-nullable"
+          checked={nullable}
+          onCheckedChange={(checked) => setNullable(checked === true)}
         />
-        <Label htmlFor="staging-not-null">Not null</Label>
+        <Label htmlFor="staging-nullable">Nullable</Label>
       </div>
       <Hint className="text-xs text-subtle-foreground">
         Lower case, up to {limit} bytes. Your edits are kept: when a later
