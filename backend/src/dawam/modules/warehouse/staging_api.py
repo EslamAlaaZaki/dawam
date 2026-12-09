@@ -317,8 +317,7 @@ class SourceChange(BaseModel):
     dw_column_id: uuid.UUID | None
     reaches: SourceChangeReach = Field(
         description="What the list's Reaches column counts: the Core and Mart objects and "
-        "the KPIs the row's impact lists, so the count is exactly what Accept does (one plan "
-        "per row, the model read once for all of them)."
+        "the KPIs that accepting the row changes, from the same plan as opening the row."
     )
 
 

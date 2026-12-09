@@ -162,8 +162,8 @@ class Downstream(Protocol):
         *,
         delete_direct_copies: bool = False,
     ) -> list[DownstreamPlan]:
-        """One plan per entry of ``changes``, each as ``plan`` makes it alone, with the
-        model and the KPIs read once for all of them."""
+        """One plan per entry of ``changes``, each the plan ``plan`` makes for that entry
+        alone."""
         ...
 
     def apply(
@@ -225,6 +225,16 @@ class _Branch:
     item: DownstreamItem | None = None
 
 
+IN_CHUNK = 5000
+"""Ids per ``IN`` list: any number of them stays under the driver's bind parameter limit."""
+
+
+def _in_chunks(db: Session, ids: list[uuid.UUID], query: Any) -> Iterable[Any]:
+    """The rows of ``query(chunk)`` for every chunk of ``ids``."""
+    for start in range(0, len(ids), IN_CHUNK):
+        yield from db.execute(query(ids[start : start + IN_CHUNK]))
+
+
 _Edge = tuple[str, uuid.UUID | None, uuid.UUID | None, str, uuid.UUID]
 """(kind, mapping id, branch id, to type, to id) of a lineage edge."""
 
@@ -250,13 +260,17 @@ class PlanReads:
         if not missing:
             return
         self.columns.update(dict.fromkeys(missing))
-        for column, table in self.db.execute(
-            sa.select(DwColumnRecord, DwTableRecord)
-            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-            .where(
-                DwColumnRecord.id.in_(missing),
-                DwTableRecord.data_warehouse_id == self.warehouse.id,
-            )
+        for column, table in _in_chunks(
+            self.db,
+            missing,
+            lambda chunk: (
+                sa.select(DwColumnRecord, DwTableRecord)
+                .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+                .where(
+                    DwColumnRecord.id.in_(chunk),
+                    DwTableRecord.data_warehouse_id == self.warehouse.id,
+                )
+            ),
         ):
             self.columns[column.id] = (column, table)
             self.tables[table.id] = table
@@ -291,15 +305,17 @@ class PlanReads:
         if missing:
             for i in missing:
                 self.edges[i] = []
-            for from_id, *edge in self.db.execute(
-                sa.select(
+            for from_id, *edge in _in_chunks(
+                self.db,
+                missing,
+                lambda chunk: sa.select(
                     LineageEdgeRecord.from_id,
                     LineageEdgeRecord.kind,
                     LineageEdgeRecord.mapping_id,
                     LineageEdgeRecord.branch_id,
                     LineageEdgeRecord.to_type,
                     LineageEdgeRecord.to_id,
-                ).where(LineageEdgeRecord.from_id.in_(missing))
+                ).where(LineageEdgeRecord.from_id.in_(chunk)),
             ):
                 self.edges[from_id].append(tuple(edge))  # type: ignore[arg-type]
         return [e for i in ids for e in self.edges[i]]
@@ -309,11 +325,15 @@ class PlanReads:
         if not missing:
             return
         self.mappings.update(dict.fromkeys(missing))
-        for record, column, table in self.db.execute(
-            sa.select(ColumnMappingRecord, DwColumnRecord, DwTableRecord)
-            .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
-            .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-            .where(ColumnMappingRecord.id.in_(missing), DwTableRecord.status != DELETED)
+        for record, column, table in _in_chunks(
+            self.db,
+            missing,
+            lambda chunk: (
+                sa.select(ColumnMappingRecord, DwColumnRecord, DwTableRecord)
+                .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
+                .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
+                .where(ColumnMappingRecord.id.in_(chunk), DwTableRecord.status != DELETED)
+            ),
         ):
             self.mappings[record.id] = (record, column, table)
             self.columns.setdefault(column.id, (column, table))
@@ -324,11 +344,18 @@ class PlanReads:
         if not missing:
             return
         self.branches.update(dict.fromkeys(missing))
-        for branch, table in self.db.execute(
-            sa.select(MappingBranchRecord, DwTableRecord)
-            .join(TableMappingRecord, TableMappingRecord.id == MappingBranchRecord.table_mapping_id)
-            .join(DwTableRecord, DwTableRecord.id == TableMappingRecord.dw_table_id)
-            .where(MappingBranchRecord.id.in_(missing), DwTableRecord.status != DELETED)
+        for branch, table in _in_chunks(
+            self.db,
+            missing,
+            lambda chunk: (
+                sa.select(MappingBranchRecord, DwTableRecord)
+                .join(
+                    TableMappingRecord,
+                    TableMappingRecord.id == MappingBranchRecord.table_mapping_id,
+                )
+                .join(DwTableRecord, DwTableRecord.id == TableMappingRecord.dw_table_id)
+                .where(MappingBranchRecord.id.in_(chunk), DwTableRecord.status != DELETED)
+            ),
         ):
             self.branches[branch.id] = (branch, table)
 
@@ -341,15 +368,17 @@ class PlanReads:
         while frontier:
             self.load_columns(frontier)
             seen |= frontier
-            edges = self.edges_from(frontier)
-            self.load_mappings(m for _, m, _, _, _ in edges if m is not None)
+            # Planning never follows a lookup edge (``reading``, ``downstream_of``).
+            edges = [e for e in self.edges_from(frontier) if e[0] != "lookup"]
+            mapping_ids = {m for _, m, _, _, _ in edges if m is not None}
+            self.load_mappings(mapping_ids)
             self.load_branches(b for _, _, b, _, _ in edges if b is not None)
             self.load_branches(
                 found[0].branch_id
-                for found in self.mappings.values()
-                if found is not None and found[0].branch_id is not None
+                for m in mapping_ids
+                if (found := self.mappings[m]) is not None and found[0].branch_id is not None
             )
-            frontier = {t for _, _, _, kind, t in edges if kind == "dw_column"} - seen
+            frontier = {t for _, _, _, to_type, t in edges if to_type == "dw_column"} - seen
 
 
 class _Planner:
@@ -912,8 +941,8 @@ def plan_each_downstream(
     *,
     delete_direct_copies: bool = False,
 ) -> list[DownstreamPlan]:
-    """One plan per entry of ``changes``, each as ``plan_downstream`` makes it alone, with
-    the model read once for all of them (what each Source change reaches, say)."""
+    """One plan per entry of ``changes``, each the plan ``plan_downstream`` makes for that
+    entry alone (what each Source change reaches: the same plan as opening the row)."""
     warehouse = _warehouse(db, workspace_id)
     if warehouse is None:
         return [DownstreamPlan() for _ in changes]
@@ -921,10 +950,12 @@ def plan_each_downstream(
     reads.warm(c.object_id for entry in changes for c in entry if c.object_type == "dw_column")
     tables = [c.object_id for entry in changes for c in entry if c.object_type == "dw_table"]
     if tables:
-        for column_id, table_id in db.execute(
-            sa.select(DwColumnRecord.id, DwColumnRecord.table_id).where(
-                DwColumnRecord.table_id.in_(tables)
-            )
+        for column_id, table_id in _in_chunks(
+            db,
+            list(dict.fromkeys(tables)),
+            lambda chunk: sa.select(DwColumnRecord.id, DwColumnRecord.table_id).where(
+                DwColumnRecord.table_id.in_(chunk)
+            ),
         ):
             reads.table_columns.setdefault(table_id, []).append(column_id)
         for table_id in tables:

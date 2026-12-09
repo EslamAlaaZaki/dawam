@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dawam.modules.warehouse.source_changes import waiting_removals
+from dawam.modules.warehouse.source_changes import SourceChangesService, waiting_removals
+from dawam.modules.warehouse.tables import DataWarehouseRecord, StagingSourceChangeRecord
+from dawam.modules.workspaces import WorkspaceService
 from tests.lineage.test_lineage import accept_pii
 from tests.propagation.test_direct_apply import (
     column,
@@ -39,6 +42,10 @@ from tests.warehouse.test_staging_generation import (
 )
 
 CUSTOMER = [("id", "integer"), ("name", "varchar(40)")]
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 @pytest.fixture
@@ -1045,7 +1052,7 @@ def test_marking_a_table_rename_confirms_it_on_the_source_schema_and_makes_one_r
     # The Core mappings that name the Staging Table are rewritten; Mart and the KPI read
     # Core, which keeps its names.
     assert found["reaches"] == {"core": 2, "mart": 0, "kpi": 0}
-    assert found["reaches"] == reach_of(impact(warehouse, found))
+    assert found["reaches"] == reach_of(warehouse, found)
     [source] = query(
         warehouse,
         "select name, status from src_tables where id = :id",
@@ -1210,8 +1217,17 @@ def test_a_table_staged_before_its_source_name_was_recorded_keeps_a_pending_rena
     assert (found["kind"], found["after"]) == ("renamed", "stg_crm_public_clients")
 
 
-def reach_of(listed: list[tuple[str, str, str, str]]) -> dict[str, int]:
-    return {layer: sum(1 for i in listed if i[0] == layer) for layer in ("core", "mart", "kpi")}
+def reach_of(roles: RoleClients, found: dict) -> dict[str, int]:
+    """What the row's impact lists: its distinct objects per Layer."""
+    response = roles.client("viewer").post(
+        f"{path(roles)}/impact", json={"change_ids": [found["id"]]}
+    )
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    return {
+        layer: len({(i["object_type"], i["object_id"]) for i in items if i["layer"] == layer})
+        for layer in ("core", "mart", "kpi")
+    }
 
 
 def test_reaches_counts_what_the_impact_lists_not_every_reader(layered, warehouse):
@@ -1233,7 +1249,7 @@ def test_reaches_counts_what_the_impact_lists_not_every_reader(layered, warehous
 
     assert (
         found["reaches"]
-        == reach_of(impact(warehouse, found))
+        == reach_of(warehouse, found)
         == {
             "core": 2,
             "mart": 1,
@@ -1243,4 +1259,26 @@ def test_reaches_counts_what_the_impact_lists_not_every_reader(layered, warehous
     remove_source(warehouse, "column", source)
     snapshot(warehouse, layered["system"])
     removed = row(warehouse, "removed_column")
-    assert removed["reaches"] == reach_of(impact(warehouse, removed))
+    assert removed["reaches"] == reach_of(warehouse, removed)
+
+
+def test_a_row_the_source_moved_on_from_reaches_what_opening_it_shows(layered, warehouse):
+    source = layered["ids"]["customers"]["columns"]["name"]
+    set_definition(warehouse, source, "varchar(80)", True)
+    snapshot(warehouse, layered["system"])
+    found = row(warehouse, "retyped")
+    remove_source(warehouse, "column", source)  # gone since the row was listed
+
+    service = SourceChangesService(
+        warehouse.app.state.engine,
+        workspaces=WorkspaceService(warehouse.app.state.engine, clock=_now),
+        clock=_now,
+        downstream=warehouse.app.state.downstream,
+    )
+    with Session(warehouse.app.state.engine) as db:
+        record = db.get(StagingSourceChangeRecord, uuid.UUID(found["id"]))
+        dw = db.get(DataWarehouseRecord, record.data_warehouse_id)
+        [view] = service._views(db, dw, [record])
+
+    # Explained as the removal it is now: direct copies deleted, the KPI Not linked.
+    assert view.reaches == reach_of(warehouse, found) == {"core": 2, "mart": 1, "kpi": 1}

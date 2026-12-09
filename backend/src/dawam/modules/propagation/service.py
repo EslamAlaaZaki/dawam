@@ -98,8 +98,8 @@ class DownstreamService:
         *,
         delete_direct_copies: bool = False,
     ) -> list[DownstreamPlan]:
-        """One plan per entry of ``changes``, each as ``plan`` makes it alone, with the
-        model and the KPIs read once for all of them."""
+        """One plan per entry of ``changes``, each the plan ``plan`` makes for that entry
+        alone, KPIs included."""
         plans = plan_each_downstream(
             db, workspace_id, changes, delete_direct_copies=delete_direct_copies
         )

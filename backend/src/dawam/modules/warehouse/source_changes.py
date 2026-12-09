@@ -715,9 +715,52 @@ class SourceChangesService:
         ``Downstream`` plan as opening the row, so the count is what Accept does. The
         Source Systems are read once for every row; nothing is written."""
         reached: dict[uuid.UUID, dict[str, int]] = {}
-        planned = [r for r in records if r.kind not in STAGING_ONLY]
-        if self._downstream is None or not planned:
+        if self._downstream is None or not records:
             return reached
+        # As opening a row explains it: a row the source moved on from, as the source is
+        # now (the rows it stands for, planned together).
+        by_origin: dict[uuid.UUID, list[StagingSourceChangeRecord]] = {}
+        for origin, now in self._as_now_from(db, warehouse.workspace_id, warehouse, records):
+            by_origin.setdefault(origin, []).append(now)
+        planned = {
+            origin: rows
+            for origin, rows in by_origin.items()
+            if any(r.kind not in STAGING_ONLY for r in rows)
+        }
+        if not planned:
+            return reached
+        every = [r for rows in planned.values() for r in rows]
+        # Without placeholders, as the impact reads them (a count writes nothing).
+        systems = self._sources_of(warehouse.workspace_id, every)
+        # Into the session, once: each row's plan then finds its Staging objects there.
+        list(
+            db.scalars(
+                sa.select(DwTableRecord).where(
+                    DwTableRecord.id.in_({r.dw_table_id for r in every if r.dw_table_id})
+                )
+            )
+        )
+        list(
+            db.scalars(
+                sa.select(DwColumnRecord).where(
+                    DwColumnRecord.id.in_({r.dw_column_id for r in every if r.dw_column_id})
+                )
+            )
+        )
+        taken = _staging_names(db, warehouse.id)
+        changes = [
+            _Plan(db, warehouse, rows, systems, taken=set(taken)).changes
+            for rows in planned.values()
+        ]
+        plans = self._downstream.plan_each(
+            db, warehouse.workspace_id, changes, delete_direct_copies=True
+        )
+        for origin, plan in zip(planned, plans, strict=True):
+            reached[origin] = {
+                layer: len({(i.object_type, i.object_id) for i in plan.items if i.layer == layer})
+                for layer in ("core", "mart", "kpi")
+            }
+        return reached
         systems = self._sources_of(warehouse.workspace_id, planned)
         # Into the session, once: each row's plan then finds its Staging objects there.
         list(
@@ -904,18 +947,28 @@ class SourceChangesService:
         """``records`` as the source is now, without writing anything: a row of a Source
         System the source moved on from is replaced by unsaved rows planned again for the
         same object (none when nothing differs any more). The session is never committed."""
+        return [now for _, now in self._as_now_from(db, workspace_id, warehouse, records)]
+
+    def _as_now_from(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        warehouse: DataWarehouseRecord,
+        records: list[StagingSourceChangeRecord],
+    ) -> list[tuple[uuid.UUID, StagingSourceChangeRecord]]:
+        """``_as_now``, each row with the id of the listed row it stands for."""
         stale = set(_stale_systems(db, records))
         if not stale:
-            return records
+            return [(r.id, r) for r in records]
         planned: dict[uuid.UUID, list[dict[str, Any]]] = {}
         for system_id in stale:
             found = self._sources.read(workspace_id, system_id=system_id, include_removed=True)
             if found:
                 planned[system_id] = plan_rows(db, warehouse, found[0], self._clock(), write=False)
-        now: list[StagingSourceChangeRecord] = []
+        now: list[tuple[uuid.UUID, StagingSourceChangeRecord]] = []
         for record in records:
             if record.source_system_id not in stale:
-                now.append(record)
+                now.append((record.id, record))
                 continue
             rows = planned.get(record.source_system_id, [])
             same = [p for p in rows if _key(p) == _key(record)] or [
@@ -925,15 +978,18 @@ class SourceChangesService:
                 == (record.source_table_id, record.source_column_id)
             ]
             now.extend(
-                StagingSourceChangeRecord(
-                    id=record.id if i == 0 else uuid.uuid4(),
-                    data_warehouse_id=warehouse.id,
-                    source_system_id=record.source_system_id,
-                    snapshot_id=record.snapshot_id,
-                    snapshot_taken_at=record.snapshot_taken_at,
-                    status="waiting",
-                    created_at=record.created_at,
-                    **values,
+                (
+                    record.id,
+                    StagingSourceChangeRecord(
+                        id=record.id if i == 0 else uuid.uuid4(),
+                        data_warehouse_id=warehouse.id,
+                        source_system_id=record.source_system_id,
+                        snapshot_id=record.snapshot_id,
+                        snapshot_taken_at=record.snapshot_taken_at,
+                        status="waiting",
+                        created_at=record.created_at,
+                        **values,
+                    ),
                 )
                 for i, values in enumerate(same)
             )
@@ -1151,6 +1207,8 @@ class _Plan:
         warehouse: DataWarehouseRecord,
         records: Sequence[StagingSourceChangeRecord],
         systems: dict[uuid.UUID, StagingSystem],
+        *,
+        taken: set[str] | None = None,
     ) -> None:
         self.db = db
         self.warehouse = warehouse
@@ -1164,8 +1222,9 @@ class _Plan:
         adds = any(r.kind in ("new_table", "new_column") for r in records)
         self.pii = accepted_pii_column_ids(db, warehouse.workspace_id) if adds else set()
         self.changes: list[StructuralChange] = []
-        self.taken: set[str] | None = None
-        """Staging Table names, read once at the first table rename, with those planned."""
+        self.taken: set[str] | None = taken
+        """Staging Table names (given, or read at the first table rename), with those
+        planned."""
         self.steps: list[tuple[StagingSourceChangeRecord, dict[str, Any]]] = []
         for record in self.records:
             step = self._step(record)

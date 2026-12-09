@@ -46,6 +46,10 @@ def _item(kpi: KpiRecord, action: Any, reason: str, values: dict[str, Any]) -> D
     return DownstreamItem("kpi", action, "kpi", kpi.id, kpi.name, reason, values)
 
 
+_IN_CHUNK = 5000
+"""Ids per ``IN`` list: any number of KPIs stays under the driver's bind parameter limit."""
+
+
 @dataclass
 class KpiReads:
     """The Workspace's KPIs and their links, read once for several plans (``plan_each``)."""
@@ -65,12 +69,14 @@ def read_kpis(db: Session, workspace_id: uuid.UUID) -> KpiReads:
         )
     )
     linked: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for kpi_id, column_id in db.execute(
-        sa.select(KpiLinkRecord.kpi_id, KpiLinkRecord.dw_column_id).where(
-            KpiLinkRecord.kpi_id.in_([k.id for k in kpis])
-        )
-    ):
-        linked.setdefault(column_id, set()).add(kpi_id)
+    ids = [k.id for k in kpis]
+    for start in range(0, len(ids), _IN_CHUNK):
+        for kpi_id, column_id in db.execute(
+            sa.select(KpiLinkRecord.kpi_id, KpiLinkRecord.dw_column_id).where(
+                KpiLinkRecord.kpi_id.in_(ids[start : start + _IN_CHUNK])
+            )
+        ):
+            linked.setdefault(column_id, set()).add(kpi_id)
     return KpiReads(kpis, linked)
 
 
