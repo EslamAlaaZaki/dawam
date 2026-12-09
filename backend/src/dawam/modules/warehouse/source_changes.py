@@ -516,19 +516,28 @@ class SourceChangesService:
             score_trigger.touch(db, "warehouse", warehouse.id)
             return len(waiting), new, system.code
 
+    def refresh_stale(self, workspace_id: uuid.UUID) -> None:
+        """List again the Source Systems whose waiting rows no longer say what the source
+        and Staging are (after Staging changed outside Source changes, e.g. generation).
+        Authorizes nothing: the caller has; nobody is notified."""
+        with Session(self._engine) as db:
+            warehouse = _warehouse(db, workspace_id)
+            if warehouse is None:
+                return
+            stale = _stale_systems(db, list(self._waiting(db, warehouse.id)))
+        for system_id in stale:
+            self._refresh(workspace_id, system_id)
+
     def list_changes(self, user: User, workspace_id: uuid.UUID) -> list[SourceChange]:
         """The rows waiting, by Source System, in the order the source lists them (any
         member). A row whose source object changed since (a rename confirmed on the Source
         schema, say) has its Source System listed again first."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        self.refresh_stale(workspace_id)
         with Session(self._engine) as db:
             warehouse = _warehouse(db, workspace_id)
             if warehouse is None:
                 return []
-            stale = _stale_systems(db, list(self._waiting(db, warehouse.id)))
-        for system_id in stale:
-            self._refresh(workspace_id, system_id)
-        with Session(self._engine) as db:
             return self._views(db, list(self._waiting(db, warehouse.id)))
 
     def _waiting(
@@ -858,7 +867,9 @@ def _warehouse(db: Session, workspace_id: uuid.UUID) -> DataWarehouseRecord | No
 
 def _stale_systems(db: Session, records: list[StagingSourceChangeRecord]) -> list[uuid.UUID]:
     """The Source Systems with a waiting row that no longer says what the source and
-    Staging are: its source object is gone or back, or its Staging Table was deleted."""
+    Staging are: its source object is gone or back, its Staging Table was deleted, or what
+    it would add is in Staging already (Staging generation, or any other path that changes
+    Staging outside Source changes, made it)."""
     if not records:
         return []
     tables = dict(
@@ -883,8 +894,33 @@ def _stale_systems(db: Session, records: list[StagingSourceChangeRecord]) -> lis
             )
         )
     )
+    staged_tables = set(
+        db.scalars(
+            sa.select(DwTableRecord.source_table_id).where(
+                DwTableRecord.layer == "staging",
+                DwTableRecord.source_table_id.in_(
+                    {r.source_table_id for r in records if r.kind == "new_table"}
+                ),
+            )
+        )
+    )
+    staged_columns = set(
+        db.scalars(
+            sa.select(DwColumnRecord.source_column_id).where(
+                DwColumnRecord.source_column_id.in_(
+                    {r.source_column_id for r in records if r.kind == "new_column"}
+                )
+            )
+        )
+    )
     stale: dict[uuid.UUID, None] = {}
     for r in records:
+        if r.source_table_id in staged_tables and r.kind == "new_table":
+            stale[r.source_system_id] = None
+            continue
+        if r.source_column_id in staged_columns and r.kind == "new_column":
+            stale[r.source_system_id] = None
+            continue
         status = (
             columns.get(r.source_column_id)
             if r.source_column_id is not None
@@ -1046,6 +1082,14 @@ class _Plan:
             found = self.source_tables.get(record.source_table_id)
             if found is None or found[1].status != "present":
                 return None
+            if self.db.scalar(
+                sa.select(DwTableRecord.id).where(
+                    DwTableRecord.data_warehouse_id == self.warehouse.id,
+                    DwTableRecord.layer == "staging",
+                    DwTableRecord.source_table_id == record.source_table_id,
+                )
+            ):
+                return None  # staged in the meantime: never a second table
             return {"table": found[1], "system": found[0]}
         if kind == "removed_table":
             table = self.db.get(DwTableRecord, record.dw_table_id)

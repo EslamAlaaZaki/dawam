@@ -4800,7 +4800,7 @@
           "data-warehouse-staging"
         ],
         "summary": "Generate Staging",
-        "description": "Generate the Staging Layer from the Source Schema (owners and editors; software,\nno AI): one Staging Table per source base table (and per view opted in), named\n`stg_<system code>_<database schema>_<table>`, with translated column types, the audit\ncolumns, and `direct` mappings and lineage from the source. Names and types that needed\na placeholder, a hash suffix or a lossy translation are flagged for review. Running it\nagain adds only what is new. 404 `not_set_up` before the Data Warehouse is set up.",
+        "description": "Generate the Staging Layer from the Source Schema (owners and editors; software,\nno AI): one Staging Table per source base table (and per view opted in), named\n`stg_<system code>_<database schema>_<table>`, with translated column types, the audit\ncolumns, and `direct` mappings and lineage from the source. Names and types that needed\na placeholder, a hash suffix or a lossy translation are flagged for review. Running it\nagain adds only what is new. Source changes rows it makes obsolete (a New table it just\ncreated) are listed again. 404 `not_set_up` before the Data Warehouse is set up.",
         "operationId": "generateStaging",
         "parameters": [
           {
@@ -21774,7 +21774,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The new content, of the same type."
@@ -21790,7 +21789,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The file to upload."
@@ -21807,7 +21805,6 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -21843,7 +21840,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The document to upload."
@@ -21860,7 +21856,6 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",

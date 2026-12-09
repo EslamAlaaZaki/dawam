@@ -1384,7 +1384,8 @@ export interface paths {
          *     `stg_<system code>_<database schema>_<table>`, with translated column types, the audit
          *     columns, and `direct` mappings and lineage from the source. Names and types that needed
          *     a placeholder, a hash suffix or a lossy translation are flagged for review. Running it
-         *     again adds only what is new. 404 `not_set_up` before the Data Warehouse is set up.
+         *     again adds only what is new. Source changes rows it makes obsolete (a New table it just
+         *     created) are listed again. 404 `not_set_up` before the Data Warehouse is set up.
          */
         post: operations["generateStaging"];
         delete?: never;
@@ -6111,7 +6112,6 @@ export interface components {
         Body_replaceFile: {
             /**
              * File
-             * Format: binary
              * @description The new content, of the same type.
              */
             file: string;
@@ -6120,7 +6120,6 @@ export interface components {
         Body_uploadDataWarehouseFile: {
             /**
              * File
-             * Format: binary
              * @description The file to upload.
              */
             file: string;
@@ -6148,7 +6147,6 @@ export interface components {
         Body_uploadSourceSystemFile: {
             /**
              * File
-             * Format: binary
              * @description The document to upload.
              */
             file: string;

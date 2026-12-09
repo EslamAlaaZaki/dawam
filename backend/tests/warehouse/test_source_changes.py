@@ -874,3 +874,67 @@ def test_a_rename_rewrites_only_its_own_schema_in_an_edited_expression(layered, 
         id=stg_name,
     )
     assert sql == "COALESCE(public.customers.full_name, archive.customers.name)"
+
+
+def test_staging_generation_clears_the_new_table_rows_it_made_obsolete(
+    warehouse: RoleClients,
+):
+    system = add_system(warehouse)
+    seed(warehouse, system, "public", {"customers": CUSTOMER, "orders": CUSTOMER})
+    snapshot(warehouse, system)
+    found = rows(warehouse)
+    assert sorted(r["kind"] for r in found) == ["new_table", "new_table"]
+
+    assert generate(warehouse).status_code == 200
+
+    [[waiting]] = query(warehouse, "select count(*) from staging_source_changes")
+    assert waiting == 0  # cleared by generation itself, not only on the next read
+    assert rows(warehouse) == []
+    # A stale row held from before still adds no second table.
+    assert decide_status(warehouse, "accept", found[0]) == 404
+    assert sorted(staging_tables(warehouse)) == [
+        "stg_crm_public_customers",
+        "stg_crm_public_orders",
+    ]
+
+
+def test_accepting_a_new_table_row_staged_in_the_meantime_adds_nothing(warehouse: RoleClients):
+    system = add_system(warehouse)
+    seed(warehouse, system, "public", {"customers": CUSTOMER})
+    snapshot(warehouse, system)
+    found = row(warehouse, "new_table")
+    # Staging gains the table outside Source changes, without anything listed again.
+    assert generate(warehouse).status_code == 200
+    run(
+        warehouse,
+        "insert into staging_source_changes select * from json_populate_record("
+        "null::staging_source_changes, cast(:row as json))",
+        row=__import__("json").dumps(
+            {
+                "id": found["id"],
+                "data_warehouse_id": str(query(warehouse, "select id from data_warehouses")[0][0]),
+                "source_system_id": found["source_system_id"],
+                "snapshot_id": found["snapshot_id"],
+                "snapshot_taken_at": found["snapshot_taken_at"],
+                "kind": "new_table",
+                "status": "waiting",
+                "source_table_id": found["source_table_id"],
+                "object_label": found["object_label"],
+                "created_at": found["snapshot_taken_at"],
+            }
+        ),
+    )
+
+    warehouse.client("editor").post(f"{path(warehouse)}/accept", json={"change_ids": [found["id"]]})
+
+    assert list(staging_tables(warehouse)) == ["stg_crm_public_customers"]
+    [[count]] = query(warehouse, "select count(*) from dw_tables where layer = 'staging'")
+    assert count == 1
+
+
+def decide_status(roles: RoleClients, verb: str, *found: dict) -> int:
+    return (
+        roles.client("editor")
+        .post(f"{path(roles)}/{verb}", json={"change_ids": [r["id"] for r in found]})
+        .status_code
+    )

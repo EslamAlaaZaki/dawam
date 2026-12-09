@@ -93,15 +93,18 @@ class StagingResult(BaseModel):
 
 @router.post("/generate", operation_id="generateStaging")
 def generate_staging(
-    workspace_id: uuid.UUID, user: CurrentUser, staging: StagingServiceDep
+    workspace_id: uuid.UUID, user: CurrentUser, staging: StagingServiceDep, request: Request
 ) -> StagingResult:
     """Generate the Staging Layer from the Source Schema (owners and editors; software,
     no AI): one Staging Table per source base table (and per view opted in), named
     `stg_<system code>_<database schema>_<table>`, with translated column types, the audit
     columns, and `direct` mappings and lineage from the source. Names and types that needed
     a placeholder, a hash suffix or a lossy translation are flagged for review. Running it
-    again adds only what is new. 404 `not_set_up` before the Data Warehouse is set up."""
-    return StagingResult.model_validate(staging.generate(user, workspace_id))
+    again adds only what is new. Source changes rows it makes obsolete (a New table it just
+    created) are listed again. 404 `not_set_up` before the Data Warehouse is set up."""
+    result = StagingResult.model_validate(staging.generate(user, workspace_id))
+    source_changes_service(request).refresh_stale(workspace_id)
+    return result
 
 
 class StagingColumnMappingRequest(BaseModel):
