@@ -6112,6 +6112,7 @@ export interface components {
         Body_replaceFile: {
             /**
              * File
+             * Format: binary
              * @description The new content, of the same type.
              */
             file: string;
@@ -6120,6 +6121,7 @@ export interface components {
         Body_uploadDataWarehouseFile: {
             /**
              * File
+             * Format: binary
              * @description The file to upload.
              */
             file: string;
@@ -6147,6 +6149,7 @@ export interface components {
         Body_uploadSourceSystemFile: {
             /**
              * File
+             * Format: binary
              * @description The document to upload.
              */
             file: string;
