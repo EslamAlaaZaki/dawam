@@ -1009,6 +1009,10 @@ describe("the Source changes tab", () => {
     expect(
       requests.find((r) => r.path.endsWith("/source-changes/reject"))!.body,
     ).toEqual({ change_ids: [ADDED.id, RETYPED.id] });
+
+    // The result line closes from its own button.
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Rejected 2 changes")).toBeNull();
   });
 
   it("says when nothing waits", async () => {

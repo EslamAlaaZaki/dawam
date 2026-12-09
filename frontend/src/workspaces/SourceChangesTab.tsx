@@ -233,7 +233,12 @@ export function SourceChangesTab({
 
   return (
     <div className="flex flex-col gap-4">
-      {outcome && <OutcomeStrip outcome={outcome} />}
+      {outcome && (
+        <OutcomeStrip
+          outcome={outcome}
+          onDismiss={() => decisions.setOutcome(null)}
+        />
+      )}
       {decisions.error && !decisions.confirming && !decisions.renaming && (
         <ErrorText>{decisions.error.message}</ErrorText>
       )}
@@ -485,7 +490,13 @@ function ChangeRow({
   );
 }
 
-function OutcomeStrip({ outcome }: { outcome: Outcome }) {
+function OutcomeStrip({
+  outcome,
+  onDismiss,
+}: {
+  outcome: Outcome;
+  onDismiss: () => void;
+}) {
   return (
     <div
       role="status"
@@ -521,6 +532,16 @@ function OutcomeStrip({ outcome }: { outcome: Outcome }) {
           </>
         )}
       </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="ml-auto shrink-0"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+      >
+        <X aria-hidden />
+      </Button>
     </div>
   );
 }
