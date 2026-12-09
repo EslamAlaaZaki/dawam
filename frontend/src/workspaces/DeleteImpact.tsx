@@ -159,7 +159,7 @@ export function ImpactList({
 }
 
 /**
- * The confirm before a Model edit that reaches downstream (spec §6.10): what saving does at
+ * The confirm before an edit that reaches downstream (spec §6.10): what saving does at
  * once, in the same list as the delete confirm. Cancel keeps the form as it was; Save change
  * saves the edit and everything listed with it.
  */

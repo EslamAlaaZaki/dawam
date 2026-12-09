@@ -121,8 +121,12 @@ function backend(
   mappings: object,
   role: "viewer" | "editor" = "viewer",
   changes: object[] = [],
+  reached: object[] = [],
 ) {
   return (r: ApiRequest) => {
+    if (r.method === "POST" && r.path.endsWith("/edit-impact")) {
+      return json({ items: reached });
+    }
     if (r.method === "PATCH" || r.path.endsWith("/staging/generate")) {
       return json({
         tables_created: 1,
@@ -620,6 +624,87 @@ describe("the Staging Mappings page", () => {
       version: 3,
       name: "stg_cbs_clients",
     });
+  });
+
+  it("confirms a rename that reaches downstream, and saves only on Save change", async () => {
+    const reached = [
+      {
+        layer: "core",
+        action: "rewrite",
+        object_type: "dw_table",
+        object_id: "t-core",
+        label: "core.dim_customer",
+        reason: "it reads the table; its mapping now reads the new name",
+        values: null,
+      },
+    ];
+    const requests = renderApp(backend(MAPPINGS, "editor", [], reached), PATH);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Rename stg_cbs_customers" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "stg_cbs_clients" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const confirm = await screen.findByRole("dialog", {
+      name: "Save this change?",
+    });
+    expect(
+      within(confirm).getByLabelText("What the edit changes"),
+    ).toHaveTextContent("core.dim_customer");
+    expect(requests.find((r) => r.path.endsWith("/edit-impact"))!.body).toEqual(
+      { name: "stg_cbs_clients" },
+    );
+    expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Save change" }),
+    );
+    await waitFor(() =>
+      expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+    );
+  });
+
+  it("confirms a column edit that reaches downstream; Cancel saves nothing", async () => {
+    const reached = [
+      {
+        layer: "core",
+        action: "needs_review",
+        object_type: "dw_column",
+        object_id: "c-core",
+        label: "core.dim_customer.name_upper",
+        reason:
+          "Kept as it is. Its mapping reads `name`: check it still works.",
+        values: null,
+      },
+    ];
+    const requests = renderApp(backend(MAPPINGS, "editor", [], reached), PATH);
+    const first = MAPPINGS.tables[0]!.columns[0]!;
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: `Edit ${first.column_name}` }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Nullable" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const confirm = await screen.findByRole("dialog", {
+      name: "Save this change?",
+    });
+    expect(
+      within(confirm).getByLabelText("What the edit changes"),
+    ).toHaveTextContent("Needs reviewcore.dim_customer.name_upper");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Save this change?" }),
+      ).toBeNull(),
+    );
+    expect(requests.some((r) => r.method === "PATCH")).toBe(false);
   });
 
   it("opens the Mappings page for an old Staging Model link", async () => {
