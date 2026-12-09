@@ -357,7 +357,13 @@ def test_accepting_a_type_change_retypes_direct_copies_and_flags_derived(layered
     assert impact(warehouse, found) == [
         ("staging", "retype", "stg_crm_public_customers.name", "string(80)"),
         ("core", "retype", "core.dim_customer.name", "direct copy: retyped to string(80)"),
-        ("core", "flag", "core.dim_customer.name_upper", "input type changed"),
+        (
+            "core",
+            "needs_review",
+            "core.dim_customer.name_upper",
+            "Kept as it is. Its mapping reads `name`, which becomes string(80); "
+            "check whether `name_upper`'s type should change too.",
+        ),
         ("mart", "retype", "mart.dim_customer_m.name", "direct copy: retyped to string(80)"),
     ]
     decide(warehouse, "accept", found)
@@ -365,9 +371,7 @@ def test_accepting_a_type_change_retypes_direct_copies_and_flags_derived(layered
     assert columns_of(warehouse, layered["stg"])["name"]["data_type"]["length"] == 80
     assert get_column(warehouse, layered["name"])["data_type"]["length"] == 80
     assert get_column(warehouse, layered["name_m"])["data_type"]["length"] == 80
-    assert "input_type_changed" in [
-        f["code"] for f in get_column(warehouse, layered["upper"])["review_flags"]
-    ]
+    assert get_column(warehouse, layered["upper"])["review_flags"] == []
 
 
 def test_a_rejected_type_change_keeps_the_old_type(layered, warehouse):
@@ -416,7 +420,13 @@ def test_accepting_now_nullable_makes_direct_copies_nullable_and_flags_derived(l
     assert impact(warehouse, found) == [
         ("staging", "make_nullable", "stg_crm_public_customers.name", ""),
         ("core", "make_nullable", "core.dim_customer.name", "direct copy: made nullable"),
-        ("core", "flag", "core.dim_customer.name_upper", "input is now nullable"),
+        (
+            "core",
+            "needs_review",
+            "core.dim_customer.name_upper",
+            "Kept NOT NULL. Its mapping reads `name`, which can now be null; "
+            "check the mapping or allow nulls.",
+        ),
         ("mart", "make_nullable", "mart.dim_customer_m.name", "direct copy: made nullable"),
     ]
 

@@ -2864,6 +2864,166 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Table Edit Impact",
+        "description": "What saving a table rename would do at once downstream (editors and owners; read-only):\nthe same items as the delete impact, empty when nothing reads the table or the name is\nunchanged.",
+        "operationId": "previewDwTableEditImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableEditImpactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Column Edit Impact",
+        "description": "What saving a column's proposed name, type or nullability would do at once downstream\n(editors and owners; read-only), as for a table. Fields left out stay as they are.",
+        "operationId": "previewDwColumnEditImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          },
+          {
+            "name": "dw_column_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Column Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnEditImpactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns": {
       "post": {
         "tags": [
@@ -22777,6 +22937,44 @@
         ],
         "title": "ColumnCoverage"
       },
+      "ColumnEditImpactRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "data_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DwDataType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_nullable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Nullable"
+          }
+        },
+        "type": "object",
+        "title": "ColumnEditImpactRequest"
+      },
       "ColumnEnhancements": {
         "properties": {
           "id": {
@@ -25121,12 +25319,12 @@
               "rewrite",
               "unmap",
               "delete",
-              "flag",
+              "needs_review",
               "not_linked",
               "repoint"
             ],
             "title": "Action",
-            "description": "What it does: `unmap` and `not_linked` for a delete; `add` and `make_not_null` only in Staging, for a Source change."
+            "description": "What it does: `unmap` and `not_linked` for a delete; `add` and `make_not_null` only in Staging, for a Source change. `needs_review`: kept as it is, nothing stored; the reason says what to check."
           },
           "object_type": {
             "type": "string",
@@ -39362,6 +39560,23 @@
           "branch_count"
         ],
         "title": "TableCoverageOut"
+      },
+      "TableEditImpactRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "title": "TableEditImpactRequest"
       },
       "TableEnhancements": {
         "properties": {

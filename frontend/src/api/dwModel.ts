@@ -267,6 +267,60 @@ export function useUpdateDwColumn(workspaceId: string, tableId: string) {
   });
 }
 
+/** A proposed table edit that may reach downstream: only its name does. */
+export type TableEditPreview = components["schemas"]["TableEditImpactRequest"];
+/** A proposed column edit that may reach downstream: its name, type or nullability. */
+export type ColumnEditPreview = components["schemas"]["ColumnEditImpactRequest"];
+
+/**
+ * What saving a proposed table rename would do at once downstream (read-only; the edit
+ * confirm calls it on Save, and saves only after the member agrees to what it lists).
+ */
+export function usePreviewDwTableEdit(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: async (body: TableEditPreview) => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact",
+        {
+          params: { path: { workspace_id: workspaceId, dw_table_id: tableId } },
+          body,
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** What saving a proposed column name, type or nullability would do downstream (read-only). */
+export function usePreviewDwColumnEdit(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: async ({ columnId, body }: { columnId: string; body: ColumnEditPreview }) => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact",
+        {
+          params: {
+            path: {
+              workspace_id: workspaceId,
+              dw_table_id: tableId,
+              dw_column_id: columnId,
+            },
+          },
+          body,
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
 /** Delete a table; fails with `table_referenced` (409) while another table points at it. */
 export function useDeleteDwTable(workspaceId: string, tableId: string) {
   const client = useApiClient();

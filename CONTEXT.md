@@ -166,7 +166,7 @@ A source column flagged sensitive, or with a suggested or accepted PII finding. 
 _Avoid_: PII column (narrower), sensitive column (narrower)
 
 **Propagation**:
-Applying what a structural change (rename, type change, now nullable, delete…) reaches downstream at once, with the change itself: direct copies follow it up the chain, derived mappings are rewritten, unmapped or flagged, and KPIs based on a deleted input become Not linked. Nothing is proposed and nothing waits for review; Activity records it. Readers are found through lineage edges.
+Applying what a structural change (rename, type change, now nullable, delete…) reaches downstream at once, with the change itself: direct copies follow it up the chain, derived mappings are rewritten or unmapped (a kept column whose input changed is only listed as Needs review, nothing stored), and KPIs based on a deleted input become Not linked. Nothing is proposed and nothing waits for review; Activity records it. Readers are found through lineage edges.
 _Avoid_: Cascade, sync (sync means following a new Snapshot), propagation Change Set, Fix impacts (both gone)
 
 **Source change**:

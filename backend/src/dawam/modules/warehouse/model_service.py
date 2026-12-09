@@ -861,6 +861,44 @@ class ModelService:
                 return DownstreamPlan()
             return self._downstream.plan(db, workspace_id, [removed])
 
+    def edit_impact(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        table_id: uuid.UUID,
+        column_id: uuid.UUID | None,
+        changes: Mapping[str, Any],
+    ) -> DownstreamPlan:
+        """What saving a proposed edit of a table (its ``name``) or a column (``name``,
+        ``data_type``, ``is_nullable``) would do at once in the Layers above and the KPIs
+        (editors and owners; nothing changes, nothing is validated beyond the values'
+        shape). Empty when the edit is not structural."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db:
+            warehouse = self._warehouse(db, workspace_id)
+            assert warehouse is not None
+            table = self._table(db, warehouse, table_id)
+            structural: list[StructuralChange] = []
+            if column_id is None:
+                if "name" in changes:
+                    name = _identifier(
+                        warehouse.target_platform, changes["name"], "name", "table name"
+                    )
+                    if name != table.name:
+                        structural.append(
+                            StructuralChange("dw_table", table.id, "rename", table.name, name)
+                        )
+            else:
+                column = self._column(db, table, column_id)
+                if column.is_system:
+                    raise _system_column()
+                before = _column_snapshot(column)
+                after = {**before, **self._column_fields(warehouse, changes, partial=True)}
+                structural = _structural(column.id, before, after)
+            if self._downstream is None or not structural:
+                return DownstreamPlan()
+            return self._downstream.plan(db, workspace_id, structural)
+
     def _apply_downstream(
         self,
         db: Session,

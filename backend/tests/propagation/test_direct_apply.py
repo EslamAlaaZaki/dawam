@@ -111,6 +111,18 @@ def flags(roles: RoleClients, target: dict) -> list[str]:
     return [f["code"] for f in get_column(roles, target)["review_flags"]]
 
 
+def preview(roles: RoleClients, target: dict, **proposed) -> list[dict]:
+    """The edit confirm's list for a proposed column edit, or a table's when ``target`` is one."""
+    path = (
+        f"{dw(roles)}/tables/{target['table_id']}/columns/{target['id']}/edit-impact"
+        if "table_id" in target
+        else f"{dw(roles)}/tables/{target['id']}/edit-impact"
+    )
+    response = roles.client("editor").post(path, json=proposed)
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
 def change_sets(roles: RoleClients) -> list[dict]:
     response = roles.client("viewer").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
     assert response.status_code == 200, response.text
@@ -234,12 +246,14 @@ def test_a_table_rename_rewrites_mappings_branches_and_kpi_formulas(model, wareh
 # -- type change --------------------------------------------------------------------------
 
 
-def test_a_type_change_retypes_direct_copies_and_flags_derived_columns(model, warehouse):
+def test_a_type_change_retypes_direct_copies_and_stores_no_flag_on_derived_columns(
+    model, warehouse
+):
     edit_column(warehouse, model["segment"], data_type={"type": "string", "length": 50})
     edit_column(warehouse, model["email"], data_type={"type": "text"})
 
     assert get_column(warehouse, model["segment_m"])["data_type"]["length"] == 50
-    assert flags(warehouse, model["domain_m"]) == ["input_type_changed"]
+    assert flags(warehouse, model["domain_m"]) == []
     assert flags(warehouse, model["segment_m"]) == []
     assert change_sets(warehouse) == []
 
@@ -247,13 +261,14 @@ def test_a_type_change_retypes_direct_copies_and_flags_derived_columns(model, wa
 # -- nullability --------------------------------------------------------------------------
 
 
-def test_now_nullable_makes_direct_copies_nullable_and_flags_derived_not_null(model, warehouse):
+def test_now_nullable_makes_direct_copies_nullable_and_stores_no_flag_on_derived(model, warehouse):
     edit_column(warehouse, model["segment"], is_nullable=False)
     edit_column(warehouse, model["segment"], is_nullable=True)
     edit_column(warehouse, model["email"], is_nullable=True)
 
     assert get_column(warehouse, model["segment_m"])["is_nullable"] is True
-    assert flags(warehouse, model["domain_m"]) == ["input_nullable"]
+    assert flags(warehouse, model["domain_m"]) == []
+    assert get_column(warehouse, model["domain_m"])["is_nullable"] is False
     assert change_sets(warehouse) == []
 
 
@@ -509,3 +524,56 @@ def test_fix_impacts_is_gone(warehouse: RoleClients):
         f"/api/v1/workspaces/{warehouse.workspace_id}/fix-impacts"
     )
     assert response.status_code == 404
+
+
+# -- the edit confirm (a read-only preview of what saving does) -----------------------------
+
+
+def test_the_edit_preview_lists_a_rename_and_changes_nothing(model, warehouse):
+    items = preview(warehouse, model["name"], name="full_name")
+
+    listed_items = {(i["layer"], i["action"]) for i in items}
+    assert {("mart", "rename"), ("mart", "rewrite"), ("kpi", "rewrite")} <= listed_items
+    assert get_column(warehouse, model["name"])["name"] == "customer_name"
+    assert get_column(warehouse, model["name_m"])["name"] == "customer_name"
+    assert change_sets(warehouse) == []
+
+
+def test_the_edit_preview_of_a_retype_names_the_columns_and_types_in_its_sentence(model, warehouse):
+    items = preview(warehouse, model["email"], data_type={"type": "text"})
+
+    [review] = [i for i in items if i["action"] == "needs_review"]
+    assert review["label"] == "mart.dim_customer_m.email_domain"
+    assert review["reason"] == (
+        "Kept as it is. Its mapping reads `email`, which becomes text; "
+        "check whether `email_domain`'s type should change too."
+    )
+    assert get_column(warehouse, model["email"])["data_type"]["type"] != "text"
+    assert flags(warehouse, model["domain_m"]) == []
+
+
+def test_the_edit_preview_of_a_now_nullable_column_says_what_is_kept(model, warehouse):
+    items = preview(warehouse, model["email"], is_nullable=True)
+
+    [review] = [i for i in items if i["action"] == "needs_review"]
+    assert review["reason"] == (
+        "Kept NOT NULL. Its mapping reads `email`, which can now be null; "
+        "check the mapping or allow nulls."
+    )
+    assert get_column(warehouse, model["email"])["is_nullable"] is False
+
+
+def test_the_edit_preview_of_a_table_rename_lists_the_rewrites(model, warehouse):
+    items = preview(warehouse, model["core"], name="dim_client")
+
+    assert any(i["action"] == "rewrite" and i["label"].startswith("mart.") for i in items)
+    assert get_column(warehouse, model["name"])["table_id"] == model["core"]["id"]
+
+
+def test_the_edit_preview_is_empty_when_nothing_is_reached_or_nothing_is_structural(
+    model, warehouse
+):
+    assert preview(warehouse, model["domain_m"], name="renamed_leaf") == []  # nothing reads it
+    assert preview(warehouse, model["name"]) == []  # no proposed change
+    assert preview(warehouse, model["email"], is_nullable=False) == []  # unchanged
+    assert preview(warehouse, model["core"], name="dim_customer") == []  # same name

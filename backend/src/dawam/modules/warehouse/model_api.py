@@ -462,12 +462,13 @@ class DownstreamItemOut(BaseModel):
         "rewrite",
         "unmap",
         "delete",
-        "flag",
+        "needs_review",
         "not_linked",
         "repoint",
     ] = Field(
         description="What it does: `unmap` and `not_linked` for a delete; `add` and "
-        "`make_not_null` only in Staging, for a Source change."
+        "`make_not_null` only in Staging, for a Source change. `needs_review`: kept as it is, "
+        "nothing stored; the reason says what to check."
     )
     object_type: Literal["dw_column", "dw_table", "kpi"]
     object_id: uuid.UUID
@@ -524,6 +525,47 @@ def column_delete_impact(
     """What deleting the column does at once in the Layers above and the KPIs (any member),
     as for a table."""
     return _impact(model.delete_impact(user, workspace_id, dw_table_id, dw_column_id))
+
+
+class ColumnEditImpactRequest(BaseModel):
+    name: str | None = None
+    data_type: DwDataType | None = None
+    is_nullable: bool | None = None
+
+
+class TableEditImpactRequest(BaseModel):
+    name: str | None = None
+
+
+@router.post("/{dw_table_id}/edit-impact", operation_id="previewDwTableEditImpact")
+def table_edit_impact(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    body: TableEditImpactRequest,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DeleteImpact:
+    """What saving a table rename would do at once downstream (editors and owners; read-only):
+    the same items as the delete impact, empty when nothing reads the table or the name is
+    unchanged."""
+    return _impact(model.edit_impact(user, workspace_id, dw_table_id, None, _fields(body)))
+
+
+@router.post(
+    "/{dw_table_id}/columns/{dw_column_id}/edit-impact",
+    operation_id="previewDwColumnEditImpact",
+)
+def column_edit_impact(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    dw_column_id: uuid.UUID,
+    body: ColumnEditImpactRequest,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DeleteImpact:
+    """What saving a column's proposed name, type or nullability would do at once downstream
+    (editors and owners; read-only), as for a table. Fields left out stay as they are."""
+    return _impact(model.edit_impact(user, workspace_id, dw_table_id, dw_column_id, _fields(body)))
 
 
 @router.post("/{dw_table_id}/columns", operation_id="createDwColumn", status_code=201)

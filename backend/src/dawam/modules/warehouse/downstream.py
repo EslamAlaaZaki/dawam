@@ -9,11 +9,11 @@ any other mapping, or a table's join, filter, GROUP BY or HAVING):
 
 - **Rename**: direct copies with the same name are renamed (and their readers follow); the
   name is rewritten in every derived mapping, lookup and branch that names it.
-- **Type change**: direct copies are retyped, up the chain; derived columns are kept and
-  flagged ``input_type_changed``.
-- **Now nullable**: direct copies are made nullable, up the chain (a key is flagged
-  instead); keys and NOT NULL columns fed through derived mappings are flagged
-  ``input_nullable``. **Now NOT NULL** changes nothing.
+- **Type change**: direct copies are retyped, up the chain; derived columns are kept as they
+  are and listed as ``needs_review`` (a sentence, nothing stored on the column).
+- **Now nullable**: direct copies are made nullable, up the chain (a key is listed as
+  ``needs_review`` instead); keys and NOT NULL columns fed through derived mappings are
+  listed as ``needs_review``. **Now NOT NULL** changes nothing.
 - **Removed** (deleted, or removed from the source and accepted in Source changes): derived
   columns that read it are unmapped, and tables whose join, filter or driving input reads it
   lose that branch (unmapped). Direct copies keep their column and lose their mapping, or,
@@ -70,7 +70,7 @@ Action = Literal[
     "rewrite",
     "unmap",
     "delete",
-    "flag",
+    "needs_review",
     "not_linked",
     "repoint",
 ]
@@ -80,7 +80,7 @@ UPPER = {"staging": "core", "core": "mart"}
 LAYERS = ("staging", "core", "mart", "kpi")
 """How items are ordered and grouped, upstream first."""
 KEY_ROLES = ("sk", "nk", "fk")
-COLUMN_ACTIONS = ("rename", "retype", "make_nullable", "delete", "flag")
+COLUMN_ACTIONS = ("rename", "retype", "make_nullable", "delete", "needs_review")
 """Applied before the mapping changes of the same Layer, which may read their new names."""
 
 
@@ -119,7 +119,7 @@ class DownstreamItem:
     """``layer.table.column``, ``layer.table`` or the KPI's name."""
     reason: str
     values: dict[str, Any] = field(default_factory=dict)
-    """What applying it sets (the mapping or branch id and its new text, a type, a flag)."""
+    """What applying it sets (the mapping or branch id and its new text, a type)."""
 
 
 @dataclass
@@ -422,7 +422,14 @@ class _Planner:
             copy, down_table = reader.column, reader.table
             direct = reader.record.mapping_type == "direct"
             if not direct or down_table.layer != UPPER.get(found[1].layer):
-                self.flag(down_table, copy, "input_type_changed", "input type changed")
+                source = found[0]
+                self.needs_review(
+                    down_table,
+                    copy,
+                    f"Kept as it is. Its mapping reads `{source.name}`, which becomes "
+                    f"{type_label(change.new)}; check whether `{copy.name}`'s type should "
+                    "change too.",
+                )
                 continue
             if ("retype", copy.id) in self.followed:
                 continue
@@ -470,7 +477,14 @@ class _Planner:
                 # Followed through a copy already nullable: one above may not be.
                 follow.append(StructuralChange("dw_column", copy.id, "nullability", False, True))
             elif not copy.is_nullable or copy.role in KEY_ROLES:
-                self.flag(down_table, copy, "input_nullable", "input is now nullable")
+                source = found[0]
+                kept = "NOT NULL" if not copy.is_nullable else "as a key"
+                self.needs_review(
+                    down_table,
+                    copy,
+                    f"Kept {kept}. Its mapping reads `{source.name}`, which can now be null; "
+                    "check the mapping or allow nulls.",
+                )
         return follow
 
     def removed(self, change: StructuralChange) -> list[StructuralChange]:
@@ -575,12 +589,11 @@ class _Planner:
             self.removed_ids.add(column.id)
             self.unlinked.add(column.id)
 
-    def flag(self, table: DwTableRecord, column: DwColumnRecord, code: str, reason: str) -> None:
-        if ("flag", column.id) in self.columns:
+    def needs_review(self, table: DwTableRecord, column: DwColumnRecord, reason: str) -> None:
+        """List a column that is kept as it is but may need a look; nothing is stored."""
+        if ("needs_review", column.id) in self.columns:
             return
-        self.add_column(
-            "flag", table, column, reason, {"flag": {"code": code, "message": reason.capitalize()}}
-        )
+        self.add_column("needs_review", table, column, reason, {})
 
     def rewrite(self, reader: _Reader, names: Renames) -> None:
         if reader.item is not None and reader.item.action == "unmap":
@@ -783,6 +796,8 @@ def apply_downstream(
     for item in plan.items:
         if item.layer == "kpi":
             continue
+        if item.action == "needs_review":
+            continue  # a note for the person, nothing to apply
         if item.object_type == "dw_column" and item.action in COLUMN_ACTIONS:
             _apply_column(db, user, workspace_id, item, at)
         elif "branch_id" in item.values:
@@ -829,22 +844,13 @@ def _apply_column(
 
         editing_rules(lambda: at)._delete_column(db, user, workspace_id, table, column, at)
         return
-    if item.action == "flag":
-        flag = item.values["flag"]
-        open_codes = {f.get("code") for f in column.review_flags or () if not f.get("reviewed_at")}
-        if flag["code"] in open_codes:
-            return
-        old = {"review_flags": list(column.review_flags or [])}
-        column.review_flags = [*(column.review_flags or []), dict(flag)]
-        new = {"review_flags": list(column.review_flags)}
-    else:
-        fields = {k: v for k, v in item.values.items() if k != "table_id"}
-        old = {f: getattr(column, f) for f in fields}
-        for f, value in fields.items():
-            setattr(column, f, value)
-        if "name" in fields:
-            _rename_default(table, old["name"], fields["name"])
-        new = dict(fields)
+    fields = {k: v for k, v in item.values.items() if k != "table_id"}
+    old = {f: getattr(column, f) for f in fields}
+    for f, value in fields.items():
+        setattr(column, f, value)
+    if "name" in fields:
+        _rename_default(table, old["name"], fields["name"])
+    new = dict(fields)
     column.version += 1
     column.updated_at = at
     db.flush()

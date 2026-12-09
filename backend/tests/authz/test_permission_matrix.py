@@ -959,6 +959,20 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=True),
     ),
     Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact",
+        "Edit KPIs, DW Schema, mappings (what a table rename does downstream)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        json=lambda roles: {"name": "renamed"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact",
+        "Edit KPIs, DW Schema, mappings (what a column edit does downstream)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        json=lambda roles: {"name": "renamed"},
+    ),
+    Row(
         "DELETE",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}",
         "Soft-delete DW tables (an owner confirms the permanent delete)",

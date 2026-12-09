@@ -860,6 +860,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Table Edit Impact
+         * @description What saving a table rename would do at once downstream (editors and owners; read-only):
+         *     the same items as the delete impact, empty when nothing reads the table or the name is
+         *     unchanged.
+         */
+        post: operations["previewDwTableEditImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Column Edit Impact
+         * @description What saving a column's proposed name, type or nullability would do at once downstream
+         *     (editors and owners; read-only), as for a table. Fields left out stay as they are.
+         */
+        post: operations["previewDwColumnEditImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns": {
         parameters: {
             query?: never;
@@ -6556,6 +6599,14 @@ export interface components {
             /** Missing Branch Ids */
             missing_branch_ids: string[];
         };
+        /** ColumnEditImpactRequest */
+        ColumnEditImpactRequest: {
+            /** Name */
+            name?: string | null;
+            data_type?: components["schemas"]["DwDataType"] | null;
+            /** Is Nullable */
+            is_nullable?: boolean | null;
+        };
         /** ColumnEnhancements */
         ColumnEnhancements: {
             /**
@@ -7624,10 +7675,10 @@ export interface components {
             layer: "staging" | "core" | "mart" | "kpi";
             /**
              * Action
-             * @description What it does: `unmap` and `not_linked` for a delete; `add` and `make_not_null` only in Staging, for a Source change.
+             * @description What it does: `unmap` and `not_linked` for a delete; `add` and `make_not_null` only in Staging, for a Source change. `needs_review`: kept as it is, nothing stored; the reason says what to check.
              * @enum {string}
              */
-            action: "add" | "rename" | "retype" | "make_nullable" | "make_not_null" | "rewrite" | "unmap" | "delete" | "flag" | "not_linked" | "repoint";
+            action: "add" | "rename" | "retype" | "make_nullable" | "make_not_null" | "rewrite" | "unmap" | "delete" | "needs_review" | "not_linked" | "repoint";
             /**
              * Object Type
              * @enum {string}
@@ -13974,6 +14025,11 @@ export interface components {
              */
             branch_count: number;
         };
+        /** TableEditImpactRequest */
+        TableEditImpactRequest: {
+            /** Name */
+            name?: string | null;
+        };
         /** TableEnhancements */
         TableEnhancements: {
             /**
@@ -16954,6 +17010,97 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    previewDwTableEditImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableEditImpactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    previewDwColumnEditImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+                dw_column_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ColumnEditImpactRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

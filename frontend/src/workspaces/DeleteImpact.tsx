@@ -1,7 +1,19 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
+
 import { useDwDeleteImpact, type DownstreamItem } from "../api/dwModel";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
 import { cn } from "../lib/utils";
 import { ErrorText, monoClasses } from "./parts";
 
@@ -28,7 +40,7 @@ const ACTIONS: Record<
   retype: { label: "Retype", variant: "info" },
   make_nullable: { label: "Make nullable", variant: "info" },
   make_not_null: { label: "Make NOT NULL", variant: "info" },
-  flag: { label: "Flag", variant: "neutral" },
+  needs_review: { label: "Needs review", variant: "warning" },
   repoint: { label: "Re-point", variant: "info" },
 };
 
@@ -122,7 +134,10 @@ export function ImpactList({
                     key={`${item.action}:${item.object_id}`}
                     className="flex flex-wrap items-center gap-2"
                   >
-                    <Badge variant={action.variant}>{action.label}</Badge>
+                    <Badge variant={action.variant}>
+                      {item.action === "needs_review" && <TriangleAlert aria-hidden />}
+                      {action.label}
+                    </Badge>
                     <span
                       className={cn(
                         item.object_type !== "kpi" && monoClasses,
@@ -140,5 +155,51 @@ export function ImpactList({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * The confirm before a Model edit that reaches downstream (spec §6.10): what saving does at
+ * once, in the same list as the delete confirm. Cancel keeps the form as it was; Save change
+ * saves the edit and everything listed with it.
+ */
+export function EditImpactConfirm({
+  items,
+  pending,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  /** The preview's items; the confirm is open while there are some. */
+  items: DownstreamItem[] | null;
+  pending: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={items !== null} onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="w-[min(600px,calc(100%-2rem))]">
+        <DialogHeader>
+          <DialogTitle>Save this change?</DialogTitle>
+          <DialogDescription className="sr-only">
+            What saving the edit changes downstream
+          </DialogDescription>
+        </DialogHeader>
+        <p className="m-0 text-sm text-muted-foreground">
+          Saving this change also does this at once:
+        </p>
+        <ImpactList items={items ?? []} label="What the edit changes" />
+        {error && <ErrorText>{error}</ErrorText>}
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button type="button">Cancel</Button>
+          </DialogClose>
+          <Button type="button" variant="primary" disabled={pending} onClick={onConfirm}>
+            Save change
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
