@@ -112,7 +112,7 @@ export function ImpactList({
     <div
       aria-label={label}
       className={cn(
-        "flex flex-col gap-3 rounded-lg border border-border bg-surface px-4 py-3",
+        "flex min-h-0 shrink flex-col gap-3 overflow-y-auto rounded-lg border border-border bg-surface px-4 py-3",
         className,
       )}
     >
