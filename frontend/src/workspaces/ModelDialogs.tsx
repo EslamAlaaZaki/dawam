@@ -724,7 +724,7 @@ function ColumnFields({
             name="is_nullable"
             defaultChecked={column?.is_nullable ?? true}
           />
-          Can be empty
+          Nullable
         </label>
       </fieldset>
       <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
