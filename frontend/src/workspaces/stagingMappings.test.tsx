@@ -866,9 +866,6 @@ describe("the Source changes tab", () => {
     expect(
       await screen.findByRole("tab", { name: /Source changess*3/ }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(
-      screen.getByText(/Nothing is applied until you accept/),
-    ).toBeInTheDocument();
     expect(screen.getByText("3 changes")).toBeInTheDocument();
     const removed = await rowOf("stg_cbs_customers.full_name");
     expect(within(removed).getByText("Removed column")).toBeInTheDocument();

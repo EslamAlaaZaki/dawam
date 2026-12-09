@@ -233,12 +233,6 @@ export function SourceChangesTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="m-0 max-w-3xl text-sm text-muted-foreground">
-        What each Source System’s latest Snapshot changed. Nothing is applied
-        until you accept, and Accept also applies what the change reaches in
-        Core, Mart and KPIs: open a row to see exactly what. A newer Snapshot
-        replaces the rows still waiting here.
-      </p>
       {outcome && <OutcomeStrip outcome={outcome} />}
       {decisions.error && !decisions.confirming && !decisions.renaming && (
         <ErrorText>{decisions.error.message}</ErrorText>
