@@ -179,7 +179,7 @@ describe("the AI review page: the latest review", () => {
     ).toHaveTextContent(
       "+4 since the review before. The average of the four areas, each scored by the AI.",
     );
-    expect(screen.getByText(/Advice only: separate from the Checks score/)).toBeInTheDocument();
+    expect(screen.queryByText(/Advice only/)).not.toBeInTheDocument();
 
     expect(within(tile("KPIs")).getByText("58")).toBeInTheDocument();
     expect(within(tile("KPIs")).getByText("2 of 9 KPIs can't be computed.")).toBeInTheDocument();
@@ -197,7 +197,7 @@ describe("the AI review page: the latest review", () => {
     expect(screen.getByText("2 high")).toBeInTheDocument();
     expect(screen.getByText("3 medium")).toBeInTheDocument();
     expect(screen.getByText("1 low")).toBeInTheDocument();
-    expect(screen.getByText(/^6 findings, high first\./)).toBeInTheDocument();
+    expect(screen.queryByText(/findings, high first/)).not.toBeInTheDocument();
     const grain = screen.getByRole("listitem", { name: "Grain mixes returns" });
     expect(within(grain).getByText("High")).toBeInTheDocument();
     expect(within(grain).getByText("Core")).toBeInTheDocument();
@@ -221,7 +221,7 @@ describe("the AI review page: the latest review", () => {
       "KPI can't be computed1",
       "Redundant tables1",
     ]);
-    expect(screen.getByText(/Categories come from the AI/)).toBeInTheDocument();
+    expect(screen.queryByText(/Categories come from the AI/)).not.toBeInTheDocument();
   });
 
   it("filters by area and category, and clears the filters", async () => {

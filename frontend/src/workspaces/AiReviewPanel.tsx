@@ -357,10 +357,6 @@ function ScoreCard({ review, before }: { review: AiReview; before?: AiReview }) 
             ? "The average of the four areas, each scored by the AI."
             : `The average of the ${plural(scored.length, "scored area", "scored areas")}, each scored by the AI.`}
         </p>
-        <p className="text-xs text-subtle-foreground">
-          Advice only: separate from the Checks score. AI scores can move a few points
-          between runs.
-        </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {AREAS.map((a) => {
@@ -530,16 +526,12 @@ function Findings({
                 />
               ))}
             </div>
-            <p className="text-xs text-subtle-foreground sm:ps-17.5">
-              Categories come from the AI, so they differ between reviews. The chips list the
-              ones this review used, most frequent first.
-            </p>
           </div>
-          <p className="text-sm text-muted-foreground tabular-nums">
-            {shown.length === all.length
-              ? `${plural(all.length, "finding", "findings")}, high first. Each one is advice in words; use Explain to ask the Assistant about it.`
-              : `Showing ${shown.length} of ${plural(all.length, "finding", "findings")}, high first.`}
-          </p>
+          {shown.length !== all.length && (
+            <p className="text-sm text-muted-foreground tabular-nums">
+              Showing {shown.length} of {plural(all.length, "finding", "findings")}, high first.
+            </p>
+          )}
           {shown.length > 0 ? (
             <ul
               aria-label="Findings"
