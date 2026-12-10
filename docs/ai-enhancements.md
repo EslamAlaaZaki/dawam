@@ -245,7 +245,7 @@ The real gap today is **discovery**: almost every tool needs ids the model has n
 |---|---|---|
 | No way to list Source Systems | `search_workspace`, `get_profile`, `get_snapshot_diff`, `get_pii_findings`, `get_relationships` all need a `system_id`, which only comes from the page the member is on. On the Workspace home page, "which systems do we have?" can't be answered | `workspace_overview`: Source Systems (name, engine, Connection and Snapshot status), DW Layers with table counts, KPI count, file areas, all with ids and links |
 | No KPI list or search | `get_object(kind="kpi")` needs an id; the Auto-link job reads only KPIs missing links | `search_kpis(query)`, or part of `search_workspace` |
-| No DW catalog search | `search_workspace` covers source objects only; for the DW the model reads a whole Layer via `evaluate_dw` | `search_dw(query, layer?)` for tables and columns |
+| No DW catalog search | `search_workspace` covers source objects only; for the DW the model reads a whole Layer via `get_schema` | `search_dw(query, layer?)` for tables and columns |
 | One search per object family | the model must guess which tool to search with | optionally one `search_workspace(query, kinds?)` across sources, DW, KPIs and documents, instead of the three above |
 
 All of these are read-only, need only `VIEW_WORKSPACE` and no data-sharing level beyond `metadata`, so they're low risk.

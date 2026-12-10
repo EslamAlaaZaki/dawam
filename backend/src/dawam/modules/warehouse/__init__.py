@@ -77,7 +77,7 @@ Public interface. Other modules import only what is re-exported here:
 - ``EvaluationService`` (``review``, ``store``, ``list``, ``get``): the AI review of the whole
   Data Warehouse that the assistant module's ``ai_review`` job reads and stores, validated
   here (spec §6.11, story 122): a score and reason per area (``AREAS``) and findings with a
-  free-text category; ``ai_score`` is the floor of the scored areas' average and its grade.
+  free-text category; the AI score is the floor of the scored areas' average.
 - ``GenerationService`` (``inputs``, ``plan``): the AI generation of the Core and Mart Layers
   behind the DW generation jobs (spec §6.9, story 88): one per Layer (``layer``) or one table
   (``table``). The model names existing objects by short opaque handles; DAWAM issues a
@@ -175,7 +175,7 @@ from .downstream import (
     plan_each_downstream,
 )
 from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
-from .evaluation_service import AREAS, AiEvaluation, AreaScore, EvaluationService, ai_score
+from .evaluation_service import AREAS, AiEvaluation, EvaluationService
 from .generation import (
     DwColumnHandler,
     DwTableHandler,
@@ -275,7 +275,6 @@ __all__ = [
     "AppliedChange",
     "AppliedChanges",
     "AppliedHook",
-    "AreaScore",
     "BrokenBranch",
     "DataWarehouse",
     "DataWarehouseService",
@@ -357,7 +356,6 @@ __all__ = [
     "TargetPlatform",
     "ValidationReport",
     "ValidationService",
-    "ai_score",
     "apply_downstream",
     "clear_kpi_edges",
     "column_layers",

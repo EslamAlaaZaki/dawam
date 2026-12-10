@@ -473,7 +473,7 @@ class AiEvaluationRecord(Base):
     truncated: Mapped[bool]
     """The Data Warehouse had more tables than the AI was shown."""
     job_id: Mapped[uuid.UUID | None]
-    """The ``ai_review`` job that made it; null if that job is gone."""
+    """The ``ai_review`` job that made it (its id only: the job row may since be gone)."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )

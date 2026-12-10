@@ -235,8 +235,8 @@ class AiReviewJobs:
         )
         kpis = [
             {
-                "name": k.name,
-                "formula_text": k.formula_text,
+                "name": redact_text(k.name),
+                "formula_text": redact_text(k.formula_text),
                 "has_formula_sql": bool(k.formula_sql),
                 "links_a_measure": k.link_status == "supported",
             }
@@ -250,8 +250,11 @@ class AiReviewJobs:
         payload = {"layers": review["layers"], "kpis": kpis, "truncated": truncated}
         answer = _ask(gateway, payload)
         ctx.raise_if_cancelled()
+        text = _FENCE.sub("", answer.strip())
+        if not text:
+            raise AiReviewError("The AI gave no answer.")
         try:
-            parsed = json.loads(_FENCE.sub("", answer.strip()) or "{}")
+            parsed = json.loads(text)
         except (ValueError, RecursionError):
             raise AiReviewError("The AI's answer was not valid JSON.") from None
         if not isinstance(parsed, dict):
@@ -279,7 +282,7 @@ def _reason(error: str | None) -> str:
     """A failed run's reason for the page: its first line, redacted and short."""
     text = (error or "").strip()
     line = text.splitlines()[0] if text else ""
-    return redact_text(line, entities=False)[:FAILURE_MAX_LENGTH] or "The AI review failed."
+    return redact_text(line)[:FAILURE_MAX_LENGTH] or "The AI review failed."
 
 
 def _ask(gateway: MeteredGateway, payload: dict[str, Any]) -> str:
@@ -288,7 +291,8 @@ def _ask(gateway: MeteredGateway, payload: dict[str, Any]) -> str:
         Message(
             "user",
             "Review this data warehouse.\n<data>\n"
-            + json.dumps(payload, ensure_ascii=False, default=str)
+            # No tag can close the block early: every "<" in a name or text is escaped.
+            + json.dumps(payload, ensure_ascii=False, default=str).replace("<", "\\u003c")
             + "\n</data>",
         ),
     ]

@@ -12,17 +12,22 @@ from datetime import timedelta
 from dawam.modules.assistant import AI_REVIEW_JOB
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import Reply
-from dawam.modules.warehouse import ai_score
+from dawam.modules.warehouse import evaluation_service
+from dawam.modules.warehouse.evaluation_service import ai_score
 from tests.assistant import test_chat
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_source_tools import payload, use
 from tests.kpis import test_kpi_links
 from tests.kpis.test_kpis import created
 from tests.roles import RoleClients
+from tests.sources import test_extraction
+from tests.sources.test_pii_value_scan import SENTINELS, seeded_system
+from tests.sources.test_profiling import profile_tables
 from tests.workspaces.test_archive_delete import archive
 
 model = test_chat.model  # the assistant's model (a fixture)
 warehouse = test_kpi_links.model  # a Data Warehouse with Core and Mart tables (a fixture)
+scratch_source = test_extraction.scratch_source  # a scratch source database (a fixture)
 
 
 def dw(roles: RoleClients) -> str:
@@ -157,6 +162,59 @@ def test_the_server_validates_what_the_model_answered(
     assert "jane.doe@example.com" not in kept["detail"] and "redacted" in kept["detail"]
 
 
+def test_an_infinite_score_is_dropped(roles: RoleClients, model, warehouse, fake_llm):
+    fake_llm.script(
+        answer(
+            {
+                "core": {"score": float("inf"), "reason": "infinite"},
+                "mart": {"score": float("nan"), "reason": "not a number"},
+            }
+        )
+    )
+
+    assert run(roles).status_code == 202
+
+    [review] = listed(roles)["items"]
+    assert review["area_scores"] == {} and review["score"] is None
+
+
+def test_a_larger_data_warehouse_is_read_in_part_and_marked_truncated(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(evaluation_service, "MAX_REVIEW_TABLES", 1)
+    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    seen = shown(fake_llm)
+    assert seen["truncated"] is True
+    assert sum(len(tables) for tables in seen["layers"].values()) == 1
+    [review] = listed(roles)["items"]
+    assert (review["tables_read"], review["truncated"]) == (1, True)
+
+
+def test_the_model_never_sees_a_sample_or_profile_value(
+    roles: RoleClients, model, warehouse, fake_llm, scratch_source
+):
+    system, tables = seeded_system(roles, scratch_source)
+    profiled = profile_tables(
+        roles, system, list(tables.values()), as_role="owner", keep_top_values=True
+    )
+    assert profiled.status_code == 202, profiled.text
+    staged = roles.client("editor").post(f"{dw(roles)}/staging/generate")
+    assert staged.status_code in (200, 201), staged.text
+    fake_llm.calls.clear()
+    fake_llm.script(answer({"staging": {"score": 80, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    seen = shown(fake_llm)
+    assert seen["layers"]["staging"], "the staging tables over the seeded source are read"
+    text = json.dumps(seen)
+    for value in SENTINELS:
+        assert value not in text, value
+
+
 def test_the_ai_score_is_the_floor_of_the_scored_areas_average():
     assert ai_score([89, 90]) == (89, "B")
     assert ai_score([90, 90, 91]) == (90, "A")
@@ -256,7 +314,31 @@ def test_a_failed_run_after_the_newest_review_is_listed(
     assert len(page["items"]) == 2 and page["last_failure_at"] is None
 
 
+def test_a_blank_answer_fails_the_job_with_a_short_reason(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(Reply(text="  "))
+
+    started = run(roles)
+
+    job = roles.client("editor").get(f"/api/v1/jobs/{started.json()['job_id']}").json()
+    assert job["status"] == "failed"
+    page = listed(roles)
+    assert page["items"] == []
+    assert page["last_failure_reason"] == "The AI gave no answer."
+
+
 # -- the Assistant -------------------------------------------------------------------------
+
+
+def test_evaluate_dw_reports_a_review_already_going(roles: RoleClients, model, warehouse, fake_llm):
+    job_id = queued(roles)
+
+    status, seen = use(roles, fake_llm, "evaluate_dw", as_role="editor")
+
+    assert status == "ok"
+    reply = payload(seen)
+    assert (reply["status"], reply["job_id"]) == ("already_running", job_id)
 
 
 def test_evaluate_dw_starts_the_job(roles: RoleClients, model, warehouse, fake_llm):

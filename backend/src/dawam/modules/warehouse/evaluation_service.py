@@ -90,7 +90,7 @@ def _text(value: Any, limit: int) -> str:
     text = value.strip() if isinstance(value, str) else ""
     if limit <= REASON_MAX_LENGTH:
         text = _SPACES.sub(" ", text)
-    return redact_text(text, entities=False).strip()[:limit]
+    return redact_text(text).strip()[:limit]
 
 
 def _view(record: AiEvaluationRecord) -> AiEvaluation:
@@ -125,7 +125,9 @@ def _area_scores(raw: Any, scorable: set[str]) -> dict[str, dict[str, Any]]:
         if area not in scorable or not isinstance(entry, Mapping):
             continue
         value = entry.get("score")
-        if isinstance(value, bool) or not isinstance(value, int | float) or math.isnan(value):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            continue
+        if not math.isfinite(value):  # JSON allows Infinity and NaN
             continue
         kept[area] = {
             "score": max(0, min(100, round(value))),
@@ -207,7 +209,7 @@ class EvaluationService:
                     "grain": table.grain,
                     "scd_type": table.scd_type,
                     "is_conformed": table.is_conformed,
-                    "description": table.description,
+                    "description": redact_text(table.description),
                     "columns": [
                         {
                             "name": c.name,

@@ -7,13 +7,15 @@ import { describe, expect, it } from "vitest";
 const SRC = join(process.cwd(), "src");
 // The palette lives in theme.css; the generated API types aren't UI.
 const SKIP = new Set(["app/theme.css", "api/schema.d.ts"]);
-// The AI assistant: its panel, its message parts and its entry point; the AI review page's title.
+// The AI assistant: its panel, its message parts and its entry point.
 const ASSISTANT = new Set([
-  "workspaces/AiReviewPanel.tsx",
   "workspaces/AssistantPanel.tsx",
   "workspaces/chatParts.tsx",
   "workspaces/WorkspacePage.tsx",
 ]);
+
+// The AI review page's title carries the ✦ mark, but never the AI gradient.
+const STAR_ONLY = new Set(["workspaces/AiReviewPanel.tsx"]);
 
 const sources = (readdirSync(SRC, { recursive: true }) as string[])
   .map((file) => file.replaceAll("\\", "/"))
@@ -43,7 +45,9 @@ describe("the AI signature", () => {
     "%s uses neither the ✦ mark nor the AI gradient",
     (file) => {
       const source = read(file);
-      expect(source).not.toContain("✦");
+      if (!STAR_ONLY.has(file)) {
+        expect(source).not.toContain("✦");
+      }
       expect(source).not.toMatch(/ai-gradient|gradient\(/);
     },
   );
