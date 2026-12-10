@@ -1,8 +1,8 @@
 # DAWAM
 
-Product spec: `docs/spec.md`. It is large (~130 KB): grep for the relevant heading and read only that section, never the whole file.
+Product spec: `docs/spec.md`. It is large (~160 KB): grep for the relevant heading and read only that section, never the whole file. Read one `###` subsection at a time: `grep -n` its heading, then read just that line range.
 
-AI docs: `docs/ai-architecture.md` (~50 KB, how the AI side works today) and `docs/ai-enhancements.md` (~34 KB, the AI roadmap). Open them only when the task is about the AI side, and then the same way: grep for the heading, read only that section.
+AI docs: `docs/ai-architecture.md` (~105 KB, how the AI side works today) and `docs/ai-enhancements.md` (~34 KB, the AI roadmap). Open them only when the task is about the AI side, and then the same way: grep for the heading, read only that section (one `###` subsection at a time, by line range).
 
 ## Database ERD (permanent rule)
 

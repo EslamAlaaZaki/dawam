@@ -787,129 +787,15 @@ The **data catalog** is the business documentation on Source Objects: table desc
 
 ## 7. Domain Model
 
-Conceptual entities, not the exact columns (the code's `tables.py` per module is authoritative). Enum values and keys that rules depend on are listed.
+The entities and their columns are defined by each module's `tables.py` (and, rendered, by `docs/architecture/database/erd.html`); this section keeps the rules that cut across them.
 
-```
-User(email UNIQUE, display_name, password_hash, system_role[admin|user], is_active, must_change_password,
-     failed_login_count, locked_until, last_failed_login_at, last_login_at)
-Session(user_id, last_seen_at, expires_at, ip, user_agent)
-Invitation(email, token_hash, invited_by, workspace_id?, workspace_role?, expires_at, accepted_at?, revoked_at?)
-PasswordReset(user_id, token_hash, expires_at, used_at)
-SystemSetting(key, value)                         -- registration, allowed domains, SMTP
-LoginLockout(email_key, ...)                      -- emails without an account; key = SHA-256 of the email
-LoginFailure(ip, failed_at)                       -- per-IP rate limit; only its window is kept
-SecurityEvent(seq, actor_id?, event_type, target_type?, target_id?, metadata JSON, ip)
-UserMfa, UserIdentity                             -- backlog (TOTP, OIDC)
-
-Workspace(name, description, domain, status[active|archived])
-WorkspaceMember(workspace_id, user_id, role[owner|editor|viewer])
-ActivityEvent(workspace_id, actor_id, verb, object_type, object_id)
-AuditEntry(workspace_id, actor_id, via[user|ai|regeneration|sync|propagation|import],
-           entity_type, entity_id, old JSON, new JSON)      -- critical entities only (§6.10); never secrets
-Notification(user_id, workspace_id, kind[mention|source_changes|ownership|job|needs_owner|regeneration],
-             ref_type, ref_id, read_at?)
-
--- Lifecycle state of source objects, DW objects and Source Systems:
---   present | source_removed (source objects only; visible, flagged, scored)
---   | out_of_scope (outside the allowed Database Schemas; never queried, never dropped)
---   | deleted (user soft-delete; hidden; permanent only when an owner confirms)
-SourceSystem(workspace_id, name, code UNIQUE(workspace_id, code), description, business_owner,
-             technical_owner, status[present|deleted])
-Connection(source_system_id UNIQUE, engine, host, port, database, username, secret_encrypted,
-           options JSON, allowed_schemas[], last_tested_at)
-Job(workspace_id, type, status, progress, params JSON, log TEXT, created_by)
-
--- Stable source identities: carry enhancements, mappings, PII and relationships.
-SrcDbSchema(source_system_id, name, status)
-SrcTable(db_schema_id, name, kind[table|view], current_definition JSON,
-         classification?[master|transactional|reference|log|landing], scd_hint?, description?, tags[],
-         is_sensitive, include_view_in_staging, ai_fields[], placeholder_no?, status, version)
-SrcColumn(table_id, name, current_definition JSON, description?, tags[], is_sensitive, ai_fields[],
-          pii_category?, pii_added_by?, pii_added_at?, placeholder_no?, status, version)
-                                                  -- ai_fields: data catalog fields an accepted AI
-                                                  -- suggestion wrote, unchanged since (§6.19)
-SrcRoutine(db_schema_id, name, kind[procedure|function], status)
-
--- Immutable Snapshot contents: one frozen row per object per Snapshot.
-Snapshot(source_system_id, origin[connection|import], job_id, taken_at, is_latest)
-SnapshotTable / SnapshotColumn / SnapshotConstraint(type[pk|fk|unique]) / SnapshotIndex / SnapshotRoutine
-DefinitionText(hash PK, text)                     -- view and routine text stored once per content hash
-RenameCandidate(snapshot_id, object_type[db_schema|table|column], old_object_id, new_name, confidence,
-                status[suggested|confirmed|rejected])
-ColumnProfile(src_column_id, job_id, row_count, null_pct, distinct_count, min, max, avg_len, max_len,
-              top_values JSON?, patterns[], profiled_at)
-Relationship(from_column_id, to_column_id, origin[declared|inferred|routine|ai|manual],
-             confidence (null for manual), evidence JSON, status[suggested|accepted|rejected], version)
-CatalogSuggestion(source_system_id, src_table_id, src_column_id?, field[description|classification|scd_hint],
-                  value, edited_value?, status[pending|accepted|rejected|expired], job_id?, decided_by?, decided_at?)
-SourceLink(source_system_id, kind[repo|jira|confluence|other], title, url, note)
-FileObjectLink(file_id, object_type[table|column], object_id)
-
-DataWarehouse(workspace_id UNIQUE, target_platform[postgresql|sqlserver|oracle|snowflake|bigquery],
-              layer_physical_schemas JSON, naming_rules JSON, date_dim_settings JSON, set_up_at)
-DwTable(data_warehouse_id, layer[staging|core|mart], name, kind[staging|fact|dimension|bridge|generated|other],
-        src_table_id?, fact_type?, grain?, is_aggregate, scd_type?, is_conformed, unknown_member JSON?,
-        description, generation_key?, generated JSON?, edited_fields[], is_pii_influenced, name_flagged,
-        status, version)
-DwColumn(table_id, name, ordinal, data_type JSON,          -- neutral type {type, length, precision, scale}
-         is_nullable, role[sk|nk|fk|measure|attribute|degenerate_dimension|audit|
-                           scd_valid_from|scd_valid_to|scd_current_flag|row_hash],
-         additivity?, scd_type_override?, references_table_id?, role_name?, description, semantic_type?,
-         is_pii_derived, is_pseudonymised, pii_note?, generation_key?, generated JSON?, edited_fields[],
-         name_flagged, type_flagged, status, version)
-                                                  -- generated = last generated value per field;
-                                                  -- edited_fields = fields the user overrode (§6.9)
-StagingSourceChange(data_warehouse_id, source_system_id, snapshot_id,
-                    kind[new_table|new_column|removed_table|removed_column|retyped|now_nullable|
-                         now_not_null|renamed], status[waiting|rejected], ...)
-                                                  -- Staging > Mappings > Source changes (§6.7): accepted rows
-                                                  -- are deleted; a newer Snapshot replaces the rest
-DwIndex(table_id, columns[ordered DwColumn ids], generation_key?, generated JSON?, edited_fields[], version)
-                                                  -- non-unique; name derived (§6.9)
-Kpi(workspace_id, source_system_id?, name, definition, formula_text, formula_sql?, unit, aggregation, owner,
-    refresh_frequency, targets JSON, rationale?, origin[user|ai|rule], feasibility?, version)
-                                                  -- source_system_id null = Data Warehouse KPI;
-                                                  -- formula_sql always targets the DW Schema
-KpiLink(kpi_id, dw_column_id); DismissedKpiSuggestion(data_warehouse_id, suggestion_key)
-TableMapping(dw_table_id, integration_rule?, match_keys[], notes, generated JSON?, edited_fields[], version)
-MappingBranch(table_mapping_id, ordinal, name, driving_input, joins, filters, group_by?, having?,
-              generated JSON?, edited_fields[], version)   -- branches combine with UNION ALL; SQL in target dialect
-ColumnMapping(branch_id?, dw_column_id, mapping_type[direct|hashed|derived|constant|lookup|system|
-              not_in_branch|unmapped], rule_text, sql_expression, lookup JSON?, validation JSON,
-              generated JSON?, edited_fields[], version)
-                                                  -- branch_id null = table-level (system columns);
-                                                  -- lookup = {nk_inputs, as_of_input?, unknown_key};
-                                                  -- dimension comes from DwColumn.references_table_id
-MappingSuggestion(data_warehouse_id, layer, kind[branch|mapping|rule|change], table_id, branch_name?,
-                  column_name?, payload JSON, base_values JSON?, depends_on[], job_id?)    -- §6.9
-SkippedAction(workspace_id, source[dw_generation|mapping|auto_link], layer[core|mart|kpi], action, target,
-              reason, dismissed_at?)              -- the latest run's skipped actions (§6.9, §6.13)
-LineageEdge(kind[value|uses|lookup|kpi], from_type[src_column|dw_column], from_id,
-            to_type[dw_column|dw_table|branch|kpi], to_id, mapping_id?)     -- derived from SQL on every save (§6.14)
-Comment(workspace_id, object_type, object_id, parent_id?, author_id, body, resolved_at?)
-ScoreRun(data_warehouse_id, score, grade, per_layer JSON); ScoreCheckResult (latest run only);
-DisabledCheck(data_warehouse_id, check_code, reason, disabled_by); AiEvaluation(layer, findings JSON)
-
-PiiRule(workspace_id?, name, category, name_keywords[], value_regex?, validator?, enabled)  -- null = built-in
-PiiFinding(src_column_id, rule_id, category, confidence, evidence JSON, source[name|value],
-           status[suggested|accepted|rejected], confidence_at_rejection?, removed, reviewed_by?, reviewed_at?)
-                                                  -- protected column = is_sensitive OR finding in {suggested, accepted}
-
-WorkspaceFile(workspace_id, owner_kind[source_system|data_warehouse], owner_id, path, kind[generated|uploaded],
-              mime, storage_key, size, extracted_text?, text_status[none|extracted|no_text_found])
-LlmProvider(name, adapter, base_url?, api_key_encrypted?, extra_config JSON, is_internal, enabled)
-LlmModel(provider_id, model_name, kind[chat|embedding], supports_tools, supports_streaming,
-         supports_json_schema, context_window, embedding_dim?, enabled)   -- roles any combination, may be empty
-AiBudget(scope[installation|workspace], workspace_id?, monthly_token_limit)
-WorkspaceAiSettings(workspace_id, data_level[metadata|profiles|documents|samples], internal_providers_only)
-WorkspaceModel(workspace_id, model_id, role[agent|light|embedding], is_default)   -- one default per role
-DocumentChunk(file_id, ordinal, text, tsv, embedding vector?)
-DocumentEmbeddingRebuild(workspace_id, rebuild_id)   -- while it exists, search matches text only (ADR 0006)
-Conversation(workspace_id, user_id, title, shared_with_workspace, last_model_id?)
-Message(conversation_id, role[user|assistant|tool], sender_user_id?, model_id?, content JSON)
-                                                  -- tool results never contain raw query values
-AssistantRun(message_id, tool_calls JSON, source_queries JSON, input_tokens, output_tokens, duration_ms, status)
-```
+- **Accounts and access:** `User` (`system_role` admin|user, `must_change_password`, lockout fields), `Session`, `Invitation`, `PasswordReset`, `SystemSetting`, `LoginLockout` (emails without an account, keyed by SHA-256 of the email), `LoginFailure` (per-IP window), `SecurityEvent`; `Workspace` (active|archived), `WorkspaceMember` (owner|editor|viewer), `ActivityEvent`, `AuditEntry` (`via` user|ai|regeneration|sync|propagation|import; critical entities only, never secrets), `Notification` (mention|source_changes|ownership|job|needs_owner|regeneration). MFA and OIDC tables are backlog.
+- **Lifecycle state** of source objects, DW objects and Source Systems: `present`; `source_removed` (source objects only: gone from the source, visible, flagged, scored); `out_of_scope` (outside the allowed Database Schemas: never queried, never dropped); `deleted` (user soft-delete: hidden, permanent only when an owner confirms).
+- **Source side:** `SourceSystem` (`code` unique per Workspace), `Connection` (one per system), `Job`; stable identities `SrcDbSchema`, `SrcTable` (classification master|transactional|reference|log|landing, `scd_hint`, `is_sensitive`, `include_view_in_staging`, `ai_fields`, `placeholder_no`), `SrcColumn` (also `pii_category`), `SrcRoutine`; immutable `Snapshot` (`origin` connection|import) with `SnapshotTable/Column/Constraint/Index/Routine`, `DefinitionText` (once per content hash), `RenameCandidate`, `ColumnProfile`; `Relationship` (`origin` declared|inferred|routine|ai|manual, `confidence` null for manual, `status` suggested|accepted|rejected), `CatalogSuggestion` (field description|classification|scd_hint; status pending|accepted|rejected|expired), `SourceLink`, `FileObjectLink`.
+- **Warehouse side:** `DataWarehouse` (one per Workspace; target platform, Layer schemas, naming rules, date-dimension settings), `DwTable` (layer, `kind` staging|fact|dimension|bridge|generated|other, fact type, grain, `is_aggregate`, SCD type, `is_conformed`, `generation_key`, `generated`, `edited_fields`, `is_pii_influenced`, `name_flagged`), `DwColumn` (neutral `data_type` {type, length, precision, scale}; `role` sk|nk|fk|measure|attribute|degenerate_dimension|audit|scd_valid_from|scd_valid_to|scd_current_flag|row_hash; additivity, `references_table_id`, `role_name`, PII flags, flags and provenance as on tables), `DwIndex`, `StagingSourceChange` (kind new_table|new_column|removed_table|removed_column|retyped|now_nullable|now_not_null|renamed; status waiting|rejected; accepted rows are deleted and a newer Snapshot replaces the rest), `TableMapping`, `MappingBranch`, `ColumnMapping` (`mapping_type` direct|hashed|derived|constant|lookup|system|not_in_branch|unmapped; `lookup` = {nk_inputs, as_of_input?, unknown_key}; branch null = table-level), `MappingSuggestion`, `SkippedAction`, `LineageEdge` (kind value|uses|lookup|kpi; derived from the SQL on every save), `Comment`, `ScoreRun`, `ScoreCheckResult` (latest run only), `DisabledCheck`, `AiEvaluation`.
+- **KPIs:** `Kpi` (`source_system_id` null = Data Warehouse KPI; `formula_sql` always targets the DW Schema; `origin` user|ai|rule), `KpiLink`, `DismissedKpiSuggestion`, the link suggestions of §6.13.
+- **PII:** `PiiRule` (workspace null = built-in), `PiiFinding` (source name|value, status suggested|accepted|rejected, `confidence_at_rejection`). A protected column is `is_sensitive` or has a finding suggested or accepted.
+- **Files and AI:** `WorkspaceFile` (owner source_system|data_warehouse; kind generated|uploaded; `text_status` none|extracted|no_text_found), `DocumentChunk`, `DocumentEmbeddingRebuild` (while it exists, search matches text only, ADR 0006), `LlmProvider`, `LlmModel` (roles any combination, may be empty), `AiBudget`, `WorkspaceAiSettings` (data level metadata|profiles|documents|samples, internal-only), `WorkspaceModel` (role agent|light|embedding, one default per role), `Conversation`, `Message` (tool results never contain raw query values), `AssistantRun`.
 
 **Source identity vs Snapshots.** `SrcDbSchema`, `SrcTable`, `SrcColumn` and `SrcRoutine` are stable identities per Source System; they carry descriptions, tags, classifications, PII, relationships and mappings. Each Snapshot stores immutable `Snapshot*` rows pointing at those identities, so any two Snapshots can be diffed. On re-extraction or re-import, objects match identities by exact name first, then case-insensitively only when unambiguous and the engine folds case (so PostgreSQL's `"Customer"` and `customer` stay two objects), or by a confirmed rename or manual merge. A type change updates the identity's current definition. Objects missing from the new Snapshot become `source_removed`; objects outside the allowed Database Schemas become `out_of_scope`; neither is deleted automatically. Mappings therefore never break because of a type change or a confirmed rename.
 
