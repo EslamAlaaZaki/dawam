@@ -6,8 +6,8 @@ it in), named ``stg_<system code>_<database schema>_<table>``, with the source's
 the target platform's types plus the audit columns, and a ``direct`` mapping (and lineage
 edge) from every source column to its staging column.
 
-Generation only adds: a Source Table that already has a Staging Table is left alone
-(syncing changes of a later Snapshot is a Change Set, see ``staging_sync``). Nothing
+Generation only adds: a Source Table that already has a Staging Table is left alone (what a
+later Snapshot changes waits in Source changes, see ``source_changes``). Nothing
 remembers a deleted Staging Table: once it is gone for good, generation stages its Source
 Table again. Every method authorizes through the workspaces policy first. The
 batch is audited and recorded in the activity feed once.
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -26,8 +25,6 @@ from sqlalchemy.orm import Session
 from dawam.modules.activity import record_activity
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
-from dawam.modules.changesets import ChangeSetDetail, ChangeSetService
-from dawam.modules.notifications import NotificationService
 from dawam.modules.sources import StagingSourceService, StagingSystem, accepted_pii_column_ids
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
@@ -37,10 +34,8 @@ from .platforms import TargetPlatform
 from .service import NamingRules
 from .staging_naming import needs_placeholder
 from .staging_rows import StagingFlag, build_staging, write_rows
-from .staging_sync import plan_drop_removed, plan_sync
 from .tables import (
     DataWarehouseRecord,
-    DwColumnRecord,
     DwTableRecord,
 )
 
@@ -62,11 +57,7 @@ class StagingService:
         workspaces: WorkspaceService,
         clock: Clock,
         sources: StagingSourceService | None = None,
-        change_sets: ChangeSetService | None = None,
-        notifications: NotificationService | None = None,
     ) -> None:
-        self._change_sets = change_sets
-        self._notifications = notifications or NotificationService(engine, clock=clock)
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
@@ -126,147 +117,6 @@ class StagingService:
                 "Staging was generated at the same time by someone else. Try again.",
             ) from None
         return result
-
-    def sync(
-        self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID
-    ) -> ChangeSetDetail | None:
-        """Propose the staging changes the Source System's latest Snapshot calls for, as a
-        ``sync`` Change Set (owners and editors; spec §6.7). It replaces a pending sync of
-        the same Source System, touches nothing until confirmed, and alerts the owners and
-        editors. ``None`` when staging is already in line (or the Data Warehouse is not set up).
-        404 ``not_found`` for another Workspace's Source System."""
-        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
-        found = self._sources.read(workspace_id, system_id=system_id, include_removed=True)
-        if not found:
-            raise ApiError(404, "not_found", "Source System not found.")
-        with Session(self._engine) as db:
-            warehouse = db.scalars(
-                sa.select(DataWarehouseRecord).where(
-                    DataWarehouseRecord.workspace_id == workspace_id
-                )
-            ).first()
-            if warehouse is None:
-                return None
-            db.expunge(warehouse)
-        system = self._with_placeholders(workspace_id, system_id, warehouse, found[0])
-        with Session(self._engine) as db:
-            taken = {
-                n.lower()
-                for n in db.scalars(
-                    sa.select(DwTableRecord.name).where(
-                        DwTableRecord.data_warehouse_id == warehouse.id,
-                        DwTableRecord.layer == "staging",
-                    )
-                )
-            }
-            items = plan_sync(
-                db, warehouse=warehouse, system=system, taken=taken, now=self._clock()
-            )
-        if not items:
-            return None
-        detail = self._propose(
-            user,
-            workspace_id,
-            origin="sync",
-            scope={"source_system_id": str(system_id)},
-            title=f"Sync staging with {system.code}",
-            items=items,
-        )
-        creates = sum(1 for i in items if i.operation == "create")
-        self._notifications.notify(
-            self._workspaces.reviewer_ids(workspace_id),
-            kind="sync_alert",
-            message=(
-                f"A new Snapshot of {system.code} changes staging: {len(items)} proposed "
-                f"change(s), {creates} new. Review the sync Change Set."
-            ),
-            workspace_id=workspace_id,
-            ref_type="change_set",
-            ref_id=detail.change_set.id,
-        )
-        return detail
-
-    def drop_removed(self, user: User, workspace_id: uuid.UUID) -> ChangeSetDetail | None:
-        """Propose deleting the ``source_removed`` staging tables and columns nothing
-        downstream reads, as a Change Set whose items only an owner can accept (owners and
-        editors may propose it). ``None`` when there is nothing to drop. 404 ``not_set_up``
-        before the Data Warehouse exists."""
-        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
-        with Session(self._engine) as db:
-            warehouse = db.scalars(
-                sa.select(DataWarehouseRecord).where(
-                    DataWarehouseRecord.workspace_id == workspace_id
-                )
-            ).first()
-            if warehouse is None:
-                raise ApiError(404, "not_set_up", "The Data Warehouse has not been set up yet.")
-            items = plan_drop_removed(db, warehouse)
-        if not items:
-            return None
-        return self._propose(
-            user,
-            workspace_id,
-            origin="sync",
-            scope={"kind": "drop_removed"},
-            title="Drop removed staging objects",
-            items=items,
-        )
-
-    def _propose(self, user: User, workspace_id: uuid.UUID, **proposal: Any) -> ChangeSetDetail:
-        if self._change_sets is None:  # pragma: no cover - a programming error
-            raise RuntimeError("StagingService needs a ChangeSetService to propose")
-        return self._change_sets.propose(user, workspace_id, **proposal)
-
-    def _with_placeholders(
-        self,
-        workspace_id: uuid.UUID,
-        system_id: uuid.UUID,
-        warehouse: DataWarehouseRecord,
-        system: StagingSystem,
-    ) -> StagingSystem:
-        """``system`` with placeholder numbers given to the non-Latin names it will stage."""
-        with Session(self._engine) as db:
-            staged = set(
-                db.scalars(
-                    sa.select(DwTableRecord.source_table_id).where(
-                        DwTableRecord.data_warehouse_id == warehouse.id,
-                        DwTableRecord.layer == "staging",
-                        DwTableRecord.source_table_id.is_not(None),
-                    )
-                )
-            )
-            staged_columns = set(
-                db.scalars(
-                    sa.select(DwColumnRecord.source_column_id)
-                    .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-                    .where(
-                        DwTableRecord.data_warehouse_id == warehouse.id,
-                        DwColumnRecord.source_column_id.is_not(None),
-                    )
-                )
-            )
-        tables = [
-            t.id
-            for t in system.tables
-            if t.status == "present"
-            and t.id not in staged
-            and t.placeholder_no is None
-            and needs_placeholder(t.name)
-        ]
-        columns = [
-            c.id
-            for t in system.tables
-            if t.status == "present"
-            for c in t.columns
-            if c.status == "present"
-            and c.id not in staged_columns
-            and c.placeholder_no is None
-            and needs_placeholder(c.name)
-        ]
-        if not tables and not columns:
-            return system
-        self._sources.assign_placeholders(workspace_id, tables=tables, columns=columns)
-        return self._sources.read(workspace_id, system_id=system_id, include_removed=True)[0]
 
     def _read(
         self, workspace_id: uuid.UUID, staged: set[uuid.UUID]

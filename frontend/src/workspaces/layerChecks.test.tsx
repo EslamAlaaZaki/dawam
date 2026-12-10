@@ -486,7 +486,7 @@ describe("the results", () => {
     expect(params().get("column")).toBeNull();
   });
 
-  it("offers Fix impacts for a check propagation fixes", async () => {
+  it("opens Mappings for a mapping that reads a removed column", async () => {
     const failed = [
       failure(
         "no_source_removed_inputs",
@@ -510,7 +510,7 @@ describe("the results", () => {
       name: "No mapping reads a column removed from the source",
     });
     expect(
-      within(row).getByRole("button", { name: "Fix impacts" }),
+      within(row).getByRole("button", { name: "Edit in Mappings" }),
     ).toBeInTheDocument();
   });
 

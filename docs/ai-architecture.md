@@ -606,7 +606,7 @@ Change Set statuses (`changesets/tables.py`): `pending`, `applied`, `partially_a
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: AI write tool, sync, import or propagation
+    [*] --> pending: AI write tool (sync, import and propagation are history only)
     pending --> applied: every item accepted
     pending --> partially_applied: some items accepted, others rejected or stale
     pending --> rejected: all rejected, or the Workspace was archived

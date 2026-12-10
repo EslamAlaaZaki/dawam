@@ -161,7 +161,7 @@ def test_an_unresolved_error_caps_the_grade_at_c():
 
 def test_a_layer_with_no_tables_is_not_scored_and_staging_is_apart():
     customers = dim()
-    staging = table("stg_erp_dbo_orders", "staging", layer="staging", status="source_removed")
+    staging = table("stg_erp_dbo_orders", "staging", layer="staging", removal_waiting=True)
     report = run(customers, fact(customers), staging)
     assert report.layer("mart").score is None
     assert report.layer("mart").grade is None
@@ -709,7 +709,7 @@ def test_a_table_with_nothing_mapped_is_not_scored_on_its_inputs():
 
 
 def test_no_mapping_reads_a_source_removed_column():
-    orders = _staging(columns=(col("amount"), col("discount", status="source_removed")))
+    orders = _staging(columns=(col("amount"), col("discount", removal_waiting=True)))
     ok = _mapped("stg_erp_dbo_orders.amount")
     stale = _mapped("stg_erp_dbo_orders.amount - stg_erp_dbo_orders.discount", name="fact_stale")
     report = run(orders, ok, stale)
@@ -718,10 +718,10 @@ def test_no_mapping_reads_a_source_removed_column():
     assert not failed.passed and failed.severity == "error"
 
 
-def test_a_source_removed_staging_object_is_a_warning():
+def test_a_staging_object_whose_removal_waits_is_a_warning():
     kept = _staging()
-    column_gone = _staging("stg_erp_dbo_lines", columns=(col("qty", status="source_removed"),))
-    table_gone = _staging("stg_erp_dbo_old", status="source_removed")
+    column_gone = _staging("stg_erp_dbo_lines", columns=(col("qty", removal_waiting=True),))
+    table_gone = _staging("stg_erp_dbo_old", removal_waiting=True)
     report = run(kept, column_gone, table_gone)
     assert result(report, "no_source_removed_inputs", name="stg_erp_dbo_orders").passed
     for name in ("stg_erp_dbo_lines", "stg_erp_dbo_old"):
@@ -820,7 +820,7 @@ def test_a_staging_type_that_cannot_hold_the_source_is_an_error_and_a_narrow_one
 
 
 def test_staging_is_scored_only_on_naming_and_traceability():
-    report = run(_staging(), _staging("stg_erp_dbo_lines", status="source_removed"))
+    report = run(_staging(), _staging("stg_erp_dbo_lines", removal_waiting=True))
     staging = [f for f in report.findings if f.layer == "staging"]
     assert staging
     categories = {product_registry.spec(f.code).category for f in staging}

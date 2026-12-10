@@ -1,25 +1,33 @@
 """``/api/v1/workspaces/{id}/data-warehouse/staging``: generate the Staging Layer (spec §6.7),
-and hash an accepted PII column in its staging mapping (spec §6.12, story 138).
+take or refuse the Source changes a new Snapshot lists, and hash an accepted PII column in
+its staging mapping (spec §6.12, story 138).
 
-Handlers only translate HTTP to ``StagingService`` and ``PiiHashingService`` calls; the
-services authorize every call through the workspaces policy, so no handler looks at roles.
+Handlers only translate HTTP to ``StagingService``, ``SourceChangesService`` and
+``PiiHashingService`` calls; the services authorize every call through the workspaces
+policy, so no handler looks at roles.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from dawam.modules.auth import CurrentUser
-from dawam.modules.changesets import ChangeSetDetail, ChangeSetService, ObjectHandlers
-from dawam.modules.notifications import NotificationService
 from dawam.modules.workspaces import WorkspaceService
 
-from .model_api import ColumnRole, DwDataType, NamingViolation, ReviewFlag
+from .model_api import (
+    ColumnRole,
+    DownstreamItemOut,
+    DwDataType,
+    NamingViolation,
+    ReviewFlag,
+)
 from .pii_hashing import PiiHashingService
+from .source_changes import SourceChangesService
 from .staging_mappings import StagingMappingsService
 from .staging_service import StagingService
 
@@ -31,21 +39,8 @@ router = APIRouter(
 def staging_service(request: Request) -> StagingService:
     state = request.app.state
     clock = state.services.clock
-    workspaces = WorkspaceService(state.engine, clock=clock)
-    notifications = NotificationService(state.engine, clock=clock)
     return StagingService(
-        state.engine,
-        workspaces=workspaces,
-        clock=clock,
-        notifications=notifications,
-        change_sets=ChangeSetService(
-            state.engine,
-            workspaces=workspaces,
-            handlers=getattr(state, "change_set_handlers", None) or ObjectHandlers(),
-            notifications=notifications,
-            clock=clock,
-            conversations=getattr(state, "readable_conversations", None),
-        ),
+        state.engine, workspaces=WorkspaceService(state.engine, clock=clock), clock=clock
     )
 
 
@@ -98,61 +93,18 @@ class StagingResult(BaseModel):
 
 @router.post("/generate", operation_id="generateStaging")
 def generate_staging(
-    workspace_id: uuid.UUID, user: CurrentUser, staging: StagingServiceDep
+    workspace_id: uuid.UUID, user: CurrentUser, staging: StagingServiceDep, request: Request
 ) -> StagingResult:
     """Generate the Staging Layer from the Source Schema (owners and editors; software,
     no AI): one Staging Table per source base table (and per view opted in), named
     `stg_<system code>_<database schema>_<table>`, with translated column types, the audit
     columns, and `direct` mappings and lineage from the source. Names and types that needed
     a placeholder, a hash suffix or a lossy translation are flagged for review. Running it
-    again adds only what is new. 404 `not_set_up` before the Data Warehouse is set up."""
-    return StagingResult.model_validate(staging.generate(user, workspace_id))
-
-
-class ProposedChangeSet(BaseModel):
-    change_set_id: uuid.UUID | None = Field(
-        description="The pending Change Set, to review at `/change-sets/{id}`; null when there "
-        "is nothing to change."
-    )
-    items: int = Field(description="How many changes it proposes.")
-    conflicts: int = Field(description="Items that would overwrite a field a user overrode.")
-
-
-def _proposed(detail: ChangeSetDetail | None) -> ProposedChangeSet:
-    if detail is None:
-        return ProposedChangeSet(change_set_id=None, items=0, conflicts=0)
-    return ProposedChangeSet(
-        change_set_id=detail.change_set.id,
-        items=len(detail.items),
-        conflicts=sum(1 for i in detail.items if i.is_conflict),
-    )
-
-
-class SyncRequest(BaseModel):
-    source_system_id: uuid.UUID
-
-
-@router.post("/sync", operation_id="syncStaging")
-def sync_staging(
-    workspace_id: uuid.UUID, body: SyncRequest, user: CurrentUser, staging: StagingServiceDep
-) -> ProposedChangeSet:
-    """Propose a **sync** Change Set for one Source System from its latest Snapshot (owners
-    and editors). It also runs by itself after every new Snapshot. Staging only: new tables
-    and columns are created, changed columns updated, tables and columns dropped in the source
-    kept and flagged `source_removed`. Tables an editor deleted are not proposed again, and a
-    field a user overrode is a conflict item. Nothing changes until the Change Set is
-    accepted; it replaces a pending sync of the same Source System. 404 `not_found`."""
-    return _proposed(staging.sync(user, workspace_id, body.source_system_id))
-
-
-@router.post("/drop-removed", operation_id="dropRemovedStaging")
-def drop_removed_staging(
-    workspace_id: uuid.UUID, user: CurrentUser, staging: StagingServiceDep
-) -> ProposedChangeSet:
-    """Propose a **drop removed** Change Set (owners and editors may ask; only an owner can
-    accept its items): delete the `source_removed` staging tables and columns that no mapping
-    reads. 404 `not_set_up` before the Data Warehouse is set up."""
-    return _proposed(staging.drop_removed(user, workspace_id))
+    again adds only what is new. Source changes rows it makes obsolete (a New table it just
+    created) are listed again. 404 `not_set_up` before the Data Warehouse is set up."""
+    result = StagingResult.model_validate(staging.generate(user, workspace_id))
+    source_changes_service(request).refresh_stale(workspace_id)
+    return result
 
 
 class StagingColumnMappingRequest(BaseModel):
@@ -222,7 +174,6 @@ class StagingMappingListColumn(BaseModel):
     data_type: DwDataType
     is_system: bool = Field(description="An audit column: DAWAM's, with no source column.")
     role: ColumnRole
-    status: Literal["present", "source_removed"]
     review_flags: list[ReviewFlag]
     mapping_type: Literal["direct", "hashed", "system"] = Field(
         description="`system` for an audit column."
@@ -257,7 +208,6 @@ class StagingMappingListTable(BaseModel):
 
     table_id: uuid.UUID
     table_name: str
-    status: Literal["present", "source_removed"]
     review_flags: list[ReviewFlag]
     system_id: uuid.UUID | None = Field(description="The Source System; null if it is gone.")
     system_name: str | None
@@ -282,7 +232,7 @@ class StagingMappingTotals(BaseModel):
     audit: int
     to_review: int = Field(
         description="Columns with an unresolved review flag (editing the flagged field "
-        "resolves it), a naming violation, or `source_removed`, plus tables with a naming "
+        "resolves it) or a naming violation, plus tables with a naming "
         "violation."
     )
     pii: int = Field(description="Columns whose source column is accepted PII.")
@@ -304,6 +254,183 @@ def list_staging_mappings(
 ) -> StagingMappingList:
     """Every Staging Table with its columns, each column's mapping (`direct`, `hashed`, or
     `system` for an audit column), the source column it reads (name and data type), review
-    flags and status, plus totals for the Layer (any member). Empty before the Data Warehouse
+    and review flags, plus totals for the Layer (any member). Empty before the Data Warehouse
     is set up."""
     return StagingMappingList.model_validate(mappings.read(user, workspace_id))
+
+
+def source_changes_service(request: Request) -> SourceChangesService:
+    state = request.app.state
+    clock = state.services.clock
+    return SourceChangesService(
+        state.engine,
+        workspaces=WorkspaceService(state.engine, clock=clock),
+        clock=clock,
+        downstream=getattr(state, "downstream", None),
+    )
+
+
+SourceChangesServiceDep = Annotated[SourceChangesService, Depends(source_changes_service)]
+
+SourceChangeKind = Literal[
+    "new_table",
+    "new_column",
+    "removed_table",
+    "removed_column",
+    "retyped",
+    "now_nullable",
+    "now_not_null",
+    "renamed",
+]
+
+
+class SourceChangeReach(BaseModel):
+    core: int
+    mart: int
+    kpi: int
+
+
+class SourceChange(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    source_system_id: uuid.UUID
+    system_name: str
+    system_code: str
+    snapshot_id: uuid.UUID = Field(description="The Snapshot that listed it: the latest one.")
+    snapshot_taken_at: datetime
+    kind: SourceChangeKind = Field(
+        description="`renamed` is a column whose source column, or a table whose source "
+        "table, was renamed (a rename confirmed on the Source schema); a table's has no "
+        "column ids."
+    )
+    object_label: str = Field(description="The Staging object: `table` or `table.column`.")
+    before: str | None = Field(description="What Staging has now; null for an addition.")
+    after: str | None = Field(description="What the source has now; null for a removal.")
+    source_table_id: uuid.UUID
+    source_schema: str = Field(
+        description="The source table's database schema: a removed table can be marked as "
+        "renamed to a new table of the same Source System and schema."
+    )
+    source_column_id: uuid.UUID | None
+    dw_table_id: uuid.UUID | None = Field(description="The Staging Table; null for a new one.")
+    dw_column_id: uuid.UUID | None
+    reaches: SourceChangeReach = Field(
+        description="What the list's Reaches column counts: the Core and Mart objects and "
+        "the KPIs that accepting the row changes, from the same plan as opening the row."
+    )
+
+
+class SourceChangeList(BaseModel):
+    items: list[SourceChange] = Field(
+        description="The rows waiting, by Source System, in the source's order."
+    )
+
+
+MAX_CHANGE_IDS = 5000
+"""How many rows one request may name (impact, accept, reject)."""
+
+
+class SourceChangeIds(BaseModel):
+    change_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_CHANGE_IDS)
+
+
+class SourceChangeDecision(BaseModel):
+    decided: int = Field(description="How many rows were accepted or rejected.")
+
+
+class SourceChangeImpact(BaseModel):
+    items: list[DownstreamItemOut] = Field(
+        description="By Layer, upstream first: the rows' own change in Staging, then what it "
+        "reaches in Core, Mart and the KPIs."
+    )
+
+
+class MarkRenameRequest(BaseModel):
+    new_change_id: uuid.UUID = Field(
+        description="The New column row of the same table that is the removed column's new name."
+    )
+
+
+@router.get("/source-changes", operation_id="listSourceChanges")
+def list_source_changes(
+    workspace_id: uuid.UUID, user: CurrentUser, changes: SourceChangesServiceDep
+) -> SourceChangeList:
+    """What each Source System's latest Snapshot changed that Staging has not taken yet
+    (any member). A new Snapshot never changes Staging by itself: it lists its changes here,
+    replacing that system's rows still waiting."""
+    return SourceChangeList(
+        items=[SourceChange.model_validate(c) for c in changes.list_changes(user, workspace_id)]
+    )
+
+
+@router.post("/source-changes/impact", operation_id="getSourceChangesImpact")
+def source_changes_impact(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    changes: SourceChangesServiceDep,
+    body: SourceChangeIds,
+) -> SourceChangeImpact:
+    """What accepting the rows does, by Layer (any member; nothing changes): in Staging, and
+    what it reaches in Core, Mart and the KPIs, computed now from the model as it is. Never
+    stored, so it is what Accept does. A POST so a large selection fits. 404 `not_found` for
+    a row that is not waiting."""
+    ids = body.change_ids
+    return SourceChangeImpact(
+        items=[
+            DownstreamItemOut(
+                layer=i.layer,  # type: ignore[arg-type]
+                action=i.action,
+                object_type=i.object_type,  # type: ignore[arg-type]
+                object_id=i.object_id,
+                label=i.label,
+                reason=i.reason,
+            )
+            for i in changes.impact(user, workspace_id, ids)
+        ]
+    )
+
+
+@router.post("/source-changes/accept", operation_id="acceptSourceChanges")
+def accept_source_changes(
+    workspace_id: uuid.UUID,
+    body: SourceChangeIds,
+    user: CurrentUser,
+    changes: SourceChangesServiceDep,
+) -> SourceChangeDecision:
+    """Accept rows (owners and editors): each is applied in Staging and, at once, in every
+    Layer and KPI it reaches (a removal deletes direct copies up the chain, unmaps what
+    derives from it and makes the KPIs based on it Not linked). Nothing is left to review.
+    404 `not_found` for a row that is not waiting."""
+    return SourceChangeDecision(decided=changes.accept(user, workspace_id, body.change_ids))
+
+
+@router.post("/source-changes/reject", operation_id="rejectSourceChanges")
+def reject_source_changes(
+    workspace_id: uuid.UUID,
+    body: SourceChangeIds,
+    user: CurrentUser,
+    changes: SourceChangesServiceDep,
+) -> SourceChangeDecision:
+    """Reject rows (owners and editors): Staging stays as it is (a renamed column's load SQL
+    is still fixed). The next Snapshot lists them again if the source still differs. 404
+    `not_found` for a row that is not waiting."""
+    return SourceChangeDecision(decided=changes.reject(user, workspace_id, body.change_ids))
+
+
+@router.post(
+    "/source-changes/{change_id}/rename", operation_id="markSourceChangeRename", status_code=204
+)
+def mark_source_change_rename(
+    workspace_id: uuid.UUID,
+    change_id: uuid.UUID,
+    body: MarkRenameRequest,
+    user: CurrentUser,
+    changes: SourceChangesServiceDep,
+) -> Response:
+    """Mark a Removed column row as renamed to a New column row of the same table (owners
+    and editors): the rename is confirmed on the Source schema and the two rows become one
+    Renamed row. 422 `invalid_rename` for another pair; 409 `rename_conflict` when the
+    Source schema refuses it; 404 `not_found`."""
+    changes.mark_rename(user, workspace_id, change_id, body.new_change_id)
+    return Response(status_code=204)

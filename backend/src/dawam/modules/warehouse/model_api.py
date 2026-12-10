@@ -32,7 +32,7 @@ def model_service(request: Request) -> ModelService:
         state.engine,
         workspaces=WorkspaceService(state.engine, clock=clock),
         clock=clock,
-        on_structural_change=getattr(state, "on_structural_change", None),
+        downstream=getattr(state, "downstream", None),
     )
 
 
@@ -94,8 +94,8 @@ class ReviewFlag(BaseModel):
     )
     reviewed_at: datetime | None = Field(
         default=None,
-        description="When it was marked reviewed; a reviewed flag counts as resolved. A sync "
-        "that raises the flag again for a new source change brings it back unreviewed.",
+        description="When it was marked reviewed; a reviewed flag counts as resolved. An "
+        "accepted Source change that raises the flag again brings it back unreviewed.",
     )
 
 
@@ -129,10 +129,6 @@ class DwColumn(BaseModel):
     )
     review_flags: list[ReviewFlag] = Field(
         description="What staging generation flagged on a staging column (empty otherwise)."
-    )
-    status: Literal["present", "source_removed"] = Field(
-        default="present",
-        description="`source_removed`: the source column is gone; the column stays, flagged.",
     )
     pii_note: str | None = Field(
         default=None, description="An optional handling note on a PII-derived column."
@@ -190,10 +186,6 @@ class DwTableSummary(BaseModel):
     naming_violation_count: int = Field(
         description="How many naming rules the table's own name breaks."
     )
-    status: Literal["present", "source_removed"] = Field(
-        default="present",
-        description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
-    )
     measure_count: int = Field(default=0, description="Its measure columns.")
     fk_count: int = Field(default=0, description="Its foreign keys.")
     references: list[uuid.UUID] = Field(
@@ -226,10 +218,6 @@ class DwTable(BaseModel):
     naming_violations: list[NamingViolation]
     review_flags: list[ReviewFlag] = Field(
         description="What staging generation flagged on a Staging Table (empty otherwise)."
-    )
-    status: Literal["present", "source_removed"] = Field(
-        default="present",
-        description="`source_removed`: the source table is gone; the Staging Table stays, flagged.",
     )
     edited_fields: list[str] = Field(
         default_factory=list,
@@ -461,6 +449,123 @@ def delete_table(
     foreign key points at it."""
     model.delete_table(user, workspace_id, dw_table_id)
     return Response(status_code=204)
+
+
+class DownstreamItemOut(BaseModel):
+    layer: Literal["staging", "core", "mart", "kpi"]
+    action: Literal[
+        "add",
+        "rename",
+        "retype",
+        "make_nullable",
+        "make_not_null",
+        "rewrite",
+        "unmap",
+        "delete",
+        "needs_review",
+        "not_linked",
+        "repoint",
+    ] = Field(
+        description="What it does: `unmap` and `not_linked` for a delete; `add` and "
+        "`make_not_null` only in Staging, for a Source change. `needs_review`: kept as it is, "
+        "nothing stored; the reason says what to check."
+    )
+    object_type: Literal["dw_column", "dw_table", "kpi"]
+    object_id: uuid.UUID
+    label: str = Field(
+        description="`layer.table.column`, `layer.table` or the KPI's name (in Staging, "
+        "`table.column` or `table`)."
+    )
+    reason: str
+
+
+class DeleteImpact(BaseModel):
+    items: list[DownstreamItemOut] = Field(
+        description="What the delete does above it, upstream first; empty when nothing reads it."
+    )
+
+
+def _impact(plan: svc.DownstreamPlan) -> DeleteImpact:
+    return DeleteImpact(
+        items=[
+            DownstreamItemOut(
+                layer=i.layer,  # type: ignore[arg-type]
+                action=i.action,
+                object_type=i.object_type,  # type: ignore[arg-type]
+                object_id=i.object_id,
+                label=i.label,
+                reason=i.reason,
+            )
+            for i in plan.items
+        ]
+    )
+
+
+@router.get("/{dw_table_id}/delete-impact", operation_id="getDwTableDeleteImpact")
+def table_delete_impact(
+    workspace_id: uuid.UUID, dw_table_id: uuid.UUID, user: CurrentUser, model: ModelServiceDep
+) -> DeleteImpact:
+    """What deleting the table does at once in the Layers above and the KPIs (any member):
+    derived columns and tables that read it are unmapped, direct copies keep their column and
+    lose their mapping, and KPIs based on it become Not linked."""
+    return _impact(model.delete_impact(user, workspace_id, dw_table_id))
+
+
+@router.get(
+    "/{dw_table_id}/columns/{dw_column_id}/delete-impact",
+    operation_id="getDwColumnDeleteImpact",
+)
+def column_delete_impact(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    dw_column_id: uuid.UUID,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DeleteImpact:
+    """What deleting the column does at once in the Layers above and the KPIs (any member),
+    as for a table."""
+    return _impact(model.delete_impact(user, workspace_id, dw_table_id, dw_column_id))
+
+
+class ColumnEditImpactRequest(BaseModel):
+    name: str | None = None
+    data_type: DwDataType | None = None
+    is_nullable: bool | None = None
+
+
+class TableEditImpactRequest(BaseModel):
+    name: str | None = None
+
+
+@router.post("/{dw_table_id}/edit-impact", operation_id="previewDwTableEditImpact")
+def table_edit_impact(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    body: TableEditImpactRequest,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DeleteImpact:
+    """What saving a table rename would do at once downstream (editors and owners; read-only):
+    the same items as the delete impact, empty when nothing reads the table or the name is
+    unchanged."""
+    return _impact(model.edit_impact(user, workspace_id, dw_table_id, None, _fields(body)))
+
+
+@router.post(
+    "/{dw_table_id}/columns/{dw_column_id}/edit-impact",
+    operation_id="previewDwColumnEditImpact",
+)
+def column_edit_impact(
+    workspace_id: uuid.UUID,
+    dw_table_id: uuid.UUID,
+    dw_column_id: uuid.UUID,
+    body: ColumnEditImpactRequest,
+    user: CurrentUser,
+    model: ModelServiceDep,
+) -> DeleteImpact:
+    """What saving a column's proposed name, type or nullability would do at once downstream
+    (editors and owners; read-only), as for a table. Fields left out stay as they are."""
+    return _impact(model.edit_impact(user, workspace_id, dw_table_id, dw_column_id, _fields(body)))
 
 
 @router.post("/{dw_table_id}/columns", operation_id="createDwColumn", status_code=201)

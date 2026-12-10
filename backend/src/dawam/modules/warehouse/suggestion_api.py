@@ -33,7 +33,7 @@ def dw_suggestion_service(request: Request) -> DwSuggestionService:
         workspaces=WorkspaceService(state.engine, clock=clock),
         clock=clock,
         on_applied=getattr(state, "on_change_set_applied", None),
-        on_structural_change=getattr(state, "on_structural_change", None),
+        downstream=getattr(state, "downstream", None),
     )
 
 

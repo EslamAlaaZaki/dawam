@@ -24,9 +24,9 @@ from sqlalchemy.orm import Session
 from dawam.modules.auth import User
 
 from .ddl import index_name
+from .downstream import Downstream
 from .indexes import INDEX, table_indexes
-from .model_service import MODEL_LAYERS, ModelService
-from .propagation import StructuralChange
+from .model_service import MODEL_LAYERS, ModelService, column_removed, table_removed
 from .tables import (
     DELETED,
     ColumnMappingRecord,
@@ -211,13 +211,15 @@ def apply(
     workspace_id: uuid.UUID,
     removal: Cascade,
     now: datetime,
-) -> list[StructuralChange]:
-    """Remove the object and its cascade, through the model's own delete rules: the
-    structural changes to announce, as a manual delete announces them."""
+    downstream: Downstream | None = None,
+) -> None:
+    """Remove the object and its cascade, through the model's own delete rules; what is
+    left reading it downstream (a branch, a KPI formula) is applied by ``downstream`` as
+    after a manual delete."""
     if removal.index is not None:
         db.delete(removal.index)
         db.flush()
-        return []
+        return
     for _, mapping in removal.mappings:
         db.delete(mapping)
     if removal.table_mapping is not None:
@@ -230,11 +232,16 @@ def apply(
         )
     db.flush()
     if removal.column is not None:
-        return [rules._delete_column(db, user, workspace_id, removal.table, removal.column, now)]
-    changes = [
+        gone = [column_removed(removal.table, removal.column)]
+    else:
+        gone = [column_removed(owner, column) for owner, column in removal.foreign_keys]
+        gone.append(table_removed(removal.table))
+    if downstream is not None:
+        downstream.apply(db, user, workspace_id, gone, at=now)
+    if removal.column is not None:
+        rules._delete_column(db, user, workspace_id, removal.table, removal.column, now)
+        return
+    for owner, column in removal.foreign_keys:
         rules._delete_column(db, user, workspace_id, owner, column, now)
-        for owner, column in removal.foreign_keys
-    ]
-    changes.append(rules._soft_delete_table(db, user, workspace_id, removal.table, now))
+    rules._soft_delete_table(db, user, workspace_id, removal.table, now)
     db.flush()
-    return changes

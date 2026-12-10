@@ -2,9 +2,9 @@
 
 Modules never import each other's internals, so what one module must tell another is wired
 here: the Change Set object handlers every module that owns changeable objects registers, and
-what follows a new Snapshot (a staging sync, which ``sources`` cannot call because
-``warehouse`` imports it) and what follows a structural change (its propagation, which
-``warehouse`` and ``changesets`` cannot call because ``propagation`` imports them).
+what follows a new Snapshot (listing its Source changes, which ``sources`` cannot call because
+``warehouse`` imports it) and what a structural change does downstream (``propagation``,
+which ``warehouse`` and ``changesets`` cannot call because it imports them).
 """
 
 from __future__ import annotations
@@ -14,21 +14,17 @@ import uuid
 import sqlalchemy as sa
 
 from dawam.modules.auth import AuthService
-from dawam.modules.changesets import ChangeSetService, ObjectHandlers
+from dawam.modules.changesets import ObjectHandlers
 from dawam.modules.files import DocumentSearchService
-from dawam.modules.kpis import KpiLinkHandler, KpiPropagationHandler
+from dawam.modules.kpis import KpiLinkHandler
 from dawam.modules.llm import workspace_document_sharing
 from dawam.modules.notifications import NotificationService
-from dawam.modules.propagation import PropagationService
+from dawam.modules.propagation import DownstreamService
 from dawam.modules.warehouse import (
-    ColumnMappingHandler,
     DwColumnHandler,
     DwTableHandler,
-    MappingBranchHandler,
     RegenerationOffers,
-    StagingColumnHandler,
-    StagingService,
-    StagingTableHandler,
+    SourceChangesService,
 )
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
@@ -39,14 +35,9 @@ from dawam.platform.hooks import SnapshotCreatedHook
 def change_set_handlers() -> ObjectHandlers:
     """One handler per object type a Change Set may change."""
     return ObjectHandlers(
-        StagingTableHandler(),
-        StagingColumnHandler(),
         DwTableHandler(),
         DwColumnHandler(),
         KpiLinkHandler(),
-        ColumnMappingHandler(),
-        MappingBranchHandler(),
-        KpiPropagationHandler(),
     )
 
 
@@ -78,58 +69,25 @@ class PiiDocuments:
         ]
 
 
-def propagation(engine: sa.Engine, clock: Clock) -> PropagationService:
-    """The service that follows every structural change with its propagation (its
-    ``after_edit`` and ``after_change_set`` are the warehouse's and the changesets' hooks)."""
-    workspaces = WorkspaceService(engine, clock=clock)
-    notifications = NotificationService(engine, clock=clock)
-    return PropagationService(
-        engine,
-        workspaces=workspaces,
-        notifications=notifications,
-        change_sets=ChangeSetService(
-            engine,
-            workspaces=workspaces,
-            handlers=change_set_handlers(),
-            notifications=notifications,
-            clock=clock,
-        ),
-    )
+def downstream(engine: sa.Engine, clock: Clock) -> DownstreamService:
+    """What a structural change does downstream, applied at once (the warehouse's
+    ``Downstream`` port, and the changesets' hook for an applied Change Set)."""
+    return DownstreamService(engine, clock=clock)
 
 
-def staging_sync_after_snapshot(
-    engine: sa.Engine, settings: Settings, clock: Clock
-) -> SnapshotCreatedHook:
-    """The hook that follows every new Snapshot with a staging sync Change Set, then offers
-    to regenerate the DW Schema (a new Snapshot is a mandatory input of the generator). It
-    acts as the user who took the Snapshot, or as an owner when nobody did."""
+def source_changes_after_snapshot(engine: sa.Engine, clock: Clock) -> SnapshotCreatedHook:
+    """The hook that follows every new Snapshot: list what it changed in Staging > Mappings >
+    Source changes (nothing in Staging changes until a row is accepted), then offer to
+    regenerate the DW Schema (a new Snapshot is a mandatory input of the generator)."""
     workspaces = WorkspaceService(engine, clock=clock)
     notifications = NotificationService(engine, clock=clock)
-    auth = AuthService(engine, settings, clock=clock)
 
     def hook(
         workspace_id: uuid.UUID, source_system_id: uuid.UUID, actor_id: uuid.UUID | None
     ) -> None:
-        candidates = [actor_id] if actor_id else []
-        candidates += workspaces.owner_ids(workspace_id)
-        staging = StagingService(
-            engine,
-            workspaces=workspaces,
-            clock=clock,
-            notifications=notifications,
-            change_sets=ChangeSetService(
-                engine,
-                workspaces=workspaces,
-                handlers=change_set_handlers(),
-                notifications=notifications,
-                clock=clock,
-            ),
-        )
-        for candidate in candidates:
-            user = auth.get_user(candidate)
-            if user is not None and user.is_active:
-                staging.sync(user, workspace_id, source_system_id)
-                break
+        SourceChangesService(
+            engine, workspaces=workspaces, clock=clock, notifications=notifications
+        ).refresh(workspace_id, source_system_id)
         RegenerationOffers(engine, workspaces=workspaces, clock=clock).after_snapshot(workspace_id)
 
     return hook

@@ -28,6 +28,7 @@ from dawam.platform.hooks import ModelingProgress
 
 from .lineage_sql import ColumnRef, Unparsable, parse_branch, parse_expression
 from .mapping_service import SOURCE_LAYER, SYSTEM_ROLES, MappingService, TableMappingView
+from .source_changes import waiting_removals
 from .tables import (
     DELETED,
     ColumnMappingRecord,
@@ -300,7 +301,8 @@ class ValidationService:
         return problems
 
     def _impact_problems(self, workspace_id: uuid.UUID) -> list[Problem]:
-        """What a rename, delete or ``source_removed`` left behind in the mappings: the SQL
+        """What a rename, a delete or a removal from the source (its Removed row waiting in
+        Source changes) left behind in the mappings: the SQL
         text is the master, so it is read again against the Layer below as it is now."""
         with Session(self._engine) as db:
             warehouse = db.scalars(
@@ -310,6 +312,7 @@ class ValidationService:
             ).first()
             if warehouse is None:
                 return []
+            removals = waiting_removals(db, warehouse.id)
             tables: dict[tuple[str, str], tuple[str, uuid.UUID]] = {}
             columns: dict[tuple[str, str, str], str] = {}
             for table, column in db.execute(
@@ -320,9 +323,10 @@ class ValidationService:
                     DwTableRecord.status != DELETED,
                 )
             ):
-                tables[(table.layer, table.name.lower())] = (table.status, table.id)
+                table_status = "source_removed" if table.id in removals else "present"
+                tables[(table.layer, table.name.lower())] = (table_status, table.id)
                 if column is not None:
-                    removed = "source_removed" in (table.status, column.status)
+                    removed = table.id in removals or column.id in removals
                     columns[(table.layer, table.name.lower(), column.name.lower())] = (
                         "source_removed" if removed else "present"
                     )

@@ -2,21 +2,16 @@
 
 import {
   ArrowRight,
-  CircleCheck,
   Database,
   LockKeyhole,
   Pencil,
   RefreshCw,
   Table2,
 } from "lucide-react";
-import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
-import {
-  useDropRemovedStaging,
-  useGenerateStaging,
-  type StagingResult,
-} from "../api/dwModel";
+import { useGenerateStaging, type StagingResult } from "../api/dwModel";
 import {
   stagingMappingSheetUrl,
   useSetStagingHashing,
@@ -24,9 +19,11 @@ import {
   type StagingMappingColumn,
   type StagingMappingTable,
 } from "../api/mappings";
+import { useSourceChanges } from "../api/sourceChanges";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
@@ -40,11 +37,13 @@ import {
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
 import { EditColumnDialog, RenameTableDialog } from "./StagingEditDialogs";
+import {
+  SourceChangesBulkBar,
+  SourceChangesTab,
+  useSourceChangeDecisions,
+} from "./SourceChangesTab";
 import { ResultStrip } from "./stagingParts";
 import { hasKeptFlags, reviewLabels, tableNaming } from "./stagingReview";
-
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
 
 type Filter = "all" | "hashed" | "review" | "audit";
 
@@ -93,7 +92,8 @@ function tableState(table: StagingMappingTable) {
  * column, and the one place the Layer is generated and fixed. DAWAM generates the tables,
  * hashing accepted PII from the start; owners and editors switch a PII column between hashed
  * and direct, and fix a flagged or misnamed name and type (an edit is kept when the source
- * changes).
+ * changes). Its Source changes tab lists what each latest Snapshot changed, to accept or
+ * reject (`?tab=source-changes` opens it, as the notification does).
  */
 export function StagingMappingsPanel({
   workspace,
@@ -117,6 +117,13 @@ export function StagingMappingsPanel({
   const [chosen, setChosen] = useState<string | null>(initialTableId);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const canGenerate = allows(workspace, "dw_schema.edit");
+  const params = useSearchParams();
+  const [tab, setTab] = useState<"mappings" | "source-changes">(
+    params.get("tab") === "source-changes" ? "source-changes" : "mappings",
+  );
+  const sourceChanges = useSourceChanges(workspace.id);
+  const changes = sourceChanges.data ?? [];
+  const decisions = useSourceChangeDecisions(workspace.id, changes);
 
   const generateButton = (
     <Button
@@ -151,6 +158,9 @@ export function StagingMappingsPanel({
             </Badge>
           )}
         </h3>
+        <p className="m-0 text-sm text-muted-foreground">
+          One Staging table per source table, loaded as-is.
+        </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <LayerStrip active={["Source", "Staging"]} />
@@ -182,6 +192,55 @@ export function StagingMappingsPanel({
     </>
   );
 
+  const tabsRow = (count: number) => (
+    <div className="flex flex-wrap items-end gap-3 border-b border-border">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+        <TabsList className="gap-5 border-b-0 px-0">
+          <TabsTrigger
+            value="mappings"
+            className="flex items-center gap-1.5 text-sm"
+          >
+            Mappings
+            <Count>{count}</Count>
+          </TabsTrigger>
+          <TabsTrigger
+            value="source-changes"
+            className="flex items-center gap-1.5 text-sm"
+          >
+            Source changes
+            {changes.length > 0 && (
+              <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+            )}
+            <Count>{changes.length}</Count>
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {tab === "source-changes" && canGenerate && (
+        <SourceChangesBulkBar
+          selected={decisions.selected.size}
+          pending={decisions.pending}
+          onAccept={() => decisions.requestAccept([...decisions.selected])}
+          onReject={() => decisions.doReject([...decisions.selected])}
+        />
+      )}
+    </div>
+  );
+
+  const sourceChangesBody = sourceChanges.isPending ? (
+    <Loading />
+  ) : sourceChanges.isError ? (
+    <ErrorText>
+      Could not load the source changes: {sourceChanges.error.message}
+    </ErrorText>
+  ) : (
+    <SourceChangesTab
+      workspaceId={workspace.id}
+      changes={changes}
+      canDecide={canGenerate && workspace.status === "active"}
+      decisions={decisions}
+    />
+  );
+
   if (mappings.isPending) {
     return <Loading />;
   }
@@ -201,14 +260,23 @@ export function StagingMappingsPanel({
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
         {head(false)}
-        {outcome}
-        <EmptyState title="No Staging Tables yet">
-          Staging Tables are created from the Source Schema: one per source
-          table, named stg_&lt;system code&gt;_&lt;schema&gt;_&lt;table&gt;,
-          with translated types and audit columns. Running it again adds only
-          what is new.
-          {canGenerate && <span className="mt-3 block">{generateButton}</span>}
-        </EmptyState>
+        {tabsRow(0)}
+        {tab === "source-changes" ? (
+          sourceChangesBody
+        ) : (
+          <>
+            {outcome}
+            <EmptyState title="No Staging Tables yet">
+              Staging Tables are created from the Source Schema: one per source
+              table, named stg_&lt;system code&gt;_&lt;schema&gt;_&lt;table&gt;,
+              with translated types and audit columns. Running it again adds
+              only what is new.
+              {canGenerate && (
+                <span className="mt-3 block">{generateButton}</span>
+              )}
+            </EmptyState>
+          </>
+        )}
       </section>
     );
   }
@@ -266,285 +334,198 @@ export function StagingMappingsPanel({
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
       {head(true, exportMenu)}
-      {outcome}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Coverage">
-          <Big>
-            100%{" "}
-            <span className="text-base font-normal text-muted-foreground">
-              {totals.columns} / {totals.columns} columns
-            </span>
-          </Big>
-          {/* Every column is covered: the bar is split by how, with no empty track. */}
-          <span
-            aria-hidden
-            className="flex h-1.5 gap-0.5 overflow-hidden rounded-sm"
-          >
-            {SEGMENTS.filter(({ key }) => totals[key] > 0).map(
-              ({ key, className }) => (
-                <span
-                  key={key}
-                  className={className}
-                  style={{ flexGrow: totals[key] }}
-                />
-              ),
-            )}
-          </span>
-          <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-            {SEGMENTS.map(({ key, label, className }) => (
-              <li key={key} className="flex items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className={cn("size-2 rounded-xs", className)}
-                />
-                {totals[key]} {label}
-              </li>
-            ))}
-          </ul>
-        </Stat>
-        <Stat label="Copied direct">
-          <Big>{totals.direct}</Big>
-          <Note>
-            across {totals.tables}{" "}
-            {totals.tables === 1 ? "Staging Table" : "Staging Tables"}
-          </Note>
-        </Stat>
-        <Stat label="Hashed (PII)">
-          <Big className="text-danger-strong">{totals.hashed}</Big>
-          <Note>
-            of {totals.pii} PII {totals.pii === 1 ? "column" : "columns"} ·
-            salted SHA-256
-          </Note>
-        </Stat>
-        <Stat label="To review">
-          <Big className="text-warning-strong">{totals.to_review}</Big>
-          <Note>flagged, misnamed or removed</Note>
-        </Stat>
-      </div>
-
-      {canGenerate && (
-        <DropRemovedStrip workspaceId={workspace.id} tables={tables} />
-      )}
-
-      <section aria-labelledby="mappings-title" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h4 id="mappings-title" className="text-xl font-semibold">
-            Column mappings
-          </h4>
-          <div
-            role="group"
-            aria-label="Show"
-            className="flex gap-0.5 rounded-lg bg-muted p-0.5"
-          >
-            {FILTERS.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors",
-                  filter === id
-                    ? "bg-surface-raised text-foreground ring-1 ring-border"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-                <span className="text-subtle-foreground tabular-nums">
-                  {counts[id]}
+      {tabsRow(tables.length)}
+      {tab === "source-changes" ? (
+        sourceChangesBody
+      ) : (
+        <>
+          {outcome}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label="Coverage">
+              <Big>
+                100%{" "}
+                <span className="text-base font-normal text-muted-foreground">
+                  {totals.columns} / {totals.columns} columns
                 </span>
-              </button>
-            ))}
+              </Big>
+              {/* Every column is covered: the bar is split by how, with no empty track. */}
+              <span
+                aria-hidden
+                className="flex h-1.5 gap-0.5 overflow-hidden rounded-sm"
+              >
+                {SEGMENTS.filter(({ key }) => totals[key] > 0).map(
+                  ({ key, className }) => (
+                    <span
+                      key={key}
+                      className={className}
+                      style={{ flexGrow: totals[key] }}
+                    />
+                  ),
+                )}
+              </span>
+              <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                {SEGMENTS.map(({ key, label, className }) => (
+                  <li key={key} className="flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className={cn("size-2 rounded-xs", className)}
+                    />
+                    {totals[key]} {label}
+                  </li>
+                ))}
+              </ul>
+            </Stat>
+            <Stat label="Copied direct">
+              <Big>{totals.direct}</Big>
+              <Note>
+                across {totals.tables}{" "}
+                {totals.tables === 1 ? "Staging Table" : "Staging Tables"}
+              </Note>
+            </Stat>
+            <Stat label="Hashed (PII)">
+              <Big className="text-danger-strong">{totals.hashed}</Big>
+              <Note>
+                of {totals.pii} PII {totals.pii === 1 ? "column" : "columns"} ·
+                salted SHA-256
+              </Note>
+            </Stat>
+            <Stat label="To review">
+              <Big className="text-warning-strong">{totals.to_review}</Big>
+              <Note>flagged or misnamed</Note>
+            </Stat>
           </div>
-        </div>
-        <MappingsExplorer
-          idPrefix="staging-mappings"
-          placeholder="A table or column"
-          treeLabel="Staging tables by Source System"
-          search={text}
-          onSearch={setText}
-          empty={visible.length === 0}
-          legend={[DOTS.direct, DOTS.hashed, DOTS.review]}
-          tree={groups.map(([name, entries]) => (
-            <TreeGroup
-              key={name}
-              label={name}
-              icon={<Database />}
-              count={entries.length}
-              level={0}
-              open={filtering || !closed.has(name)}
-              onToggle={() =>
-                setClosed((c) => {
-                  const next = new Set(c);
-                  if (!next.delete(name)) {
-                    next.add(name);
+
+          <section
+            aria-labelledby="mappings-title"
+            className="flex flex-col gap-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h4 id="mappings-title" className="text-xl font-semibold">
+                Column mappings
+              </h4>
+              <div
+                role="group"
+                aria-label="Show"
+                className="flex gap-0.5 rounded-lg bg-muted p-0.5"
+              >
+                {FILTERS.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={filter === id}
+                    onClick={() => setFilter(id)}
+                    className={cn(
+                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors",
+                      filter === id
+                        ? "bg-surface-raised text-foreground ring-1 ring-border"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                    <span className="text-subtle-foreground tabular-nums">
+                      {counts[id]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <MappingsExplorer
+              idPrefix="staging-mappings"
+              placeholder="A table or column"
+              treeLabel="Staging tables by Source System"
+              search={text}
+              onSearch={setText}
+              empty={visible.length === 0}
+              legend={[DOTS.direct, DOTS.hashed, DOTS.review]}
+              tree={groups.map(([name, entries]) => (
+                <TreeGroup
+                  key={name}
+                  label={name}
+                  icon={<Database />}
+                  count={entries.length}
+                  level={0}
+                  open={filtering || !closed.has(name)}
+                  onToggle={() =>
+                    setClosed((c) => {
+                      const next = new Set(c);
+                      if (!next.delete(name)) {
+                        next.add(name);
+                      }
+                      return next;
+                    })
                   }
-                  return next;
-                })
-              }
+                >
+                  {entries.map(({ table, columns }) => {
+                    const state = tableState(table);
+                    return (
+                      <TreeLeaf
+                        key={table.table_id}
+                        name={table.table_name}
+                        title={table.table_name}
+                        icon={<Table2 />}
+                        level={1}
+                        selected={table.table_id === selected?.table.table_id}
+                        onOpen={() => setChosen(table.table_id)}
+                        after={
+                          <>
+                            {filter !== "all" && (
+                              <span className="text-xs text-subtle-foreground tabular-nums">
+                                {columns.length}
+                              </span>
+                            )}
+                            <StateDot
+                              label={state.label}
+                              className={state.className}
+                            />
+                          </>
+                        }
+                      />
+                    );
+                  })}
+                </TreeGroup>
+              ))}
             >
-              {entries.map(({ table, columns }) => {
-                const state = tableState(table);
-                return (
-                  <TreeLeaf
-                    key={table.table_id}
-                    name={table.table_name}
-                    title={table.table_name}
-                    icon={<Table2 />}
-                    level={1}
-                    selected={table.table_id === selected?.table.table_id}
-                    onOpen={() => setChosen(table.table_id)}
-                    after={
-                      <>
-                        {filter !== "all" && (
-                          <span className="text-xs text-subtle-foreground tabular-nums">
-                            {columns.length}
-                          </span>
-                        )}
-                        <StateDot
-                          label={state.label}
-                          className={state.className}
-                        />
-                      </>
-                    }
-                  />
-                );
-              })}
-            </TreeGroup>
-          ))}
-        >
-          {selected ? (
-            <TableDetail
-              workspace={workspace}
-              table={selected.table}
-              columns={selected.columns}
-              limit={totals.identifier_limit}
-              initialColumnId={
-                selected.table.table_id === initialTableId
-                  ? initialColumnId
-                  : null
-              }
-              initialRename={
-                selected.table.table_id === initialTableId && initialRename
-              }
-              onStale={() => void mappings.refetch()}
-            />
-          ) : (
-            <EmptyState
-              className="m-5"
-              title={
-                filter === "all"
-                  ? "No table or column matches."
-                  : "No column matches this filter."
-              }
-            >
-              Try another filter or search.
-            </EmptyState>
-          )}
-        </MappingsExplorer>
-      </section>
+              {selected ? (
+                <TableDetail
+                  workspace={workspace}
+                  table={selected.table}
+                  columns={selected.columns}
+                  limit={totals.identifier_limit}
+                  initialColumnId={
+                    selected.table.table_id === initialTableId
+                      ? initialColumnId
+                      : null
+                  }
+                  initialRename={
+                    selected.table.table_id === initialTableId && initialRename
+                  }
+                  onStale={() => void mappings.refetch()}
+                />
+              ) : (
+                <EmptyState
+                  className="m-5"
+                  title={
+                    filter === "all"
+                      ? "No table or column matches."
+                      : "No column matches this filter."
+                  }
+                >
+                  Try another filter or search.
+                </EmptyState>
+              )}
+            </MappingsExplorer>
+          </section>
+        </>
+      )}
     </section>
   );
 }
 
-/** What the strip names: removed tables, and removed columns of tables still there. */
-function removedObjects(tables: StagingMappingTable[]) {
-  return tables.flatMap((t) =>
-    t.status === "source_removed"
-      ? [{ name: t.table_name, table: true }]
-      : t.columns
-          .filter((c) => c.status === "source_removed")
-          .map((c) => ({
-            name: `${t.table_name}.${c.column_name}`,
-            table: false,
-          })),
-  );
-}
-
-/**
- * Between the stat cards and the column grid: Staging objects whose source is gone, and the
- * one action that drops them (owners and editors). It proposes a Change Set; nothing changes
- * until it is approved.
- */
-function DropRemovedStrip({
-  workspaceId,
-  tables,
-}: {
-  workspaceId: string;
-  tables: StagingMappingTable[];
-}) {
-  const drop = useDropRemovedStaging(workspaceId);
-  const removed = removedObjects(tables);
-  const proposed = drop.data?.change_set_id ? drop.data : null;
-  if (removed.length === 0 && !proposed) {
-    return null;
-  }
-  const noun = (n: number) =>
-    removed.every((r) => r.table)
-      ? plural(n, "table", "tables")
-      : removed.every((r) => !r.table)
-        ? plural(n, "column", "columns")
-        : plural(n, "object", "objects");
-  const stripClasses =
-    "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-l-2 border-border px-3 py-2.5 text-sm";
-
-  if (proposed) {
-    return (
-      <div
-        role="status"
-        aria-label="Removed from the source"
-        className={cn(stripClasses, "border-l-success bg-success-subtle")}
-      >
-        <CircleCheck aria-hidden className="size-4 text-success-strong" />
-        <span className="min-w-60 flex-1">
-          <b className="font-medium text-success-strong">Change Set proposed</b>
-          : drop {noun(proposed.items)} from Staging. Nothing changes until it
-          is approved.
-        </span>
-        <Button type="button" size="sm" asChild>
-          <Link
-            href={`/workspaces/${workspaceId}/change-sets/${proposed.change_set_id}`}
-          >
-            Review Change Set
-          </Link>
-        </Button>
-      </div>
-    );
-  }
-  const many = removed.length !== 1;
+function Count({ children }: { children: ReactNode }) {
   return (
-    <div
-      role="status"
-      aria-label="Removed from the source"
-      className={cn(stripClasses, "border-l-warning bg-warning-subtle")}
-    >
-      <span className="min-w-60 flex-1">
-        <b className="font-medium text-warning-strong">
-          {noun(removed.length)} {many ? "are" : "is"} gone from the source
-        </b>
-        :{" "}
-        <span className={monoClasses}>
-          {removed.map((r) => r.name).join(", ")}
-        </span>
-        . Fix what reads {many ? "them" : "it"} in Core and Mart first, then
-        drop {many ? "them" : "it"} from Staging.
-        {drop.isSuccess && (
-          <span className="mt-1 block text-muted-foreground">
-            Nothing can be dropped yet: Core or Mart mappings still read{" "}
-            {many ? "them" : "it"}.
-          </span>
-        )}
-        {drop.isError && <ErrorText>{drop.error.message}</ErrorText>}
-      </span>
-      <Button
-        type="button"
-        size="sm"
-        disabled={drop.isPending}
-        onClick={() => drop.mutate()}
-      >
-        Drop removed columns
-      </Button>
-    </div>
+    <span className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums">
+      {children}
+    </span>
   );
 }
 

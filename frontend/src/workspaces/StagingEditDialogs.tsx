@@ -5,8 +5,11 @@ import { useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client";
 import {
+  usePreviewDwColumnEdit,
+  usePreviewDwTableEdit,
   useUpdateDwColumn,
   useUpdateDwTable,
+  type DownstreamItem,
   type UpdateDwColumnRequest,
 } from "../api/dwModel";
 import type {
@@ -29,11 +32,15 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { toast } from "../components/ui/sonner";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
+import { EditImpactConfirm } from "./DeleteImpact";
 import { Callout, ErrorText, Hint, labelClasses, monoClasses } from "./parts";
 import { flagLabel, isTypeFlag, openFlags } from "./stagingReview";
 import { misfit } from "./stagingTypeFit";
 
 type DataType = StagingMappingColumn["data_type"];
+
+/** An edit that reaches downstream, waiting for its confirm. */
+type Reached = { items: DownstreamItem[]; save: () => void } | null;
 
 /** The flag callouts of an object, each with its "keep as generated" tick. */
 function FlagCallouts({
@@ -188,10 +195,13 @@ function ColumnForm({
   onStale: () => void;
 }) {
   const update = useUpdateDwColumn(workspaceId, table.table_id);
+  const preview = usePreviewDwColumnEdit(workspaceId, table.table_id);
+  // What a rename, retype or nullability change does downstream, shown for confirming first.
+  const [reached, setReached] = useState<Reached>(null);
   const hashed = column.mapping_type === "hashed";
   const [name, setName] = useState(column.column_name);
   const [type, setType] = useState(column.data_type.type);
-  const [notNull, setNotNull] = useState(!column.is_nullable);
+  const [nullable, setNullable] = useState(column.is_nullable);
   const [typed, setTyped] = useState<DataType>(column.data_type);
   const flags = openFlags(column);
   const [kept, keep] = useKept();
@@ -221,20 +231,43 @@ function ColumnForm({
         body.data_type = dataType;
       }
     }
-    if (notNull === column.is_nullable) {
-      body.is_nullable = !notNull;
+    if (nullable !== column.is_nullable) {
+      body.is_nullable = nullable;
     }
     if (kept.size > 0) {
       body.keep_flags = [...kept];
     }
-    update.mutate(
-      { columnId: column.column_id, body },
-      {
-        onSuccess: () => {
-          toast.success("Saved.");
-          onClose();
+    const save = () =>
+      update.mutate(
+        { columnId: column.column_id, body },
+        {
+          onSuccess: () => {
+            toast.success("Saved.");
+            onClose();
+          },
+          onError: (error) => isConflict(error) && onStale(),
         },
-        onError: (error) => isConflict(error) && onStale(),
+      );
+    if (
+      body.name === undefined &&
+      body.data_type === undefined &&
+      body.is_nullable === undefined
+    ) {
+      save();
+      return;
+    }
+    preview.mutate(
+      {
+        columnId: column.column_id,
+        body: {
+          name: body.name,
+          data_type: body.data_type,
+          is_nullable: body.is_nullable,
+        },
+      },
+      {
+        onSuccess: (items) =>
+          items.length > 0 ? setReached({ items, save }) : save(),
       },
     );
   }
@@ -304,16 +337,16 @@ function ColumnForm({
       )}
       <div className="flex items-center gap-2">
         <Checkbox
-          id="staging-not-null"
-          checked={notNull}
-          onCheckedChange={(checked) => setNotNull(checked === true)}
+          id="staging-nullable"
+          checked={nullable}
+          onCheckedChange={(checked) => setNullable(checked === true)}
         />
-        <Label htmlFor="staging-not-null">Not null</Label>
+        <Label htmlFor="staging-nullable">Nullable</Label>
       </div>
       <Hint className="text-xs text-subtle-foreground">
         Lower case, up to {limit} bytes. Your edits are kept: when a later
-        Snapshot changes this source column, the sync shows it as a conflict
-        instead of overwriting.
+        Snapshot changes this source column, Source changes lists it for you to
+        accept or reject.
       </Hint>
       {shown.other && <ErrorText>{shown.other}</ErrorText>}
       <DialogFooter>
@@ -325,11 +358,18 @@ function ColumnForm({
         <Button
           type="submit"
           variant="primary"
-          disabled={update.isPending || name.trim() === ""}
+          disabled={update.isPending || preview.isPending || name.trim() === ""}
         >
           Save
         </Button>
       </DialogFooter>
+      <EditImpactConfirm
+        items={reached?.items ?? null}
+        pending={update.isPending}
+        error={update.isError ? update.error.message : null}
+        onCancel={() => setReached(null)}
+        onConfirm={() => reached?.save()}
+      />
     </form>
   );
 }
@@ -382,6 +422,9 @@ function TableForm({
   onStale: () => void;
 }) {
   const update = useUpdateDwTable(workspaceId, table.table_id);
+  const preview = usePreviewDwTableEdit(workspaceId, table.table_id);
+  // What a rename does downstream, shown for confirming before it is saved.
+  const [reached, setReached] = useState<Reached>(null);
   const [name, setName] = useState(table.table_name);
   const flags = openFlags(table);
   const [kept, keep] = useKept();
@@ -393,18 +436,31 @@ function TableForm({
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const renamed = name.trim() !== table.table_name;
-    update.mutate(
-      {
-        version: table.version,
-        ...(renamed ? { name: name.trim() } : {}),
-        ...(kept.size > 0 ? { keep_flags: [...kept] } : {}),
-      },
-      {
-        onSuccess: () => {
-          toast.success("Saved.");
-          onClose();
+    const save = () =>
+      update.mutate(
+        {
+          version: table.version,
+          ...(renamed ? { name: name.trim() } : {}),
+          ...(kept.size > 0 ? { keep_flags: [...kept] } : {}),
         },
-        onError: (error) => isConflict(error) && onStale(),
+        {
+          onSuccess: () => {
+            toast.success("Saved.");
+            onClose();
+          },
+          onError: (error) => isConflict(error) && onStale(),
+        },
+      );
+    if (!renamed) {
+      save();
+      return;
+    }
+    // A rename may reach what reads the table: confirm what it does first.
+    preview.mutate(
+      { name: name.trim() },
+      {
+        onSuccess: (items) =>
+          items.length > 0 ? setReached({ items, save }) : save(),
       },
     );
   }
@@ -459,6 +515,7 @@ function TableForm({
           variant="primary"
           disabled={
             update.isPending ||
+            preview.isPending ||
             name.trim() === "" ||
             (name.trim() === table.table_name && kept.size === 0)
           }
@@ -466,6 +523,13 @@ function TableForm({
           Save
         </Button>
       </DialogFooter>
+      <EditImpactConfirm
+        items={reached?.items ?? null}
+        pending={update.isPending}
+        error={update.isError ? update.error.message : null}
+        onCancel={() => setReached(null)}
+        onConfirm={() => reached?.save()}
+      />
     </form>
   );
 }

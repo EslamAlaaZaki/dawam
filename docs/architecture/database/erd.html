@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "e7a4c9f2b158"
+  "a9c6e2f4b370"
  ],
  "modules": [
   {
@@ -6533,14 +6533,13 @@ a.tlink:hover { text-decoration: underline; }
       "source": "CHECK ck_dw_columns_status",
       "values": [
        "present",
-       "source_removed",
        "deleted"
       ]
      },
      "in_orm": true,
      "attribute": "status",
      "app_default": "'present'",
-     "description": "``source_removed``: a staging column whose source column is gone.",
+     "description": "Always ``present``: a column is deleted outright (a Source change removed from the\nsource waits in Source changes, ``StagingSourceChangeRecord``, until it is accepted).",
      "pk": false,
      "fk": []
     },
@@ -6600,7 +6599,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "generated",
      "app_default": null,
-     "description": "The last generated value of each field.",
+     "description": "The last generated value of each field. On a staging column, ``{\"source_name\"}``: the\nsource column name it was staged from, so a rename confirmed on the Source schema is a\nRenamed row in Source changes.",
      "pk": false,
      "fk": []
     }
@@ -6665,7 +6664,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "status"
      ],
-     "definition": "CHECK (((status)::text = ANY ((ARRAY['present'::character varying, 'source_removed'::character varying, 'deleted'::character varying])::text[])))"
+     "definition": "CHECK (((status)::text = ANY ((ARRAY['present'::character varying, 'deleted'::character varying])::text[])))"
     },
     {
      "name": "fk_dw_columns_references_table_id_dw_tables",
@@ -7801,14 +7800,13 @@ a.tlink:hover { text-decoration: underline; }
       "source": "CHECK ck_dw_tables_status",
       "values": [
        "present",
-       "source_removed",
        "deleted"
       ]
      },
      "in_orm": true,
      "attribute": "status",
      "app_default": "'present'",
-     "description": "``source_removed``: a Staging Table whose source is gone; kept, flagged and scored.",
+     "description": "``present``, or ``deleted`` (soft-deleted, see ``DELETED``).",
      "pk": false,
      "fk": []
     },
@@ -7823,7 +7821,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "edited_fields",
      "app_default": "list()",
-     "description": "The fields a user overrode on a Staging Table or a generated table; sync and\nregeneration report a change to one as a conflict instead of overwriting it (spec §6.9).",
+     "description": "The fields a user overrode on a Staging Table or a generated table; regeneration\nreports a change to one as a conflict instead of overwriting it (spec §6.9).",
      "pk": false,
      "fk": []
     },
@@ -7853,7 +7851,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "generated",
      "app_default": null,
-     "description": "The last generated value of each field (provenance, not history).",
+     "description": "The last generated value of each field (provenance, not history). On a Staging\nTable, ``{\"source_name\"}``: the source table name it was staged from.",
      "pk": false,
      "fk": []
     }
@@ -7926,7 +7924,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "status"
      ],
-     "definition": "CHECK (((status)::text = ANY ((ARRAY['present'::character varying, 'source_removed'::character varying, 'deleted'::character varying])::text[])))"
+     "definition": "CHECK (((status)::text = ANY ((ARRAY['present'::character varying, 'deleted'::character varying])::text[])))"
     },
     {
      "name": "fk_dw_tables_created_by_users",
@@ -20426,6 +20424,413 @@ a.tlink:hover { text-decoration: underline; }
    "description": "A table's or view's stable identity: descriptions, PII, relationships and mappings\nattach here, never to a Snapshot."
   },
   {
+   "name": "staging_source_changes",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "id",
+     "app_default": "uuid4()",
+     "description": null,
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "data_warehouse_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "data_warehouse_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "data_warehouses",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "source_system_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "source_system_id",
+     "app_default": null,
+     "description": "The Source System (``source_systems.id``, a plain id: it is the sources module's).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "snapshot_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "snapshot_id",
+     "app_default": null,
+     "description": "The Snapshot that listed it (``snapshots.id``); a newer one replaces the system's rows.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "snapshot_taken_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "snapshot_taken_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "kind",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_staging_source_changes_kind",
+      "values": [
+       "new_table",
+       "new_column",
+       "removed_table",
+       "removed_column",
+       "retyped",
+       "now_nullable",
+       "now_not_null",
+       "renamed"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "kind",
+     "app_default": null,
+     "description": "``new_table``, ``new_column``, ``removed_table``, ``removed_column``, ``retyped``,\n``now_nullable``, ``now_not_null`` or ``renamed`` (a column).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "status",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_staging_source_changes_status",
+      "values": [
+       "waiting",
+       "rejected"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "status",
+     "app_default": "'waiting'",
+     "description": "``waiting``, or ``rejected``: kept only so that listing the same Snapshot again does\nnot bring it back; the next Snapshot lists it again if the source still differs.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "source_table_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "source_table_id",
+     "app_default": null,
+     "description": "The Source Table (``src_tables.id``).",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "source_column_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "source_column_id",
+     "app_default": null,
+     "description": "The source column (``src_columns.id``); none for a table change.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "dw_table_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "dw_table_id",
+     "app_default": null,
+     "description": "The Staging Table it changes; none for a new table.",
+     "pk": false,
+     "fk": [
+      {
+       "table": "dw_tables",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "dw_column_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "dw_column_id",
+     "app_default": null,
+     "description": "The staging column it changes; none for a new column or a table change.",
+     "pk": false,
+     "fk": [
+      {
+       "table": "dw_columns",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "object_label",
+     "type": "character varying(300)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "object_label",
+     "app_default": null,
+     "description": "The Staging object as it is (or will be named): ``table`` or ``table.column``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "before",
+     "type": "character varying(300)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "before",
+     "app_default": null,
+     "description": "What Staging has now, as shown (e.g. ``decimal(12,2)``); none for an addition.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "after",
+     "type": "character varying(300)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "after",
+     "app_default": null,
+     "description": "What the source has now, as shown; none for a removal.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_staging_source_changes_data_warehouse_id_data_warehouses",
+     "columns": [
+      "data_warehouse_id"
+     ],
+     "ref_table": "data_warehouses",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    },
+    {
+     "name": "fk_staging_source_changes_dw_column_id_dw_columns",
+     "columns": [
+      "dw_column_id"
+     ],
+     "ref_table": "dw_columns",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    },
+    {
+     "name": "fk_staging_source_changes_dw_table_id_dw_tables",
+     "columns": [
+      "dw_table_id"
+     ],
+     "ref_table": "dw_tables",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "ck_staging_source_changes_kind",
+     "kind": "CHECK",
+     "columns": [
+      "kind"
+     ],
+     "definition": "CHECK (((kind)::text = ANY ((ARRAY['new_table'::character varying, 'new_column'::character varying, 'removed_table'::character varying, 'removed_column'::character varying, 'retyped'::character varying, 'now_nullable'::character varying, 'now_not_null'::character varying, 'renamed'::character varying])::text[])))"
+    },
+    {
+     "name": "ck_staging_source_changes_status",
+     "kind": "CHECK",
+     "columns": [
+      "status"
+     ],
+     "definition": "CHECK (((status)::text = ANY ((ARRAY['waiting'::character varying, 'rejected'::character varying])::text[])))"
+    },
+    {
+     "name": "fk_staging_source_changes_data_warehouse_id_data_warehouses",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "data_warehouse_id"
+     ],
+     "definition": "FOREIGN KEY (data_warehouse_id) REFERENCES data_warehouses(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "fk_staging_source_changes_dw_column_id_dw_columns",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "dw_column_id"
+     ],
+     "definition": "FOREIGN KEY (dw_column_id) REFERENCES dw_columns(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "fk_staging_source_changes_dw_table_id_dw_tables",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "dw_table_id"
+     ],
+     "definition": "FOREIGN KEY (dw_table_id) REFERENCES dw_tables(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_staging_source_changes",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "id"
+     ],
+     "definition": "PRIMARY KEY (id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_staging_source_changes_dw_column_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "dw_column_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_staging_source_changes_dw_column_id ON public.staging_source_changes USING btree (dw_column_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "ix_staging_source_changes_dw_table_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "dw_table_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_staging_source_changes_dw_table_id ON public.staging_source_changes USING btree (dw_table_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "ix_staging_source_changes_system",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "data_warehouse_id",
+      "source_system_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_staging_source_changes_system ON public.staging_source_changes USING btree (data_warehouse_id, source_system_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_staging_source_changes",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_staging_source_changes ON public.staging_source_changes USING btree (id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "warehouse",
+   "orm_class": "StagingSourceChangeRecord",
+   "source": "backend/src/dawam/modules/warehouse/tables.py",
+   "description": "One change a Source System's latest Snapshot made that Staging has not taken yet\n(spec §6.7, Staging > Mappings > Source changes). It waits until an owner or editor\naccepts it (applied in every Layer at once, then the row goes) or rejects it. What\naccepting does downstream is never stored: it is computed when asked for."
+  },
+  {
    "name": "system_settings",
    "columns": [
     {
@@ -24308,6 +24713,51 @@ a.tlink:hover { text-decoration: underline; }
    ],
    "cardinality": "N:1",
    "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_staging_source_changes_data_warehouse_id_data_warehouses",
+   "from_table": "staging_source_changes",
+   "from_columns": [
+    "data_warehouse_id"
+   ],
+   "to_table": "data_warehouses",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_staging_source_changes_dw_column_id_dw_columns",
+   "from_table": "staging_source_changes",
+   "from_columns": [
+    "dw_column_id"
+   ],
+   "to_table": "dw_columns",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": true,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_staging_source_changes_dw_table_id_dw_tables",
+   "from_table": "staging_source_changes",
+   "from_columns": [
+    "dw_table_id"
+   ],
+   "to_table": "dw_tables",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": true,
    "on_delete": "CASCADE",
    "on_update": "NO ACTION"
   },

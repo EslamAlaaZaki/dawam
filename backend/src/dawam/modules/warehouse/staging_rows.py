@@ -54,6 +54,13 @@ def _quote(part: str) -> str:
     return part if SAFE_IDENTIFIER.fullmatch(part) else '"' + part.replace('"', '""') + '"'
 
 
+def staged_from(source_name: str | None) -> dict[str, str] | None:
+    """A Staging Table's or column's ``generated`` value: the source name it was staged
+    from, so a rename confirmed on the Source schema is told from the object's identity (a
+    user's edit of the load SQL never is)."""
+    return None if source_name is None else {"source_name": source_name}
+
+
 def build_staging(
     actor_id: uuid.UUID | None,
     warehouse_id: uuid.UUID,
@@ -144,6 +151,7 @@ def _stage_table(
             "description": "",
             "source_table_id": table.id,
             "review_flags": _dict(named.flags),
+            "generated": staged_from(table.name),
             "created_by": actor_id,
             "created_at": now,
             "updated_at": now,
@@ -184,6 +192,7 @@ def _stage_table(
         review: list[dict[str, str]],
         mapping_type: str,
         sql: str,
+        source_name: str | None = None,
     ) -> uuid.UUID:
         nonlocal ordinal
         ordinal += 1
@@ -201,6 +210,7 @@ def _stage_table(
                 "is_system": role == "audit",
                 "source_column_id": source_column_id,
                 "review_flags": review,
+                "generated": staged_from(source_name),
                 "created_at": now,
                 "updated_at": now,
                 "version": 1,
@@ -250,6 +260,7 @@ def _stage_table(
             review=_dict(all_flags),
             mapping_type="hashed" if hashed else "direct",
             sql=hashed_sql(platform, sql) if hashed else sql,
+            source_name=column.name,
         )
         for flag in all_flags:
             flags.append(

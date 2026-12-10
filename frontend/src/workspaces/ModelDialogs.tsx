@@ -16,6 +16,8 @@ import {
   useDeleteDwTable,
   useUpdateDwColumn,
   useUpdateDwIndex,
+  usePreviewDwColumnEdit,
+  usePreviewDwTableEdit,
   useUpdateDwTable,
   type CreateDwColumnRequest,
   type CreateDwTableRequest,
@@ -23,6 +25,7 @@ import {
   type DwIndex,
   type DwLayer,
   type DwTable,
+  type DownstreamItem,
   type DwTableSummary,
   type UpdateDwColumnRequest,
 } from "../api/dwModel";
@@ -43,6 +46,7 @@ import { Textarea } from "../components/ui/textarea";
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
+import { DeleteImpact, EditImpactConfirm } from "./DeleteImpact";
 import { Callout, ErrorText, NativeSelect, checkClasses, monoClasses } from "./parts";
 
 export const LAYER_LABELS: Record<DwLayer, string> = {
@@ -493,6 +497,11 @@ function EditTableForm({
   reload: () => void;
 }) {
   const update = useUpdateDwTable(workspaceId, table.id);
+  const preview = usePreviewDwTableEdit(workspaceId, table.id);
+  // What a rename does downstream, shown for confirming before it is saved.
+  const [reached, setReached] = useState<{ items: DownstreamItem[]; save: () => void } | null>(
+    null,
+  );
   const conflict = update.error instanceof ApiError && update.error.code === "version_conflict";
   const [factType, setFactType] = useState<FactType>(table.fact_type ?? "transactional");
   const [history, setHistory] = useState<History>(String(table.scd_type ?? 1) as History);
@@ -501,22 +510,32 @@ function EditTableForm({
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const get = (name: string) => String(data.get(name) ?? "");
-    update.mutate(
-      {
-        version: table.version,
-        name: get("name"),
-        description: get("description"),
-        ...(table.kind === "fact" ? { grain: get("grain"), fact_type: factType } : {}),
-        ...(table.kind === "dimension"
-          ? { scd_type: Number(history), is_conformed: data.get("is_conformed") !== null }
-          : {}),
-      },
-      {
-        onSuccess: () => {
-          toast.success("Saved.");
-          onClose();
+    const save = () =>
+      update.mutate(
+        {
+          version: table.version,
+          name: get("name"),
+          description: get("description"),
+          ...(table.kind === "fact" ? { grain: get("grain"), fact_type: factType } : {}),
+          ...(table.kind === "dimension"
+            ? { scd_type: Number(history), is_conformed: data.get("is_conformed") !== null }
+            : {}),
         },
-      },
+        {
+          onSuccess: () => {
+            toast.success("Saved.");
+            onClose();
+          },
+        },
+      );
+    if (get("name") === table.name) {
+      save();
+      return;
+    }
+    // A rename may reach what reads the table: confirm what it does first.
+    preview.mutate(
+      { name: get("name") },
+      { onSuccess: (items) => (items.length > 0 ? setReached({ items, save }) : save()) },
     );
   }
 
@@ -565,14 +584,22 @@ function EditTableForm({
       ) : (
         update.isError && <ErrorText>{update.error.message}</ErrorText>
       )}
+      {preview.isError && <ErrorText>{preview.error.message}</ErrorText>}
       <FormFooter>
         <DialogClose asChild>
           <Button type="button">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={update.isPending}>
+        <Button type="submit" variant="primary" disabled={update.isPending || preview.isPending}>
           Save
         </Button>
       </FormFooter>
+      <EditImpactConfirm
+        items={reached?.items ?? null}
+        pending={update.isPending}
+        error={update.isError ? update.error.message : null}
+        onCancel={() => setReached(null)}
+        onConfirm={() => reached?.save()}
+      />
     </form>
   );
 }
@@ -697,7 +724,7 @@ function ColumnFields({
             name="is_nullable"
             defaultChecked={column?.is_nullable ?? true}
           />
-          Can be empty
+          Nullable
         </label>
       </fieldset>
       <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
@@ -996,11 +1023,17 @@ function EditColumnForm({
 }) {
   const update = useUpdateDwColumn(workspaceId, table.id);
   const remove = useDeleteDwColumn(workspaceId, table.id);
+  const preview = usePreviewDwColumnEdit(workspaceId, table.id);
+  // What a rename, retype or nullability change does downstream, shown for confirming first.
+  const [reached, setReached] = useState<{ items: DownstreamItem[]; save: () => void } | null>(
+    null,
+  );
   const conflict = update.error instanceof ApiError && update.error.code === "version_conflict";
   const [role, setRole] = useState<ColumnRole>(column.role);
   const [additivity, setAdditivity] = useState<Additivity>(column.additivity ?? "additive");
   const [confirming, setConfirming] = useState(false);
-  // Deleting the column deletes every index that uses it: the member confirms that first.
+  // The delete confirm lists what it changes downstream, and every index that uses the
+  // column (deleted with it).
   const using = (table.indexes ?? []).filter((i) => i.columns.some((c) => c.id === column.id));
   const deleteColumn = () =>
     remove.mutate(column.id, {
@@ -1047,14 +1080,26 @@ function EditColumnForm({
       onClose();
       return;
     }
-    update.mutate(
-      { columnId: column.id, body },
-      {
-        onSuccess: () => {
-          toast.success("Saved.");
-          onClose();
+    const save = () =>
+      update.mutate(
+        { columnId: column.id, body },
+        {
+          onSuccess: () => {
+            toast.success("Saved.");
+            onClose();
+          },
         },
+      );
+    if (body.name === undefined && body.data_type === undefined && body.is_nullable === undefined) {
+      save();
+      return;
+    }
+    preview.mutate(
+      {
+        columnId: column.id,
+        body: { name: body.name, data_type: body.data_type, is_nullable: body.is_nullable },
       },
+      { onSuccess: (items) => (items.length > 0 ? setReached({ items, save }) : save()) },
     );
   }
 
@@ -1090,6 +1135,7 @@ function EditColumnForm({
       ) : (
         update.isError && <ErrorText>{update.error.message}</ErrorText>
       )}
+      {preview.isError && <ErrorText>{preview.error.message}</ErrorText>}
       {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
       <FormFooter>
         <Button
@@ -1097,7 +1143,7 @@ function EditColumnForm({
           variant="ghost"
           className="me-auto text-danger-strong hover:text-danger-strong"
           disabled={remove.isPending}
-          onClick={() => (using.length > 0 ? setConfirming(true) : deleteColumn())}
+          onClick={() => setConfirming(true)}
         >
           <Trash2 aria-hidden />
           Delete column
@@ -1105,12 +1151,19 @@ function EditColumnForm({
         <DialogClose asChild>
           <Button type="button">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={update.isPending}>
+        <Button type="submit" variant="primary" disabled={update.isPending || preview.isPending}>
           Save
         </Button>
       </FormFooter>
+      <EditImpactConfirm
+        items={reached?.items ?? null}
+        pending={update.isPending}
+        error={update.isError ? update.error.message : null}
+        onCancel={() => setReached(null)}
+        onConfirm={() => reached?.save()}
+      />
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+        <DialogContent className="w-[min(600px,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>
               Delete{" "}
@@ -1119,22 +1172,47 @@ function EditColumnForm({
               </span>
               ?
             </DialogTitle>
-            <DialogDescription>These indexes use it, so they are deleted too:</DialogDescription>
+            <DialogDescription className="sr-only">
+              What deleting the column changes
+            </DialogDescription>
           </DialogHeader>
-          <ul aria-label="Indexes deleted with it" className="m-0 flex flex-col gap-1 ps-5 text-sm">
-            {using.map((i) => (
-              <li key={i.id} className={cn(monoClasses, "break-all")}>
-                {i.name}
-              </li>
-            ))}
-          </ul>
+          <DeleteImpact
+            workspaceId={workspaceId}
+            tableId={table.id}
+            columnId={column.id}
+            open={confirming}
+          />
+          {using.length > 0 && (
+            <>
+              <p className="m-0 text-sm text-muted-foreground">
+                These indexes use it, so they are deleted too:
+              </p>
+              <ul
+                aria-label="Indexes deleted with it"
+                className="m-0 flex flex-col gap-1 ps-5 text-sm"
+              >
+                {using.map((i) => (
+                  <li key={i.id} className={cn(monoClasses, "break-all")}>
+                    {i.name}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button">Cancel</Button>
             </DialogClose>
-            <Button type="button" variant="primary" disabled={remove.isPending} onClick={deleteColumn}>
-              Delete column and {using.length} {using.length === 1 ? "index" : "indexes"}
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={deleteColumn}
+            >
+              {using.length > 0
+                ? `Delete column and ${using.length} ${using.length === 1 ? "index" : "indexes"}`
+                : "Delete column"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1166,7 +1244,7 @@ export function DeleteTableDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="w-[min(520px,calc(100%-2rem))]">
+      <DialogContent className="w-[min(600px,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle>
             Delete{" "}
@@ -1179,6 +1257,7 @@ export function DeleteTableDialog({
             It goes to Deleted items. Once it is deleted permanently, a later run may suggest it again.
           </DialogDescription>
         </DialogHeader>
+        <DeleteImpact workspaceId={workspaceId} tableId={table.id} columnId={null} open={open} />
         {remove.isError && <ErrorText>{remove.error.message}</ErrorText>}
         <DialogFooter>
           <DialogClose asChild>
@@ -1186,7 +1265,7 @@ export function DeleteTableDialog({
           </DialogClose>
           <Button
             type="button"
-            variant="primary"
+            variant="destructive"
             disabled={remove.isPending}
             onClick={() =>
               remove.mutate(undefined, {

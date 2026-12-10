@@ -2724,6 +2724,306 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Table Delete Impact",
+        "description": "What deleting the table does at once in the Layers above and the KPIs (any member):\nderived columns and tables that read it are unmapped, direct copies keep their column and\nlose their mapping, and KPIs based on it become Not linked.",
+        "operationId": "getDwTableDeleteImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Column Delete Impact",
+        "description": "What deleting the column does at once in the Layers above and the KPIs (any member),\nas for a table.",
+        "operationId": "getDwColumnDeleteImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          },
+          {
+            "name": "dw_column_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Column Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Table Edit Impact",
+        "description": "What saving a table rename would do at once downstream (editors and owners; read-only):\nthe same items as the delete impact, empty when nothing reads the table or the name is\nunchanged.",
+        "operationId": "previewDwTableEditImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableEditImpactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-model"
+        ],
+        "summary": "Column Edit Impact",
+        "description": "What saving a column's proposed name, type or nullability would do at once downstream\n(editors and owners; read-only), as for a table. Fields left out stay as they are.",
+        "operationId": "previewDwColumnEditImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "dw_table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Table Id"
+            }
+          },
+          {
+            "name": "dw_column_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dw Column Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnEditImpactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns": {
       "post": {
         "tags": [
@@ -4660,7 +4960,7 @@
           "data-warehouse-staging"
         ],
         "summary": "Generate Staging",
-        "description": "Generate the Staging Layer from the Source Schema (owners and editors; software,\nno AI): one Staging Table per source base table (and per view opted in), named\n`stg_<system code>_<database schema>_<table>`, with translated column types, the audit\ncolumns, and `direct` mappings and lineage from the source. Names and types that needed\na placeholder, a hash suffix or a lossy translation are flagged for review. Running it\nagain adds only what is new. 404 `not_set_up` before the Data Warehouse is set up.",
+        "description": "Generate the Staging Layer from the Source Schema (owners and editors; software,\nno AI): one Staging Table per source base table (and per view opted in), named\n`stg_<system code>_<database schema>_<table>`, with translated column types, the audit\ncolumns, and `direct` mappings and lineage from the source. Names and types that needed\na placeholder, a hash suffix or a lossy translation are flagged for review. Running it\nagain adds only what is new. Source changes rows it makes obsolete (a New table it just\ncreated) are listed again. 404 `not_set_up` before the Data Warehouse is set up.",
         "operationId": "generateStaging",
         "parameters": [
           {
@@ -4681,126 +4981,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StagingResult"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/sync": {
-      "post": {
-        "tags": [
-          "data-warehouse",
-          "data-warehouse-staging"
-        ],
-        "summary": "Sync Staging",
-        "description": "Propose a **sync** Change Set for one Source System from its latest Snapshot (owners\nand editors). It also runs by itself after every new Snapshot. Staging only: new tables\nand columns are created, changed columns updated, tables and columns dropped in the source\nkept and flagged `source_removed`. Tables an editor deleted are not proposed again, and a\nfield a user overrode is a conflict item. Nothing changes until the Change Set is\naccepted; it replaces a pending sync of the same Source System. 404 `not_found`.",
-        "operationId": "syncStaging",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProposedChangeSet"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/drop-removed": {
-      "post": {
-        "tags": [
-          "data-warehouse",
-          "data-warehouse-staging"
-        ],
-        "summary": "Drop Removed Staging",
-        "description": "Propose a **drop removed** Change Set (owners and editors may ask; only an owner can\naccept its items): delete the `source_removed` staging tables and columns that no mapping\nreads. 404 `not_set_up` before the Data Warehouse is set up.",
-        "operationId": "dropRemovedStaging",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProposedChangeSet"
                 }
               }
             }
@@ -4973,7 +5153,7 @@
           "data-warehouse-staging"
         ],
         "summary": "List Staging Mappings",
-        "description": "Every Staging Table with its columns, each column's mapping (`direct`, `hashed`, or\n`system` for an audit column), the source column it reads (name and data type), review\nflags and status, plus totals for the Layer (any member). Empty before the Data Warehouse\nis set up.",
+        "description": "Every Staging Table with its columns, each column's mapping (`direct`, `hashed`, or\n`system` for an audit column), the source column it reads (name and data type), review\nand review flags, plus totals for the Layer (any member). Empty before the Data Warehouse\nis set up.",
         "operationId": "listStagingMappings",
         "parameters": [
           {
@@ -4997,6 +5177,324 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-staging"
+        ],
+        "summary": "List Source Changes",
+        "description": "What each Source System's latest Snapshot changed that Staging has not taken yet\n(any member). A new Snapshot never changes Staging by itself: it lists its changes here,\nreplacing that system's rows still waiting.",
+        "operationId": "listSourceChanges",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceChangeList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/impact": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-staging"
+        ],
+        "summary": "Source Changes Impact",
+        "description": "What accepting the rows does, by Layer (any member; nothing changes): in Staging, and\nwhat it reaches in Core, Mart and the KPIs, computed now from the model as it is. Never\nstored, so it is what Accept does. A POST so a large selection fits. 404 `not_found` for\na row that is not waiting.",
+        "operationId": "getSourceChangesImpact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceChangeIds"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceChangeImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/accept": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-staging"
+        ],
+        "summary": "Accept Source Changes",
+        "description": "Accept rows (owners and editors): each is applied in Staging and, at once, in every\nLayer and KPI it reaches (a removal deletes direct copies up the chain, unmaps what\nderives from it and makes the KPIs based on it Not linked). Nothing is left to review.\n404 `not_found` for a row that is not waiting.",
+        "operationId": "acceptSourceChanges",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceChangeIds"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceChangeDecision"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/reject": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-staging"
+        ],
+        "summary": "Reject Source Changes",
+        "description": "Reject rows (owners and editors): Staging stays as it is (a renamed column's load SQL\nis still fixed). The next Snapshot lists them again if the source still differs. 404\n`not_found` for a row that is not waiting.",
+        "operationId": "rejectSourceChanges",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceChangeIds"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceChangeDecision"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/{change_id}/rename": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse-staging"
+        ],
+        "summary": "Mark Source Change Rename",
+        "description": "Mark a Removed column row as renamed to a New column row of the same table (owners\nand editors): the rename is confirmed on the Source schema and the two rows become one\nRenamed row. 422 `invalid_rename` for another pair; 409 `rename_conflict` when the\nSource schema refuses it; 404 `not_found`.",
+        "operationId": "markSourceChangeRename",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "change_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Change Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkRenameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation error",
@@ -12722,60 +13220,6 @@
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/workspaces/{workspace_id}/fix-impacts": {
-      "post": {
-        "tags": [
-          "propagation"
-        ],
-        "summary": "Fix Impacts",
-        "description": "Recompute the propagation Change Set from whatever is broken now: the open validation\nerrors propagation can fix (a mapping reading a renamed, removed or `source_removed`\ninput). Owners and editors; 409 `workspace_archived` while the Workspace is archived.\nExpired items are never revived: a new Change Set is proposed, and a newer \"Fix\nimpacts\" supersedes a pending one.",
-        "operationId": "fixImpacts",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FixImpactsResult"
-                }
-              }
-            }
           },
           "422": {
             "description": "Validation error",
@@ -22493,6 +22937,44 @@
         ],
         "title": "ColumnCoverage"
       },
+      "ColumnEditImpactRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "data_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DwDataType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_nullable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Nullable"
+          }
+        },
+        "type": "object",
+        "title": "ColumnEditImpactRequest"
+      },
       "ColumnEnhancements": {
         "properties": {
           "id": {
@@ -24461,6 +24943,23 @@
         "type": "object",
         "title": "DecisionRequest"
       },
+      "DeleteImpact": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DownstreamItemOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "What the delete does above it, upstream first; empty when nothing reads it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DeleteImpact"
+      },
       "DeleteWorkspaceRequest": {
         "properties": {
           "name": {
@@ -24797,6 +25296,71 @@
         ],
         "title": "DocumentSearchResults"
       },
+      "DownstreamItemOut": {
+        "properties": {
+          "layer": {
+            "type": "string",
+            "enum": [
+              "staging",
+              "core",
+              "mart",
+              "kpi"
+            ],
+            "title": "Layer"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "rename",
+              "retype",
+              "make_nullable",
+              "make_not_null",
+              "rewrite",
+              "unmap",
+              "delete",
+              "needs_review",
+              "not_linked",
+              "repoint"
+            ],
+            "title": "Action",
+            "description": "What it does: `unmap` and `not_linked` for a delete; `add` and `make_not_null` only in Staging, for a Source change. `needs_review`: kept as it is, nothing stored; the reason says what to check."
+          },
+          "object_type": {
+            "type": "string",
+            "enum": [
+              "dw_column",
+              "dw_table",
+              "kpi"
+            ],
+            "title": "Object Type"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Object Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "`layer.table.column`, `layer.table` or the KPI's name (in Staging, `table.column` or `table`)."
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "layer",
+          "action",
+          "object_type",
+          "object_id",
+          "label",
+          "reason"
+        ],
+        "title": "DownstreamItemOut"
+      },
       "DwColumn": {
         "properties": {
           "id": {
@@ -24930,16 +25494,6 @@
             "type": "array",
             "title": "Review Flags",
             "description": "What staging generation flagged on a staging column (empty otherwise)."
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "present",
-              "source_removed"
-            ],
-            "title": "Status",
-            "description": "`source_removed`: the source column is gone; the column stays, flagged.",
-            "default": "present"
           },
           "pii_note": {
             "anyOf": [
@@ -25632,16 +26186,6 @@
             "title": "Review Flags",
             "description": "What staging generation flagged on a Staging Table (empty otherwise)."
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "present",
-              "source_removed"
-            ],
-            "title": "Status",
-            "description": "`source_removed`: the source table is gone; the Staging Table stays, flagged.",
-            "default": "present"
-          },
           "edited_fields": {
             "items": {
               "type": "string"
@@ -25835,16 +26379,6 @@
             "type": "integer",
             "title": "Naming Violation Count",
             "description": "How many naming rules the table's own name breaks."
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "present",
-              "source_removed"
-            ],
-            "title": "Status",
-            "description": "`source_removed`: the source table is gone; the Staging Table stays, flagged.",
-            "default": "present"
           },
           "measure_count": {
             "type": "integer",
@@ -26675,37 +27209,6 @@
         ],
         "title": "Finding"
       },
-      "FixImpactsResult": {
-        "properties": {
-          "change_set_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Change Set Id",
-            "description": "The new `propagation` Change Set; null when nothing broken can be fixed by propagation (what is left stays a validation error to fix by hand)."
-          },
-          "impacts": {
-            "items": {
-              "$ref": "#/components/schemas/ImpactOut"
-            },
-            "type": "array",
-            "title": "Impacts",
-            "description": "Every impacted Asset, grouped by Layer."
-          }
-        },
-        "type": "object",
-        "required": [
-          "change_set_id",
-          "impacts"
-        ],
-        "title": "FixImpactsResult"
-      },
       "ForcedReset": {
         "properties": {
           "delivery": {
@@ -26904,38 +27407,6 @@
           "dropped_at"
         ],
         "title": "GrowthTable"
-      },
-      "ImpactOut": {
-        "properties": {
-          "layer": {
-            "type": "string",
-            "title": "Layer",
-            "description": "`staging`, `core`, `mart` or `kpi`."
-          },
-          "object_type": {
-            "type": "string",
-            "title": "Object Type",
-            "description": "`dw_table`, `dw_column` or `kpi`."
-          },
-          "object_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Object Id"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "`table.column`, the table name or the KPI name."
-          }
-        },
-        "type": "object",
-        "required": [
-          "layer",
-          "object_type",
-          "object_id",
-          "label"
-        ],
-        "title": "ImpactOut"
       },
       "ImportIssue": {
         "properties": {
@@ -31062,6 +31533,21 @@
         ],
         "title": "MappingValidation"
       },
+      "MarkRenameRequest": {
+        "properties": {
+          "new_change_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "New Change Id",
+            "description": "The New column row of the same table that is the removed column's new name."
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_change_id"
+        ],
+        "title": "MarkRenameRequest"
+      },
       "Me": {
         "properties": {
           "id": {
@@ -31673,8 +32159,7 @@
             "type": "string",
             "enum": [
               "mention",
-              "impact_alert",
-              "sync_alert",
+              "source_changes",
               "ownership",
               "job",
               "needs_owner",
@@ -33344,40 +33829,6 @@
         ],
         "title": "ProfilingStarted"
       },
-      "ProposedChangeSet": {
-        "properties": {
-          "change_set_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Change Set Id",
-            "description": "The pending Change Set, to review at `/change-sets/{id}`; null when there is nothing to change."
-          },
-          "items": {
-            "type": "integer",
-            "title": "Items",
-            "description": "How many changes it proposes."
-          },
-          "conflicts": {
-            "type": "integer",
-            "title": "Conflicts",
-            "description": "Items that would overwrite a field a user overrode."
-          }
-        },
-        "type": "object",
-        "required": [
-          "change_set_id",
-          "items",
-          "conflicts"
-        ],
-        "title": "ProposedChangeSet"
-      },
       "ReassignOwnerRequest": {
         "properties": {
           "user_id": {
@@ -34132,7 +34583,7 @@
               }
             ],
             "title": "Reviewed At",
-            "description": "When it was marked reviewed; a reviewed flag counts as resolved. A sync that raises the flag again for a new source change brings it back unreviewed."
+            "description": "When it was marked reviewed; a reviewed flag counts as resolved. An accepted Source change that raises the flag again brings it back unreviewed."
           }
         },
         "type": "object",
@@ -36507,6 +36958,244 @@
         ],
         "title": "SnapshotTable"
       },
+      "SourceChange": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "source_system_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source System Id"
+          },
+          "system_name": {
+            "type": "string",
+            "title": "System Name"
+          },
+          "system_code": {
+            "type": "string",
+            "title": "System Code"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "description": "The Snapshot that listed it: the latest one."
+          },
+          "snapshot_taken_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Snapshot Taken At"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "new_table",
+              "new_column",
+              "removed_table",
+              "removed_column",
+              "retyped",
+              "now_nullable",
+              "now_not_null",
+              "renamed"
+            ],
+            "title": "Kind",
+            "description": "`renamed` is a column whose source column, or a table whose source table, was renamed (a rename confirmed on the Source schema); a table's has no column ids."
+          },
+          "object_label": {
+            "type": "string",
+            "title": "Object Label",
+            "description": "The Staging object: `table` or `table.column`."
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "What Staging has now; null for an addition."
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After",
+            "description": "What the source has now; null for a removal."
+          },
+          "source_table_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Table Id"
+          },
+          "source_schema": {
+            "type": "string",
+            "title": "Source Schema",
+            "description": "The source table's database schema: a removed table can be marked as renamed to a new table of the same Source System and schema."
+          },
+          "source_column_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Column Id"
+          },
+          "dw_table_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dw Table Id",
+            "description": "The Staging Table; null for a new one."
+          },
+          "dw_column_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dw Column Id"
+          },
+          "reaches": {
+            "$ref": "#/components/schemas/SourceChangeReach",
+            "description": "What the list's Reaches column counts: the Core and Mart objects and the KPIs that accepting the row changes, from the same plan as opening the row."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source_system_id",
+          "system_name",
+          "system_code",
+          "snapshot_id",
+          "snapshot_taken_at",
+          "kind",
+          "object_label",
+          "before",
+          "after",
+          "source_table_id",
+          "source_schema",
+          "source_column_id",
+          "dw_table_id",
+          "dw_column_id",
+          "reaches"
+        ],
+        "title": "SourceChange"
+      },
+      "SourceChangeDecision": {
+        "properties": {
+          "decided": {
+            "type": "integer",
+            "title": "Decided",
+            "description": "How many rows were accepted or rejected."
+          }
+        },
+        "type": "object",
+        "required": [
+          "decided"
+        ],
+        "title": "SourceChangeDecision"
+      },
+      "SourceChangeIds": {
+        "properties": {
+          "change_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Change Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "change_ids"
+        ],
+        "title": "SourceChangeIds"
+      },
+      "SourceChangeImpact": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DownstreamItemOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "By Layer, upstream first: the rows' own change in Staging, then what it reaches in Core, Mart and the KPIs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SourceChangeImpact"
+      },
+      "SourceChangeList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceChange"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The rows waiting, by Source System, in the source's order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SourceChangeList"
+      },
+      "SourceChangeReach": {
+        "properties": {
+          "core": {
+            "type": "integer",
+            "title": "Core"
+          },
+          "mart": {
+            "type": "integer",
+            "title": "Mart"
+          },
+          "kpi": {
+            "type": "integer",
+            "title": "Kpi"
+          }
+        },
+        "type": "object",
+        "required": [
+          "core",
+          "mart",
+          "kpi"
+        ],
+        "title": "SourceChangeReach"
+      },
       "SourceLink": {
         "properties": {
           "id": {
@@ -37361,14 +38050,6 @@
             ],
             "title": "Role"
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "present",
-              "source_removed"
-            ],
-            "title": "Status"
-          },
           "review_flags": {
             "items": {
               "$ref": "#/components/schemas/ReviewFlag"
@@ -37471,7 +38152,6 @@
           "data_type",
           "is_system",
           "role",
-          "status",
           "review_flags",
           "mapping_type",
           "source_column_name",
@@ -37496,14 +38176,6 @@
           "table_name": {
             "type": "string",
             "title": "Table Name"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "present",
-              "source_removed"
-            ],
-            "title": "Status"
           },
           "review_flags": {
             "items": {
@@ -37604,7 +38276,6 @@
         "required": [
           "table_id",
           "table_name",
-          "status",
           "review_flags",
           "system_id",
           "system_name",
@@ -37643,7 +38314,7 @@
           "to_review": {
             "type": "integer",
             "title": "To Review",
-            "description": "Columns with an unresolved review flag (editing the flagged field resolves it), a naming violation, or `source_removed`, plus tables with a naming violation."
+            "description": "Columns with an unresolved review flag (editing the flagged field resolves it) or a naming violation, plus tables with a naming violation."
           },
           "pii": {
             "type": "integer",
@@ -38767,20 +39438,6 @@
         ],
         "title": "SuspectedPiiColumn"
       },
-      "SyncRequest": {
-        "properties": {
-          "source_system_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Source System Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "source_system_id"
-        ],
-        "title": "SyncRequest"
-      },
       "SystemProgress": {
         "properties": {
           "system_id": {
@@ -38909,6 +39566,23 @@
           "branch_count"
         ],
         "title": "TableCoverageOut"
+      },
+      "TableEditImpactRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "title": "TableEditImpactRequest"
       },
       "TableEnhancements": {
         "properties": {

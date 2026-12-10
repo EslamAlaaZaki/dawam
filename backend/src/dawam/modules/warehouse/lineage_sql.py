@@ -10,6 +10,7 @@ be both.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 import sqlglot
@@ -274,7 +275,9 @@ def _edits(tree: exp.Expression, renames: Renames, platform: str) -> dict[int, t
             in_schema = (
                 not column.db or renames.schema is None or column.db.lower() == renames.schema
             )
-            if qualifier not in aliases and owner in renames.tables and in_schema:
+            if qualifier not in aliases and not in_schema:
+                continue  # a same-named table of another schema
+            if qualifier not in aliases and owner in renames.tables:
                 edit(column.args.get("table"), renames.tables[owner])
             new = renames.columns.get((owner, name))
         else:
@@ -302,6 +305,13 @@ def _parsed(text: str, platform: str) -> exp.Expression | None:
     except SqlglotError:
         return None
     return trees[0] if len(trees) == 1 else None
+
+
+@functools.lru_cache(maxsize=4096)
+def _read_only_parse(text: str, platform: str) -> exp.Expression | None:
+    """``_parsed``, kept: every KPI formula is read once per removal planned (each Source
+    change's own plan, when the list counts what each reaches). Never change the tree."""
+    return _parsed(text, platform)
 
 
 def rename_in_sql(sql: str, platform: str, renames: Renames) -> str:
@@ -357,13 +367,6 @@ def rename_in_branch(
     return result
 
 
-def expression_reads(sql: str, platform: str, names: Renames) -> bool:
-    """Whether a mapping expression names one of the tables or columns in ``names`` (the
-    new names are ignored)."""
-    tree = _parsed("SELECT " + sql, platform)
-    return tree is not None and bool(_edits(tree, names, platform))
-
-
 def branch_reads(parts: dict[str, str | None], platform: str, names: Renames) -> bool:
     """Whether a branch's SQL parts name one of the tables or columns in ``names``."""
     text = " ".join(
@@ -375,5 +378,5 @@ def branch_reads(parts: dict[str, str | None], platform: str, names: Renames) ->
 
 def sql_reads(sql: str, platform: str, names: Renames) -> bool:
     """Whether a whole statement (a KPI's formula SQL) names one of ``names``."""
-    tree = _parsed(sql, platform)
+    tree = _read_only_parse(sql, platform)
     return tree is not None and bool(_edits(tree, names, platform))

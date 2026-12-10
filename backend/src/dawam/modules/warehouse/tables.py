@@ -64,7 +64,7 @@ COLUMN_ROLES = (
     "row_hash",
 )
 ADDITIVITIES = ("additive", "semi_additive", "non_additive")
-OBJECT_STATUSES = ("present", "source_removed", "deleted")
+OBJECT_STATUSES = ("present", "deleted")
 DELETED = "deleted"
 """A soft-deleted table's ``status`` (spec §7): hidden from the model and the score, listed
 as deleted, until an owner confirms the permanent delete."""
@@ -126,16 +126,17 @@ class DwTableRecord(Base):
     )
     """What generation flagged for review: ``[{"code", "message"}]`` (spec §6.7)."""
     status: Mapped[str] = mapped_column(sa.String(16), default="present", server_default="present")
-    """``source_removed``: a Staging Table whose source is gone; kept, flagged and scored."""
+    """``present``, or ``deleted`` (soft-deleted, see ``DELETED``)."""
     edited_fields: Mapped[list[str]] = mapped_column(
         sa.JSON, default=list, server_default=sa.text("'[]'")
     )
-    """The fields a user overrode on a Staging Table or a generated table; sync and
-    regeneration report a change to one as a conflict instead of overwriting it (spec §6.9)."""
+    """The fields a user overrode on a Staging Table or a generated table; regeneration
+    reports a change to one as a conflict instead of overwriting it (spec §6.9)."""
     generation_key: Mapped[str | None] = mapped_column(sa.String(GENERATION_KEY_MAX_LENGTH))
     """Issued by DAWAM to every table the AI generator creates; stable across renames."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
-    """The last generated value of each field (provenance, not history)."""
+    """The last generated value of each field (provenance, not history). On a Staging
+    Table, ``{"source_name"}``: the source table name it was staged from."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -192,7 +193,8 @@ class DwColumnRecord(Base):
     )
     """What generation flagged for review: ``[{"code", "message"}]``."""
     status: Mapped[str] = mapped_column(sa.String(16), default="present", server_default="present")
-    """``source_removed``: a staging column whose source column is gone."""
+    """Always ``present``: a column is deleted outright (a Source change removed from the
+    source waits in Source changes, ``StagingSourceChangeRecord``, until it is accepted)."""
     edited_fields: Mapped[list[str]] = mapped_column(
         sa.JSON, default=list, server_default=sa.text("'[]'")
     )
@@ -201,7 +203,9 @@ class DwColumnRecord(Base):
     generation_key: Mapped[str | None] = mapped_column(sa.String(GENERATION_KEY_MAX_LENGTH))
     """Issued by DAWAM to every column the AI generator creates."""
     generated: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
-    """The last generated value of each field."""
+    """The last generated value of each field. On a staging column, ``{"source_name"}``: the
+    source column name it was staged from, so a rename confirmed on the Source schema is a
+    Renamed row in Source changes."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     version: Mapped[int] = mapped_column()
@@ -632,4 +636,67 @@ class MappingSuggestionRecord(Base):
     branches it combines)."""
     job_id: Mapped[uuid.UUID | None] = mapped_column()
     """The run that suggested it."""
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+SOURCE_CHANGE_KINDS = (
+    "new_table",
+    "new_column",
+    "removed_table",
+    "removed_column",
+    "retyped",
+    "now_nullable",
+    "now_not_null",
+    "renamed",
+)
+SOURCE_CHANGE_STATUSES = ("waiting", "rejected")
+SOURCE_CHANGE_TEXT_MAX_LENGTH = 300
+
+
+class StagingSourceChangeRecord(Base):
+    """One change a Source System's latest Snapshot made that Staging has not taken yet
+    (spec §6.7, Staging > Mappings > Source changes). It waits until an owner or editor
+    accepts it (applied in every Layer at once, then the row goes) or rejects it. What
+    accepting does downstream is never stored: it is computed when asked for."""
+
+    __tablename__ = "staging_source_changes"
+    __table_args__ = (
+        sa.CheckConstraint(f"kind IN ({_in(SOURCE_CHANGE_KINDS)})", name="kind"),
+        sa.CheckConstraint(f"status IN ({_in(SOURCE_CHANGE_STATUSES)})", name="status"),
+        sa.Index("ix_staging_source_changes_system", "data_warehouse_id", "source_system_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("data_warehouses.id", ondelete="CASCADE")
+    )
+    source_system_id: Mapped[uuid.UUID] = mapped_column()
+    """The Source System (``source_systems.id``, a plain id: it is the sources module's)."""
+    snapshot_id: Mapped[uuid.UUID] = mapped_column()
+    """The Snapshot that listed it (``snapshots.id``); a newer one replaces the system's rows."""
+    snapshot_taken_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    """``new_table``, ``new_column``, ``removed_table``, ``removed_column``, ``retyped``,
+    ``now_nullable``, ``now_not_null`` or ``renamed`` (a column)."""
+    status: Mapped[str] = mapped_column(sa.String(16), default="waiting")
+    """``waiting``, or ``rejected``: kept only so that listing the same Snapshot again does
+    not bring it back; the next Snapshot lists it again if the source still differs."""
+    source_table_id: Mapped[uuid.UUID] = mapped_column()
+    """The Source Table (``src_tables.id``)."""
+    source_column_id: Mapped[uuid.UUID | None] = mapped_column()
+    """The source column (``src_columns.id``); none for a table change."""
+    dw_table_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("dw_tables.id", ondelete="CASCADE"), index=True
+    )
+    """The Staging Table it changes; none for a new table."""
+    dw_column_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("dw_columns.id", ondelete="CASCADE"), index=True
+    )
+    """The staging column it changes; none for a new column or a table change."""
+    object_label: Mapped[str] = mapped_column(sa.String(SOURCE_CHANGE_TEXT_MAX_LENGTH))
+    """The Staging object as it is (or will be named): ``table`` or ``table.column``."""
+    before: Mapped[str | None] = mapped_column(sa.String(SOURCE_CHANGE_TEXT_MAX_LENGTH))
+    """What Staging has now, as shown (e.g. ``decimal(12,2)``); none for an addition."""
+    after: Mapped[str | None] = mapped_column(sa.String(SOURCE_CHANGE_TEXT_MAX_LENGTH))
+    """What the source has now, as shown; none for a removal."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

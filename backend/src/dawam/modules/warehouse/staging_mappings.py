@@ -31,8 +31,6 @@ from .tables import (
     DwTableRecord,
 )
 
-SOURCE_REMOVED = "source_removed"
-
 
 @dataclass(frozen=True)
 class StagingMappingColumn:
@@ -41,7 +39,6 @@ class StagingMappingColumn:
     data_type: dict[str, Any]
     is_system: bool
     role: str
-    status: str
     review_flags: list[dict[str, Any]]
     mapping_type: str
     """``direct``, ``hashed`` or ``system`` (an audit column)."""
@@ -59,7 +56,7 @@ class StagingMappingColumn:
     version: int = 1
     """The column's version, for editing its name, type or nullability."""
     edited_fields: tuple[str, ...] = ()
-    """The fields a user overrode; a sync proposes a change to one as a conflict."""
+    """The fields a user overrode."""
     naming_violations: tuple[NamingViolation, ...] = ()
 
 
@@ -67,7 +64,6 @@ class StagingMappingColumn:
 class StagingMappingTable:
     table_id: uuid.UUID
     table_name: str
-    status: str
     review_flags: list[dict[str, Any]]
     system_id: uuid.UUID | None
     system_name: str | None
@@ -167,7 +163,6 @@ class StagingMappingsService:
                         data_type=column.data_type,
                         is_system=column.is_system,
                         role=column.role,
-                        status=column.status,
                         review_flags=list(column.review_flags or []),
                         mapping_type="system" if _is_audit(column) else mapping_type,
                         sql_expression=mapping.sql_expression if mapping else "",
@@ -198,7 +193,6 @@ class StagingMappingsService:
                     StagingMappingTable(
                         table_id=t.id,
                         table_name=t.name,
-                        status=t.status,
                         review_flags=list(t.review_flags or []),
                         system_id=system.id if system else None,
                         system_name=system.name if system else None,
@@ -234,11 +228,7 @@ def _totals(tables: list[StagingMappingTable], limit: int) -> StagingMappingTota
         direct=sum(1 for c in columns if c.mapping_type == "direct"),
         hashed=sum(1 for c in columns if c.mapping_type == "hashed"),
         audit=sum(1 for c in columns if c.mapping_type == "system"),
-        to_review=sum(
-            1
-            for c in columns
-            if _open_flags(c) or c.status == SOURCE_REMOVED or c.naming_violations
-        )
+        to_review=sum(1 for c in columns if _open_flags(c) or c.naming_violations)
         + sum(1 for t in tables if t.naming_violations),
         pii=sum(1 for c in columns if c.is_pii),
         identifier_limit=limit,

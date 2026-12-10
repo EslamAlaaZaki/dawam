@@ -1451,7 +1451,6 @@ class _ObjectReader:
             "is_conformed": table.is_conformed,
             "is_aggregate": table.is_aggregate,
             "description": table.description or None,
-            "status": table.status,
             "review_flags": table.review_flags or None,
             "source_table": _without_none(
                 {
@@ -1512,7 +1511,6 @@ class _ObjectReader:
                 **found,
                 "pii_note": column.pii_note,
                 "review_flags": column.review_flags or None,
-                "status": column.status if column.status != "present" else None,
             }
         )
 

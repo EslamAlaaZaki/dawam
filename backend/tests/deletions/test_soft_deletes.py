@@ -188,29 +188,28 @@ def test_an_editor_soft_deletes_a_dw_table_and_it_leaves_the_model(warehouse: Ro
     assert (shown["id"], shown["layer"], shown["name"]) == (customer["id"], "core", "dim_customer")
 
 
-def test_a_branch_reading_a_deleted_table_shows_an_error_and_the_others_stay(
+def test_a_branch_reading_a_deleted_table_is_unmapped_and_the_others_stay(
     warehouse: RoleClients,
 ):
     crm = table(warehouse, "crm_customer")
     cb = table(warehouse, "cb_customer")
     mart = table(warehouse, "dim_customer", "mart")
-    crm_branch = add_branch(warehouse, mart["id"], "CRM", "crm_customer")
+    add_branch(warehouse, mart["id"], "CRM", "crm_customer")
     cb_branch = add_branch(warehouse, mart["id"], "Core Banking", "cb_customer")
     owner = warehouse.client("owner")
     assert owner.delete(f"{base(warehouse)}/tables/{crm['id']}").status_code == 204
 
-    broken = [p for p in problems(warehouse) if p["code"] == "broken_reference"]
-    assert {p["branch_id"] for p in broken} == {crm_branch["id"]}
-
+    # The delete applies downstream at once: the branch mapped from it is removed (#727).
+    assert [p for p in problems(warehouse) if p["code"] == "broken_reference"] == []
     preview = owner.get(f"{deleted(warehouse)}/tables/{crm['id']}")
     assert preview.status_code == 200, preview.text
-    assert [b["branch_id"] for b in preview.json()["broken_branches"]] == [crm_branch["id"]]
+    assert preview.json()["broken_branches"] == []
 
     assert owner.delete(f"{deleted(warehouse)}/tables/{crm['id']}").status_code == 204
 
     assert owner.get(deleted(warehouse)).json()["tables"] == []
     mapping = owner.get(f"{base(warehouse)}/tables/{mart['id']}/mapping").json()
-    assert [b["id"] for b in mapping["branches"]] == [crm_branch["id"], cb_branch["id"]]
+    assert [b["id"] for b in mapping["branches"]] == [cb_branch["id"]]
     assert owner.get(f"{base(warehouse)}/tables/{cb['id']}").status_code == 200
 
 
@@ -257,7 +256,7 @@ def test_lineage_hides_a_deleted_tables_columns_both_ways(warehouse: RoleClients
     assert lineage(warehouse, name["id"], "downstream").status_code == 404
 
 
-def test_purging_a_table_names_the_kpis_that_lose_their_links(warehouse: RoleClients):
+def test_a_deleted_table_s_kpis_are_not_linked_before_the_purge(warehouse: RoleClients):
     sales = table(warehouse, "fact_sales", kind="fact")
     amount = measure(warehouse, sales["id"], "amount")
     kpi = created(warehouse, name="Revenue")
@@ -265,14 +264,14 @@ def test_purging_a_table_names_the_kpis_that_lose_their_links(warehouse: RoleCli
     owner = warehouse.client("owner")
     owner.delete(f"{base(warehouse)}/tables/{sales['id']}")
 
-    preview = owner.get(f"{deleted(warehouse)}/tables/{sales['id']}").json()
-
-    # Every column the purge takes: DAWAM's audit columns, then the measure.
-    assert preview["column_names"] == ["dw_created_ts", "dw_updated_ts", "source_system", "amount"]
-    assert [k["name"] for k in preview["unlinked_kpis"]] == ["Revenue"]
-    assert owner.delete(f"{deleted(warehouse)}/tables/{sales['id']}").status_code == 204
+    # The soft delete applies downstream at once: the KPI is Not linked already (#727).
     links = owner.get(f"{kpis_path(warehouse)}/{kpi['id']}/links").json()
     assert links["items"] == []
+    preview = owner.get(f"{deleted(warehouse)}/tables/{sales['id']}").json()
+    # Every column the purge takes: DAWAM's audit columns, then the measure.
+    assert preview["column_names"] == ["dw_created_ts", "dw_updated_ts", "source_system", "amount"]
+    assert preview["unlinked_kpis"] == []
+    assert owner.delete(f"{deleted(warehouse)}/tables/{sales['id']}").status_code == 204
 
 
 def test_a_purged_staging_table_comes_back_at_the_next_generation(warehouse: RoleClients):

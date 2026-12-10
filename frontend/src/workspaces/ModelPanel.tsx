@@ -101,9 +101,10 @@ const KIND_LABELS: Record<string, string> = {
   other: "Other",
 };
 
+/** Dimensions first, then facts, as the Mappings pages list them. */
 const GROUPS: [string, string][] = [
-  ["fact", "Facts"],
   ["dimension", "Dimensions"],
+  ["fact", "Facts"],
   ["bridge", "Bridges"],
   ["generated", "Generated"],
 ];

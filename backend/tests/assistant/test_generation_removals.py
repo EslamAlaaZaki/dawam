@@ -172,17 +172,17 @@ def test_an_editor_may_accept_removing_a_table(staged, model, fake_llm):
     assert "core.fact_sales" not in tables(staged)
 
 
-def test_accepting_a_removal_announces_it_as_a_manual_delete_does(
+def test_accepting_a_removal_applies_it_downstream_as_a_manual_delete_does(
     staged, model, fake_llm, monkeypatch
 ):
     generate_first(staged, fake_llm)
     heard: list[StructuralChange] = []
-    monkeypatch.setattr(
-        staged.app.state,
-        "on_structural_change",
-        lambda user, workspace_id, changes: heard.extend(changes),
-        raising=False,
-    )
+
+    class Heard:
+        def apply(self, db, user, workspace_id, changes, **_):
+            heard.extend(changes)
+
+    monkeypatch.setattr(staged.app.state, "downstream", Heard(), raising=False)
     run(staged, fake_llm, [remove("core.dim_customer.city")])
     [row] = suggested(staged)
 

@@ -1,11 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // The core flows with the keyboard only (spec #231: WCAG AA, keyboard navigation):
-// sign in, open the New workspace popup, open a Workspace, browse its folders, review a
-// Change Set, manage users.
+// sign in, open the New workspace popup, open a Workspace, browse its folders, manage users.
 // Nothing here clicks. It is a Playwright project that depends on smoke.spec.ts
-// (playwright.config.ts) and uses the Workspace and the pending Change Set that journey
-// leaves behind: the "Sync staging" one (DW generation makes no Change Set).
+// (playwright.config.ts) and uses the Workspace that journey leaves behind.
 
 const ADMIN = { email: "admin@example.com", password: "e2e-admin-Passw0rd-2026" };
 // A fresh address each run, so a rerun on the same stack still creates a user.
@@ -123,22 +121,6 @@ test("the core flows by keyboard alone", async ({ page }) => {
     await page.keyboard.press("Escape");
     await expect(page.locator("#assistant-panel")).toBeHidden();
     await expect(page.getByRole("button", { name: "Assistant", exact: true })).toBeFocused();
-  });
-
-  await test.step("review a Change Set: items and decisions are all reachable", async () => {
-    const workspaceId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    const sets = await page.request.get(`/api/v1/workspaces/${workspaceId}/change-sets`);
-    const pending = (await sets.json()).items.find((c: { status: string }) => c.status === "pending");
-    expect(pending, "smoke.spec.ts leaves a pending Change Set").toBeTruthy();
-
-    await page.goto(`/workspaces/${workspaceId}/change-sets/${pending.id}`);
-    await expect(page.getByRole("button", { name: "Accept all" })).toBeVisible();
-    const item = await tabTo(page, /^Select /, "input");
-    await page.keyboard.press("Space");
-    await expect(page.getByRole("checkbox", { name: item.name })).toBeChecked();
-    await tabTo(page, "Accept selected", "button");
-    await tabTo(page, "Accept all", "button");
-    await tabTo(page, "Reject all", "button");
   });
 
   await test.step("manage users: create one, find it, reach its actions", async () => {

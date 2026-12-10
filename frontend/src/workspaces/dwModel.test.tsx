@@ -66,7 +66,6 @@ const KEY: DwColumn = {
   version: 1,
   naming_violations: [],
   review_flags: [],
-  status: "present",
 };
 
 const HASH: DwColumn = {
@@ -97,7 +96,6 @@ const CUSTOMER: DwTable = {
   version: 1,
   naming_violations: [],
   review_flags: [],
-  status: "present",
 };
 
 const SALES: DwTable = {
@@ -189,6 +187,16 @@ beforeEach(() => {
 afterEach(() => clearCookie());
 
 describe("the model folders", () => {
+  it("lists Dimensions first, then Facts", async () => {
+    renderApp(backend("viewer", [SALES, CUSTOMER]), `${PATH}?folder=dw/core/model`);
+
+    const tree = await screen.findByRole("list", { name: "Core tables by kind" });
+    const groups = within(tree)
+      .getAllByRole("button", { name: /^(Facts|Dimensions)/ })
+      .map((b) => b.textContent?.replace(/\d+$/, "").trim());
+    expect(groups).toEqual(["Dimensions", "Facts"]);
+  });
+
   it("lists a Layer's tables read-only for a viewer", async () => {
     renderApp(
       backend("viewer", [CUSTOMER, SALES]),
@@ -524,11 +532,43 @@ describe("editing a table", () => {
     expect(screen.queryByRole("form")).toBeNull();
   });
 
-  it("deletes a column and a table", async () => {
+  it("deletes a column and a table, confirming what the delete changes downstream", async () => {
+    const impact = [
+      {
+        layer: "mart",
+        action: "unmap",
+        object_type: "dw_column",
+        object_id: "d0000000-0000-4000-8000-000000000001",
+        label: "mart.dim_customer.segment_code",
+        reason: "direct copy: kept, mapping removed",
+      },
+      {
+        layer: "mart",
+        action: "unmap",
+        object_type: "dw_table",
+        object_id: "d0000000-0000-4000-8000-000000000002",
+        label: "mart.fct_revenue_by_segment",
+        reason: "its join reads it; mapping removed",
+      },
+      {
+        layer: "kpi",
+        action: "not_linked",
+        object_type: "kpi",
+        object_id: "d0000000-0000-4000-8000-000000000003",
+        label: "Revenue by customer segment",
+        reason: "links and formula removed",
+      },
+    ];
     const requests = renderApp(
-      backend("owner", [CUSTOMER], (r) =>
-        r.method === "DELETE" ? noContent() : undefined,
-      ),
+      backend("owner", [CUSTOMER], (r) => {
+        if (r.method === "DELETE") {
+          return noContent();
+        }
+        if (r.path.endsWith("/delete-impact")) {
+          return json({ items: r.path.includes("/columns/") ? impact : [] });
+        }
+        return undefined;
+      }),
       `${PATH}?folder=dw/core/model`,
     );
 
@@ -543,6 +583,20 @@ describe("editing a table", () => {
     );
     const columnForm = await screen.findByRole("form", { name: "Edit dim_customer_key" });
     fireEvent.click(within(columnForm).getByRole("button", { name: "Delete column" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "Delete core.dim_customer.dim_customer_key?",
+    });
+    const changes = await within(confirm).findByLabelText("What the delete changes");
+    expect(changes).toHaveTextContent(
+      "MartUnmapmart.dim_customer.segment_codedirect copy: kept, mapping removed" +
+        "Unmapmart.fct_revenue_by_segmentits join reads it; mapping removed" +
+        "KPIsNot linkedRevenue by customer segmentlinks and formula removed",
+    );
+    expect(confirm).toHaveTextContent(
+      "Direct copies are kept, only their mapping is removed. Nothing is waiting for review afterwards.",
+    );
+    expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete column" }));
     await waitFor(() =>
       expect(requests.find((r) => r.method === "DELETE")?.path).toBe(
         `${TABLES}/${CUSTOMER.id}/columns/${KEY.id}`,
@@ -553,6 +607,7 @@ describe("editing a table", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete table" }));
     const dialog = await screen.findByRole("dialog", { name: /Delete core.dim_customer/ });
     expect(dialog).toHaveTextContent("a later run may suggest it again");
+    expect(await within(dialog).findByText("Nothing downstream reads it.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete table" }));
     await waitFor(() =>
       expect(
@@ -636,7 +691,9 @@ describe("editing a table", () => {
       backend("editor", [CUSTOMER], (r) =>
         r.method === "PATCH"
           ? json({ ...KEY, name: "customer_key", version: 2 })
-          : undefined,
+          : r.path.endsWith("/edit-impact")
+            ? json({ items: [] })
+            : undefined,
       ),
       `${PATH}?folder=dw/core/model`,
     );
@@ -659,7 +716,11 @@ describe("editing a table", () => {
   it("renames a table from its menu", async () => {
     const requests = renderApp(
       backend("editor", [SALES], (r) =>
-        r.method === "PATCH" ? json({ ...SALES, name: "fact_order", version: 2 }) : undefined,
+        r.method === "PATCH"
+          ? json({ ...SALES, name: "fact_order", version: 2 })
+          : r.path.endsWith("/edit-impact")
+            ? json({ items: [] })
+            : undefined,
       ),
       `${PATH}?folder=dw/core/model`,
     );
@@ -672,6 +733,7 @@ describe("editing a table", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(requests.find((r) => r.method === "POST")?.body).toEqual({ name: "fact_order" });
     expect(requests.find((r) => r.method === "PATCH")?.body).toMatchObject({
       name: "fact_order",
     });
@@ -699,5 +761,160 @@ describe("editing a table", () => {
     expect(
       within(form).getByRole("button", { name: "Reload" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("confirming an edit that reaches downstream", () => {
+  const REACHED = [
+    {
+      layer: "mart",
+      action: "rename",
+      object_type: "dw_column",
+      object_id: "d0000000-0000-4000-8000-000000000011",
+      label: "mart.dim_customer.customer_key",
+      reason: "direct copy: renamed to customer_key",
+    },
+    {
+      layer: "mart",
+      action: "needs_review",
+      object_type: "dw_column",
+      object_id: "d0000000-0000-4000-8000-000000000012",
+      label: "mart.dim_customer.net_amount",
+      reason:
+        "Kept as it is. Its mapping reads `amount`, which becomes decimal(14,2); check whether `net_amount`'s type should change too.",
+    },
+  ];
+
+  function editKey(handle: (r: ApiRequest) => Response | undefined) {
+    return renderApp(
+      backend("editor", [CUSTOMER], (r) =>
+        r.method === "PATCH" ? json({ ...KEY, name: "customer_key", version: 2 }) : handle(r),
+      ),
+      `${PATH}?folder=dw/core/model`,
+    );
+  }
+
+  async function renameKey() {
+    fireEvent.click(await screen.findByRole("button", { name: "dim_customer" }));
+    const details = await screen.findByRole("region", {
+      name: "Table dim_customer",
+    });
+    fireEvent.click(within(details).getByRole("button", { name: "Edit dim_customer_key" }));
+    const form = await screen.findByRole("form", {
+      name: "Edit dim_customer_key",
+    });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "customer_key" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    return form;
+  }
+
+  it("lists what saving also does, with Needs review, and saves only on Save change", async () => {
+    const requests = editKey((r) =>
+      r.method === "POST" && r.path === `${TABLES}/${CUSTOMER.id}/columns/${KEY.id}/edit-impact`
+        ? json({ items: REACHED })
+        : undefined,
+    );
+
+    await renameKey();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Save this change?",
+    });
+    expect(confirm).toHaveTextContent("Saving this change also does this at once:");
+    const list = within(confirm).getByLabelText("What the edit changes");
+    expect(list).toHaveTextContent("Renamemart.dim_customer.customer_key");
+    expect(list).toHaveTextContent("Needs reviewmart.dim_customer.net_amount");
+    expect(list).toHaveTextContent("Kept as it is. Its mapping reads `amount`");
+    expect(requests.find((r) => r.method === "POST")?.body).toEqual({
+      name: "customer_key",
+    });
+    expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+
+    fireEvent.click(within(confirm).getByRole("button", { name: "Save change" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(requests.find((r) => r.method === "PATCH")?.body).toEqual({
+      version: 1,
+      name: "customer_key",
+    });
+  });
+
+  it("saves nothing when the confirm is cancelled", async () => {
+    const requests = editKey((r) =>
+      r.path.endsWith("/edit-impact") ? json({ items: REACHED }) : undefined,
+    );
+
+    await renameKey();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Save this change?",
+    });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Save this change?" })).toBeNull(),
+    );
+    expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+    expect(screen.getByRole("form", { name: "Edit dim_customer_key" })).toBeInTheDocument();
+  });
+
+  it("saves at once when the preview lists nothing", async () => {
+    const requests = editKey((r) =>
+      r.path.endsWith("/edit-impact") ? json({ items: [] }) : undefined,
+    );
+
+    await renameKey();
+
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Save this change?" })).toBeNull();
+    expect(requests.some((r) => r.method === "PATCH")).toBe(true);
+  });
+
+  it("does not preview an edit that changes nothing structural", async () => {
+    const requests = editKey(() => undefined);
+
+    fireEvent.click(await screen.findByRole("button", { name: "dim_customer" }));
+    const details = await screen.findByRole("region", {
+      name: "Table dim_customer",
+    });
+    fireEvent.click(within(details).getByRole("button", { name: "Edit dim_customer_key" }));
+    const form = await screen.findByRole("form", {
+      name: "Edit dim_customer_key",
+    });
+    fireEvent.change(within(form).getByLabelText(/^Description/), {
+      target: { value: "The key" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(requests.some((r) => r.path.endsWith("/edit-impact"))).toBe(false);
+  });
+
+  it("confirms a table rename the same way", async () => {
+    const requests = renderApp(
+      backend("editor", [SALES], (r) =>
+        r.method === "PATCH"
+          ? json({ ...SALES, name: "fact_order", version: 2 })
+          : r.path === `${TABLES}/${SALES.id}/edit-impact`
+            ? json({ items: REACHED })
+            : undefined,
+      ),
+      `${PATH}?folder=dw/core/model`,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "fact_sales" }));
+    openMenu(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit table" }));
+    const form = await screen.findByRole("form", { name: "Edit fact_sales" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "fact_order" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    const confirm = await screen.findByRole("dialog", {
+      name: "Save this change?",
+    });
+    expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Save change" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
   });
 });

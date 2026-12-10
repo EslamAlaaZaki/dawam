@@ -325,9 +325,7 @@ describe("the Staging Checks page", () => {
     expect(band).toHaveTextContent("88");
     expect(band).toHaveTextContent("/ 100");
     // 88.2 against 85 in the run before: up 3.
-    expect(band).toHaveTextContent(
-      "Up 3 since the last run.",
-    );
+    expect(band).toHaveTextContent("Up 3 since the last run.");
     expect(
       within(band).getByRole("img", {
         name: "Staging checks score over the last 4 runs, from 100 to 88",
@@ -525,20 +523,17 @@ describe("the Staging Checks page", () => {
     );
   });
 
-  it("opens just the Mappings page to drop what is removed, and offers Fix impacts", async () => {
+  it("opens the Source changes tab to decide a removal", async () => {
     renderApp(backend(score(), "editor"), PATH);
 
     const removed = await screen.findByRole("group", {
       name: "Every column still exists in the source",
     });
-    expect(
-      within(removed).getByRole("button", { name: "Fix impacts" }),
-    ).toBeInTheDocument();
     fireEvent.click(
-      within(removed).getByRole("button", { name: "Drop in Mappings" }),
+      within(removed).getByRole("button", { name: "Decide in Source changes" }),
     );
     expect(currentLocation()).toBe(
-      `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmappings`,
+      `/workspaces/${WORKSPACE_ID}?folder=dw%2Fstaging%2Fmappings&tab=source-changes`,
     );
   });
 
@@ -675,7 +670,7 @@ describe("the Staging Checks page", () => {
     expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
   });
 
-  it("does not offer Run checks, Explain or Fix impacts in an archived Workspace", async () => {
+  it("does not offer Run checks or Explain in an archived Workspace", async () => {
     const fake = backend(score(), "editor");
     renderApp((r) => {
       if (r.method === "GET" && r.path === API) {
@@ -697,7 +692,6 @@ describe("the Staging Checks page", () => {
     await screen.findByRole("heading", { name: /Staging checks/ });
     expect(screen.queryByRole("button", { name: "Run checks" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Fix impacts" })).toBeNull();
   });
 
   it("is Not scored before Staging exists, with a way to Mappings", async () => {

@@ -38,7 +38,7 @@ def mapping_service(request: Request) -> MappingService:
         state.engine,
         workspaces=WorkspaceService(state.engine, clock=clock),
         clock=clock,
-        on_structural_change=getattr(state, "on_structural_change", None),
+        downstream=getattr(state, "downstream", None),
     )
 
 

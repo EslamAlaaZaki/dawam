@@ -15,6 +15,7 @@ export type UpdateDwColumnRequest = components["schemas"]["UpdateDwColumnRequest
 export type UpdateDwTableRequest = components["schemas"]["UpdateDwTableRequest"];
 export type CreateDwColumnRequest = components["schemas"]["CreateDwColumnRequest"];
 export type DwIndex = components["schemas"]["DwIndex"];
+export type DownstreamItem = components["schemas"]["DownstreamItemOut"];
 
 export const FACT_TYPE_LABELS: Record<NonNullable<DwTable["fact_type"]>, string> = {
   transactional: "Transactional",
@@ -129,6 +130,43 @@ export function useDwTable(workspaceId: string, tableId: string | null) {
   });
 }
 
+/**
+ * What deleting a table (`columnId` null) or one of its columns does at once in the Layers
+ * above and the KPIs, for the delete confirm. Fetched while `enabled` (the confirm is open).
+ */
+export function useDwDeleteImpact(
+  workspaceId: string,
+  tableId: string,
+  columnId: string | null,
+  enabled: boolean,
+) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...root(workspaceId), "delete-impact", tableId, columnId ?? ""] as const,
+    enabled,
+    staleTime: 0,
+    queryFn: async () => {
+      const { data, error, response } = columnId
+        ? await client.GET(
+            "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact",
+            {
+              params: {
+                path: { workspace_id: workspaceId, dw_table_id: tableId, dw_column_id: columnId },
+              },
+            },
+          )
+        : await client.GET(
+            "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact",
+            { params: { path: { workspace_id: workspaceId, dw_table_id: tableId } } },
+          );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
 /** Anything in the model may change what a table or the lists show: refetch them all. */
 function useRefreshModel(workspaceId: string) {
   const queryClient = useQueryClient();
@@ -158,32 +196,6 @@ export function useCreateDwTable(workspaceId: string) {
       return data;
     },
     onSuccess: refresh,
-  });
-}
-
-/**
- * Propose a Change Set that drops the `source_removed` Staging tables and columns nothing
- * reads (owners and editors). Nothing changes until it is approved; `change_set_id` is null
- * when nothing can be dropped yet.
- */
-export function useDropRemovedStaging(workspaceId: string) {
-  const client = useApiClient();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async () => {
-      const { data, error, response } = await client.POST(
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/drop-removed",
-        { params: { path: { workspace_id: workspaceId } } },
-      );
-      if (error) {
-        throw new ApiError(response.status, error.error);
-      }
-      return data;
-    },
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: ["workspace", workspaceId, "change-sets"],
-      }),
   });
 }
 
@@ -252,6 +264,60 @@ export function useUpdateDwColumn(workspaceId: string, tableId: string) {
       return data;
     },
     onSuccess: refresh,
+  });
+}
+
+/** A proposed table edit that may reach downstream: only its name does. */
+export type TableEditPreview = components["schemas"]["TableEditImpactRequest"];
+/** A proposed column edit that may reach downstream: its name, type or nullability. */
+export type ColumnEditPreview = components["schemas"]["ColumnEditImpactRequest"];
+
+/**
+ * What saving a proposed table rename would do at once downstream (read-only; the edit
+ * confirm calls it on Save, and saves only after the member agrees to what it lists).
+ */
+export function usePreviewDwTableEdit(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: async (body: TableEditPreview) => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact",
+        {
+          params: { path: { workspace_id: workspaceId, dw_table_id: tableId } },
+          body,
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
+  });
+}
+
+/** What saving a proposed column name, type or nullability would do downstream (read-only). */
+export function usePreviewDwColumnEdit(workspaceId: string, tableId: string) {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: async ({ columnId, body }: { columnId: string; body: ColumnEditPreview }) => {
+      const { data, error, response } = await client.POST(
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact",
+        {
+          params: {
+            path: {
+              workspace_id: workspaceId,
+              dw_table_id: tableId,
+              dw_column_id: columnId,
+            },
+          },
+          body,
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data.items;
+    },
   });
 }
 

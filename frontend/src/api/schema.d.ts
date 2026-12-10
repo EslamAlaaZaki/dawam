@@ -817,6 +817,92 @@ export interface paths {
         patch: operations["updateDwTable"];
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Table Delete Impact
+         * @description What deleting the table does at once in the Layers above and the KPIs (any member):
+         *     derived columns and tables that read it are unmapped, direct copies keep their column and
+         *     lose their mapping, and KPIs based on it become Not linked.
+         */
+        get: operations["getDwTableDeleteImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Column Delete Impact
+         * @description What deleting the column does at once in the Layers above and the KPIs (any member),
+         *     as for a table.
+         */
+        get: operations["getDwColumnDeleteImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/edit-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Table Edit Impact
+         * @description What saving a table rename would do at once downstream (editors and owners; read-only):
+         *     the same items as the delete impact, empty when nothing reads the table or the name is
+         *     unchanged.
+         */
+        post: operations["previewDwTableEditImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns/{dw_column_id}/edit-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Column Edit Impact
+         * @description What saving a column's proposed name, type or nullability would do at once downstream
+         *     (editors and owners; read-only), as for a table. Fields left out stay as they are.
+         */
+        post: operations["previewDwColumnEditImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/tables/{dw_table_id}/columns": {
         parameters: {
             query?: never;
@@ -1341,56 +1427,10 @@ export interface paths {
          *     `stg_<system code>_<database schema>_<table>`, with translated column types, the audit
          *     columns, and `direct` mappings and lineage from the source. Names and types that needed
          *     a placeholder, a hash suffix or a lossy translation are flagged for review. Running it
-         *     again adds only what is new. 404 `not_set_up` before the Data Warehouse is set up.
+         *     again adds only what is new. Source changes rows it makes obsolete (a New table it just
+         *     created) are listed again. 404 `not_set_up` before the Data Warehouse is set up.
          */
         post: operations["generateStaging"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sync Staging
-         * @description Propose a **sync** Change Set for one Source System from its latest Snapshot (owners
-         *     and editors). It also runs by itself after every new Snapshot. Staging only: new tables
-         *     and columns are created, changed columns updated, tables and columns dropped in the source
-         *     kept and flagged `source_removed`. Tables an editor deleted are not proposed again, and a
-         *     field a user overrode is a conflict item. Nothing changes until the Change Set is
-         *     accepted; it replaces a pending sync of the same Source System. 404 `not_found`.
-         */
-        post: operations["syncStaging"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/drop-removed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Drop Removed Staging
-         * @description Propose a **drop removed** Change Set (owners and editors may ask; only an owner can
-         *     accept its items): delete the `source_removed` staging tables and columns that no mapping
-         *     reads. 404 `not_set_up` before the Data Warehouse is set up.
-         */
-        post: operations["dropRemovedStaging"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1438,12 +1478,125 @@ export interface paths {
          * List Staging Mappings
          * @description Every Staging Table with its columns, each column's mapping (`direct`, `hashed`, or
          *     `system` for an audit column), the source column it reads (name and data type), review
-         *     flags and status, plus totals for the Layer (any member). Empty before the Data Warehouse
+         *     and review flags, plus totals for the Layer (any member). Empty before the Data Warehouse
          *     is set up.
          */
         get: operations["listStagingMappings"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Source Changes
+         * @description What each Source System's latest Snapshot changed that Staging has not taken yet
+         *     (any member). A new Snapshot never changes Staging by itself: it lists its changes here,
+         *     replacing that system's rows still waiting.
+         */
+        get: operations["listSourceChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Source Changes Impact
+         * @description What accepting the rows does, by Layer (any member; nothing changes): in Staging, and
+         *     what it reaches in Core, Mart and the KPIs, computed now from the model as it is. Never
+         *     stored, so it is what Accept does. A POST so a large selection fits. 404 `not_found` for
+         *     a row that is not waiting.
+         */
+        post: operations["getSourceChangesImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Source Changes
+         * @description Accept rows (owners and editors): each is applied in Staging and, at once, in every
+         *     Layer and KPI it reaches (a removal deletes direct copies up the chain, unmaps what
+         *     derives from it and makes the KPIs based on it Not linked). Nothing is left to review.
+         *     404 `not_found` for a row that is not waiting.
+         */
+        post: operations["acceptSourceChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Source Changes
+         * @description Reject rows (owners and editors): Staging stays as it is (a renamed column's load SQL
+         *     is still fixed). The next Snapshot lists them again if the source still differs. 404
+         *     `not_found` for a row that is not waiting.
+         */
+        post: operations["rejectSourceChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/staging/source-changes/{change_id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Source Change Rename
+         * @description Mark a Removed column row as renamed to a New column row of the same table (owners
+         *     and editors): the rename is confirmed on the Source schema and the two rows become one
+         *     Renamed row. 422 `invalid_rename` for another pair; 409 `rename_conflict` when the
+         *     Source schema refuses it; 404 `not_found`.
+         */
+        post: operations["markSourceChangeRename"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3482,30 +3635,6 @@ export interface paths {
          * @description Reject a suggestion (owners and editors); an out of date one too. 404 without one.
          */
         delete: operations["rejectKpiLinkSuggestion"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/fix-impacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fix Impacts
-         * @description Recompute the propagation Change Set from whatever is broken now: the open validation
-         *     errors propagation can fix (a mapping reading a renamed, removed or `source_removed`
-         *     input). Owners and editors; 409 `workspace_archived` while the Workspace is archived.
-         *     Expired items are never revived: a new Change Set is proposed, and a newer "Fix
-         *     impacts" supersedes a pending one.
-         */
-        post: operations["fixImpacts"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6470,6 +6599,14 @@ export interface components {
             /** Missing Branch Ids */
             missing_branch_ids: string[];
         };
+        /** ColumnEditImpactRequest */
+        ColumnEditImpactRequest: {
+            /** Name */
+            name?: string | null;
+            data_type?: components["schemas"]["DwDataType"] | null;
+            /** Is Nullable */
+            is_nullable?: boolean | null;
+        };
         /** ColumnEnhancements */
         ColumnEnhancements: {
             /**
@@ -7364,6 +7501,14 @@ export interface components {
              */
             item_ids?: string[] | null;
         };
+        /** DeleteImpact */
+        DeleteImpact: {
+            /**
+             * Items
+             * @description What the delete does above it, upstream first; empty when nothing reads it.
+             */
+            items: components["schemas"]["DownstreamItemOut"][];
+        };
         /** DeleteWorkspaceRequest */
         DeleteWorkspaceRequest: {
             /**
@@ -7521,6 +7666,37 @@ export interface components {
             /** Items */
             items: components["schemas"]["DocumentPassage"][];
         };
+        /** DownstreamItemOut */
+        DownstreamItemOut: {
+            /**
+             * Layer
+             * @enum {string}
+             */
+            layer: "staging" | "core" | "mart" | "kpi";
+            /**
+             * Action
+             * @description What it does: `unmap` and `not_linked` for a delete; `add` and `make_not_null` only in Staging, for a Source change. `needs_review`: kept as it is, nothing stored; the reason says what to check.
+             * @enum {string}
+             */
+            action: "add" | "rename" | "retype" | "make_nullable" | "make_not_null" | "rewrite" | "unmap" | "delete" | "needs_review" | "not_linked" | "repoint";
+            /**
+             * Object Type
+             * @enum {string}
+             */
+            object_type: "dw_column" | "dw_table" | "kpi";
+            /**
+             * Object Id
+             * Format: uuid
+             */
+            object_id: string;
+            /**
+             * Label
+             * @description `layer.table.column`, `layer.table` or the KPI's name (in Staging, `table.column` or `table`).
+             */
+            label: string;
+            /** Reason */
+            reason: string;
+        };
         /** DwColumn */
         DwColumn: {
             /**
@@ -7574,13 +7750,6 @@ export interface components {
              * @description What staging generation flagged on a staging column (empty otherwise).
              */
             review_flags: components["schemas"]["ReviewFlag"][];
-            /**
-             * Status
-             * @description `source_removed`: the source column is gone; the column stays, flagged.
-             * @default present
-             * @enum {string}
-             */
-            status: "present" | "source_removed";
             /**
              * Pii Note
              * @description An optional handling note on a PII-derived column.
@@ -7860,13 +8029,6 @@ export interface components {
              */
             review_flags: components["schemas"]["ReviewFlag"][];
             /**
-             * Status
-             * @description `source_removed`: the source table is gone; the Staging Table stays, flagged.
-             * @default present
-             * @enum {string}
-             */
-            status: "present" | "source_removed";
-            /**
              * Edited Fields
              * @description The fields a member overrode; a later generation's change to one is marked ⚠ and overwrites the edit only if accepted.
              */
@@ -7942,13 +8104,6 @@ export interface components {
              * @description How many naming rules the table's own name breaks.
              */
             naming_violation_count: number;
-            /**
-             * Status
-             * @description `source_removed`: the source table is gone; the Staging Table stays, flagged.
-             * @default present
-             * @enum {string}
-             */
-            status: "present" | "source_removed";
             /**
              * Measure Count
              * @description Its measure columns.
@@ -8356,19 +8511,6 @@ export interface components {
             /** Suggestion */
             suggestion: string;
         };
-        /** FixImpactsResult */
-        FixImpactsResult: {
-            /**
-             * Change Set Id
-             * @description The new `propagation` Change Set; null when nothing broken can be fixed by propagation (what is left stays a validation error to fix by hand).
-             */
-            change_set_id: string | null;
-            /**
-             * Impacts
-             * @description Every impacted Asset, grouped by Layer.
-             */
-            impacts: components["schemas"]["ImpactOut"][];
-        };
         /** ForcedReset */
         ForcedReset: {
             /**
@@ -8467,29 +8609,6 @@ export interface components {
              * @description The Snapshot where the estimate last fell by more than a fifth.
              */
             dropped_at: string | null;
-        };
-        /** ImpactOut */
-        ImpactOut: {
-            /**
-             * Layer
-             * @description `staging`, `core`, `mart` or `kpi`.
-             */
-            layer: string;
-            /**
-             * Object Type
-             * @description `dw_table`, `dw_column` or `kpi`.
-             */
-            object_type: string;
-            /**
-             * Object Id
-             * Format: uuid
-             */
-            object_id: string;
-            /**
-             * Label
-             * @description `table.column`, the table name or the KPI name.
-             */
-            label: string;
         };
         /** ImportIssue */
         ImportIssue: {
@@ -10289,6 +10408,15 @@ export interface components {
                 [key: string]: string;
             }[];
         };
+        /** MarkRenameRequest */
+        MarkRenameRequest: {
+            /**
+             * New Change Id
+             * Format: uuid
+             * @description The New column row of the same table that is the removed column's new name.
+             */
+            new_change_id: string;
+        };
         /** Me */
         Me: {
             /**
@@ -10607,7 +10735,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mention" | "impact_alert" | "sync_alert" | "ownership" | "job" | "needs_owner" | "regeneration";
+            kind: "mention" | "source_changes" | "ownership" | "job" | "needs_owner" | "regeneration";
             /** Message */
             message: string;
             /** Workspace Id */
@@ -11313,24 +11441,6 @@ export interface components {
              */
             status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
         };
-        /** ProposedChangeSet */
-        ProposedChangeSet: {
-            /**
-             * Change Set Id
-             * @description The pending Change Set, to review at `/change-sets/{id}`; null when there is nothing to change.
-             */
-            change_set_id: string | null;
-            /**
-             * Items
-             * @description How many changes it proposes.
-             */
-            items: number;
-            /**
-             * Conflicts
-             * @description Items that would overwrite a field a user overrode.
-             */
-            conflicts: number;
-        };
         /** ReassignOwnerRequest */
         ReassignOwnerRequest: {
             /**
@@ -11706,7 +11816,7 @@ export interface components {
             reviewed_by?: string | null;
             /**
              * Reviewed At
-             * @description When it was marked reviewed; a reviewed flag counts as resolved. A sync that raises the flag again for a new source change brings it back unreviewed.
+             * @description When it was marked reviewed; a reviewed flag counts as resolved. An accepted Source change that raises the flag again brings it back unreviewed.
              */
             reviewed_at?: string | null;
         };
@@ -12664,6 +12774,114 @@ export interface components {
              */
             profiled_at?: string | null;
         };
+        /** SourceChange */
+        SourceChange: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Source System Id
+             * Format: uuid
+             */
+            source_system_id: string;
+            /** System Name */
+            system_name: string;
+            /** System Code */
+            system_code: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             * @description The Snapshot that listed it: the latest one.
+             */
+            snapshot_id: string;
+            /**
+             * Snapshot Taken At
+             * Format: date-time
+             */
+            snapshot_taken_at: string;
+            /**
+             * Kind
+             * @description `renamed` is a column whose source column, or a table whose source table, was renamed (a rename confirmed on the Source schema); a table's has no column ids.
+             * @enum {string}
+             */
+            kind: "new_table" | "new_column" | "removed_table" | "removed_column" | "retyped" | "now_nullable" | "now_not_null" | "renamed";
+            /**
+             * Object Label
+             * @description The Staging object: `table` or `table.column`.
+             */
+            object_label: string;
+            /**
+             * Before
+             * @description What Staging has now; null for an addition.
+             */
+            before: string | null;
+            /**
+             * After
+             * @description What the source has now; null for a removal.
+             */
+            after: string | null;
+            /**
+             * Source Table Id
+             * Format: uuid
+             */
+            source_table_id: string;
+            /**
+             * Source Schema
+             * @description The source table's database schema: a removed table can be marked as renamed to a new table of the same Source System and schema.
+             */
+            source_schema: string;
+            /** Source Column Id */
+            source_column_id: string | null;
+            /**
+             * Dw Table Id
+             * @description The Staging Table; null for a new one.
+             */
+            dw_table_id: string | null;
+            /** Dw Column Id */
+            dw_column_id: string | null;
+            /** @description What the list's Reaches column counts: the Core and Mart objects and the KPIs that accepting the row changes, from the same plan as opening the row. */
+            reaches: components["schemas"]["SourceChangeReach"];
+        };
+        /** SourceChangeDecision */
+        SourceChangeDecision: {
+            /**
+             * Decided
+             * @description How many rows were accepted or rejected.
+             */
+            decided: number;
+        };
+        /** SourceChangeIds */
+        SourceChangeIds: {
+            /** Change Ids */
+            change_ids: string[];
+        };
+        /** SourceChangeImpact */
+        SourceChangeImpact: {
+            /**
+             * Items
+             * @description By Layer, upstream first: the rows' own change in Staging, then what it reaches in Core, Mart and the KPIs.
+             */
+            items: components["schemas"]["DownstreamItemOut"][];
+        };
+        /** SourceChangeList */
+        SourceChangeList: {
+            /**
+             * Items
+             * @description The rows waiting, by Source System, in the source's order.
+             */
+            items: components["schemas"]["SourceChange"][];
+        };
+        /** SourceChangeReach */
+        SourceChangeReach: {
+            /** Core */
+            core: number;
+            /** Mart */
+            mart: number;
+            /** Kpi */
+            kpi: number;
+        };
         /** SourceLink */
         SourceLink: {
             /**
@@ -13121,11 +13339,6 @@ export interface components {
              * @enum {string}
              */
             role: "sk" | "nk" | "fk" | "measure" | "attribute" | "degenerate_dimension" | "audit" | "scd_valid_from" | "scd_valid_to" | "scd_current_flag" | "row_hash";
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "present" | "source_removed";
             /** Review Flags */
             review_flags: components["schemas"]["ReviewFlag"][];
             /**
@@ -13183,11 +13396,6 @@ export interface components {
             table_id: string;
             /** Table Name */
             table_name: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "present" | "source_removed";
             /** Review Flags */
             review_flags: components["schemas"]["ReviewFlag"][];
             /**
@@ -13241,7 +13449,7 @@ export interface components {
             audit: number;
             /**
              * To Review
-             * @description Columns with an unresolved review flag (editing the flagged field resolves it), a naming violation, or `source_removed`, plus tables with a naming violation.
+             * @description Columns with an unresolved review flag (editing the flagged field resolves it) or a naming violation, plus tables with a naming violation.
              */
             to_review: number;
             /**
@@ -13755,14 +13963,6 @@ export interface components {
              */
             status: "suggested" | "accepted";
         };
-        /** SyncRequest */
-        SyncRequest: {
-            /**
-             * Source System Id
-             * Format: uuid
-             */
-            source_system_id: string;
-        };
         /** SystemProgress */
         SystemProgress: {
             /**
@@ -13829,6 +14029,11 @@ export interface components {
              * @description The table's mapping branches; 0 for a table-level mapping.
              */
             branch_count: number;
+        };
+        /** TableEditImpactRequest */
+        TableEditImpactRequest: {
+            /** Name */
+            name?: string | null;
         };
         /** TableEnhancements */
         TableEnhancements: {
@@ -16757,6 +16962,180 @@ export interface operations {
             };
         };
     };
+    getDwTableDeleteImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDwColumnDeleteImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+                dw_column_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    previewDwTableEditImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableEditImpactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    previewDwColumnEditImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dw_table_id: string;
+                dw_column_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ColumnEditImpactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     createDwColumn: {
         parameters: {
             query?: never;
@@ -17956,90 +18335,6 @@ export interface operations {
             };
         };
     };
-    syncStaging: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SyncRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProposedChangeSet"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    dropRemovedStaging: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProposedChangeSet"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     getStagingColumnMapping: {
         parameters: {
             query?: never;
@@ -18145,6 +18440,221 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StagingMappingList"];
                 };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listSourceChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceChangeList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSourceChangesImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceChangeIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceChangeImpact"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acceptSourceChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceChangeIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceChangeDecision"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rejectSourceChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceChangeIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceChangeDecision"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    markSourceChangeRename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation error */
             422: {
@@ -22829,46 +23339,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    fixImpacts: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FixImpactsResult"];
-                };
             };
             /** @description Validation error */
             422: {

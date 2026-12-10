@@ -69,7 +69,7 @@ from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
 from dawam.platform.storage import create_storage
-from dawam.wiring import PiiDocuments, change_set_handlers, staging_sync_after_snapshot
+from dawam.wiring import PiiDocuments, change_set_handlers, source_changes_after_snapshot
 
 JOB_HANDLERS: Mapping[str, JobHandler] = {}
 
@@ -185,7 +185,7 @@ def _service_handlers(
         jobs=runner,
         encryption_key=settings.encryption_key.get_secret_value(),
         clock=clock,
-        on_snapshot=staging_sync_after_snapshot(engine, settings, clock),
+        on_snapshot=source_changes_after_snapshot(engine, clock),
     )
     profiling = ProfilingService(
         engine,

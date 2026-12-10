@@ -38,10 +38,11 @@ Public interface. Other modules import only what is re-exported here:
   to a KPI or its links asks for a rescore.
 - ``KpiLinkHandler``: the Change Set handler for ``kpi`` objects (``formula_sql`` and
   ``links``); the composition root registers it.
-- ``plan_kpi_propagation`` (in the caller's session, no permission check): the KPI items of a
-  propagation (``KpiPlan``): formula SQL respelled after a rename, links and formula
-  re-pointed from Core to the Mart column now mapped from it, and the KPIs a removal breaks.
-  ``KpiPropagationHandler`` is the handler for its ``kpi_formula`` items.
+- ``plan_kpi_downstream`` / ``apply_kpi_downstream`` (in the caller's session, no permission
+  check): the KPI items of a warehouse ``DownstreamPlan`` and applying them: a KPI based on a
+  removed input (linked, directly or downstream, or named in its formula) becomes Not linked
+  (links and formula removed), formula SQL is respelled after a rename, and links and formula
+  are re-pointed from Core to the Mart column now mapped from it.
 - For the ``deletions`` module (in the caller's session, no permission check):
   ``system_kpis`` / ``release_system_kpis`` (``SystemKpis``, ``KpiRef``) read and apply what a
   Source System's permanent delete does to its KPIs (linked ones re-homed to the Data
@@ -72,6 +73,7 @@ from fastapi import APIRouter
 
 from .api import router as kpis_router
 from .deletion import KpiRef, SystemKpis, kpis_linked_to, release_system_kpis, system_kpis
+from .downstream import KpiReads, apply_kpi_downstream, plan_kpi_downstream, read_kpis
 from .formula_check import kpi_formulas_check
 from .link_changes import KpiLinkHandler
 from .link_suggestion_api import router as link_suggestion_router
@@ -86,7 +88,6 @@ from .link_suggestions import (
     schema_version,
 )
 from .links import kpi_names
-from .propagation import KpiPlan, KpiPropagationHandler, plan_kpi_propagation
 from .score_feed import kpis_for_score
 from .service import (
     CrossSystemReadiness,
@@ -121,8 +122,7 @@ __all__ = [
     "KpiLinkSuggestionService",
     "KpiLinks",
     "KpiPage",
-    "KpiPlan",
-    "KpiPropagationHandler",
+    "KpiReads",
     "KpiRef",
     "KpiService",
     "KpiSuggestion",
@@ -132,11 +132,13 @@ __all__ = [
     "StoredSuggestions",
     "SuggestedKpis",
     "SystemKpis",
+    "apply_kpi_downstream",
     "kpi_formulas_check",
     "kpi_names",
     "kpis_for_score",
     "kpis_linked_to",
-    "plan_kpi_propagation",
+    "plan_kpi_downstream",
+    "read_kpis",
     "release_system_kpis",
     "router",
     "schema_version",
