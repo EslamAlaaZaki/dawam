@@ -11,7 +11,7 @@ All code paths are under `backend/src/dawam/modules/` unless stated otherwise.
 | Question | Answer |
 |---|---|
 | **LangChain?** | **No.** No dependency, import or wrapper anywhere in the repo. |
-| **LangGraph?** | **No.** The agent loop is a hand-written Python generator (`assistant/internal/agent.py`, about 870 lines with its helpers). |
+| **LangGraph?** | **No.** The agent loop is a hand-written Python generator (`assistant/internal/agent.py`). |
 | **LlamaIndex, Haystack, Semantic Kernel, CrewAI, AutoGen?** | **No.** |
 | **Vendor SDKs (`openai`, `anthropic`, `boto3` for Bedrock, `google-genai`)?** | **No.** Every provider is called over raw HTTP with the Python standard library (`urllib.request`). `boto3` is an optional dependency, used only for S3 file storage, never for Bedrock. |
 | **OCR in the RAG pipeline?** | **Yes.** PDF, DOCX and XLSX are parsed by Docling (headings and tables kept). Scanned PDF pages are read by OCR: the Workspace's `vision` model when AI privacy shares documents, else a self-hosted Docling + RapidOCR engine (English and Arabic). Uploaded images (PNG, JPEG, GIF, WebP) are described by the vision model. Indexing runs as a background job with a per-file status. With no OCR engine and no vision model allowed, a scan is marked `no_text_found`. |
@@ -210,7 +210,7 @@ Options of the same `run_agent`, switched on by background jobs only; chat is un
 
 ### 4.6 Tool search (`find_tools`)
 
-When more than 50 tools are allowed (`TOOL_SEARCH_THRESHOLD`; a chat offers at most 42, so only a job with more would search), the agent gets the page's core tools plus `find_tools(query)`, which ranks the other allowed tools by name and description and loads the top 5 into the next call. Core sets: `BASE_TOOLS`, `PAGE_TOOLS` (keyed by page-context type) and `FOLDER_TOOLS` (keyed by file-folder id); jobs use the base set. Hidden tools still pass `BoundTools.execute`.
+When more than 50 tools are allowed (`TOOL_SEARCH_THRESHOLD`; a chat offers fewer, so only a job with more would search), the agent gets the page's core tools plus `find_tools(query)`, which ranks the other allowed tools by name and description and loads the top 5 into the next call. Core sets: `BASE_TOOLS`, `PAGE_TOOLS` (keyed by page-context type) and `FOLDER_TOOLS` (keyed by file-folder id); jobs use the base set. Hidden tools still pass `BoundTools.execute`.
 
 - **Always sent:** `web_search`, `web_fetch`, `write_plan` and `update_plan` (`ALWAYS_SENT` in `agent.py`) wherever tool search is on and their `offered` check passes. The web tools are chat-only; the plan tools are offered only in a job (`_in_job`).
 - **Hidden tools named:** the `find_tools` description ends with "Tools not sent up front: a, b, ..." (names only, sorted), built once per run from the tools hidden at the start, so the text stays identical across the run and after a resume and the prompt cache keeps hitting. Nothing is added at 50 tools or fewer.
@@ -252,9 +252,9 @@ Tool(name, description, arguments: type[BaseModel], kind: "read"|"write",
 - Every object a tool returns carries a `link` (an app path) the answer cites.
 - A `ToolContext` per run holds the user, Workspace, services, data-sharing policy, a **source-query time budget** (default 120 s per run) and the run's count-query evidence.
 
-### 6.2 The tool catalogue (43 tools)
+### 6.2 The tool catalogue 
 
-41 tools are offered in chat; `reindex_documents` and `ask_member` are job-only. Per-tool parameters, limits and caps are in the code (`assistant/internal/tools.py` and the tool modules); this is what each tool is for. "Needs" is the permission or AI-privacy level.
+`reindex_documents` and `ask_member` are job-only; the rest are offered in chat. Per-tool parameters, limits and caps are in the code (`assistant/internal/tools.py` and the tool modules); this is what each tool is for. "Needs" is the permission or AI-privacy level.
 
 **Read: catalog, profiling, lineage, scoring**
 

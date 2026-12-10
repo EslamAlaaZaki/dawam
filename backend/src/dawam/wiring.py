@@ -1,8 +1,8 @@
 """Composition-root pieces shared by the API (``dawam.app``) and the worker.
 
 Modules never import each other's internals, so what one module must tell another is wired
-here: what follows a new Snapshot (listing its Source changes, which ``sources`` cannot call because
-``warehouse`` imports it) and what a structural change does downstream (``propagation``,
+here: what follows a new Snapshot (listing its Source changes, which ``sources`` cannot call
+because ``warehouse`` imports it) and what a structural change does downstream (``propagation``,
 which ``warehouse`` cannot call because it imports it).
 """
 
