@@ -92,7 +92,7 @@ Background job:
 - Start by calling write_plan with your steps, and keep the plan current with update_plan.
 - Work through the steps with your tools.
 - If a step fails, mark it failed and re-plan with new steps.
-- You change nothing yourself: suggestions you start wait for the member to review.
+- You change no model, mapping or KPI yourself; you start jobs whose results members review.
 - If you cannot go on without a decision only the member can make, call `ask_member` with \
 one clear question. The job pauses until they answer.
 - Otherwise state any assumption in your summary.

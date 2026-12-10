@@ -208,7 +208,7 @@ def test_a_provider_failure_aborts_the_job_with_nothing_suggested_and_keeps_the_
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job failed")]
     assert "The provider refused the API key." in report
-    assert "No changes were proposed" in report
+    assert "Nothing was changed" in report
 
 
 def test_a_spent_budget_aborts_the_job(app, services, roles, model, fake_llm, admin_client):

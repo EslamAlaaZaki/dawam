@@ -86,7 +86,6 @@ logger = logging.getLogger(__name__)
 
 MAX_RESULT_CHARS = 150_000
 MAX_FILE_TEXT_CHARS = 100_000
-MAX_PROPOSED_ITEMS = 200
 ASSISTANT_JOB = "assistant_task"
 """The background job type that runs a long assistant task."""
 

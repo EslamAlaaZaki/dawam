@@ -1232,7 +1232,7 @@ class AssistantService:
         )
         if finished.status == "cancelled":
             self._post(
-                workspace_id, conversation_id, f"{JOB_CANCELLED} {title}. No changes were proposed."
+                workspace_id, conversation_id, f"{JOB_CANCELLED} {title}. Nothing was changed."
             )
             raise JobCancelledError
         if finished.status == "failed":
@@ -1240,7 +1240,7 @@ class AssistantService:
             self._post(
                 workspace_id,
                 conversation_id,
-                f"{JOB_FAILED} {title}. {reason} No changes were proposed.",
+                f"{JOB_FAILED} {title}. {reason} Nothing was changed.",
             )
             raise RuntimeError(reason)
         summary = redact_text(finished.text).strip() or "The job has finished."
