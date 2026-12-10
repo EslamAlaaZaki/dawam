@@ -579,6 +579,7 @@ The **AI score** is the floor of the scored areas' average, graded like Checks w
 - **Limits.** Tool calls capped per request (default 100; higher for jobs); installation and Workspace monthly token budgets checked before each model call; every run logged (tokens, tools, source queries, duration). Without a working model the assistant shows why and non-AI features keep working.
 - **Model per message:** any chat model in the Workspace's Allowed Models; it starts on the agent model; the conversation remembers the last pick, each reply records its model, and a removed model falls back to the agent model.
 - **Conversations:** shared ones can be posted in by owners and editors (viewers read); each message records its sender and the assistant acts with the sender's permissions. Only the starter can share, unshare or delete one (not even an Owner; not in an archived Workspace); delete is soft (runs and feedback kept), gone for everyone from lists, search and links.
+- **Background answers:** an answer runs in the app process, not the request, so reloading or leaving never stops it; the stream replays it from any page or tab, while the conversation list marks it answering (or needing a reply to a job) and one live step line shows its current step. Stop (any tab) ends it `cancelled`; deleting the conversation stops it; an answer lost with its process ends `interrupted`, and **Retry** asks a failed answer's question again in its place ([ADR 0015](./adr/0015-redis-for-assistant-live-events.md)).
 
 ### 6.17 Files
 
@@ -649,13 +650,13 @@ The entities and their columns are defined by each module's `tables.py` (and, re
 | SQL parsing / DDL | sqlglot (lineage, routine JOIN parsing, AI query guarding, DDL) |
 | Metadata store | PostgreSQL 16 only (JSONB, recursive CTEs, full-text search, pgvector, `SKIP LOCKED`) |
 | Migrations | Alembic |
-| Background jobs | Postgres-backed queue worker (`SELECT … FOR UPDATE SKIP LOCKED`); no Redis |
+| Background jobs | Postgres-backed queue worker (`SELECT … FOR UPDATE SKIP LOCKED`) |
 | File storage | Local volume by default, S3-compatible optional |
 | Frontend | Next.js (App Router) + React + TypeScript, TanStack Query, React Flow (`@xyflow/react`) (ADR 0003) |
 | XLSX | openpyxl |
-| Packaging | Docker Compose (`edge`, `web`, `app`, `worker`, `db`, optional `ollama` profile) |
+| Packaging | Docker Compose (`edge`, `web`, `app`, `worker`, `db`, `redis`, optional `ollama` profile) |
 | LLM access | Own thin gateway over raw HTTP (no vendor SDK): an OpenAI-compatible adapter plus Anthropic, Azure OpenAI, Gemini and Bedrock |
-| Chat streaming | Server-Sent Events |
+| Chat streaming | Server-Sent Events, the events kept in Redis Streams while an answer runs (ADR 0015) |
 | Document text | Docling (PDF, DOCX, XLSX to Markdown) and RapidOCR for scanned pages (English and Arabic), with pypdf, python-docx and openpyxl as fallback |
 | Document search | Postgres full-text search + pgvector |
 | SSO / MFA | Authlib (OIDC), pyotp (TOTP) (backlog) |

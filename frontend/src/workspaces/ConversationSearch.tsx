@@ -58,12 +58,10 @@ export function ConversationSearchBox({
 export function ConversationSearchResults({
   workspaceId,
   term,
-  disabled,
   onOpen,
 }: {
   workspaceId: string;
   term: string;
-  disabled: boolean;
   onOpen: (conversationId: string) => void;
 }) {
   const results = useSearchConversations(workspaceId, term);
@@ -82,9 +80,8 @@ export function ConversationSearchResults({
           <li key={`${hit.conversation_id}:${hit.message_id ?? "title"}`}>
             <button
               type="button"
-              disabled={disabled}
               onClick={() => onOpen(hit.conversation_id)}
-              className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-sm text-foreground transition-colors duration-120 hover:bg-muted disabled:opacity-60"
+              className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-sm text-foreground transition-colors duration-120 hover:bg-muted"
             >
               <span className="flex items-center gap-1">
                 <span className="min-w-0 truncate font-medium">

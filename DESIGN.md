@@ -198,7 +198,8 @@ Restyle the existing assistant where it lives today. Same features, new look.
 **Message display:**
 - Markdown rendered cleanly: headings, lists, tables
 - SQL and code in styled code blocks
-- Tool calls stay hidden, as they are today (the API sends them, but the assistant deliberately doesn't show them). Restyle only what is shown now: job cards, the can-write warning and the stop/limit hints. No reasoning block or step cards.
+- Tool calls stay hidden as a list (the API sends them, but the assistant deliberately doesn't show them). Restyle only what is shown now: job cards, the can-write warning and the stop/limit hints. No step cards or timeline of past steps.
+- While it answers, one live step line shows the current step only: an icon chip, a shimmering label (Thinking with the ✦ sparkle, Searching the web, Reading a file, Running a source query, …) and an optional mono detail. Each step replaces the last, and the line goes when the answer is done. The model's reasoning, when shown, opens under the line for the current step only.
 - User and assistant messages clearly different (assistant: left with ✦ and tint; user: right, neutral)
 - Prompt input restyled as one clean box with the existing send button
 

@@ -1,7 +1,8 @@
 # The browser end-to-end suite's stack (e2e/README.md):
 #   docker compose -f compose.yaml -f compose.e2e.yaml up --build --wait
 # It adds a seeded PostgreSQL source (`source-db`), a first admin, a fast worker, and the
-# rule-based fake LLM provider (DAWAM_FAKE_LLM): no model is ever called.
+# rule-based fake LLM provider (DAWAM_FAKE_LLM): no model is ever called. Redis (the
+# Assistant's live answer events) comes from compose.yaml, reached at DAWAM_REDIS_URL.
 
 services:
   app:

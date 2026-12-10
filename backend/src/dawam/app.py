@@ -22,6 +22,7 @@ from dawam import job_handlers
 from dawam.job_handlers import default_ocr, default_parser
 from dawam.modules import ALL_MODULES
 from dawam.modules.admin import SystemSettingsService
+from dawam.modules.assistant import AnswerRunner, LiveEvents, close_lost_runs
 from dawam.modules.auth import AuthService
 from dawam.modules.files import DocumentAiPolicy, DocumentParser, OcrEngine
 from dawam.modules.jobs import JobRunner, JobService, QueuedJobRunner
@@ -76,6 +77,10 @@ UPLOAD_PATH = re.compile(
 UPLOAD_OVERHEAD_BYTES = 64 * 1024
 """Allowed on top of the file limit for the multipart framing around the file."""
 
+ANSWER_SHUTDOWN_SECONDS = 10.0
+"""How long shutting down waits for the Assistant's running answers; one still running is
+then lost, and closed as interrupted at the next start."""
+
 logger = logging.getLogger("dawam.app")
 
 
@@ -117,6 +122,9 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     if settings.pii_ner_enabled:
         configure_entity_detector(settings)
     engine = create_engine(settings.database_url)
+    # The Assistant's answers run in this process and stream their events through Redis.
+    assistant_live = LiveEvents.from_url(settings.redis_url)
+    assistant_runner = AnswerRunner(assistant_live)
     # The worker registers the same handlers: a job is submitted here and run there.
     job_handlers.register_job_handlers(
         services.jobs,
@@ -161,7 +169,10 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
                 "startup failed: DAWAM is not configured correctly", extra={"problem": str(exc)}
             )
             raise
+        # Answers that were running when a process died are closed as interrupted.
+        close_lost_runs(engine, assistant_live, services.clock)
         yield
+        assistant_runner.wait(ANSWER_SHUTDOWN_SECONDS)
         uninstall_score_recalculation(engine)
         engine.dispose()
 
@@ -176,6 +187,8 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     app.state.settings = settings
     app.state.services = services
     app.state.engine = engine
+    app.state.assistant_live = assistant_live
+    app.state.assistant_runner = assistant_runner
     app.state.score_kpis = kpis_for_score  # the score's DW-wide KPI checks read the KPIs
     # PII cannot be removed from a column a staging mapping hashes (sources asks warehouse).
     app.state.pii_hashed_mappings = hashed_staging_mappings

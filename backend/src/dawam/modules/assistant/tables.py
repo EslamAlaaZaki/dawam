@@ -82,6 +82,9 @@ class MessageRecord(Base):
     """On an answer: ``model_id`` is a fallback model that took over because the model the run
     was given failed."""
     content: Mapped[str] = mapped_column(sa.Text)
+    page_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """On a member's message: the page it was sent from (``type``, ``id``, ``label``), so a
+    retry asks again from the same page."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 

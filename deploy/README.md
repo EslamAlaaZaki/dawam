@@ -32,6 +32,7 @@ flowchart LR
         app["<b>app</b><br/>FastAPI API<br/>:8000"]
         worker["<b>worker</b><br/>background jobs"]
         db[("<b>db</b><br/>PostgreSQL 16<br/>+ pgvector")]
+        redis[("<b>redis</b><br/>live answer events")]
         files[("<b>file storage</b><br/>local volume<br/>or S3 bucket")]
         ollama["<b>ollama</b> (optional)<br/>local LLM server<br/>:11434"]
         searxng["<b>searxng</b><br/>web search<br/>:8080"]
@@ -51,6 +52,7 @@ flowchart LR
 
     app --> db
     worker --> db
+    app --> redis
     app --> files
     worker --> files
 
@@ -74,6 +76,7 @@ flowchart LR
 | **app** | The FastAPI backend (`python -m dawam serve`). The only place that authenticates, authorizes and stores data. Applies database migrations when it starts. | Root `Dockerfile` | Yes |
 | **worker** | Background jobs (`python -m dawam worker`): long assistant tasks, schema extraction from Connections, data profiling, PII scans and AI PII detection, relationship inference, document re-indexing. Same image and settings as `app`; you can run several. | Root `Dockerfile` | Yes |
 | **db** | PostgreSQL 16 with the `vector` extension: DAWAM's only metadata store, including the document search index. You can use an external server instead (`DAWAM_DATABASE_URL`). | `pgvector/pgvector:pg16` | Yes |
+| **redis** | Redis: the Assistant's live answer events and the heartbeats of running answers ([ADR 0015](../docs/adr/0015-redis-for-assistant-live-events.md)). Nothing in it needs a backup: every answer is saved in `db`. Reached by `app` only; set `DAWAM_REDIS_URL` for an external server. | `redis:7-alpine` | Yes |
 | **file storage** | Uploaded files and documents. A directory (`file-data` volume) or an S3-compatible bucket (`DAWAM_STORAGE_BACKEND=s3`, image built with the `s3` extra). | Volume or bucket | Yes |
 | **ollama** | Optional local LLM server, started with `--profile ollama`. | `ollama/ollama` | No |
 | **searxng** | Web search for the assistant's `web_search`, used once an admin adds it in Admin > Web access (base URL `http://searxng:8080`). Reached on the Compose network only; config in `searxng/settings.yml`, secret key `SEARXNG_SECRET`. | `searxng/searxng` | No |
@@ -442,6 +445,12 @@ docker run -d --name dawam-dev-db -p 5432:5432 \
   -e POSTGRES_USER=dawam -e POSTGRES_PASSWORD=dawam pgvector/pgvector:pg16
 ```
 
+**Redis** (once; the Assistant's live answer events):
+
+```sh
+docker run -d --name dawam-dev-redis -p 6379:6379 redis:7-alpine
+```
+
 **Backend** (terminals 1 and 2):
 
 ```sh
@@ -494,6 +503,9 @@ just as in Compose.
    \c dawam
    CREATE EXTENSION IF NOT EXISTS vector;   -- a migration needs it; only a superuser can create it
    ```
+
+   **Redis 6.2+** for the Assistant's live answer events (for example the `redis-server`
+   package, or `brew install redis`), listening on `127.0.0.1:6379` (`DAWAM_REDIS_URL`).
 
 2. **Backend:**
 

@@ -29,6 +29,7 @@ required. `.env.example` has a longer comment on each setting.
 |---|---|---|
 | `DAWAM_ENCRYPTION_KEY` | **required**, no default | Encrypts stored credentials (AES-256-GCM); stored credentials can't be read without it |
 | `DAWAM_DATABASE_URL` | built from `POSTGRES_*` | Only needed for an external Postgres 16 |
+| `DAWAM_REDIS_URL` | `redis://redis:6379/0` in Compose (`redis://localhost:6379/0` outside) | The Redis the Assistant's answers stream their live events through ([ADR 0015](adr/0015-redis-for-assistant-live-events.md)); only needed for an external Redis |
 | `DAWAM_LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING or ERROR (JSON logs) |
 | `DAWAM_RUN_MIGRATIONS_ON_STARTUP` | `true` | Apply database migrations when the app starts |
 | `DAWAM_WORKER_POLL_SECONDS` | `5` | How often the worker checks for jobs |

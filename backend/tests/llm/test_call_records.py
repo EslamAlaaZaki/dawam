@@ -21,7 +21,6 @@ from dawam.modules.llm import (
     Reply,
     ai_call_context,
     default_ai_feature,
-    in_ai_call_context,
 )
 from dawam.modules.llm.gateway import AUTH, UNAVAILABLE
 from dawam.modules.llm.tables import UsageRecord
@@ -157,21 +156,6 @@ def test_an_outer_context_wins_over_a_default_feature(app, role_service, setup, 
         text(gateway)
 
     assert sorted(r.feature for r in usage_rows(app)) == ["assistant", "search"]
-
-
-def test_a_stream_is_stepped_in_its_feature_even_when_abandoned(app, role_service, setup, fake_llm):
-    fake_llm.script(Reply(text="streamed"), Reply(text="dropped"))
-    gateway = role_service.gateway_for_role("agent", workspace_id=setup)
-
-    def answer() -> Iterator[object]:
-        yield from gateway.chat(ASK)
-        yield from gateway.chat(ASK)
-
-    stream = in_ai_call_context("assistant", answer())
-    next(stream)  # the first call is open
-    stream.close()  # abandoned: the open call is still recorded, and did not fail
-
-    assert [(r.feature, r.status) for r in usage_rows(app)] == [("assistant", "ok")]
 
 
 def test_a_call_whose_usage_cannot_be_recorded_still_answers_or_fails_as_itself(

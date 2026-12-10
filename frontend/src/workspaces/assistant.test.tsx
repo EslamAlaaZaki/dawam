@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { splitFrames } from "../api/assistant";
-import type { ConversationDetail, Run } from "../api/assistant";
+import type { ChatMessage, ConversationDetail, Run } from "../api/assistant";
 import type { Me } from "../api/queries";
 import type { Workspace } from "../api/workspaces";
 import { openMenu } from "../test/menus";
@@ -83,6 +83,50 @@ function sse(frames: string[]): Response {
   });
 }
 
+/** The member's message `content`, answered (or not yet) by `answered`. */
+function question(
+  content: string,
+  answered: Run | null,
+  id = "m1",
+): ChatMessage {
+  return {
+    id,
+    role: "user",
+    content,
+    created_at: "2026-01-05T10:00:00Z",
+    run: answered,
+    sender: ADA_SENDER,
+    model: null,
+    fell_back: false,
+  };
+}
+
+function conversationWith(...messages: ChatMessage[]): ConversationDetail {
+  return { conversation: NEW_CONVERSATION, messages };
+}
+
+/** An answer's stream the test writes to as it goes. */
+function pushed() {
+  const encoder = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  return {
+    response: () =>
+      new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
+    push: (chunk: string) => controller?.enqueue(encoder.encode(chunk)),
+    finish: (finished: Run) => {
+      controller?.enqueue(
+        encoder.encode(frame("done", { run: finished, message_id: null })),
+      );
+      controller?.close();
+    },
+  };
+}
+
 const RUN_ID = "77777777-7777-4777-8777-777777777777";
 const JOB_ID = "99999999-9999-4999-8999-999999999999";
 const TOOL = {
@@ -95,8 +139,13 @@ const TOOL = {
 interface Options {
   status?: Workspace["status"];
   conversations?: unknown[];
-  detail?: ConversationDetail;
+  /** The conversation; a function is asked again on every fetch. */
+  detail?: ConversationDetail | (() => ConversationDetail);
+  /** The answer's stream (`GET .../stream`). */
   answer?: () => Response | Promise<Response>;
+  /** What sending answers; default: 202 with the run's ids. */
+  sent?: () => Response;
+  retried?: () => Response;
   stopped?: () => void;
   rated?: (body: unknown) => Response;
   job?: Record<string, unknown>;
@@ -142,9 +191,15 @@ function backend(options: Options = {}) {
         return json(NEW_CONVERSATION, 201);
       case `GET ${ASSISTANT}/${CONVERSATION_ID}`:
         return json(
-          options.detail ?? { conversation: NEW_CONVERSATION, messages: [] },
+          (typeof options.detail === "function"
+            ? options.detail()
+            : options.detail) ?? { conversation: NEW_CONVERSATION, messages: [] },
         );
       case `POST ${ASSISTANT}/${CONVERSATION_ID}/messages`:
+        return options.sent?.() ?? json({ run_id: RUN_ID, message_id: "m" }, 202);
+      case `POST ${ASSISTANT}/${CONVERSATION_ID}/retry`:
+        return options.retried?.();
+      case `GET ${ASSISTANT}/${CONVERSATION_ID}/stream`:
         return options.answer?.();
       case `GET /api/v1/jobs/${JOB_ID}`:
         return json(options.job);
@@ -228,9 +283,13 @@ describe("the assistant's chat panel", () => {
 
     await ask("What is Net Revenue?");
 
-    const answer = await screen.findByRole("listitem", { name: /DAWAM/ });
+    const answer = await within(
+      await screen.findByRole("list", { name: "Conversation" }),
+    ).findByRole("listitem", { name: /DAWAM/ });
+    await waitFor(() =>
+      expect(answer).toHaveTextContent("Net Revenue is a KPI."),
+    );
     expect(within(answer).getByText("Net Revenue").tagName).toBe("STRONG");
-    expect(answer).toHaveTextContent("Net Revenue is a KPI.");
     expect(screen.queryByText(/tool used/)).not.toBeInTheDocument();
     expect(screen.queryByText("get_object")).not.toBeInTheDocument();
     const sent = requests.find(
@@ -525,7 +584,7 @@ describe("the assistant's chat panel", () => {
     expect(steps[2]).toHaveTextContent("failed");
   });
 
-  it("shows only the current web step while it answers, and drops it once the answer comes", async () => {
+  it("shows one live step line that each new step replaces, and drops it once the answer comes", async () => {
     const search = {
       name: "web_search",
       arguments: { query: "Passat trims" },
@@ -533,101 +592,52 @@ describe("the assistant's chat panel", () => {
       duration_ms: 30,
       result: { query: "Passat trims", provider: "searxng", results: 3 },
     };
-    const fetched = {
-      name: "web_fetch",
-      arguments: { url: "https://cars.example/passat" },
-      status: "ok",
-      duration_ms: 40,
-      result: { url: "https://cars.example/passat", title: "Passat", reader: "dawam" },
-    };
-    const encoder = new TextEncoder();
-    let push: (chunk: string) => void = () => {};
-    let finish: () => void = () => {};
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(encoder.encode(frame("tool", search)));
-        push = (chunk) => controller.enqueue(encoder.encode(chunk));
-        finish = () => {
-          controller.enqueue(
-            encoder.encode(
-              frame("done", {
-                run: run({ status: "cancelled" }),
-                message_id: null,
-              }),
-            ),
-          );
-          controller.close();
-        };
-      },
-    });
-    renderApp(
-      backend({
-        answer: () =>
-          new Response(stream, {
-            headers: { "Content-Type": "text/event-stream" },
-          }),
-      }),
-      PATH,
-    );
+    const live = pushed();
+    renderApp(backend({ answer: live.response }), PATH);
     await openAssistant();
 
     await ask("Passat trims?");
 
+    expect(await screen.findByText("Thinking…")).toBeInTheDocument();
+    live.push(frame("step", { name: "web_search", arguments: { query: "Passat trims" } }));
     expect(await screen.findByText("Searching the web…")).toBeInTheDocument();
     expect(screen.getByText("Passat trims")).toBeInTheDocument();
     expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Web access" })).toBeNull();
 
-    push(frame("tool", fetched));
+    live.push(frame("tool", search));
+    live.push(frame("step", { name: "web_fetch", arguments: { url: "https://cars.example/passat" } }));
     expect(await screen.findByText("Reading a web page…")).toBeInTheDocument();
     expect(screen.getByText("https://cars.example/passat")).toBeInTheDocument();
     expect(screen.queryByText("Searching the web…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Web access" })).toBeNull();
 
-    push(frame("text", { text: "Four trims." }));
+    live.push(frame("step", { name: "run_source_query", arguments: { sql: "SELECT 1\nFROM t" } }));
+    expect(await screen.findByText("Running a source query…")).toBeInTheDocument();
+    expect(screen.getByText("SELECT 1")).toBeInTheDocument();
+    live.push(frame("step", { name: "some_new_tool", arguments: {} }));
+    expect(await screen.findByText("Working…")).toBeInTheDocument();
+
+    live.push(frame("text", { text: "Four trims." }));
     expect(await screen.findByText("Four trims.")).toBeInTheDocument();
-    expect(screen.queryByText("Reading a web page…")).not.toBeInTheDocument();
-    finish();
+    expect(screen.queryByText("Working…")).not.toBeInTheDocument();
+    live.finish(run({ status: "completed" }));
   });
 
-  it("streams the model's reasoning while it answers, when its model shows it", async () => {
-    let finish: () => void = () => {};
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const encoder = new TextEncoder();
-        controller.enqueue(
-          encoder.encode(
-            frame("reasoning", { text: "Weighing the refund rules" }),
-          ),
-        );
-        finish = () => {
-          controller.enqueue(
-            encoder.encode(
-              frame("done", {
-                run: run({ status: "cancelled" }),
-                message_id: null,
-              }),
-            ),
-          );
-          controller.close();
-        };
-      },
-    });
-    renderApp(
-      backend({
-        answer: () =>
-          new Response(stream, {
-            headers: { "Content-Type": "text/event-stream" },
-          }),
-      }),
-      PATH,
-    );
+  it("shows the model's reasoning under the current step only", async () => {
+    const live = pushed();
+    renderApp(backend({ answer: live.response }), PATH);
     await openAssistant();
 
     await ask("Refunds?");
+    live.push(frame("reasoning", { text: "Weighing the refund rules" }));
 
     expect(await screen.findByText("Weighing the refund rules")).toBeVisible();
-    expect(screen.getByText("Reasoning")).toBeInTheDocument();
-    finish();
+    expect(screen.getByLabelText("Reasoning")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+    live.push(frame("step", { name: "search_documents", arguments: { query: "refunds" } }));
+    expect(await screen.findByText("Searching documents…")).toBeInTheDocument();
+    expect(screen.queryByText("Weighing the refund rules")).not.toBeInTheDocument();
+    live.finish(run({ status: "completed" }));
   });
 
   it("lets the member answer the question a paused job asked", async () => {
@@ -836,22 +846,27 @@ describe("the assistant's chat panel", () => {
     ).toMatchObject({ csrf: CSRF_TOKEN });
   });
 
-  it("shows why the assistant could not answer", async () => {
-    renderApp(
+  it("shows why the assistant could not answer, with a Retry beside the question", async () => {
+    const failed = run({
+      status: "failed",
+      error_code: "token_budget_exhausted",
+      error_message: "The Workspace's monthly AI token budget is used up.",
+    });
+    let asked = false;
+    const requests = renderApp(
       backend({
+        sent: () => {
+          asked = true;
+          return json({ run_id: RUN_ID, message_id: "m1" }, 202);
+        },
+        detail: () =>
+          asked ? conversationWith(question("Hello?", failed)) : conversationWith(),
         answer: () =>
           sse([
-            frame("started", { run_id: "r", message_id: "m" }),
-            frame("done", {
-              run: run({
-                status: "failed",
-                error_code: "token_budget_exhausted",
-                error_message:
-                  "The Workspace's monthly AI token budget is used up.",
-              }),
-              message_id: null,
-            }),
+            frame("started", { run_id: RUN_ID, message_id: "m1" }),
+            frame("done", { run: failed, message_id: null }),
           ]),
+        retried: () => json({ run_id: RUN_ID, message_id: "m1" }, 202),
       }),
       PATH,
     );
@@ -862,6 +877,58 @@ describe("the assistant's chat panel", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The assistant could not answer");
     expect(alert).toHaveTextContent("monthly AI token budget is used up");
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.method === "POST" && r.path.endsWith("/retry")),
+      ).toBe(true),
+    );
+  });
+
+  it("offers Retry only beside the last message, when its answer failed or was interrupted", async () => {
+    renderApp(
+      backend({
+        conversations: [NEW_CONVERSATION],
+        detail: conversationWith(
+          question("First", run({ status: "failed" }), "q1"),
+          question(
+            "Second",
+            run({
+              status: "failed",
+              error_code: "interrupted",
+              error_message: "The answer was interrupted; ask again.",
+            }),
+            "q2",
+          ),
+        ),
+      }),
+      PATH,
+    );
+    await openAssistant();
+
+    expect(
+      await screen.findByText(/The answer was interrupted; ask again\./),
+    ).toBeInTheDocument();
+    const [retry] = screen.getAllByRole("button", { name: "Retry" });
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+    expect(retry?.closest("li")).toHaveTextContent("Second");
+  });
+
+  it.each([
+    ["stopped", run({ status: "cancelled" })],
+    ["finished", run()],
+  ])("offers no Retry once an answer was %s", async (_, ended) => {
+    renderApp(
+      backend({
+        conversations: [NEW_CONVERSATION],
+        detail: conversationWith(question("Asked", ended)),
+      }),
+      PATH,
+    );
+    await openAssistant();
+
+    expect(await screen.findByText("Asked")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("is read-only in an archived Workspace", async () => {
@@ -1277,6 +1344,154 @@ describe("deleting a conversation", () => {
     );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+});
+
+describe("answers that run in the background", () => {
+  const OTHER = "88888888-8888-4888-8888-888888888888";
+
+  it("reattaches to a running answer when its conversation opens, and Stop still works", async () => {
+    const live = pushed();
+    const requests = renderApp(
+      backend({
+        conversations: [{ ...NEW_CONVERSATION, activity: "answering" }],
+        detail: conversationWith(question("Still going?", run({ status: "running" }))),
+        answer: live.response,
+        stopped: () => live.finish(run({ status: "cancelled" })),
+      }),
+      PATH,
+    );
+    await openAssistant();
+    live.push(frame("started", { run_id: RUN_ID, message_id: "m1" }));
+    live.push(frame("text", { text: "So far " }));
+
+    expect(await screen.findByText(/So far/)).toBeInTheDocument();
+    live.push(frame("text", { text: "and more." }));
+    expect(await screen.findByText("So far and more.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.method === "POST" && r.path.endsWith("/stop")),
+      ).toBe(true),
+    );
+  });
+
+  it("keeps New, switching, search results and Delete on while an answer runs", async () => {
+    const live = pushed();
+    const requests = renderApp(
+      backend({
+        conversations: [
+          { ...NEW_CONVERSATION, title: "Revenue questions" },
+          { ...NEW_CONVERSATION, id: OTHER, title: "Loan tables" },
+        ],
+        hits: [
+          {
+            kind: "conversation",
+            conversation_id: OTHER,
+            conversation_title: "Loan tables",
+            shared_with_workspace: false,
+            mine: true,
+            message_id: null,
+            snippet: "Loan tables",
+            at: "2026-01-05T10:00:00Z",
+          },
+        ],
+        answer: live.response,
+      }),
+      PATH,
+    );
+    await openAssistant();
+    await ask("A long one");
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show conversations" }));
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    expect(within(list).getByRole("button", { name: "New conversation" })).toBeEnabled();
+    expect(within(list).getByRole("button", { name: /^Loan tables/ })).toBeEnabled();
+    expect(
+      within(list).getByRole("button", { name: "Delete Revenue questions" }),
+    ).toBeEnabled();
+    expect(
+      within(list).getByRole("button", { name: /^Revenue questions/ }),
+    ).toHaveTextContent("answering…");
+
+    fireEvent.change(within(list).getByRole("searchbox"), {
+      target: { value: "loan" },
+    });
+    const hit = await within(
+      await screen.findByRole("list", { name: "Search results" }),
+    ).findByRole("button", { name: /Loan tables/ });
+    expect(hit).toBeEnabled();
+    fireEvent.click(hit);
+
+    await waitFor(() =>
+      expect(requests.some((r) => r.path === `${ASSISTANT}/${OTHER}`)).toBe(true),
+    );
+    live.finish(run());
+  });
+
+  it("marks an answering conversation and one whose job waits for a reply", async () => {
+    renderApp(
+      backend({
+        conversations: [
+          { ...NEW_CONVERSATION, title: "Revenue questions", activity: "answering" },
+          { ...NEW_CONVERSATION, id: OTHER, title: "Loan tables", activity: "needs_reply" },
+          {
+            ...NEW_CONVERSATION,
+            id: "99999999-0000-4999-8999-999999999999",
+            title: "Quiet one",
+            activity: null,
+          },
+        ],
+      }),
+      PATH,
+    );
+    await openAssistant();
+    fireEvent.click(await screen.findByRole("button", { name: "Show conversations" }));
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+
+    expect(
+      await within(list).findByRole("button", { name: /^Revenue questions/ }),
+    ).toHaveTextContent("answering…");
+    expect(within(list).getByRole("button", { name: /^Loan tables/ })).toHaveTextContent(
+      "needs your reply",
+    );
+    const quiet = within(list).getByRole("button", { name: /^Quiet one/ });
+    expect(quiet).not.toHaveTextContent("answering…");
+    expect(quiet).not.toHaveTextContent("needs your reply");
+  });
+
+  it.each([
+    ["answering", true],
+    [null, false],
+  ] as const)(
+    "adds the still-answering note to the delete dialog (activity %s)",
+    async (activity, noted) => {
+      renderApp(
+        backend({
+          conversations: [{ ...NEW_CONVERSATION, title: "Revenue questions", activity }],
+          detail: conversationWith(
+            question("Hi", run({ status: activity ? "running" : "completed" })),
+          ),
+          answer: activity ? pushed().response : undefined,
+        }),
+        PATH,
+      );
+      await openAssistant();
+      fireEvent.click(await screen.findByRole("button", { name: "Show conversations" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Delete Revenue questions" }),
+      );
+
+      const dialog = await screen.findByRole("dialog", { name: "Delete conversation" });
+      if (noted) {
+        expect(dialog).toHaveTextContent("It's still answering; deleting stops it.");
+      } else {
+        expect(dialog).not.toHaveTextContent("still answering");
+      }
+    },
+  );
 });
 
 describe("the Conversation drawer on a narrow screen", () => {

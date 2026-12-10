@@ -10,6 +10,7 @@ Public interface. Other modules import only what is re-exported here:
   ``latest(workspace_id, job_type, params)`` is the newest job of a type whose params
   contain ``params`` (one job per object, e.g. per Source System; the caller authorizes);
   ``by_ids(job_ids)`` the jobs with those ids, with their params (the caller authorizes);
+  ``paused(workspace_id, job_type)`` the Workspace's jobs of a type waiting for an answer;
   ``of_types(job_types, ..., limit=)`` the ids and creation times of the jobs of those types,
   newest first (the caller authorizes).
   The worker uses ``claim_next``, ``execute``, ``heartbeat`` and ``fail_lost``.

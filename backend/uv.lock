@@ -865,6 +865,7 @@ dependencies = [
     { name = "python-bidi" },
     { name = "python-docx" },
     { name = "python-multipart" },
+    { name = "redis" },
     { name = "regex" },
     { name = "sqlalchemy" },
     { name = "sqlglot" },
@@ -880,7 +881,7 @@ dev = [
     { name = "onnxruntime" },
     { name = "pytest" },
     { name = "ruff" },
-    { name = "testcontainers", extra = ["mssql", "mysql"], marker = "extra == 'extra-5-dawam-dev' or extra == 'extra-5-dawam-ocr-cpu' or extra != 'extra-5-dawam-ocr-gpu'" },
+    { name = "testcontainers", extra = ["mssql", "mysql", "redis"], marker = "extra == 'extra-5-dawam-dev' or extra == 'extra-5-dawam-ocr-cpu' or extra != 'extra-5-dawam-ocr-gpu'" },
 ]
 ner = [
     { name = "camel-tools" },
@@ -930,12 +931,13 @@ requires-dist = [
     { name = "python-bidi", specifier = ">=0.6" },
     { name = "python-docx", specifier = ">=1.1" },
     { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "redis", specifier = ">=5" },
     { name = "regex", specifier = ">=2024.11" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "spacy", marker = "extra == 'ner'", specifier = ">=3.7" },
     { name = "sqlalchemy", specifier = ">=2.0.30,<3" },
     { name = "sqlglot", specifier = ">=30,<31" },
-    { name = "testcontainers", extras = ["postgres", "mssql", "mysql"], marker = "extra == 'dev'", specifier = ">=4.15" },
+    { name = "testcontainers", extras = ["postgres", "mssql", "mysql", "redis"], marker = "extra == 'dev'", specifier = ">=4.15" },
     { name = "tiktoken", specifier = ">=0.8" },
     { name = "tokenizers", specifier = ">=0.20" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
@@ -3448,6 +3450,15 @@ wheels = [
 ]
 
 [[package]]
+name = "redis"
+version = "8.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/8a/408dd829367bb62972bd5d91bd8cc283c24c8344f80a880d4b3901ce43fd/redis-8.2.0.tar.gz", hash = "sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9", size = 5809579, upload-time = "2026-11-23T08:31:56.692Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/8f/98458650cca985032598a59caca0641e7889cf4d536dc12dc032bef7df47/redis-8.2.0-py3-none-any.whl", hash = "sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7", size = 732892, upload-time = "2026-11-23T08:31:55.011Z" },
+]
+
+[[package]]
 name = "referencing"
 version = "0.37.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4314,6 +4325,9 @@ mssql = [
 mysql = [
     { name = "pymysql", extra = ["rsa"], marker = "extra == 'extra-5-dawam-dev' or extra == 'extra-5-dawam-ocr-cpu' or extra != 'extra-5-dawam-ocr-gpu'" },
     { name = "sqlalchemy" },
+]
+redis = [
+    { name = "redis" },
 ]
 
 [[package]]

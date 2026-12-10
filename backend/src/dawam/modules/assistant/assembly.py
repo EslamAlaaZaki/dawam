@@ -54,6 +54,7 @@ from .ai_review import AiReviewJobs
 from .dw_generation import DwGenerationJobs
 from .internal.tools import ToolRegistry, ToolServices
 from .kpi_auto_link import KpiAutoLinkJobs
+from .live import AnswerRunner, LiveEvents
 from .mapping_drafts import MappingDraftJobs
 from .service import AssistantService
 
@@ -68,7 +69,10 @@ def build_assistant_service(
     document_search: DocumentSearchService,
     llm_adapters: AdapterFactory | None = None,
     web_network: Network | None = None,
+    live: LiveEvents | None = None,
+    runner: AnswerRunner | None = None,
 ) -> AssistantService:
+    """``live`` and ``runner``: the app's, for chats; the worker builds it without them."""
     workspaces = WorkspaceService(engine, clock=clock)
     systems = SourceSystemService(engine, workspaces=workspaces, clock=clock)
     providers = ProviderService(
@@ -249,4 +253,6 @@ def build_assistant_service(
         max_job_tool_calls=settings.assistant_job_max_tool_calls,
         job_supervisor=settings.assistant_job_supervisor,
         users=users,
+        live=live,
+        runner=runner,
     )

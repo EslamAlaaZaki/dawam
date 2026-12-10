@@ -20,10 +20,13 @@ x-dawam: &dawam
     # Only `edge` may tell the app who the client is and whether it used HTTPS.
     DAWAM_FORWARDED_ALLOW_IPS: 172.30.126.10
     DAWAM_STORAGE_PATH: ${DAWAM_STORAGE_PATH:-/var/lib/dawam/files}
+    DAWAM_REDIS_URL: ${DAWAM_REDIS_URL:-redis://redis:6379/0}
   volumes:
     - file-data:/var/lib/dawam/files
   depends_on:
     db:
+      condition: service_healthy
+    redis:
       condition: service_healthy
   restart: unless-stopped
 
@@ -58,6 +61,18 @@ services:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # The Assistant's live answer events and run heartbeats (ADR 0015). Nothing here needs a
+  # backup: every answer is saved in `db`, and an event expires once its answer is saved.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 20

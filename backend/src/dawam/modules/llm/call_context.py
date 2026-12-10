@@ -62,27 +62,3 @@ def default_ai_feature(feature: str) -> Iterator[None]:
         return
     with ai_call_context(feature):
         yield
-
-
-def in_ai_call_context[T](feature: str, items: Iterator[T]) -> Iterator[T]:
-    """``items`` with each step taken in ``feature``'s context: a streamed response is stepped
-    from contexts of its own, where a context set across a ``yield`` would be lost."""
-    context = CallContext(feature)
-    try:
-        while True:
-            token = _current.set(context)
-            try:
-                item = next(items)
-            except StopIteration:
-                return
-            finally:
-                _current.reset(token)
-            yield item
-    finally:
-        close = getattr(items, "close", None)
-        if close is not None:  # an abandoned stream records its calls in this context too
-            token = _current.set(context)
-            try:
-                close()
-            finally:
-                _current.reset(token)

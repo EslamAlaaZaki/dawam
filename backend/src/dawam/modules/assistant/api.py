@@ -1,5 +1,7 @@
 """``/api/v1/workspaces/{workspace_id}/assistant``: conversations with the assistant and
-the Server-Sent Events stream of its answers (spec §6.16, stories 141, 144, 151, 152).
+the Server-Sent Events stream of its answers (spec §6.16, stories 141, 144, 151, 152). An
+answer runs in the background: sending returns at once, and the stream replays and follows
+it from any page or tab (ADR 0015).
 
 Handlers only translate HTTP to ``AssistantService`` calls; the service authorizes every
 call through the workspaces module's policy, so no handler looks at roles.
@@ -18,15 +20,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from dawam.modules.auth import CurrentUser
-from dawam.platform.pii_validators import redact_json
 
 from .assembly import build_assistant_service
-from .internal.agent import Reasoning, Text, ToolFinished
 from .internal.mentions import MAX_MENTION_IDS, MAX_MENTIONS
+from .live import Event
 from .service import (
     AssistantService,
     ChatMessage,
-    Completed,
     Conversation,
     ConversationDetail,
     FeedbackItem,
@@ -34,7 +34,6 @@ from .service import (
     PageContext,
     RunView,
     Started,
-    StreamEvent,
 )
 from .tables import FEEDBACK_COMMENT_MAX_LENGTH, MESSAGE_MAX_LENGTH, TITLE_MAX_LENGTH
 
@@ -52,6 +51,8 @@ def assistant_service(request: Request) -> AssistantService:
         document_search=state.document_search,
         llm_adapters=state.services.llm_adapters,
         web_network=getattr(state.services, "web_network", None),
+        live=state.assistant_live,
+        runner=state.assistant_runner,
     )
 
 
@@ -79,6 +80,11 @@ class ConversationOut(BaseModel):
     effort: Literal["low", "medium", "high"] | None = Field(
         description="The reasoning effort picked for the last message, used again until another "
         "is picked; none is medium. Only a reasoning model uses it."
+    )
+    activity: Literal["answering", "needs_reply"] | None = Field(
+        default=None,
+        description="In the list only: `answering` (the assistant is answering in it), "
+        "`needs_reply` (one of its assistant jobs waits for an answer) or none.",
     )
 
 
@@ -132,7 +138,8 @@ class RunOut(BaseModel):
     id: uuid.UUID
     status: str = Field(
         description="`running`, `completed`, `tool_limit` (the cap was reached), `cancelled` "
-        "or `failed`."
+        "(stopped, or its conversation deleted) or `failed` (`error_code` `interrupted`: lost "
+        "with its server process)."
     )
     tool_calls: list[ToolCallOut]
     input_tokens: int
@@ -296,6 +303,7 @@ def _conversation(view: Conversation) -> ConversationOut:
         updated_at=view.updated_at,
         model_id=view.model_id,
         effort=view.effort,  # type: ignore[arg-type]
+        activity=view.activity,
     )
 
 
@@ -457,70 +465,32 @@ def delete_conversation(
     user: CurrentUser,
     service: AssistantServiceDep,
 ) -> Response:
-    """Delete a conversation you started; it is gone for every member (soft delete). 403
+    """Delete a conversation you started; it is gone for every member (soft delete), and an
+    answer it is running is stopped. 403
     `not_your_conversation` for a shared conversation somebody else started, 409
     `workspace_archived`."""
     service.delete_conversation(user, workspace_id, conversation_id)
     return Response(status_code=204)
 
 
-def _sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+class SentOut(BaseModel):
+    run_id: uuid.UUID = Field(description="The run answering the message.")
+    message_id: uuid.UUID = Field(description="The member's message.")
 
 
-def _frames(events: Iterator[StreamEvent]) -> Iterator[str]:
-    for event in events:
-        if isinstance(event, Started):
-            yield _sse(
-                "started", {"run_id": str(event.run_id), "message_id": str(event.message_id)}
-            )
-        elif isinstance(event, Text):
-            yield _sse("text", {"text": event.text})
-        elif isinstance(event, Reasoning):
-            yield _sse("reasoning", {"text": event.text})
-        elif isinstance(event, ToolFinished):
-            call = event.call
-            yield _sse(
-                "tool",
-                {
-                    "name": call.name,
-                    "arguments": redact_json(call.arguments),
-                    "status": call.status,
-                    "duration_ms": call.duration_ms,
-                    "result": call.result,
-                    "flagged": list(call.flagged),
-                },
-            )
-        elif isinstance(event, Completed):
-            yield _sse(
-                "done",
-                {
-                    "run": json.loads(_run(event.run).model_dump_json()),
-                    "message_id": str(event.message_id) if event.message_id else None,
-                    "model": event.model,
-                    "model_id": str(event.model_id) if event.model_id else None,
-                    "fell_back": event.fell_back,
-                    "pick_moved": event.pick_moved,
-                },
-            )
+def _sent(started: Started) -> SentOut:
+    return SentOut(run_id=started.run_id, message_id=started.message_id)
+
+
+def _frames(events: Iterator[Event]) -> Iterator[str]:
+    for name, data in events:
+        yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 @router.post(
     "/conversations/{conversation_id}/messages",
+    status_code=202,
     operation_id="sendAssistantMessage",
-    response_class=StreamingResponse,
-    responses={
-        200: {
-            "description": "A Server-Sent Events stream: `started` (run and message ids), "
-            "`text` (an answer fragment), `reasoning` (a piece of the model's thinking, only for a "
-            "model set to show it; never saved), `tool` (a finished tool call: name, arguments, "
-            "status, duration), then one `done` with the run (status, tools, tokens, "
-            "duration and, when the run could not finish, `error_code` and `error_message`), "
-            "the model that answered (`model`, `model_id`), `fell_back` (a fallback model "
-            "answered) and `pick_moved` (the conversation's pick is now that model).",
-            "content": {"text/event-stream": {"schema": {"type": "string"}}},
-        }
-    },
 )
 def send_message(
     workspace_id: uuid.UUID,
@@ -528,29 +498,78 @@ def send_message(
     body: SendMessageRequest,
     user: CurrentUser,
     service: AssistantServiceDep,
-) -> StreamingResponse:
-    """Ask the assistant and stream its answer. Refusals before the stream starts are
-    ordinary errors (409 `workspace_archived`, 409 `run_in_progress`, 403
-    `read_only_conversation` for a Viewer in a shared conversation, 404 for somebody
-    else's private one, 422 `invalid_message`; for `file_ids`, 404 for a file not in the
-    Workspace, 422 `file_has_no_text` or `too_many_files`). The run uses the sender's permissions;
-    a model that cannot answer (provider
-    down, budget spent, no model assigned) ends the stream with `done` carrying the reason."""
+) -> SentOut:
+    """Ask the assistant. The message is saved and the answer starts in the background, so
+    closing the page never stops it; read it with `streamAssistantAnswer`. Refusals: 409
+    `workspace_archived`, 409 `run_in_progress`, 403 `read_only_conversation` for a Viewer in
+    a shared conversation, 404 for somebody else's private one, 422 `invalid_message`; for
+    `file_ids`, 404 for a file not in the Workspace, 422 `file_has_no_text` or
+    `too_many_files`. The run uses the sender's permissions."""
     context = (
         PageContext(body.context.type, body.context.id, body.context.label)
         if body.context
         else None
     )
-    events = service.send_message(
-        user,
-        workspace_id,
-        conversation_id,
-        body.content,
-        context,
-        body.model_id,
-        body.effort,
-        body.file_ids,
+    return _sent(
+        service.send_message(
+            user,
+            workspace_id,
+            conversation_id,
+            body.content,
+            context,
+            body.model_id,
+            body.effort,
+            body.file_ids,
+        )
     )
+
+
+@router.post(
+    "/conversations/{conversation_id}/retry",
+    status_code=202,
+    operation_id="retryAssistantAnswer",
+)
+def retry_answer(
+    workspace_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    user: CurrentUser,
+    service: AssistantServiceDep,
+) -> SentOut:
+    """Ask the last message again, with the same files, page, model and effort, when its
+    answer failed or was interrupted; the failed reply is replaced. 409 `nothing_to_retry`
+    otherwise (after Stop, or a finished answer), 409 `run_in_progress`."""
+    return _sent(service.retry(user, workspace_id, conversation_id))
+
+
+@router.get(
+    "/conversations/{conversation_id}/stream",
+    operation_id="streamAssistantAnswer",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "A Server-Sent Events stream of the conversation's current answer: "
+            "every event so far, then each as it comes. `started` (run and message ids), "
+            "`text` (an answer fragment), `reasoning` (a piece of the model's thinking, only "
+            "for a model set to show it; never saved), `step` (a tool call starting: `name`, "
+            "`arguments`), `tool` (a finished tool call: name, arguments, status, duration), "
+            "then one `done` with the run (status, tools, tokens, duration and, when it could "
+            "not finish, `error_code` and `error_message`), the model that answered "
+            "(`model`, `model_id`), `fell_back` and `pick_moved` (the conversation's pick is "
+            "now that model). Every event carries `run_id`. With nothing running, only the "
+            "last run's `done`, from what was saved; with no run, nothing.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
+def stream_answer(
+    workspace_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    user: CurrentUser,
+    service: AssistantServiceDep,
+) -> StreamingResponse:
+    """Follow the conversation's answer live; closing it leaves the answer running (any
+    member who can read the conversation; 404 otherwise)."""
+    events = service.stream(user, workspace_id, conversation_id)
     return StreamingResponse(
         _frames(events),
         media_type="text/event-stream",
@@ -569,7 +588,8 @@ def stop_response(
     user: CurrentUser,
     service: AssistantServiceDep,
 ) -> Response:
-    """Stop the conversation's running response; what was written so far is kept."""
+    """Stop the conversation's running answer, from any page or tab; what was written so far
+    is kept and the run ends `cancelled`."""
     service.stop(user, workspace_id, conversation_id)
     return Response(status_code=204)
 

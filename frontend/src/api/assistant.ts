@@ -1,6 +1,7 @@
-// The AI assistant's chat (spec stories 141, 144, 151, 152): conversations, answers
-// streamed over Server-Sent Events, and stopping a running answer.
+// The AI assistant's chat (spec stories 141, 144, 151, 152): conversations, answers that run
+// in the background and stream over Server-Sent Events, stopping and retrying an answer.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -53,11 +54,19 @@ export const conversationKey = (workspaceId: string, conversationId: string) =>
 
 const ROOT = "/api/v1/workspaces/{workspace_id}/assistant/conversations";
 
-/** The member's own conversations and those shared with the Workspace, newest first. */
+/** While an answer runs somewhere in the list: how often the list looks again. */
+const ANSWERING_POLL_MS = 5000;
+
+/** The member's own conversations and those shared with the Workspace, newest first, each
+ * with its `activity`; looked at again while one is answering. */
 export function useConversations(workspaceId: string) {
   const client = useApiClient();
   return useQuery({
     queryKey: conversationsKey(workspaceId),
+    refetchInterval: (query) =>
+      query.state.data?.some((c) => c.activity === "answering")
+        ? ANSWERING_POLL_MS
+        : false,
     queryFn: async () => {
       const { data, error, response } = await client.GET(ROOT, {
         params: { path: { workspace_id: workspaceId } },
@@ -258,11 +267,13 @@ export function useRateAnswer(workspaceId: string, conversationId: string) {
   });
 }
 
-/** What the server sends while it answers. */
+/** What the stream of an answer sends: every event so far, then each as it comes. */
 export type AnswerEvent =
-  | { type: "started"; runId: string }
+  | { type: "started"; runId: string; messageId: string }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
+  /** A tool call starting: what the live step line shows. */
+  | { type: "step"; name: string; arguments: Record<string, unknown> }
   | { type: "tool"; call: ToolCall }
   | {
       type: "done";
@@ -303,11 +314,13 @@ function toAnswerEvent({ event, data }: Frame): AnswerEvent | null {
   const body = JSON.parse(data);
   switch (event) {
     case "started":
-      return { type: "started", runId: body.run_id };
+      return { type: "started", runId: body.run_id, messageId: body.message_id };
     case "text":
       return { type: "text", text: body.text };
     case "reasoning":
       return { type: "reasoning", text: body.text };
+    case "step":
+      return { type: "step", name: body.name, arguments: body.arguments ?? {} };
     case "tool":
       return { type: "tool", call: body };
     case "done":
@@ -324,9 +337,9 @@ function toAnswerEvent({ event, data }: Frame): AnswerEvent | null {
 }
 
 /**
- * Ask the assistant and report each event as it arrives. Refusals before the answer
- * starts (archived Workspace, a run already going) are thrown as `ApiError`; a model that
- * cannot answer ends with a `done` event whose run says why.
+ * Ask the assistant. The answer starts in the background and is read with
+ * `useStreamAnswer`; refusals (archived Workspace, a run already going) are thrown as
+ * `ApiError`.
  */
 export function useSendMessage(workspaceId: string) {
   const client = useApiClient();
@@ -342,9 +355,8 @@ export function useSendMessage(workspaceId: string) {
       effort?: "low" | "medium" | "high";
       /** The Workspace files @mentioned in `content`. */
       fileIds?: string[];
-      onEvent: (event: AnswerEvent) => void;
     }) => {
-      const { error, response } = await client.POST(
+      const { data, error, response } = await client.POST(
         `${ROOT}/{conversation_id}/messages`,
         {
           params: {
@@ -360,43 +372,97 @@ export function useSendMessage(workspaceId: string) {
             effort: input.effort ?? null,
             file_ids: input.fileIds ?? [],
           },
-          parseAs: "stream",
         },
       );
-      if (error || !response.body) {
-        const body = error as
-          { error: components["schemas"]["ErrorBody"] } | undefined;
-        throw new ApiError(
-          response.status,
-          body?.error ?? {
-            code: "no_stream",
-            message: "The assistant did not answer.",
-            details: {},
-          },
-        );
+      if (error) {
+        throw new ApiError(response.status, error.error);
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        const { frames, rest } = splitFrames(buffer);
-        buffer = rest;
-        for (const frame of frames) {
-          const event = toAnswerEvent(frame);
-          if (event) {
-            input.onEvent(event);
-          }
-        }
-      }
+      return data;
     },
-    onSettled: (_data, _error, input) =>
-      queryClient.invalidateQueries({
-        queryKey: conversationKey(workspaceId, input.conversationId),
-      }),
+    // The message (and its running run) shows in the thread; the list marks it answering.
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: conversationsKey(workspaceId) }),
   });
+}
+
+/** Ask the last message again when its answer failed or was interrupted. */
+export function useRetryAnswer(workspaceId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (conversationId: string) => {
+      const { data, error, response } = await client.POST(
+        `${ROOT}/{conversation_id}/retry`,
+        {
+          params: {
+            path: {
+              workspace_id: workspaceId,
+              conversation_id: conversationId,
+            },
+          },
+        },
+      );
+      if (error) {
+        throw new ApiError(response.status, error.error);
+      }
+      return data;
+    },
+    // The message (and its running run) shows in the thread; the list marks it answering.
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: conversationsKey(workspaceId) }),
+  });
+}
+
+/**
+ * Follows a conversation's answer: every event so far, then each as it comes, until `done`
+ * or `signal` aborts. Closing it leaves the answer running. Once it ends, the conversation
+ * and the list are fetched again.
+ */
+export function useStreamAnswer(workspaceId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useCallback(async (
+    conversationId: string,
+    onEvent: (event: AnswerEvent) => void,
+    signal: AbortSignal,
+  ) => {
+    const { response } = await client.GET(`${ROOT}/{conversation_id}/stream`, {
+      params: {
+        path: { workspace_id: workspaceId, conversation_id: conversationId },
+      },
+      parseAs: "stream",
+      signal,
+    });
+    if (!response.ok || !response.body) {
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finished = false;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const { frames, rest } = splitFrames(buffer);
+      buffer = rest;
+      for (const frame of frames) {
+        const event = toAnswerEvent(frame);
+        if (event) {
+          finished ||= event.type === "done";
+          onEvent(event);
+        }
+      }
+    }
+    if (finished) {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: conversationKey(workspaceId, conversationId),
+        }),
+        queryClient.invalidateQueries({ queryKey: conversationsKey(workspaceId) }),
+      ]);
+    }
+  }, [client, queryClient, workspaceId]);
 }
