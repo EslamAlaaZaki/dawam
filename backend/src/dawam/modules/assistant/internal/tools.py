@@ -534,23 +534,52 @@ GRAPH_DOCUMENT_LIMIT = 5
 GRAPH_PASSAGE_CHARS = 500
 
 
-class _GetScore(BaseModel):
-    limit: int = Field(
-        default=30, ge=1, le=500, description="At most this many failed checks, errors first."
-    )
+class _GetChecks(BaseModel):
     status: Literal["failed", "passed", "disabled", "all"] = Field(
         default="failed",
-        description="Which checks to list: `failed` (the default), `passed` (each check that "
-        "ran on a Layer and failed nowhere, with how many objects it ran on), `disabled` "
-        "(switched off by an owner, with the reason, who and when) or `all`.",
+        description="Which checks: `failed` (the default), `passed` (ran and failed nowhere), "
+        "`disabled` (switched off by an owner) or `all`.",
     )
     layer: Literal["kpis", "staging", "core", "mart"] | None = Field(
-        default=None, description="Only the checks of this Layer (`kpis`: the KPI checks)."
+        default=None, description="Only this Layer's checks (`kpis`: the KPI checks)."
+    )
+    severity: Literal["error", "warning", "info"] | None = None
+    category: str | None = Field(default=None, max_length=64, description="A check category.")
+    check_code: str | None = Field(default=None, max_length=100)
+    table_id: uuid.UUID | None = Field(
+        default=None, description="Only the checks on this DW table and its columns."
+    )
+    detail: bool = Field(
+        default=False,
+        description="List each failed check's objects (object, problem, fix hint, link), not "
+        "only the count.",
+    )
+    limit: int = Field(
+        default=30, ge=1, le=500, description="With `detail`: at most this many objects."
+    )
+    include_trend: bool = Field(
+        default=False, description="Add the last 10 Checks scores per area, with dates."
     )
 
 
-SCORE_LAYERS = {"kpis": "dw"}
-"""``get_score``'s layer filter in the score's own words: the KPI checks are DW-wide."""
+CHECK_LAYERS = {"kpis": "dw"}
+"""``get_checks``'s layer filter in the score's own words: the KPI checks are DW-wide."""
+TREND_RUNS = 10
+SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
+
+
+class _GetKpiCoverage(BaseModel):
+    state: (
+        Literal[
+            "supported",
+            "needs_mapping",
+            "needs_data",
+            "needs_redesign",
+            "not_in_sources",
+            "not_linked",
+        ]
+        | None
+    ) = Field(default=None, description="Only the KPIs in this state.")
 
 
 class _ExplainCheck(BaseModel):
@@ -1208,6 +1237,7 @@ class _ObjectReader:
         self._schemas: list[tuple[uuid.UUID, Any]] | None = None
         self._staging: list[Any] | None = None
         self._dw_names: dict[uuid.UUID, str] | None = None
+        self._failed: list[Any] | None = None
 
     def read(self, object_id: uuid.UUID) -> Any:
         """The object, refused when it is not of the asked ``kind`` (the error names what it
@@ -1440,10 +1470,31 @@ class _ObjectReader:
             else None,
             "link": link,
             "columns": columns,
+            "failing_checks": self._failing(table.id) or None,
         }
         if mapping is not None and self._args.include_mapping:
             view["mapping"] = _mapping_view(mapping)
         return _without_none({**view, **self._threads("dw_table", table.id)})
+
+    def _failing(self, table_id: uuid.UUID) -> list[dict[str, Any]]:
+        """The checks failing now on the table and its columns, compact (the latest Checks
+        run, read once per call)."""
+        ctx = self._ctx
+        if self._failed is None:
+            try:
+                self._failed = ctx.services.scores.current(ctx.user, ctx.workspace_id).failed_checks
+            except ApiError:
+                self._failed = []
+        return [
+            {
+                "check": f.check_code,
+                "severity": f.severity,
+                "object": f.object_name,
+                "problem": f.message,
+            }
+            for f in self._failed
+            if f.table_id == table_id
+        ]
 
     def _dw_column(self, column: Any, staged: Any, mapping: Any) -> dict[str, Any]:
         found: dict[str, Any] = {"mapping_type": "unmapped"}
@@ -2325,24 +2376,105 @@ def _mentions(ctx: ToolContext, start: Any) -> dict[str, Any]:
     }
 
 
-def _check_layers(scores: Any, code: str) -> tuple[str, ...]:
+def _catalogue(scores: Any, code: str, layer: str) -> dict[str, Any]:
+    """A check's catalogue text: its title (what it measures), category, severity and fix
+    hint."""
     spec = scores.registry.spec(code)
-    return spec.layers if spec else ()
+    return {
+        "title": scores.title(code, layer),
+        "category": spec.category if spec else None,
+        "severity": spec.severity if spec else None,
+        "fix_hint": spec.hint if spec else None,
+    }
 
 
-def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
+def _get_checks(ctx: ToolContext, args: _GetChecks) -> Any:
+    """The Checks, one row per check (and Layer) by default; ``detail`` lists the objects of
+    each failed one."""
     scores = ctx.services.scores
     score = scores.current(ctx.user, ctx.workspace_id)
-    layer = SCORE_LAYERS.get(args.layer, args.layer) if args.layer else None
+    layer = CHECK_LAYERS.get(args.layer, args.layer) if args.layer else None
 
-    def in_layer(*layers: str) -> bool:
-        return layer is None or layer in layers
+    def kept(code: str, layers: Sequence[str], category: str | None, severity: str | None):
+        return (
+            (layer is None or layer in layers)
+            and (args.check_code is None or code == args.check_code)
+            and (args.category is None or category == args.category)
+            and (args.severity is None or severity == args.severity)
+        )
 
+    rows: list[dict[str, Any]] = []
+    if args.status in ("failed", "all"):
+        failing: dict[tuple[str, str], list[Any]] = {}
+        for f in score.failed_checks:
+            if args.table_id is None or f.table_id == args.table_id:
+                failing.setdefault((f.check_code, f.layer), []).append(f)
+        shown = 0
+        for (code, check_layer), items in failing.items():
+            worst = min((f.severity for f in items), key=lambda v: SEVERITY_ORDER.get(v, 9))
+            if not kept(code, [check_layer], items[0].category, worst):
+                continue
+            row = {
+                "check": code,
+                **_catalogue(scores, code, check_layer),
+                "severity": worst,
+                "layer": check_layer,
+                "status": "failed",
+                "fails": len(items),
+            }
+            if args.detail:
+                row["objects"] = [
+                    {
+                        "object": f.object_name,
+                        "object_id": f.object_id,
+                        "severity": f.severity,
+                        "problem": f.message,
+                        "link": f.link,
+                    }
+                    for f in items[: max(0, args.limit - shown)]
+                ]
+                shown += len(row["objects"])
+            rows.append(row)
+    if args.status in ("passed", "all"):
+        ran: dict[tuple[str, str], list[bool]] = {}
+        for r in score.results:
+            if args.table_id is None or r.table_id == args.table_id:
+                ran.setdefault((r.check_code, r.layer), []).append(r.passed)
+        for (code, check_layer), results in ran.items():
+            text = _catalogue(scores, code, check_layer)
+            if all(results) and kept(code, [check_layer], text["category"], text["severity"]):
+                rows.append(
+                    {
+                        "check": code,
+                        **text,
+                        "layer": check_layer,
+                        "status": "passed",
+                        "objects": len(results),
+                    }
+                )
+    if args.status in ("disabled", "all"):
+        for d in score.disabled_checks:
+            spec = scores.registry.spec(d.check_code)
+            layers = spec.layers if spec else ()
+            if kept(d.check_code, layers, d.category, d.severity):
+                rows.append(
+                    {
+                        "check": d.check_code,
+                        **_catalogue(scores, d.check_code, layers[0] if layers else ""),
+                        "layers": list(layers),
+                        "status": "disabled",
+                        "reason": d.reason,
+                        "disabled_by": d.disabled_by,
+                        "disabled_at": d.disabled_at,
+                    }
+                )
     out: dict[str, Any] = {
         "score": score.score,
         "grade": score.grade,
         "capped_at_c_by_errors": score.capped,
         "calculated_at": score.calculated_at,
+        "last_failure_at": score.last_failure_at,
+        "last_failure_reason": score.last_failure_reason,
         "layers": [
             {
                 "layer": item.layer,
@@ -2352,47 +2484,47 @@ def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
             for item in score.layers
         ],
         "checks_failed": score.checks_failed,
+        "checks": rows,
     }
-    if args.status in ("failed", "all"):
-        out["failed_checks"] = [
+    if args.include_trend:
+        runs = scores.history(ctx.user, ctx.workspace_id, limit=TREND_RUNS)
+        out["trend"] = [
             {
-                "check": f.check_code,
-                "object_id": f.object_id,
-                "severity": f.severity,
-                "layer": f.layer,
-                "object": f.object_name,
-                "problem": f.message,
-                "fix_hint": f.fix_hint,
-                "link": f.link,
+                "at": run.created_at,
+                "total": run.score,
+                **{item.layer: item.score for item in run.layers},
             }
-            for f in [f for f in score.failed_checks if in_layer(f.layer)][: args.limit]
-        ]
-    if args.status in ("passed", "all"):
-        out["passed_checks"] = [
-            {
-                "check": p.check_code,
-                "title": p.title,
-                "category": p.category,
-                "layer": p.layer,
-                "objects": p.objects,
-            }
-            for p in score.passed_checks
-            if in_layer(p.layer)
-        ]
-    if args.status in ("disabled", "all"):
-        out["disabled_checks"] = [
-            {
-                "check": d.check_code,
-                "title": d.title,
-                "category": d.category,
-                "reason": d.reason,
-                "disabled_by": d.disabled_by,
-                "disabled_at": d.disabled_at,
-            }
-            for d in score.disabled_checks
-            if in_layer(*_check_layers(scores, d.check_code))
+            for run in runs
         ]
     return out
+
+
+def _get_kpi_coverage(ctx: ToolContext, args: _GetKpiCoverage) -> Any:
+    """Each KPI's coverage state, the same as ``GET /kpis/coverage``, with its name, the
+    reason it was marked (when it was) and the count of KPIs in each state."""
+    kpis = ctx.services.kpis
+    items = kpis.coverage(ctx.user, ctx.workspace_id)
+    found = {k.id: k for k in kpis.list(ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE).items}
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.state] = counts.get(item.state, 0) + 1
+
+    def view(item: Any) -> dict[str, Any]:
+        kpi = found.get(item.kpi_id)
+        marked = kpi is not None and kpi.not_computable
+        return {
+            "kpi_id": item.kpi_id,
+            "name": kpi.name if kpi else None,
+            "state": item.state,
+            "source_system_id": item.source_system_id,
+            "marked_reason": _redacted(kpi.not_computable_note) if marked and kpi else None,
+        }
+
+    return {
+        "counts": counts,
+        "kpis": [view(i) for i in items if args.state is None or i.state == args.state],
+        "note": "source_system_id null: a Data Warehouse (cross-system) KPI.",
+    }
 
 
 def _failed_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
@@ -2403,7 +2535,7 @@ def _failed_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
     raise ApiError(
         404,
         "not_found",
-        "That check does not fail on that object (any more); call get_score for the current ones.",
+        "That check does not fail on that object (any more); call get_checks for the current ones.",
     )
 
 
@@ -3887,20 +4019,33 @@ TOOLS: tuple[Tool, ...] = (
         _explore_graph,
     ),
     Tool(
-        "get_score",
-        "The Data Warehouse's rule-based design score (0-100) and grade, each Layer's score, "
-        "and the failed checks (up to 500) with severity, the object at fault and a fix hint. "
-        "`status` lists the passed or disabled checks instead (or `all`); `layer` keeps one "
-        "Layer's checks.",
-        _GetScore,
+        "get_checks",
+        "The Data Warehouse's rule-based Checks: the score (0-100) and grade, each Layer's "
+        "score, when it was calculated (and the last failed run), and one row per check with "
+        "its catalogue text (title, category, severity, fix hint) and how many objects fail. "
+        "Filters, combined: `status` (failed by default, passed, disabled, all), `layer`, "
+        "`severity`, `category`, `check_code`, `table_id` (the table and its columns). "
+        "`detail` lists each failed object with its problem and link; `include_trend` adds "
+        "the last 10 scores per area.",
+        _GetChecks,
         "read",
         Action.VIEW_WORKSPACE,
-        _get_score,
+        _get_checks,
+    ),
+    Tool(
+        "get_kpi_coverage",
+        "How far the DW model supports each KPI of the KPIs tab: supported, needs_mapping, "
+        "needs_data, needs_redesign, not_in_sources or not_linked, with its Source System "
+        "(null: a Data Warehouse KPI).",
+        _GetKpiCoverage,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_kpi_coverage,
     ),
     Tool(
         "explain_check",
-        "Read one failed score check (by `check_code` and `object_id` from get_score) to "
-        "explain what it measures and why it failed.",
+        "Read one failed check (by `check_code` and `object_id` from get_checks with `detail`) "
+        "to explain what it measures and why it failed.",
         _ExplainCheck,
         "read",
         Action.ASK_ASSISTANT,
@@ -4319,8 +4464,8 @@ BASE_TOOLS = frozenset(
 """The tools sent on every page once tool search is on (``agent.TOOL_SEARCH_THRESHOLD``)."""
 
 _FILE_TOOLS = frozenset({"list_files", "read_file", "query_file", "describe_image"})
-_KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link"})
-_SCORE_TOOLS = frozenset({"get_score", "explain_check", "run_validation"})
+_KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link", "get_kpi_coverage"})
+_SCORE_TOOLS = frozenset({"get_checks", "explain_check", "run_validation"})
 
 PAGE_TOOLS: dict[str, frozenset[str]] = {
     "source_system": frozenset(

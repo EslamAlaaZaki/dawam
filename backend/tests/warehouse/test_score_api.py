@@ -1,5 +1,5 @@
 """The DW score, end to end (spec §6.11, stories 114-118, 121): recalculation after design
-changes, the stored trend and latest results, and the assistant's ``get_score`` tool."""
+changes, the stored trend and latest results, and the assistant's ``get_checks`` tool."""
 
 from __future__ import annotations
 
@@ -557,57 +557,148 @@ def test_staging_words_the_sql_check_as_dawams_own(warehouse: RoleClients, app):
 # --- the assistant's tool ------------------------------------------------------------
 
 
-def test_get_score_tells_the_assistant_the_score_and_what_to_fix(
+def checks(roles: RoleClients, fake_llm, **arguments) -> dict:
+    status, seen = use(roles, fake_llm, "get_checks", **arguments)
+    assert status == "ok", seen
+    return payload(seen)
+
+
+def rows(result: dict, code: str) -> list[dict]:
+    return [row for row in result["checks"] if row["check"] == code]
+
+
+NO_DIMENSION = "fact_has_dimension_fk"
+
+
+def test_get_checks_sums_up_each_failed_check_with_its_catalogue_text(
     warehouse: RoleClients,
     model,
     fake_llm,
 ):
     fact(warehouse)
 
-    status, seen = use(warehouse, fake_llm, "get_score")
+    result = checks(warehouse, fake_llm)
 
-    assert status == "ok"
-    result = payload(seen)
     assert result["grade"] in ("C", "D", "F") and result["capped_at_c_by_errors"] in (True, False)
     assert {item["layer"]: item["score"] for item in result["layers"]}["mart"] == "not scored"
-    [no_dimension] = [f for f in result["failed_checks"] if f["check"] == "fact_has_dimension_fk"]
-    assert no_dimension["severity"] == "error" and no_dimension["fix_hint"] and no_dimension["link"]
+    assert result["calculated_at"] and result["last_failure_at"] is None
+    assert result["last_failure_reason"] is None
+    [row] = rows(result, NO_DIMENSION)
+    assert (row["status"], row["severity"], row["layer"], row["fails"]) == (
+        "failed",
+        "error",
+        "core",
+        1,
+    )
+    assert row["title"] and row["category"] and row["fix_hint"]
+    assert "objects" not in row  # the summary by default
+    assert {r["status"] for r in result["checks"]} == {"failed"}
 
 
-def test_get_score_lists_passed_and_disabled_checks_of_one_layer(
+def test_get_checks_detail_lists_the_failed_objects_up_to_the_limit(
+    warehouse: RoleClients,
+    model,
+    fake_llm,
+):
+    fact(warehouse)
+    fact(warehouse, "fact_returns")
+
+    [row] = rows(checks(warehouse, fake_llm, detail=True, check_code=NO_DIMENSION), NO_DIMENSION)
+    [capped] = rows(
+        checks(warehouse, fake_llm, detail=True, check_code=NO_DIMENSION, limit=1), NO_DIMENSION
+    )
+
+    assert row["fails"] == 2
+    assert {o["object"] for o in row["objects"]} == {"fact_sales", "fact_returns"}
+    assert all(o["problem"] and o["link"] and o["object_id"] for o in row["objects"])
+    assert len(capped["objects"]) == 1 and capped["fails"] == 2
+
+
+def test_get_checks_filters_combine(warehouse: RoleClients, model, fake_llm):
+    sales = fact(warehouse)
+    fact(warehouse, "fact_returns")
+
+    errors = checks(warehouse, fake_llm, severity="error")
+    infos = checks(warehouse, fake_llm, severity="info", layer="mart")
+    one_table = checks(warehouse, fake_llm, table_id=sales["id"], detail=True)
+    by_category = checks(warehouse, fake_llm, category=rows(errors, NO_DIMENSION)[0]["category"])
+
+    assert errors["checks"] and {r["severity"] for r in errors["checks"]} == {"error"}
+    assert infos["checks"] == []
+    assert one_table["checks"]
+    for row in one_table["checks"]:
+        assert all(o["object"].split(".")[0] == "fact_sales" for o in row["objects"])
+    assert by_category["checks"]
+    assert {r["category"] for r in by_category["checks"]} == {
+        rows(errors, NO_DIMENSION)[0]["category"]
+    }
+
+
+def test_get_checks_lists_passed_and_disabled_checks_with_their_catalogue_text(
     warehouse: RoleClients,
     model,
     fake_llm,
 ):
     fact(warehouse)
     disabled = warehouse.client("owner").put(
-        f"{base(warehouse)}/score/disabled-checks/fact_has_dimension_fk",
+        f"{base(warehouse)}/score/disabled-checks/{NO_DIMENSION}",
         json={"reason": "Dimensions come later"},
     )
     assert disabled.status_code == 200, disabled.text
 
-    _, passed = use(warehouse, fake_llm, "get_score", status="passed", layer="core")
-    _, off = use(warehouse, fake_llm, "get_score", status="disabled")
-    _, everything = use(warehouse, fake_llm, "get_score", status="all", layer="kpis")
+    passed = checks(warehouse, fake_llm, status="passed", layer="core")
+    off = checks(warehouse, fake_llm, status="disabled")
+    kpis = checks(warehouse, fake_llm, status="all", layer="kpis")
 
-    passed = payload(passed)
-    assert "failed_checks" not in passed and passed["passed_checks"]
-    assert {p["layer"] for p in passed["passed_checks"]} == {"core"}
-    assert all(p["title"] and p["objects"] >= 1 for p in passed["passed_checks"])
-    [listed] = payload(off)["disabled_checks"]
-    assert (listed["check"], listed["reason"]) == ("fact_has_dimension_fk", "Dimensions come later")
-    assert listed["disabled_by"] and listed["disabled_at"]
-    everything = payload(everything)
-    assert everything["failed_checks"] == [] and everything["passed_checks"] == []
-    assert everything["disabled_checks"] == []  # a fact check: not a KPI one
+    assert passed["checks"] and {r["status"] for r in passed["checks"]} == {"passed"}
+    assert {r["layer"] for r in passed["checks"]} == {"core"}
+    for row in passed["checks"]:
+        assert row["title"] and row["category"] and row["severity"] and row["fix_hint"]
+        assert row["objects"] >= 1
+    [listed] = off["checks"]
+    assert (listed["check"], listed["status"], listed["reason"]) == (
+        NO_DIMENSION,
+        "disabled",
+        "Dimensions come later",
+    )
+    assert (
+        listed["title"] and listed["fix_hint"] and listed["disabled_by"] and listed["disabled_at"]
+    )
+    assert kpis["checks"] == []  # a fact check is not a KPI one; no KPIs ran
 
 
-def test_get_score_before_the_data_warehouse_is_set_up_is_an_error_not_a_crash(
+def test_get_checks_adds_the_trend_when_asked(warehouse: RoleClients, model, fake_llm):
+    fact(warehouse)
+    fact(warehouse, "fact_returns")
+
+    without = checks(warehouse, fake_llm)
+    result = checks(warehouse, fake_llm, include_trend=True)
+
+    assert "trend" not in without
+    trend = result["trend"]
+    assert 2 <= len(trend) <= 10
+    assert trend[-1]["total"] == result["score"]
+    assert {"at", "total", "core", "mart", "staging"} <= set(trend[-1])
+
+
+def test_get_object_shows_a_tables_failing_checks(warehouse: RoleClients, model, fake_llm):
+    sales = fact(warehouse)
+
+    status, seen = use(warehouse, fake_llm, "get_object", id=sales["id"])
+
+    assert status == "ok"
+    failing = payload(seen)["failing_checks"]
+    [no_dimension] = [f for f in failing if f["check"] == NO_DIMENSION]
+    assert (no_dimension["severity"], no_dimension["object"]) == ("error", "fact_sales")
+    assert no_dimension["problem"]
+
+
+def test_get_checks_before_the_data_warehouse_is_set_up_is_an_error_not_a_crash(
     roles: RoleClients,
     model,
     fake_llm,
 ):
-    status, _ = use(roles, fake_llm, "get_score")
+    status, _ = use(roles, fake_llm, "get_checks")
 
     assert status == "error"
 

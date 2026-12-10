@@ -15,7 +15,7 @@ fitted again to the new model's window, streaming and tool calling.
 
 With ``verify`` (jobs) the loop checks its own work before it answers: after the model
 wrote something with one of the ``verify.after`` tools, it runs ``run_validation`` and
-``get_score`` itself, and the final summary ends with the result.
+``get_checks`` itself, and the final summary ends with the result.
 
 With ``checkpoint`` the loop reports a ``Checkpoint`` after each model step and after each
 tool call; given one as ``resume`` it carries on from there, so a background job whose worker
@@ -221,7 +221,8 @@ NAME_WEIGHT = 3
 
 TOOL_KEYWORDS: dict[str, str] = {
     "start_kpi_auto_link": "link them",
-    "get_score": "healthy health grade design quality",
+    "get_checks": "healthy health grade design quality checks failing passed",
+    "get_kpi_coverage": "kpi supported computable coverage",
     "get_relationships": "tables related relate each other",
     "draft_core_mappings": "map source",
     "explore_graph": "lineage upstream downstream trace path",
@@ -293,7 +294,7 @@ def _digest(outcome: ToolOutcome) -> str:
     return text[:DIGEST_CHARS]
 
 
-VERIFY_TOOLS = ("run_validation", "get_score")
+VERIFY_TOOLS = ("run_validation", "get_checks")
 VERIFY_PREFIX = "verify_"
 """The id prefix of the checks the loop runs itself: they do not count against the cap."""
 
@@ -1257,7 +1258,7 @@ def run_agent(
                             yield ToolFinished(record)
                         line = "\n\n" + _verification_line(
                             _parsed(outcomes["run_validation"]),
-                            _parsed(outcomes["get_score"]),
+                            _parsed(outcomes["get_checks"]),
                         )
                         run.text.append(line)
                         yield Text(line)

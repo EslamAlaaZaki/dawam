@@ -68,9 +68,9 @@
   "group": "paraphrase",
   "query": "how healthy is the design, what is the grade",
   "expected": [
-   "get_score"
+   "get_checks"
   ],
-  "top1": "get_score"
+  "top1": "get_checks"
  },
  {
   "id": "paraphrase-09",
@@ -220,10 +220,10 @@
  {
   "id": "exact_names-27",
   "group": "exact_names",
-  "query": "run_validation, get_score, explain_check",
+  "query": "run_validation, get_checks, explain_check",
   "expected": [
    "run_validation",
-   "get_score",
+   "get_checks",
    "explain_check"
   ],
   "top1": "run_validation"

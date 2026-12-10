@@ -466,7 +466,8 @@ def test_the_agent_gets_exactly_the_read_only_review_tools(
         "render_diagram",
         "list_kpis",
         "run_validation",
-        "get_score",
+        "get_checks",
+        "get_kpi_coverage",
         "explain_check",
         "get_relationships",
         "get_profile",
@@ -615,6 +616,31 @@ def test_a_viewer_is_not_offered_evaluate_dw(roles: RoleClients, model, warehous
     status, _ = use(roles, fake_llm, "evaluate_dw")
 
     assert status == "refused"
+
+
+def test_get_kpi_coverage_gives_each_kpis_state(roles: RoleClients, model, warehouse, fake_llm):
+    linked = created(roles, name="Total loans")
+    assert put_links(roles, linked, [warehouse["amount"]["id"]]).status_code == 200
+    margin = created(roles, name="Margin")
+    assert put_mark(roles, margin, "No cost data; ask ops@example.com").status_code == 200
+    created(roles, name="Bare")
+
+    status, seen = use(roles, fake_llm, "get_kpi_coverage")
+    _, only = use(roles, fake_llm, "get_kpi_coverage", state="not_linked")
+
+    assert status == "ok"
+    coverage = payload(seen)
+    states = {k["name"]: (k["state"], k["source_system_id"]) for k in coverage["kpis"]}
+    assert states == {
+        "Total loans": ("needs_mapping", None),
+        "Margin": ("not_in_sources", None),
+        "Bare": ("not_linked", None),
+    }
+    reasons = {k["name"]: k.get("marked_reason") for k in coverage["kpis"]}
+    assert reasons["Margin"] == "No cost data; ask [redacted: email]"
+    assert reasons["Bare"] is None
+    assert coverage["counts"] == {"needs_mapping": 1, "not_in_sources": 1, "not_linked": 1}
+    assert [k["name"] for k in payload(only)["kpis"]] == ["Bare"]
 
 
 def test_get_ai_review_reads_the_latest_review(roles: RoleClients, model, warehouse, fake_llm):

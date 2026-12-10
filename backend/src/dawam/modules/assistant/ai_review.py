@@ -68,7 +68,8 @@ REVIEW_TOOLS = frozenset(
         "list_kpis",
         # mappings and checks
         "run_validation",
-        "get_score",
+        "get_checks",
+        "get_kpi_coverage",
         "explain_check",
         # sources: structure, and profiles as the AI privacy settings share them
         "get_relationships",
@@ -96,7 +97,8 @@ REVIEW_PROMPT = """\
 Background job, AI review of the whole Data Warehouse:
 - You review the design as a data warehouse architect. The task's starting overview is \
 compact: start from it, and use your tools to dig deeper (get_object for a table with its \
-column mappings, get_schema, find_columns, list_kpis, get_score, run_validation, documents).
+column mappings, get_schema, find_columns, list_kpis, get_checks, get_kpi_coverage, \
+run_validation, documents).
 - The overview: each Layer's tables (Staging, Core, Mart) with kind, fact type, grain, SCD \
 type, conformed, aggregate, `generated` (a date or time table DAWAM made), unknown member, \
 description, a Staging table's `source_table` (schema.table) and columns (name, type, \

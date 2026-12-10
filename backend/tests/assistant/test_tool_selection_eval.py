@@ -60,6 +60,6 @@ def test_the_runner_tells_a_wrong_tool_from_wrong_arguments():
         result = run([{**base, "recorded": {"tool": tool, "arguments": arguments}}]).results[0]
         return result.right_tool, result.right_arguments
 
-    assert outcome("get_score", {}) == (False, False)
+    assert outcome("get_checks", {}) == (False, False)
     assert outcome("search_workspace", {"query": "x"}) == (True, False)
     assert outcome("search_workspace", {"query": "customer", "limit": 5}) == (True, True)
