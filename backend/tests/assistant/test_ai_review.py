@@ -557,6 +557,27 @@ def test_a_review_that_leaves_out_an_area_is_sent_back_once(
     assert review["score"] == 65  # floor((55 + 70 + 70) / 3)
 
 
+def test_a_review_sent_again_keeps_the_scores_and_findings_sent_before(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    created(roles, name="Total loans")
+    fake_llm.script(
+        submitted(BOTH, finding(title="Kept from the first")),
+        *answer({"kpis": {"score": 55, "reason": "No Formula SQL."}, "core": "not a score"}),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    [review] = listed(roles)["items"]
+    assert {area: s["score"] for area, s in review["area_scores"].items()} == {
+        "kpis": 55,
+        "core": 70,
+        "mart": 70,
+    }
+    assert [f["title"] for f in review["findings"]] == ["Kept from the first"]
+
+
 def test_a_review_sent_back_is_kept_as_it_is_if_the_ai_does_not_send_it_again(
     roles: RoleClients, model, warehouse, fake_llm
 ):

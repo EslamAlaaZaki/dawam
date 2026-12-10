@@ -347,8 +347,8 @@ class EvaluationService:
                 "missing_area_scores",
                 f"The review leaves out {', '.join(missing)}, which "
                 f"{'has' if len(missing) == 1 else 'have'} something to score, so it was not "
-                "saved. Send submit_ai_review again with a score and reason for every area "
-                f"({', '.join(sorted(scorable))}) and the same findings.",
+                "saved yet. Call submit_ai_review again with a score and reason for "
+                f"{', '.join(missing)}; the scores and findings you sent are kept.",
             )
         with Session(self._engine) as db, db.begin():
             warehouse_id = self._warehouse_id(db, workspace_id)

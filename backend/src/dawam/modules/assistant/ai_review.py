@@ -223,6 +223,8 @@ class ReviewTools:
                 "Refused: this run's review is already submitted. Finish with one short sentence.",
                 "refused",
             )
+        if self.incomplete is not None:  # sent again: what it scored before is not lost
+            arguments = _merged(self.incomplete, arguments)
         try:
             stored = self._store(arguments, self.incomplete is None)
         except ApiError as exc:  # an empty or invalid review: the model may send it again
@@ -522,6 +524,25 @@ class AiReviewJobs:
             "truncated": truncated,
         }
         return task, counts
+
+
+def _scored(entry: Any) -> bool:
+    score = entry.get("score") if isinstance(entry, Mapping) else None
+    return isinstance(score, int | float) and not isinstance(score, bool)
+
+
+def _merged(before: dict[str, Any], again: dict[str, Any]) -> dict[str, Any]:
+    """A review sent again after it was sent back for an area: each area's new score, else
+    the one sent before; the new findings, else the ones sent before."""
+    old = before.get("area_scores") if isinstance(before.get("area_scores"), Mapping) else {}
+    new = again.get("area_scores") if isinstance(again.get("area_scores"), Mapping) else {}
+    scores = {area: entry for area, entry in old.items() if _scored(entry)}
+    scores |= {area: entry for area, entry in new.items() if _scored(entry)}
+    findings = again.get("findings")
+    return {
+        "area_scores": scores,
+        "findings": findings if isinstance(findings, list) and findings else before.get("findings"),
+    }
 
 
 def _closed(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
