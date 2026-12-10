@@ -4,10 +4,12 @@ An owner or editor presses **Run AI review** on the AI review page (``start``); 
 Assistant's ``evaluate_dw`` starts the same job, with the same checks. An ``ai_review`` job
 (``run`` is its handler) makes one structured call to the Workspace's agent model, like the
 AI PII detection, not the Assistant loop. The model reads metadata only: each Layer's tables
-(``EvaluationService.review``, capped at ``MAX_REVIEW_TABLES``) and the Data Warehouse's KPIs
-(name, formula text, whether they have Formula SQL and link a measure); never a value. It
-answers a score out of 100 with a one-line reason per area and its findings, which
-``EvaluationService.store`` validates and saves. One review runs per Workspace at a time.
+with their columns and mapping summary (``EvaluationService.review``, capped at
+``MAX_REVIEW_TABLES``), the Data Warehouse's KPIs (definition, formulas, linked measures, the
+not-computable mark) and the checks failing now; never a sample, profile or source value.
+The payload is kept under ``MAX_PAYLOAD_BYTES`` (``_fit``). It answers a score out of 100
+with a one-line reason per area and its findings, which ``EvaluationService.store``
+validates and saves. One review runs per Workspace at a time.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from dawam.modules.auth import User
 from dawam.modules.jobs import PRIORITY_NORMAL, Job, JobContext, JobService
 from dawam.modules.kpis import KpiService
 from dawam.modules.llm import Done, LlmError, Message, MeteredGateway, RoleService, TextDelta
-from dawam.modules.warehouse import AiEvaluation, EvaluationService
+from dawam.modules.warehouse import AiEvaluation, EvaluationService, ScoreService
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pagination import MAX_PAGE_SIZE
@@ -39,13 +41,32 @@ JOB_TITLE = "AI review: Data Warehouse"
 MODEL_ROLE = "agent"
 FAILURE_MAX_LENGTH = 300
 """A failed run's reason, as the page shows it."""
+MAX_FAILED_CHECKS = 100
+MAX_PAYLOAD_BYTES = 150_000
+"""Past this the review drops the per-column mapping detail, then descriptions."""
 
 SYSTEM_PROMPT = """\
-You review the design of a data warehouse in a data warehouse design tool. You get its \
-Layers (Staging, Core, Mart) with each table's kind, fact type, grain, SCD type, whether it \
-is conformed, its description and its columns (name, type, role, the table a key \
-references), and the warehouse's KPIs (name, formula text, whether they have Formula SQL \
-and link a measure). You never see a data value.
+You review the design of a data warehouse in a data warehouse design tool. You get:
+
+- Its Layers (Staging, Core, Mart). Each table has its kind, fact type, grain, SCD type, \
+whether it is conformed or an aggregate, whether DAWAM generated it (a date or time table), \
+whether it has an unknown member, its description, a Staging table's `source_table` \
+(schema.table) and its columns. A column has its name, type, role, `nullable`, the table a \
+key `references`, a measure's `additivity`, `scd_type_override`, `role_name`, \
+`description`, `semantic_type` and `pii` (`derived` or `hashed`) when set. A column with \
+`"system": true` is a DAWAM-managed audit or load column, such as `load_ts` and \
+`source_system`: the warehouse has it even though no mapping fills it.
+- A Core or Mart table's `mapping`: the tables it reads (per branch when it has branches, \
+combined by UNION ALL) and how each column is filled: direct, expression, constant, \
+lookup, not_in_branch, system or unmapped.
+- The warehouse's KPIs: definition, formula text, Formula SQL, unit, aggregation, the \
+measures they link (`linked_measures`, layer.table.column) and, when someone marked one as \
+not computable yet, the reason.
+- `failed_checks`: what the rule-based Checks report now. Don't repeat those findings.
+
+A field that is not set is left out. You never see a data value. When `truncated` is true \
+you see part of the warehouse or part of its detail: don't report what is missing from \
+the data as missing from the warehouse.
 
 Judge what rules cannot: ambiguous grain statements, dimensions that look like they need \
 SCD type 2, missing conformed dimensions, KPIs the model can't compute, tables that \
@@ -130,6 +151,7 @@ class AiReviewJobs:
         jobs: JobService,
         evaluations: EvaluationService,
         kpis: KpiService,
+        scores: ScoreService,
         users: Callable[[uuid.UUID], User | None],
     ) -> None:
         self._engine = engine
@@ -138,6 +160,7 @@ class AiReviewJobs:
         self._jobs = jobs
         self._evaluations = evaluations
         self._kpis = kpis
+        self._scores = scores
         self._users = users
 
     def _has_model(self, workspace_id: uuid.UUID) -> bool:
@@ -225,6 +248,8 @@ class AiReviewJobs:
             self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
             review = self._evaluations.review(user, workspace_id)
             page = self._kpis.list(user, workspace_id, data_warehouse=True, limit=MAX_PAGE_SIZE)
+            links = self._kpis.links_of(user, workspace_id, [k.id for k in page.items])
+            failed = self._scores.current(user, workspace_id).failed_checks
             gateway = self._roles.gateway_for_role(
                 MODEL_ROLE, workspace_id=workspace_id, user_id=user.id
             )
@@ -236,9 +261,17 @@ class AiReviewJobs:
         kpis = [
             {
                 "name": redact_text(k.name),
+                "definition": redact_text(k.definition),
                 "formula_text": redact_text(k.formula_text),
-                "has_formula_sql": bool(k.formula_sql),
-                "links_a_measure": k.link_status == "supported",
+                "formula_sql": redact_text(k.formula_sql) if k.formula_sql else None,
+                "unit": k.unit,
+                "aggregation": k.aggregation,
+                "linked_measures": [
+                    f"{link.layer}.{link.table_name}.{link.column_name}"
+                    for link in links.get(k.id, [])
+                    if link.role == "measure"
+                ],
+                "not_computable": k.not_computable_reason if k.not_computable else None,
             }
             for k in page.items
         ]
@@ -247,7 +280,18 @@ class AiReviewJobs:
         if truncated:
             ctx.log("The Data Warehouse is larger than one review reads: the AI saw part of it.")
         ctx.progress(10)
-        payload = {"layers": review["layers"], "kpis": kpis, "truncated": truncated}
+        payload = {
+            "layers": review["layers"],
+            "kpis": kpis,
+            "failed_checks": [
+                {"check": f.check_code, "object": f.object_name} for f in failed[:MAX_FAILED_CHECKS]
+            ],
+            "truncated": truncated,
+        }
+        if len(failed) > MAX_FAILED_CHECKS:
+            payload["failed_checks_total"] = len(failed)
+        if _fit(payload, ctx.log):
+            truncated = payload["truncated"] = True
         answer = _ask(gateway, payload)
         ctx.raise_if_cancelled()
         text = _FENCE.sub("", answer.strip())
@@ -285,15 +329,52 @@ def _reason(error: str | None) -> str:
     return redact_text(line)[:FAILURE_MAX_LENGTH] or "The AI review failed."
 
 
+def _serialized(payload: dict[str, Any]) -> str:
+    # No tag can close the <data> block early: every "<" in a name or text is escaped.
+    return json.dumps(payload, ensure_ascii=False, default=str).replace("<", "\\u003c")
+
+
+def _tables(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    return [t for tables in payload["layers"].values() for t in tables]
+
+
+def _drop_mapping_columns(payload: dict[str, Any]) -> None:
+    for table in _tables(payload):
+        mapping = table.get("mapping") or {}
+        mapping.pop("columns", None)
+        for branch in mapping.get("branches", []):
+            branch.pop("columns", None)
+
+
+def _drop_descriptions(payload: dict[str, Any]) -> None:
+    for table in _tables(payload):
+        table.pop("description", None)
+        for column in table["columns"]:
+            column.pop("description", None)
+
+
+def _fit(payload: dict[str, Any], log: Callable[[str], None]) -> bool:
+    """Keep the payload under ``MAX_PAYLOAD_BYTES``: drop the per-column mapping detail,
+    then the descriptions, while it is larger. Whether anything was dropped."""
+    steps = (
+        (_drop_mapping_columns, "how each column is mapped"),
+        (_drop_descriptions, "table and column descriptions"),
+    )
+    dropped = False
+    for drop, what in steps:
+        if len(_serialized(payload).encode()) <= MAX_PAYLOAD_BYTES:
+            break
+        drop(payload)
+        dropped = True
+        log(f"The design is too large for one review: the AI was not shown {what}.")
+    return dropped
+
+
 def _ask(gateway: MeteredGateway, payload: dict[str, Any]) -> str:
     messages = [
         Message("system", SYSTEM_PROMPT),
         Message(
-            "user",
-            "Review this data warehouse.\n<data>\n"
-            # No tag can close the block early: every "<" in a name or text is escaped.
-            + json.dumps(payload, ensure_ascii=False, default=str).replace("<", "\\u003c")
-            + "\n</data>",
+            "user", "Review this data warehouse.\n<data>\n" + _serialized(payload) + "\n</data>"
         ),
     ]
     schema = OUTPUT_SCHEMA if gateway.capabilities().json_schema else None

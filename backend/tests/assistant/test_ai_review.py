@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
-from dawam.modules.assistant import AI_REVIEW_JOB
+from dawam.modules.assistant import AI_REVIEW_JOB, ai_review
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import Reply
 from dawam.modules.warehouse import evaluation_service
@@ -18,11 +18,15 @@ from tests.assistant import test_chat
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_source_tools import payload, use
 from tests.kpis import test_kpi_links
+from tests.kpis.test_kpi_links import column as kpi_column
+from tests.kpis.test_kpi_links import put_links, put_mark
 from tests.kpis.test_kpis import created
 from tests.roles import RoleClients
 from tests.sources import test_extraction
 from tests.sources.test_pii_value_scan import SENTINELS, seeded_system
 from tests.sources.test_profiling import profile_tables
+from tests.warehouse.test_column_mappings import column, mapping_path, table
+from tests.warehouse.test_mapping_branches import two_branches
 from tests.workspaces.test_archive_delete import archive
 
 model = test_chat.model  # the assistant's model (a fixture)
@@ -102,14 +106,13 @@ def test_the_job_stores_the_scores_and_findings_the_model_answered(
     seen = shown(fake_llm)
     assert [t["name"] for t in seen["layers"]["core"]] == ["fact_loan"]
     assert [t["name"] for t in seen["layers"]["mart"]] == ["mart_loan"]
-    assert seen["kpis"] == [
-        {
-            "name": "Total loans",
-            "formula_text": "sum of amount",
-            "has_formula_sql": False,
-            "links_a_measure": False,
-        }
-    ]
+    [kpi] = seen["kpis"]
+    assert (kpi["name"], kpi["formula_text"], kpi["formula_sql"], kpi["linked_measures"]) == (
+        "Total loans",
+        "sum of amount",
+        None,
+        [],
+    )
     page = listed(roles)
     [review] = page["items"]
     assert review["area_scores"] == {
@@ -210,9 +213,151 @@ def test_the_model_never_sees_a_sample_or_profile_value(
 
     seen = shown(fake_llm)
     assert seen["layers"]["staging"], "the staging tables over the seeded source are read"
+    [people] = [t for t in seen["layers"]["staging"] if t["source_table"].endswith(".people")]
+    system_columns = {c["name"] for c in people["columns"] if c.get("system")}
+    assert {"load_ts", "source_system"} <= system_columns
     text = json.dumps(seen)
     for value in SENTINELS:
         assert value not in text, value
+
+
+def test_kpis_are_shown_with_their_definition_formula_sql_and_linked_measures(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    total = created(
+        roles,
+        name="Total loans",
+        definition="Asked for by jane.doe@example.com.",
+        formula_text="sum of amount",
+        formula_sql="SELECT SUM(amount) FROM fact_loan WHERE 'jane.doe@example.com' <> ''",
+        unit="SAR",
+    )
+    linked = put_links(roles, total, [warehouse["amount"]["id"]])
+    assert linked.status_code == 200, linked.text
+    margin = created(roles, name="Margin")
+    assert put_mark(roles, margin).status_code == 200
+    fake_llm.script(answer({"kpis": {"score": 70, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    kpis = {k["name"]: k for k in shown(fake_llm)["kpis"]}
+    assert kpis["Total loans"]["definition"] == "Asked for by [redacted: email]."
+    assert kpis["Total loans"]["formula_sql"] == (
+        "SELECT SUM(amount) FROM fact_loan WHERE '[redacted: email]' <> ''"
+    )
+    assert kpis["Total loans"]["unit"] == "SAR"
+    assert kpis["Total loans"]["linked_measures"] == ["core.fact_loan.amount"]
+    assert kpis["Total loans"]["not_computable"] is None
+    assert kpis["Margin"]["not_computable"] == "not_in_sources"
+
+
+def test_columns_tables_and_mappings_are_shown_without_any_sql(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    core, mart = warehouse["core"]["id"], warehouse["mart"]["id"]
+    crm, cb = table(roles, "crm_customer", "core"), table(roles, "cb_customer", "core")
+    kpi_column(
+        roles,
+        core,
+        "customer_key",
+        "fk",
+        references_table_id=crm["id"],
+        is_nullable=False,
+        role_name="Borrower",
+        description="Owner: jane.doe@example.com",
+        semantic_type="identifier",
+    )
+    mapped = roles.client("editor").put(
+        f"{mapping_path(roles, mart)}/columns/{warehouse['amount_m']['id']}",
+        json={"mapping_type": "direct", "sql_expression": "fact_loan.amount"},
+    )
+    assert mapped.status_code == 200, mapped.text
+    branched = {
+        "mart": table(roles, "dim_customer", "mart"),
+        "crm_id": column(roles, crm["id"], "customer_id"),
+        "crm_name": column(roles, crm["id"], "full_name"),
+        "cb_id": column(roles, cb["id"], "customer_id"),
+        "cb_name": column(roles, cb["id"], "full_name"),
+        "cb_email": column(roles, cb["id"], "email"),
+    }
+    for name in ("customer_id", "name", "email"):
+        branched[{"customer_id": "key"}.get(name, name)] = column(
+            roles, branched["mart"]["id"], name
+        )
+    two_branches(roles, branched)
+    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    seen = shown(fake_llm)
+    tables = {t["name"]: t for layer in seen["layers"].values() for t in layer}
+    fact = tables["fact_loan"]
+    assert (fact["is_aggregate"], fact["generated"], fact["unknown_member"]) == (
+        False,
+        False,
+        False,
+    )
+    columns = {c["name"]: c for c in fact["columns"]}
+    assert columns["amount"]["additivity"] == "additive"
+    assert columns["amount"]["nullable"] is True
+    key = columns["customer_key"]
+    assert (key["nullable"], key["role_name"], key["semantic_type"]) == (
+        False,
+        "Borrower",
+        "identifier",
+    )
+    assert key["description"] == "Owner: [redacted: email]"
+    assert key["references"] == "core.crm_customer"
+    assert "system" not in key and "pii" not in key
+    assert tables["mart_loan"]["mapping"]["reads"] == ["fact_loan"]
+    assert tables["mart_loan"]["mapping"]["columns"]["amount_m"] == "direct"
+    branches = tables["dim_customer"]["mapping"]["branches"]
+    assert [(b["name"], b["reads"]) for b in branches] == [
+        ("CRM", ["crm_customer"]),
+        ("Core Banking", ["cb_customer"]),
+    ]
+    assert branches[0]["columns"] == {
+        "customer_id": "direct",
+        "name": "direct",
+        "email": "not_in_branch",
+    }
+    text = json.dumps(seen["layers"])
+    assert "sql" not in text.lower()
+    assert "fact_loan.amount" not in text and "crm_customer.customer_id" not in text
+
+
+def test_the_checks_failing_now_are_shown(roles: RoleClients, model, warehouse, fake_llm):
+    failing = roles.client("viewer").get(f"{dw(roles)}/score").json()["failed_checks"]
+    assert failing, "the sample design fails some checks"
+    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    assert shown(fake_llm)["failed_checks"] == [
+        {"check": f["check_code"], "object": f["object_name"]} for f in failing
+    ]
+
+
+def test_a_payload_too_large_drops_mapping_detail_then_descriptions(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    described = roles.client("editor").patch(
+        f"{dw(roles)}/tables/{warehouse['core']['id']}",
+        json={"description": "Loans", "version": warehouse["core"]["version"]},
+    )
+    assert described.status_code == 200, described.text
+    monkeypatch.setattr(ai_review, "MAX_PAYLOAD_BYTES", 10)
+    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    seen = shown(fake_llm)
+    assert seen["truncated"] is True
+    for shown_table in [t for layer in seen["layers"].values() for t in layer]:
+        assert "description" not in shown_table
+        assert "columns" not in shown_table.get("mapping", {})
+    [review] = listed(roles)["items"]
+    assert review["truncated"] is True
 
 
 def test_the_ai_score_is_the_floor_of_the_scored_areas_average():

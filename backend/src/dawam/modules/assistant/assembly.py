@@ -90,6 +90,7 @@ def build_assistant_service(
     generation = GenerationService(engine, workspaces=workspaces)
     users = AuthService(engine, settings, clock=clock).get_user
     evaluations = EvaluationService(engine, workspaces=workspaces, model=model, clock=clock)
+    scores = ScoreService(engine, workspaces=workspaces, clock=clock, kpis=kpis_for_score)
     tools = ToolRegistry(
         workspaces,
         ToolServices(
@@ -132,7 +133,7 @@ def build_assistant_service(
                 clock=clock,
             ),
             jobs=jobs_service,
-            scores=ScoreService(engine, workspaces=workspaces, clock=clock, kpis=kpis_for_score),
+            scores=scores,
             evaluations=evaluations,
             lineage=LineageService(engine, workspaces=workspaces),
             generation=generation,
@@ -231,6 +232,7 @@ def build_assistant_service(
                 jobs=jobs_service,
                 evaluations=evaluations,
                 kpis=kpis,
+                scores=scores,
                 users=users,
             ),
         ),

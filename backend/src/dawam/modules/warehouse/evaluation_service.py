@@ -27,14 +27,17 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
+from dawam.modules.sources import StagingSourceService, accepted_pii_column_ids
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .model_service import ModelService
+from .mapping_service import ColumnMappingView, MappingService, TableMappingView
+from .model_service import ModelColumn, ModelService
+from .pii_propagation import PiiPropagation, propagate_pii
 from .scoring import grade_of
-from .tables import AiEvaluationRecord, DataWarehouseRecord
+from .tables import AiEvaluationRecord, DataWarehouseRecord, DwTableRecord
 
 AREAS = ("kpis", "staging", "core", "mart")
 LAYERS = ("staging", "core", "mart")
@@ -170,6 +173,64 @@ def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]
     return kept[:MAX_FINDINGS]
 
 
+FILLED_BY = {"derived": "expression"}
+"""How a column is filled, as the review names a mapping type (the rest keep their name)."""
+
+
+def _compact(fields: dict[str, Any]) -> dict[str, Any]:
+    """``fields`` without the ones that are not set (``None``, empty)."""
+    return {k: v for k, v in fields.items() if v is not None and v != "" and v != []}
+
+
+def _column(
+    column: ModelColumn, names: Mapping[uuid.UUID, str], pii: PiiPropagation
+) -> dict[str, Any]:
+    references = column.references_table_id
+    return _compact(
+        {
+            "name": column.name,
+            "type": column.data_type,
+            "role": column.role,
+            "nullable": column.is_nullable,
+            "references": names.get(references) if references else None,
+            "additivity": column.additivity,
+            "scd_type_override": column.scd_type_override,
+            "role_name": column.role_name,
+            "description": redact_text(column.description),
+            "semantic_type": column.semantic_type,
+            # Whether it holds PII, never the handling note's text.
+            "pii": "hashed"
+            if column.id in pii.pseudonymised_columns
+            else "derived"
+            if column.id in pii.derived_columns
+            else None,
+            "system": True if column.is_system else None,
+        }
+    )
+
+
+def _filled(columns: Sequence[ColumnMappingView]) -> dict[str, str]:
+    return {c.column_name: FILLED_BY.get(c.mapping_type, c.mapping_type) for c in columns}
+
+
+def _reads(columns: Sequence[ColumnMappingView]) -> list[str]:
+    return sorted({i.table_name for c in columns for i in (*c.inputs, *c.uses)})
+
+
+def _mapping(view: TableMappingView) -> dict[str, Any]:
+    """A table's mapping in brief: the tables it (each branch) reads and how each column is
+    filled. Never an expression: the SQL may quote a value."""
+    if view.branches:
+        return {
+            "integration_rule": view.integration_rule,
+            "branches": [
+                {"name": b.name, "reads": _reads(b.columns), "columns": _filled(b.columns)}
+                for b in view.branches
+            ],
+        }
+    return {"reads": _reads(view.columns), "columns": _filled(view.columns)}
+
+
 class EvaluationService:
     def __init__(
         self,
@@ -183,16 +244,35 @@ class EvaluationService:
         self._workspaces = workspaces
         self._model = model
         self._clock = clock
+        self._mappings = MappingService(engine, workspaces=workspaces, clock=clock)
+        self._sources = StagingSourceService(engine)
 
     def review(self, user: User, workspace_id: uuid.UUID) -> dict[str, Any]:
         """What the AI reads: every Layer's tables (Staging, Core, Mart, at most
-        ``MAX_REVIEW_TABLES``) with kind, fact type, grain, SCD type, conformance,
-        description and non-system columns. Metadata only, never a value (any member); 404
-        before set up."""
+        ``MAX_REVIEW_TABLES``) with their fields and columns (system columns flagged), a
+        Staging Table's source table and, for Core and Mart, a summary of the mapping: the
+        tables each branch reads and how each column is filled, never its SQL. A field that
+        is not set is left out. Metadata only, never a value (any member); 404 before set
+        up."""
         summaries = self._model.list_tables(user, workspace_id)
         with Session(self._engine) as db:
             if self._warehouse_id(db, workspace_id) is None:
                 raise _not_set_up()
+            sources = dict(
+                db.execute(
+                    sa.select(DwTableRecord.id, DwTableRecord.source_table_id).where(
+                        DwTableRecord.id.in_([s.id for s in summaries]),
+                        DwTableRecord.source_table_id.is_not(None),
+                    )
+                ).all()
+            )
+            pii = propagate_pii(db, accepted_pii_column_ids(db, workspace_id))
+        source_names = {
+            t.id: f"{t.db_schema}.{t.name}"
+            for system in self._sources.read(workspace_id, include_removed=True)
+            for t in system.tables
+        }
+        mappings = {v.table_id: _mapping(v) for v in self._mappings.table_views(workspace_id)}
         ordered = sorted(
             (s for s in summaries if s.layer in LAYERS), key=lambda s: LAYERS.index(s.layer)
         )
@@ -200,30 +280,24 @@ class EvaluationService:
         layers: dict[str, list[dict[str, Any]]] = {layer: [] for layer in LAYERS}
         for summary in ordered[:MAX_REVIEW_TABLES]:
             table = self._model.get_table(user, workspace_id, summary.id)
-            layers[summary.layer].append(
-                {
-                    "id": table.id,
-                    "name": table.name,
-                    "kind": table.kind,
-                    "fact_type": table.fact_type,
-                    "grain": table.grain,
-                    "scd_type": table.scd_type,
-                    "is_conformed": table.is_conformed,
-                    "description": redact_text(table.description),
-                    "columns": [
-                        {
-                            "name": c.name,
-                            "type": c.data_type,
-                            "role": c.role,
-                            "references": names.get(c.references_table_id)
-                            if c.references_table_id
-                            else None,
-                        }
-                        for c in table.columns
-                        if not c.is_system
-                    ],
-                }
-            )
+            source = sources.get(table.id)
+            shown = {
+                "id": table.id,
+                "name": table.name,
+                "kind": table.kind,
+                "fact_type": table.fact_type,
+                "grain": table.grain,
+                "scd_type": table.scd_type,
+                "is_conformed": table.is_conformed,
+                "is_aggregate": table.is_aggregate,
+                "generated": table.kind == "generated",
+                "unknown_member": table.unknown_member is not None,
+                "description": redact_text(table.description),
+                "source_table": source_names.get(source) if source else None,
+                "mapping": mappings.get(table.id),
+                "columns": [_column(c, names, pii) for c in table.columns],
+            }
+            layers[summary.layer].append(_compact(shown))
         return {
             "layers": layers,
             "tables_read": min(len(ordered), MAX_REVIEW_TABLES),

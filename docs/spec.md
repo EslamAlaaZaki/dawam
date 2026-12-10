@@ -503,7 +503,7 @@ Disabled checks are excluded and listed with their reasons; `deleted` objects ar
 
 **Failed scoring runs.** A failing run never fails the triggering change; it is recorded (time and a short reason, never a stack trace) and cleared by the next success. `GET /data-warehouse/score` returns `last_failure_at` / `last_failure_reason` so the page says the score is stale.
 
-**AI evaluation** is advisory, on the **AI review** page: **Run AI review** (owners and editors; the Assistant's `evaluate_dw` too) starts an `ai_review` job that sends the whole DW's metadata (never values) to the agent model once; it scores each area (KPIs, Staging, Core, Mart) 0-100 with a reason (none to score: "Not scored") and lists findings, high first, with a free-text category, severity, area, table and suggestion.
+**AI evaluation** is advisory, on the **AI review** page: **Run AI review** (owners and editors; the Assistant's `evaluate_dw` too) starts an `ai_review` job that sends the whole DW's metadata (tables, columns with system columns flagged, mapping summaries without SQL, KPIs with their Formula SQL and linked measures; never values) and the checks failing now to the agent model once; it scores each area (KPIs, Staging, Core, Mart) 0-100 with a reason (none to score: "Not scored") and lists findings, high first, with a free-text category, severity, area, table and suggestion.
 The **AI score** is the floor of the scored areas' average, graded like Checks without the error cap; it never changes the Checks score, and any member reads the history and can **Explain** a finding.
 
 ### 6.12 PII detection
