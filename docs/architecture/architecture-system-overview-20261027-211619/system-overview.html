@@ -5400,15 +5400,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="345" y="266" class="t-muted" font-size="8.1" text-anchor="middle">cookie session, double-submit</text>
         </g>
 
-        <g id="node-api" data-node-id="api" data-node-label="app · FastAPI /api/v1" tabindex="0" role="button" aria-label="Focus app · FastAPI /api/v1, modular monolith: 22 domain modules (sources, warehouse, changesets, propagation, kpis, files, …), app container · authenticated /api/v1" aria-pressed="false" data-node-kind="backend" data-node-sublabel="modular monolith: 22 domain modules (sources, warehouse, changesets, propagation, kpis, files, …)" data-node-context="app container · authenticated /api/v1">
-          <title>app · FastAPI /api/v1 · modular monolith: 22 domain modules (sources, warehouse, changesets, propagation, kpis, files, …) · app container · authenticated /api/v1</title>
+        <g id="node-api" data-node-id="api" data-node-label="app · FastAPI /api/v1" tabindex="0" role="button" aria-label="Focus app · FastAPI /api/v1, modular monolith: 21 domain modules (sources, warehouse, propagation, kpis, files, …), app container · authenticated /api/v1" aria-pressed="false" data-node-kind="backend" data-node-sublabel="modular monolith: 21 domain modules (sources, warehouse, propagation, kpis, files, …)" data-node-context="app container · authenticated /api/v1">
+          <title>app · FastAPI /api/v1 · modular monolith: 21 domain modules (sources, warehouse, propagation, kpis, files, …) · app container · authenticated /api/v1</title>
           <rect x="510" y="220" width="550" height="64" rx="8" class="c-mask"/>
           <rect x="510" y="220" width="550" height="64" rx="8" class="c-backend" data-animate="node" style="--step:4" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(516 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="785" y="250" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">app · FastAPI /api/v1</text>
-        <text data-detail="context" x="785" y="266" class="t-muted" font-size="9" text-anchor="middle">modular monolith: 22 domain modules (sources, warehouse, changesets, propagation, kpis, files, …)</text>
+        <text data-detail="context" x="785" y="266" class="t-muted" font-size="9" text-anchor="middle">modular monolith: 21 domain modules (sources, warehouse, propagation, kpis, files, …)</text>
         </g>
 
         <g id="node-storage" data-node-id="storage" data-node-label="File storage" tabindex="0" role="button" aria-label="Focus File storage, local volume or S3, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="local volume or S3" data-node-context="Architecture component">
@@ -5860,7 +5860,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>Loop: each model turn may call tools; results go back to the model until it answers or hits the tool-call cap. Long chats are fitted to the window and older turns summarised (compaction).</li>
           <li>Routing: short plain questions go to the light model, others to the agent model (routing.py). Models without native tool calling get prompted tool calls (prompted.py).</li>
-          <li>Tools: 39 (catalog, profiles, lineage, run_source_query, files, KPIs, Change Set proposals, remember/recall memory, web_search/web_fetch, plans, ask_member, start_job). Each call is checked against the Workspace data-sharing level and the user&#39;s permission; results are checked for prompt injection.</li>
+          <li>Tools: 39 (catalog, profiles, lineage, run_source_query, files, KPIs, remember/recall memory, web_search/web_fetch, plans, ask_member, start_job). Each call is checked against the Workspace data-sharing level and the user&#39;s permission; results are checked for prompt injection.</li>
           <li>RAG: documents are cut into passages, indexed with Postgres full-text and pgvector embeddings (worker index jobs); search fuses both rankings. The first chat message gets top passages automatically when enabled.</li>
           <li>Jobs: start_job runs a task in the worker; behind a flag a supervisor plans and delegates to specialists (supervisor.py).</li>
         </ul>

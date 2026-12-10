@@ -203,7 +203,7 @@
       "id": "api",
       "type": "backend",
       "label": "app · FastAPI /api/v1",
-      "sublabel": "modular monolith: 22 domain modules (sources, warehouse, changesets, propagation, kpis, files, …)",
+      "sublabel": "modular monolith: 21 domain modules (sources, warehouse, propagation, kpis, files, …)",
       "pos": [
         510,
         220
@@ -748,7 +748,7 @@
       "items": [
         "Loop: each model turn may call tools; results go back to the model until it answers or hits the tool-call cap. Long chats are fitted to the window and older turns summarised (compaction).",
         "Routing: short plain questions go to the light model, others to the agent model (routing.py). Models without native tool calling get prompted tool calls (prompted.py).",
-        "Tools: 39 (catalog, profiles, lineage, run_source_query, files, KPIs, Change Set proposals, remember/recall memory, web_search/web_fetch, plans, ask_member, start_job). Each call is checked against the Workspace data-sharing level and the user's permission; results are checked for prompt injection.",
+        "Tools: 39 (catalog, profiles, lineage, run_source_query, files, KPIs, remember/recall memory, web_search/web_fetch, plans, ask_member, start_job). Each call is checked against the Workspace data-sharing level and the user's permission; results are checked for prompt injection.",
         "RAG: documents are cut into passages, indexed with Postgres full-text and pgvector embeddings (worker index jobs); search fuses both rankings. The first chat message gets top passages automatically when enabled.",
         "Jobs: start_job runs a task in the worker; behind a flag a supervisor plans and delegates to specialists (supervisor.py)."
       ]

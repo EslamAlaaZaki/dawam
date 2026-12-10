@@ -24,7 +24,7 @@
     },
     {
       "id": "cs",
-      "label": "Change Sets"
+      "label": "Suggestions"
     },
     {
       "id": "ai",
@@ -145,7 +145,7 @@
           "path": "backend/src/dawam/modules/warehouse/generation.py",
           "line": 428,
           "end_line": 440,
-          "label": "plan → Change Set items"
+          "label": "plan → suggestion rows"
         }
       ]
     },
@@ -154,16 +154,9 @@
       "lane": "cs",
       "col": 2,
       "type": "security",
-      "label": "Change Set",
+      "label": "Suggestions",
       "sublabel": "pending",
-      "sources": [
-        {
-          "path": "backend/src/dawam/modules/changesets/service.py",
-          "line": 321,
-          "end_line": 335,
-          "label": "propose"
-        }
-      ]
+      "sources": []
     },
     {
       "id": "review",
@@ -172,20 +165,7 @@
       "type": "frontend",
       "label": "Review diff",
       "sublabel": "accept all or some",
-      "sources": [
-        {
-          "path": "frontend/src/workspaces/ChangeSetReview.tsx",
-          "line": 1,
-          "end_line": 30,
-          "label": "review screen"
-        },
-        {
-          "path": "backend/src/dawam/modules/changesets/service.py",
-          "line": 501,
-          "end_line": 525,
-          "label": "get: the diff"
-        }
-      ]
+      "sources": []
     },
     {
       "id": "accept",
@@ -194,14 +174,7 @@
       "type": "security",
       "label": "Apply",
       "sublabel": "one transaction",
-      "sources": [
-        {
-          "path": "backend/src/dawam/modules/changesets/service.py",
-          "line": 637,
-          "end_line": 660,
-          "label": "accept: deps, stale, owner"
-        }
-      ]
+      "sources": []
     },
     {
       "id": "mapping",
@@ -315,14 +288,7 @@
       "type": "security",
       "label": "Skipped items",
       "sublabel": "stale, needs owner",
-      "sources": [
-        {
-          "path": "backend/src/dawam/modules/changesets/service.py",
-          "line": 644,
-          "end_line": 650,
-          "label": "stale skipped, needs_owner"
-        }
-      ]
+      "sources": []
     },
     {
       "id": "gatefail",
@@ -434,7 +400,7 @@
       "title": "User story",
       "items": [
         "As a modeler I want a Kimball warehouse designed from the real sources and KPIs, so that engineering gets validated DDL and mappings instead of drawings and spreadsheets.",
-        "Actions: set up the warehouse, let staging generate, ask the assistant for Core and Mart, review and accept the Change Set, map columns, approve each Layer, export.",
+        "Actions: set up the warehouse, let staging generate, ask the assistant for Core and Mart, review and accept the suggestions, map columns, approve each Layer, export.",
         "Outcome: an approved DW Schema with column-level lineage, a quality score and a DDL package."
       ]
     },
@@ -442,7 +408,7 @@
       "dot": "emerald",
       "title": "System behaviour (verified)",
       "items": [
-        "Staging is made by software (stg_<system>_<schema>_<table>, direct mappings), re-synced after every new Snapshot as a Change Set.",
+        "Staging is made by software (stg_<system>_<schema>_<table>, direct mappings), re-synced after every new Snapshot through Source changes.",
         "AI output is never applied directly: generate_dw_schema, draft_core_mappings and draft_mart_mappings start jobs whose output waits as suggestions to accept or reject; the model never sees ids (handles).",
         "Mapping SQL is parsed with sqlglot on save and lineage edges are derived from it.",
         "Every committed design change rescores the warehouse (debounced) and revokes an approval of the changed Layer."
@@ -452,7 +418,7 @@
       "dot": "rose",
       "title": "Errors and branches",
       "items": [
-        "Accept: stale items (the field moved since proposal) and their dependents are skipped; owner-only items wait as needs_owner; a closed Change Set is 409.",
+        "Accept: a row whose target changed since the run is out of date (409 suggestion_stale) and can only be rejected; a row that needs another waits for it.",
         "Approve: 409 score_gate_failed (errors, or below the minimum), core_not_approved (Mart before Core), approver_is_last_editor (when required).",
         "Edits carry a version: a stale one is 409 version_conflict. SQL that does not parse is saved with an error and no lineage."
       ]
