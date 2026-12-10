@@ -4340,94 +4340,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations": {
-      "get": {
-        "tags": [
-          "data-warehouse",
-          "evaluations"
-        ],
-        "summary": "List Evaluations",
-        "description": "The stored AI evaluations, newest first (any member). 404 before the Data Warehouse\nis set up.",
-        "operationId": "listAiEvaluations",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "layer",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "staging",
-                    "core",
-                    "mart"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Layer"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 50,
-              "minimum": 1,
-              "default": 10,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiEvaluationList"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-sheet": {
       "get": {
         "tags": [
@@ -18022,10 +17934,10 @@
                   "type": "null"
                 }
               ],
-              "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`.",
+              "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `ai_review`, `mapping_drafts`, `file_indexing`, `search` or `unknown`.",
               "title": "Feature"
             },
-            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`."
+            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `ai_review`, `mapping_drafts`, `file_indexing`, `search` or `unknown`."
           },
           {
             "name": "status",
@@ -19991,6 +19903,124 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations": {
+      "get": {
+        "tags": [
+          "evaluations"
+        ],
+        "summary": "List Evaluations",
+        "description": "The AI reviews, newest first (any member), with the review job running now and the\nlatest one's failure. 404 before the Data Warehouse is set up.",
+        "operationId": "listAiEvaluations",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReviewList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "evaluations"
+        ],
+        "summary": "Start Ai Review",
+        "description": "Start an AI review of the whole Data Warehouse as a background job (owners and\neditors). 409 `workspace_archived`, `ai_review_running` (one is queued or running) or\n`no_agent_model`; 404 before the Data Warehouse is set up.",
+        "operationId": "startAiReview",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReviewJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
       "get": {
         "tags": [
@@ -21037,75 +21067,6 @@
         ],
         "title": "AiCostOut"
       },
-      "AiEvaluation": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "layer": {
-            "type": "string",
-            "enum": [
-              "staging",
-              "core",
-              "mart"
-            ],
-            "title": "Layer"
-          },
-          "findings": {
-            "items": {
-              "$ref": "#/components/schemas/Finding"
-            },
-            "type": "array",
-            "title": "Findings",
-            "description": "Advisory: they never change the score."
-          },
-          "created_by": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created By"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "layer",
-          "findings",
-          "created_by",
-          "created_at"
-        ],
-        "title": "AiEvaluation"
-      },
-      "AiEvaluationList": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AiEvaluation"
-            },
-            "type": "array",
-            "title": "Items",
-            "description": "Newest first."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "AiEvaluationList"
-      },
       "AiJobDetailOut": {
         "properties": {
           "job": {
@@ -21162,7 +21123,7 @@
           "feature": {
             "type": "string",
             "title": "Feature",
-            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`."
+            "description": "`catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `ai_review`, `mapping_drafts`, `file_indexing`, `search` or `unknown`."
           },
           "target": {
             "anyOf": [
@@ -21311,6 +21272,324 @@
           "models"
         ],
         "title": "AiJobOut"
+      },
+      "AiReview": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "area_scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AiReviewAreaScore"
+            },
+            "propertyNames": {
+              "enum": [
+                "kpis",
+                "staging",
+                "core",
+                "mart"
+              ]
+            },
+            "type": "object",
+            "title": "Area Scores",
+            "description": "The scored areas only: an area with nothing to score is left out."
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score",
+            "description": "The AI score: the floor of the scored areas' average; null when none was scored. Advice only, separate from the Checks score."
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "A",
+                  "B",
+                  "C",
+                  "D",
+                  "F"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AiReviewFinding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "High severity first."
+          },
+          "tables_read": {
+            "type": "integer",
+            "title": "Tables Read"
+          },
+          "kpis_read": {
+            "type": "integer",
+            "title": "Kpis Read"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "description": "The AI read only part of a larger Data Warehouse."
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiReviewAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the account is gone."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "area_scores",
+          "score",
+          "grade",
+          "findings",
+          "tables_read",
+          "kpis_read",
+          "truncated",
+          "created_by",
+          "created_at"
+        ],
+        "title": "AiReview"
+      },
+      "AiReviewAreaScore": {
+        "properties": {
+          "score": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "The AI's one-line reason."
+          }
+        },
+        "type": "object",
+        "required": [
+          "score",
+          "reason"
+        ],
+        "title": "AiReviewAreaScore"
+      },
+      "AiReviewAuthor": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "display_name"
+        ],
+        "title": "AiReviewAuthor"
+      },
+      "AiReviewFinding": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "description": "A short label the AI chose (at most 40 characters)."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity"
+          },
+          "area": {
+            "type": "string",
+            "enum": [
+              "kpis",
+              "staging",
+              "core",
+              "mart"
+            ],
+            "title": "Area"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "description": "The table's `layer.name` at review time."
+          },
+          "suggestion": {
+            "type": "string",
+            "title": "Suggestion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "detail",
+          "category",
+          "severity",
+          "area",
+          "table_id",
+          "table",
+          "suggestion"
+        ],
+        "title": "AiReviewFinding"
+      },
+      "AiReviewJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "title",
+          "status"
+        ],
+        "title": "AiReviewJob"
+      },
+      "AiReviewList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AiReview"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          },
+          "running_job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Job Id",
+            "description": "The `ai_review` job queued or running now, if any."
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At",
+            "description": "When the latest `ai_review` job failed, if it failed after the newest review."
+          },
+          "last_failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Reason",
+            "description": "Why, in one short line."
+          },
+          "has_agent_model": {
+            "type": "boolean",
+            "title": "Has Agent Model",
+            "description": "Whether an AI review can run in this Workspace."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "running_job_id",
+          "last_failure_at",
+          "last_failure_reason",
+          "has_agent_model"
+        ],
+        "title": "AiReviewList"
       },
       "AuditEntry": {
         "properties": {
@@ -26466,64 +26745,6 @@
           "name"
         ],
         "title": "FileSourceOut"
-      },
-      "Finding": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "detail": {
-            "type": "string",
-            "title": "Detail"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "ambiguous_grain",
-              "scd2_candidate",
-              "missing_conformed_dimension",
-              "uncomputable_kpi",
-              "other"
-            ],
-            "title": "Category"
-          },
-          "severity": {
-            "type": "string",
-            "enum": [
-              "high",
-              "medium",
-              "low"
-            ],
-            "title": "Severity"
-          },
-          "table_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Table Id"
-          },
-          "suggestion": {
-            "type": "string",
-            "title": "Suggestion"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "detail",
-          "category",
-          "severity",
-          "table_id",
-          "suggestion"
-        ],
-        "title": "Finding"
       },
       "ForcedReset": {
         "properties": {

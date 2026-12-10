@@ -51,9 +51,9 @@ from dawam.modules.sources import (
     SourceSystemService,
 )
 from dawam.modules.warehouse import (
+    AREAS,
     DdlService,
     EvaluationService,
-    Finding,
     GeneratedColumn,
     GeneratedIndex,
     GeneratedTable,
@@ -77,6 +77,7 @@ from .agent import ToolOutcome
 from .context import fit_json
 
 if TYPE_CHECKING:
+    from ..ai_review import AiReviewJobs
     from ..dw_generation import DwGenerationJobs
     from ..kpi_auto_link import KpiAutoLinkJobs
     from ..mapping_drafts import MappingDraftJobs
@@ -87,6 +88,7 @@ logger = logging.getLogger(__name__)
 MAX_RESULT_CHARS = 150_000
 MAX_FILE_TEXT_CHARS = 100_000
 ASSISTANT_JOB = "assistant_task"
+AI_REVIEW_LINK = "?folder=dw/ai-review"
 """The background job type that runs a long assistant task."""
 
 
@@ -127,6 +129,8 @@ class ToolServices:
     ``None``: refused."""
     kpi_auto_link_jobs: KpiAutoLinkJobs | None = None
     """Starts the Auto-link jobs (``start_kpi_auto_link``); ``None``: refused."""
+    ai_review: AiReviewJobs | None = None
+    """Starts the AI review job (``evaluate_dw``); ``None``: refused."""
 
 
 @dataclass(frozen=True)
@@ -541,28 +545,13 @@ class _ExplainCheck(BaseModel):
     object_id: uuid.UUID = Field(description="The table or column the check failed on.")
 
 
-class _EvaluationFinding(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    detail: str = Field(min_length=1, max_length=2000, description="What is wrong and why.")
-    category: Literal[
-        "ambiguous_grain",
-        "scd2_candidate",
-        "missing_conformed_dimension",
-        "uncomputable_kpi",
-        "other",
-    ] = "other"
-    severity: Literal["high", "medium", "low"] = "medium"
-    table_id: uuid.UUID | None = Field(default=None, description="The table at fault, if any.")
-    suggestion: str = Field(default="", max_length=2000)
-
-
 class _EvaluateDw(BaseModel):
-    layer: Literal["staging", "core", "mart"]
-    findings: list[_EvaluationFinding] | None = Field(
-        default=None,
-        max_length=50,
-        description="Leave out to read the Layer; then call again with your findings "
-        "(an empty list if there are none) to store the evaluation.",
+    pass
+
+
+class _GetAiReview(BaseModel):
+    review_id: uuid.UUID | None = Field(
+        default=None, description="One review's id; leave out for the latest."
     )
 
 
@@ -2388,48 +2377,57 @@ def _explain_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
 
 
 def _evaluate_dw(ctx: ToolContext, args: _EvaluateDw) -> Any:
-    evaluations = ctx.services.evaluations
-    if args.findings is None:
-        review = evaluations.review(ctx.user, ctx.workspace_id, args.layer)
-        kpis = ctx.services.kpis.list(ctx.user, ctx.workspace_id, data_warehouse=True, limit=100)
-        review["kpis"] = [
-            {
-                "id": k.id,
-                "name": k.name,
-                "formula_text": k.formula_text,
-                "has_formula_sql": bool(k.formula_sql),
-            }
-            for k in kpis.items
-        ]
-        review["note"] = (
-            "Judge what the rule-based score cannot: ambiguous grain statements, dimensions "
-            "that look like they need SCD2, missing conformed dimensions, KPIs this model "
-            "cannot compute. Then call evaluate_dw again with your findings. Never quote "
-            "sample values."
-        )
-        return review
-    evaluation = evaluations.store(
-        ctx.user,
-        ctx.workspace_id,
-        args.layer,
-        [
-            Finding(
-                title=redact_text(f.title),
-                detail=redact_text(f.detail),
-                category=f.category,
-                severity=f.severity,
-                table_id=f.table_id,
-                suggestion=redact_text(f.suggestion),
-            )
-            for f in args.findings
-        ],
+    """Starts the AI review job, the same start as the Run AI review button. A run already
+    going is reported, not raised."""
+    jobs = ctx.services.ai_review
+    if jobs is None:
+        raise ApiError(409, "ai_review_unavailable", "The AI review is not available here.")
+    link = AI_REVIEW_LINK
+    try:
+        job = jobs.start(ctx.user, ctx.workspace_id)
+    except ApiError as exc:
+        if exc.code != "ai_review_running":
+            raise
+        return {
+            "status": "already_running",
+            "job_id": exc.details.get("job_id"),
+            "link": link,
+            "note": f"{exc.message} Its scores and findings will show on the AI review page.",
+        }
+    return Reported(
+        {
+            "status": "started",
+            "job_id": str(job.id),
+            "link": link,
+            "note": "A background job is reviewing the whole Data Warehouse. Its scores and "
+            "findings will show on the AI review page; they are advice only and never change "
+            "the Checks score. Tell the member it started and where to look; do not wait for "
+            "it or poll get_jobs.",
+        },
+        {"job_id": str(job.id), "title": job.title},
     )
+
+
+def _get_ai_review(ctx: ToolContext, args: _GetAiReview) -> Any:
+    review = ctx.services.evaluations.get(ctx.user, ctx.workspace_id, args.review_id)
+    if review is None:
+        return {"review": None, "note": "No AI review has run yet: evaluate_dw starts one."}
     return {
-        "evaluation_id": evaluation.id,
-        "layer": evaluation.layer,
-        "finding_count": len(evaluation.findings),
-        "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
-        "note": "Stored as advisory; it does not change the score.",
+        "review_id": review.id,
+        "created_at": review.created_at,
+        "score": review.score,
+        "grade": review.grade,
+        "area_scores": {
+            area: {"score": s.score, "reason": s.reason} for area, s in review.area_scores.items()
+        },
+        "not_scored": [a for a in AREAS if a not in review.area_scores],
+        "findings": [{"index": i, **f} for i, f in enumerate(review.findings)],
+        "tables_read": review.tables_read,
+        "kpis_read": review.kpis_read,
+        "truncated": review.truncated,
+        "link": AI_REVIEW_LINK,
+        "note": "Advice from the AI, separate from the rule-based Checks score. A finding is "
+        "named by its index (an ai_review_finding page context is `<review id>:<index>`).",
     }
 
 
@@ -3857,13 +3855,25 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "evaluate_dw",
-        "Advisory evaluation of a Data Warehouse Layer. Call with only `layer` to read it "
-        "(tables, grain, SCD types, columns, KPIs), then again with your `findings` to "
-        "store them. Findings never change the score.",
+        "Start the AI review of the whole Data Warehouse design (the Run AI review button): a "
+        "background job where the AI scores each area (KPIs, Staging, Core, Mart) out of 100 "
+        "and lists findings, high severity first. It returns at once: answer then, without "
+        "waiting for it. A run already going is reported. Advice only: it never changes the "
+        "Checks score.",
         _EvaluateDw,
-        "read",
-        Action.ASK_ASSISTANT,
+        "write",
+        Action.EDIT_DW_SCHEMA,
         _evaluate_dw,
+    ),
+    Tool(
+        "get_ai_review",
+        "Read the latest AI review of the Data Warehouse (or one by `review_id`): the AI score, "
+        "each area's score and reason, and the findings with category, severity, table and "
+        "suggestion.",
+        _GetAiReview,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_ai_review,
     ),
     Tool(
         "search_documents",
@@ -4270,9 +4280,11 @@ PAGE_TOOLS: dict[str, frozenset[str]] = {
         }
     ),
     "failed_check": _SCORE_TOOLS,
+    "ai_review_finding": frozenset({"get_ai_review"}),
 }
 """Extra tools by the page-context ``type`` the app sends: ``source_system`` (one Source
-System open), ``failed_check`` (a failed check's panel) and ``folder`` (see ``FOLDER_TOOLS``)."""
+System open), ``failed_check`` (a failed check's panel), ``ai_review_finding`` (one AI review
+finding, id ``<review id>:<index>``) and ``folder`` (see ``FOLDER_TOOLS``)."""
 
 FOLDER_TOOLS: dict[str, frozenset[str]] = {
     "kpis": _KPI_TOOLS,
@@ -4280,7 +4292,7 @@ FOLDER_TOOLS: dict[str, frozenset[str]] = {
     "score": _SCORE_TOOLS,
     "files": _FILE_TOOLS,
     "document-index": _FILE_TOOLS,
-    "ddl": frozenset({"evaluate_dw"}),
+    "ai-review": frozenset({"evaluate_dw", "get_ai_review"}),
     "connection": frozenset({"get_pii_findings"}),
     "source-schema": frozenset({"get_profile", "get_relationships", "get_pii_findings"}),
 }
@@ -4418,13 +4430,10 @@ class BoundTools:
         self._ctx.plan[:] = [dict(step) for step in plan]
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
-        """Whether this call saves nothing, so it may run beside other reads of its turn. By
-        what the call does, not the tool's label: ``evaluate_dw`` with ``findings`` (even
-        ``[]``) stores an evaluation. An unknown tool is not a read."""
+        """Whether this call saves nothing, so it may run beside other reads of its turn. An
+        unknown tool is not a read."""
         tool = self._registry.get(name)
-        if tool is None or tool.kind != "read":
-            return False
-        return not (name == "evaluate_dw" and arguments.get("findings") is not None)
+        return tool is not None and tool.kind == "read"
 
     def _row_bounded(self, system: object, sql: str) -> bool:
         try:

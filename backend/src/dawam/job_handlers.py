@@ -17,6 +17,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from dawam.modules.assistant import (
+    AI_REVIEW_JOB,
     ASSISTANT_JOB,
     DW_GENERATE_JOB,
     KPI_AUTO_LINK_JOB,
@@ -77,6 +78,7 @@ AI_FEATURES: Mapping[str, str] = {
     KPI_SUGGEST_JOB: "kpi_suggestions",
     KPI_AUTO_LINK_JOB: "kpi_suggestions",
     DW_GENERATE_JOB: "dw_generation",
+    AI_REVIEW_JOB: "ai_review",
     MAPPING_DRAFT_JOB: "mapping_drafts",
     CATALOG_SUGGEST_JOB: "catalog_suggestions",
     PII_SCAN_JOB: "pii_scan",
@@ -256,6 +258,7 @@ def _service_handlers(
         KPI_SUGGEST_JOB: assistant.kpi_suggestions().run,
         KPI_AUTO_LINK_JOB: assistant.kpi_auto_link().run,
         DW_GENERATE_JOB: assistant.dw_generation().run,
+        AI_REVIEW_JOB: assistant.ai_review().run,
         MAPPING_DRAFT_JOB: assistant.mapping_drafts().run,
         EXTRACT_JOB: snapshots.run_extraction,
         PROFILE_JOB: profiling.run_profiling,

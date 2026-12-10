@@ -50,6 +50,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
 from dawam.platform.storage import FileStorage
 
+from .ai_review import AiReviewJobs
 from .dw_generation import DwGenerationJobs
 from .internal.tools import ToolRegistry, ToolServices
 from .kpi_auto_link import KpiAutoLinkJobs
@@ -88,6 +89,7 @@ def build_assistant_service(
     jobs_service = JobService(engine, runner=jobs, clock=clock)
     generation = GenerationService(engine, workspaces=workspaces)
     users = AuthService(engine, settings, clock=clock).get_user
+    evaluations = EvaluationService(engine, workspaces=workspaces, model=model, clock=clock)
     tools = ToolRegistry(
         workspaces,
         ToolServices(
@@ -131,12 +133,7 @@ def build_assistant_service(
             ),
             jobs=jobs_service,
             scores=ScoreService(engine, workspaces=workspaces, clock=clock, kpis=kpis_for_score),
-            evaluations=EvaluationService(
-                engine,
-                workspaces=workspaces,
-                model=ModelService(engine, workspaces=workspaces, clock=clock),
-                clock=clock,
-            ),
+            evaluations=evaluations,
             lineage=LineageService(engine, workspaces=workspaces),
             generation=generation,
             mapping_drafts=MappingDraftService(engine, workspaces=workspaces),
@@ -226,6 +223,15 @@ def build_assistant_service(
                 ),
                 users=users,
                 skips=SkippedActionService(engine, workspaces=workspaces, clock=clock),
+            ),
+            ai_review=AiReviewJobs(
+                engine,
+                workspaces=workspaces,
+                roles=roles,
+                jobs=jobs_service,
+                evaluations=evaluations,
+                kpis=kpis,
+                users=users,
             ),
         ),
         source_query_seconds=settings.assistant_source_query_seconds,

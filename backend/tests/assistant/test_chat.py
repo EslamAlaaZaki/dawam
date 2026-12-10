@@ -352,7 +352,7 @@ def test_a_viewer_can_still_use_read_tools(roles, model, fake_llm):
         "get_activity",
         "compare_objects",
         "get_score",
-        "evaluate_dw",
+        "get_ai_review",
         "explain_check",
         "explore_graph",
         "render_diagram",

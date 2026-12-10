@@ -1236,27 +1236,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Evaluations
-         * @description The stored AI evaluations, newest first (any member). 404 before the Data Warehouse
-         *     is set up.
-         */
-        get: operations["listAiEvaluations"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-sheet": {
         parameters: {
             query?: never;
@@ -5424,6 +5403,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Evaluations
+         * @description The AI reviews, newest first (any member), with the review job running now and the
+         *     latest one's failure. 404 before the Data Warehouse is set up.
+         */
+        get: operations["listAiEvaluations"];
+        put?: never;
+        /**
+         * Start Ai Review
+         * @description Start an AI review of the whole Data Warehouse as a background job (owners and
+         *     editors). 409 `workspace_archived`, `ai_review_running` (one is queued or running) or
+         *     `no_agent_model`; 404 before the Data Warehouse is set up.
+         */
+        post: operations["startAiReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
         parameters: {
             query?: never;
@@ -5826,39 +5832,6 @@ export interface components {
              */
             currency: string;
         };
-        /** AiEvaluation */
-        AiEvaluation: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Layer
-             * @enum {string}
-             */
-            layer: "staging" | "core" | "mart";
-            /**
-             * Findings
-             * @description Advisory: they never change the score.
-             */
-            findings: components["schemas"]["Finding"][];
-            /** Created By */
-            created_by: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** AiEvaluationList */
-        AiEvaluationList: {
-            /**
-             * Items
-             * @description Newest first.
-             */
-            items: components["schemas"]["AiEvaluation"][];
-        };
         /** AiJobDetailOut */
         AiJobDetailOut: {
             job: components["schemas"]["AiJobOut"];
@@ -5887,7 +5860,7 @@ export interface components {
             key: string;
             /**
              * Feature
-             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`.
+             * @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `ai_review`, `mapping_drafts`, `file_indexing`, `search` or `unknown`.
              */
             feature: string;
             /**
@@ -5940,6 +5913,143 @@ export interface components {
             cost: components["schemas"]["AiCostOut"] | null;
             /** Models */
             models: string[];
+        };
+        /** AiReview */
+        AiReview: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Area Scores
+             * @description The scored areas only: an area with nothing to score is left out.
+             */
+            area_scores: {
+                [key: string]: components["schemas"]["AiReviewAreaScore"];
+            };
+            /**
+             * Score
+             * @description The AI score: the floor of the scored areas' average; null when none was scored. Advice only, separate from the Checks score.
+             */
+            score: number | null;
+            /** Grade */
+            grade: ("A" | "B" | "C" | "D" | "F") | null;
+            /**
+             * Findings
+             * @description High severity first.
+             */
+            findings: components["schemas"]["AiReviewFinding"][];
+            /** Tables Read */
+            tables_read: number;
+            /** Kpis Read */
+            kpis_read: number;
+            /**
+             * Truncated
+             * @description The AI read only part of a larger Data Warehouse.
+             */
+            truncated: boolean;
+            /** @description Null once the account is gone. */
+            created_by: components["schemas"]["AiReviewAuthor"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** AiReviewAreaScore */
+        AiReviewAreaScore: {
+            /** Score */
+            score: number;
+            /**
+             * Reason
+             * @description The AI's one-line reason.
+             */
+            reason: string;
+        };
+        /** AiReviewAuthor */
+        AiReviewAuthor: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Display Name */
+            display_name: string;
+        };
+        /** AiReviewFinding */
+        AiReviewFinding: {
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Category
+             * @description A short label the AI chose (at most 40 characters).
+             */
+            category: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "kpis" | "staging" | "core" | "mart";
+            /** Table Id */
+            table_id: string | null;
+            /**
+             * Table
+             * @description The table's `layer.name` at review time.
+             */
+            table: string | null;
+            /** Suggestion */
+            suggestion: string;
+        };
+        /** AiReviewJob */
+        AiReviewJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+        };
+        /** AiReviewList */
+        AiReviewList: {
+            /**
+             * Items
+             * @description Newest first.
+             */
+            items: components["schemas"]["AiReview"][];
+            /**
+             * Running Job Id
+             * @description The `ai_review` job queued or running now, if any.
+             */
+            running_job_id: string | null;
+            /**
+             * Last Failure At
+             * @description When the latest `ai_review` job failed, if it failed after the newest review.
+             */
+            last_failure_at: string | null;
+            /**
+             * Last Failure Reason
+             * @description Why, in one short line.
+             */
+            last_failure_reason: string | null;
+            /**
+             * Has Agent Model
+             * @description Whether an AI review can run in this Workspace.
+             */
+            has_agent_model: boolean;
         };
         /** AuditEntry */
         AuditEntry: {
@@ -8262,27 +8372,6 @@ export interface components {
              * @description The Source System's name, or `Data Warehouse`.
              */
             name: string;
-        };
-        /** Finding */
-        Finding: {
-            /** Title */
-            title: string;
-            /** Detail */
-            detail: string;
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "ambiguous_grain" | "scd2_candidate" | "missing_conformed_dimension" | "uncomputable_kpi" | "other";
-            /**
-             * Severity
-             * @enum {string}
-             */
-            severity: "high" | "medium" | "low";
-            /** Table Id */
-            table_id: string | null;
-            /** Suggestion */
-            suggestion: string;
         };
         /** ForcedReset */
         ForcedReset: {
@@ -17706,49 +17795,6 @@ export interface operations {
             };
         };
     };
-    listAiEvaluations: {
-        parameters: {
-            query?: {
-                layer?: ("staging" | "core" | "mart") | null;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AiEvaluationList"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     downloadMappingSheet: {
         parameters: {
             query?: {
@@ -26261,7 +26307,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace_id?: string | null;
-                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `mapping_drafts`, `file_indexing`, `search` or `unknown`. */
+                /** @description `catalog_suggestions`, `pii_scan`, `relationships`, `kpi_suggestions`, `dw_generation`, `ai_review`, `mapping_drafts`, `file_indexing`, `search` or `unknown`. */
                 feature?: string | null;
                 /** @description `running`, `completed`, `partial` or `failed`. */
                 status?: string | null;
@@ -27493,6 +27539,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MappingDraftJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAiEvaluations: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReviewList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startAiReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReviewJob"];
                 };
             };
             /** @description Validation error */

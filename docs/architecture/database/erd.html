@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "b1d7e3f5a482"
+  "c4e8a2f6d913"
  ],
  "modules": [
   {
@@ -571,21 +571,6 @@ a.tlink:hover { text-decoration: underline; }
      ]
     },
     {
-     "name": "layer",
-     "type": "character varying(16)",
-     "nullable": false,
-     "default": null,
-     "identity": null,
-     "generated": null,
-     "enum": null,
-     "in_orm": true,
-     "attribute": "layer",
-     "app_default": null,
-     "description": null,
-     "pk": false,
-     "fk": []
-    },
-    {
      "name": "findings",
      "type": "json",
      "nullable": false,
@@ -596,7 +581,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "findings",
      "app_default": null,
-     "description": null,
+     "description": "``{title, detail, category, severity, area, table_id, suggestion}`` each, high severity\nfirst; ``category`` is a short label the AI chose.",
      "pk": false,
      "fk": []
     },
@@ -632,6 +617,81 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "created_at",
      "app_default": null,
      "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "area_scores",
+     "type": "json",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "area_scores",
+     "app_default": null,
+     "description": "``{area: {score, reason}}`` for each scored area (``kpis``, ``staging``, ``core``,\n``mart``); an area with nothing to score is left out.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "tables_read",
+     "type": "integer",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "tables_read",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "kpis_read",
+     "type": "integer",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "kpis_read",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "truncated",
+     "type": "boolean",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "truncated",
+     "app_default": null,
+     "description": "The Data Warehouse had more tables than the AI was shown.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "job_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "job_id",
+     "app_default": null,
+     "description": "The ``ai_review`` job that made it; null if that job is gone.",
      "pk": false,
      "fk": []
     }
@@ -693,16 +753,15 @@ a.tlink:hover { text-decoration: underline; }
    ],
    "indexes": [
     {
-     "name": "ix_ai_evaluations_dw_layer_created_at",
+     "name": "ix_ai_evaluations_dw_created_at",
      "unique": false,
      "method": "btree",
      "columns": [
       "data_warehouse_id",
-      "layer",
       "created_at"
      ],
      "predicate": null,
-     "definition": "CREATE INDEX ix_ai_evaluations_dw_layer_created_at ON public.ai_evaluations USING btree (data_warehouse_id, layer, created_at)",
+     "definition": "CREATE INDEX ix_ai_evaluations_dw_created_at ON public.ai_evaluations USING btree (data_warehouse_id, created_at)",
      "backs_constraint": false
     },
     {
@@ -722,7 +781,7 @@ a.tlink:hover { text-decoration: underline; }
    "module": "warehouse",
    "orm_class": "AiEvaluationRecord",
    "source": "backend/src/dawam/modules/warehouse/tables.py",
-   "description": "The stored result of one AI evaluation of a Layer (spec §6.11 ``AiEvaluation``)."
+   "description": "One AI review of the whole Data Warehouse (spec §6.11 ``AiEvaluation``): the AI's score\nand one-line reason per area, and its findings. Advice only: it never touches the Checks\nscore."
   },
   {
    "name": "assistant_conversations",
@@ -11378,7 +11437,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "feature",
      "app_default": null,
-     "description": "What the call was made for: ``assistant``, ``catalog_suggestions``, ``pii_scan``,\n``relationships``, ``kpi_suggestions``, ``dw_generation``, ``mapping_drafts``,\n``file_indexing``, ``search``, or ``unknown`` (made outside any of them, or recorded before\nfeatures were).",
+     "description": "What the call was made for: ``assistant``, ``catalog_suggestions``, ``pii_scan``,\n``relationships``, ``kpi_suggestions``, ``dw_generation``, ``ai_review``,\n``mapping_drafts``, ``file_indexing``, ``search``, or ``unknown`` (made outside any of\nthem, or recorded before features were).",
      "pk": false,
      "fk": []
     },

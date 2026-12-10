@@ -673,7 +673,7 @@ METADATA_TOOLS = {
     "workspace_overview",
     "run_validation",
     "get_score",
-    "evaluate_dw",
+    "get_ai_review",
     "explain_check",
     "explore_graph",
     "render_diagram",
@@ -718,6 +718,7 @@ def test_each_role_is_offered_the_tools_its_policy_and_the_level_allow(
             "find_relationships",
             "start_kpi_auto_link",
             "generate_dw_schema",
+            "evaluate_dw",
             "draft_core_mappings",
             "draft_mart_mappings",
         }

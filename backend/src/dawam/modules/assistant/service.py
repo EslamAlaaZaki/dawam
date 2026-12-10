@@ -46,6 +46,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_json, redact_text
 
+from .ai_review import AiReviewJobs
 from .dw_generation import DwGenerationJobs
 from .internal.agent import (
     DEFAULT_MAX_JOB_TOOL_CALLS,
@@ -474,6 +475,13 @@ class AssistantService:
             tools=self._tools,
             timer=self._timer,
         )
+
+    def ai_review(self) -> AiReviewJobs:
+        """The AI review jobs (one per Workspace), on this assistant's model."""
+        jobs = self._tools.services.ai_review
+        if jobs is None:  # pragma: no cover - wiring
+            raise RuntimeError("The AI review needs its jobs.")
+        return jobs
 
     def kpi_auto_link(self) -> KpiAutoLinkJobs:
         """The Auto-link jobs (one per Workspace), on this assistant's model."""

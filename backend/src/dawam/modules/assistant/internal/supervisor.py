@@ -90,6 +90,7 @@ SPECIALISTS: Mapping[str, Specialist] = {
                 "get_score",
                 "explain_check",
                 "evaluate_dw",
+                "get_ai_review",
                 "run_validation",
                 "generate_dw_schema",
             },
