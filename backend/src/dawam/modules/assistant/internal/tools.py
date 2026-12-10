@@ -538,6 +538,19 @@ class _GetScore(BaseModel):
     limit: int = Field(
         default=30, ge=1, le=500, description="At most this many failed checks, errors first."
     )
+    status: Literal["failed", "passed", "disabled", "all"] = Field(
+        default="failed",
+        description="Which checks to list: `failed` (the default), `passed` (each check that "
+        "ran on a Layer and failed nowhere, with how many objects it ran on), `disabled` "
+        "(switched off by an owner, with the reason, who and when) or `all`.",
+    )
+    layer: Literal["kpis", "staging", "core", "mart"] | None = Field(
+        default=None, description="Only the checks of this Layer (`kpis`: the KPI checks)."
+    )
+
+
+SCORE_LAYERS = {"kpis": "dw"}
+"""``get_score``'s layer filter in the score's own words: the KPI checks are DW-wide."""
 
 
 class _ExplainCheck(BaseModel):
@@ -2312,9 +2325,20 @@ def _mentions(ctx: ToolContext, start: Any) -> dict[str, Any]:
     }
 
 
+def _check_layers(scores: Any, code: str) -> tuple[str, ...]:
+    spec = scores.registry.spec(code)
+    return spec.layers if spec else ()
+
+
 def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
-    score = ctx.services.scores.current(ctx.user, ctx.workspace_id)
-    return {
+    scores = ctx.services.scores
+    score = scores.current(ctx.user, ctx.workspace_id)
+    layer = SCORE_LAYERS.get(args.layer, args.layer) if args.layer else None
+
+    def in_layer(*layers: str) -> bool:
+        return layer is None or layer in layers
+
+    out: dict[str, Any] = {
         "score": score.score,
         "grade": score.grade,
         "capped_at_c_by_errors": score.capped,
@@ -2328,7 +2352,9 @@ def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
             for item in score.layers
         ],
         "checks_failed": score.checks_failed,
-        "failed_checks": [
+    }
+    if args.status in ("failed", "all"):
+        out["failed_checks"] = [
             {
                 "check": f.check_code,
                 "object_id": f.object_id,
@@ -2339,9 +2365,34 @@ def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
                 "fix_hint": f.fix_hint,
                 "link": f.link,
             }
-            for f in score.failed_checks[: args.limit]
-        ],
-    }
+            for f in [f for f in score.failed_checks if in_layer(f.layer)][: args.limit]
+        ]
+    if args.status in ("passed", "all"):
+        out["passed_checks"] = [
+            {
+                "check": p.check_code,
+                "title": p.title,
+                "category": p.category,
+                "layer": p.layer,
+                "objects": p.objects,
+            }
+            for p in score.passed_checks
+            if in_layer(p.layer)
+        ]
+    if args.status in ("disabled", "all"):
+        out["disabled_checks"] = [
+            {
+                "check": d.check_code,
+                "title": d.title,
+                "category": d.category,
+                "reason": d.reason,
+                "disabled_by": d.disabled_by,
+                "disabled_at": d.disabled_at,
+            }
+            for d in score.disabled_checks
+            if in_layer(*_check_layers(scores, d.check_code))
+        ]
+    return out
 
 
 def _failed_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
@@ -3838,7 +3889,9 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_score",
         "The Data Warehouse's rule-based design score (0-100) and grade, each Layer's score, "
-        "and the failed checks (up to 500) with severity, the object at fault and a fix hint.",
+        "and the failed checks (up to 500) with severity, the object at fault and a fix hint. "
+        "`status` lists the passed or disabled checks instead (or `all`); `layer` keeps one "
+        "Layer's checks.",
         _GetScore,
         "read",
         Action.VIEW_WORKSPACE,

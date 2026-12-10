@@ -31,6 +31,7 @@ from .score_checks import registry as default_registry
 from .score_trigger import failure_reason
 from .scoring import (
     ALL_LAYERS,
+    DW_WIDE,
     KPIS,
     SEVERITY_WEIGHTS,
     CheckRegistry,
@@ -142,6 +143,19 @@ class Score:
     disabled_checks: list[DisabledCheck] = field(default_factory=list)
     last_failure_at: datetime | None = None
     """The latest scoring run failed at this time (what is shown is the score before it)."""
+    passed_checks: list[PassedCheck] = field(default_factory=list)
+    """The checks that ran on some object of a Layer and failed on none of them."""
+
+
+@dataclass(frozen=True)
+class PassedCheck:
+    check_code: str
+    title: str
+    category: str
+    layer: str
+    """``staging``, ``core``, ``mart``, or ``dw`` for the KPI checks."""
+    objects: int
+    """How many objects of the Layer it ran on."""
 
 
 @dataclass(frozen=True)
@@ -673,7 +687,30 @@ class ScoreService:
             failed_checks=[self._failed(r) for r in failed],
             checks_passed=len(rows) - len(failed),
             checks_failed=len(failed),
+            passed_checks=self._passed(rows),
         )
+
+    def _passed(self, rows: list[ScoreCheckResultRecord]) -> list[PassedCheck]:
+        ran: dict[tuple[str, str], list[ScoreCheckResultRecord]] = defaultdict(list)
+        for r in rows:
+            ran[(r.layer, r.check_code)].append(r)
+        out = []
+        for (layer, code), items in ran.items():
+            if all(r.passed for r in items):
+                spec = self._registry.spec(code)
+                title = STAGING_TITLES.get(code) if layer == "staging" else None
+                out.append(
+                    PassedCheck(
+                        code,
+                        title or (spec.title if spec else code),
+                        spec.category if spec else "",
+                        layer,
+                        len(items),
+                    )
+                )
+        order = (*ALL_LAYERS, DW_WIDE)
+        out.sort(key=lambda p: (order.index(p.layer) if p.layer in order else 9, p.check_code))
+        return out
 
     def _failed(self, row: ScoreCheckResultRecord) -> FailedCheck:
         spec = self._registry.spec(row.check_code)

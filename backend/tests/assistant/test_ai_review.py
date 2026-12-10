@@ -15,8 +15,8 @@ from dawam.modules.llm import Reply
 from dawam.modules.warehouse import evaluation_service
 from dawam.modules.warehouse.evaluation_service import ai_score
 from tests.assistant import test_chat
-from tests.assistant.test_chat import ask, conversation, tool
-from tests.assistant.test_source_tools import payload, use
+from tests.assistant.test_chat import ask, conversation, tool, tool_names
+from tests.assistant.test_source_tools import level, payload, use
 from tests.kpis import test_kpi_links
 from tests.kpis.test_kpi_links import column as kpi_column
 from tests.kpis.test_kpi_links import put_links, put_mark
@@ -38,8 +38,15 @@ def dw(roles: RoleClients) -> str:
     return f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse"
 
 
-def answer(area_scores: dict, *findings: dict) -> Reply:
-    return Reply(text=json.dumps({"area_scores": area_scores, "findings": list(findings)}))
+def submitted(area_scores: dict, *findings: dict) -> Reply:
+    """The model's ``submit_ai_review`` call."""
+    review = {"area_scores": area_scores, "findings": list(findings)}
+    return Reply(tool_calls=(tool("submit_ai_review", "submit", **review),))
+
+
+def answer(area_scores: dict, *findings: dict) -> tuple[Reply, Reply]:
+    """A whole run: the model submits its review, then says it is done."""
+    return submitted(area_scores, *findings), Reply(text="Reviewed.")
 
 
 def finding(**fields) -> dict:
@@ -69,10 +76,11 @@ def code(response) -> str:
 
 
 def shown(fake_llm) -> dict:
-    """What the AI was shown (the JSON inside the user turn's <data> tags)."""
+    """The starting overview the AI was shown (the JSON in the task's data block)."""
     call = next(c for c in fake_llm.calls if c.kind == "chat")
     text = next(m.content for m in call.messages if m.role == "user")
-    return json.loads(text.split("<data>\n", 1)[1].rsplit("\n</data>", 1)[0])
+    opening = '<data source="starting overview">\n'
+    return json.loads(text.split(opening, 1)[1].rsplit("\n</data>", 1)[0])
 
 
 # -- the job -----------------------------------------------------------------------------
@@ -83,7 +91,7 @@ def test_the_job_stores_the_scores_and_findings_the_model_answered(
 ):
     created(roles, name="Total loans", formula_text="sum of amount")
     fake_llm.script(
-        answer(
+        *answer(
             {
                 "kpis": {"score": 58, "reason": "Total loans has no Formula SQL."},
                 "core": {"score": 64, "reason": "The fact's grain is unclear."},
@@ -134,7 +142,7 @@ def test_the_server_validates_what_the_model_answered(
 ):
     long_category = "A very long category label the AI made up here"
     fake_llm.script(
-        answer(
+        *answer(
             {
                 "staging": {"score": 90, "reason": "No Staging tables: not scored."},
                 "kpis": {"score": 90, "reason": "No KPIs: not scored."},
@@ -165,27 +173,20 @@ def test_the_server_validates_what_the_model_answered(
     assert "jane.doe@example.com" not in kept["detail"] and "redacted" in kept["detail"]
 
 
-def test_an_infinite_score_is_dropped(roles: RoleClients, model, warehouse, fake_llm):
-    fake_llm.script(
-        answer(
-            {
-                "core": {"score": float("inf"), "reason": "infinite"},
-                "mart": {"score": float("nan"), "reason": "not a number"},
-            }
-        )
-    )
+def test_an_infinite_score_is_dropped():
+    raw = {
+        "core": {"score": float("inf"), "reason": "infinite"},
+        "mart": {"score": float("nan"), "reason": "not a number"},
+    }
 
-    assert run(roles).status_code == 202
-
-    [review] = listed(roles)["items"]
-    assert review["area_scores"] == {} and review["score"] is None
+    assert evaluation_service._area_scores(raw, {"core", "mart"}) == {}
 
 
 def test_a_larger_data_warehouse_is_read_in_part_and_marked_truncated(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
     monkeypatch.setattr(evaluation_service, "MAX_REVIEW_TABLES", 1)
-    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
 
@@ -196,9 +197,10 @@ def test_a_larger_data_warehouse_is_read_in_part_and_marked_truncated(
     assert (review["tables_read"], review["truncated"]) == (1, True)
 
 
-def test_the_model_never_sees_a_sample_or_profile_value(
+def test_the_starting_overview_never_carries_a_value_whatever_the_ai_settings(
     roles: RoleClients, model, warehouse, fake_llm, scratch_source
 ):
+    level(roles, "samples")  # the overview is built by code: it shares no value even so
     system, tables = seeded_system(roles, scratch_source)
     profiled = profile_tables(
         roles, system, list(tables.values()), as_role="owner", keep_top_values=True
@@ -207,7 +209,7 @@ def test_the_model_never_sees_a_sample_or_profile_value(
     staged = roles.client("editor").post(f"{dw(roles)}/staging/generate")
     assert staged.status_code in (200, 201), staged.text
     fake_llm.calls.clear()
-    fake_llm.script(answer({"staging": {"score": 80, "reason": "ok"}}))
+    fake_llm.script(*answer({"staging": {"score": 80, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
 
@@ -236,7 +238,7 @@ def test_kpis_are_shown_with_their_definition_formula_sql_and_linked_measures(
     assert linked.status_code == 200, linked.text
     margin = created(roles, name="Margin")
     assert put_mark(roles, margin).status_code == 200
-    fake_llm.script(answer({"kpis": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*answer({"kpis": {"score": 70, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
 
@@ -285,7 +287,7 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
             roles, branched["mart"]["id"], name
         )
     two_branches(roles, branched)
-    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
 
@@ -329,7 +331,7 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
 def test_the_checks_failing_now_are_shown(roles: RoleClients, model, warehouse, fake_llm):
     failing = roles.client("viewer").get(f"{dw(roles)}/score").json()["failed_checks"]
     assert failing, "the sample design fails some checks"
-    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
 
@@ -347,7 +349,7 @@ def test_a_payload_too_large_drops_mapping_detail_then_descriptions(
     )
     assert described.status_code == 200, described.text
     monkeypatch.setattr(ai_review, "MAX_PAYLOAD_BYTES", 10)
-    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
 
@@ -370,7 +372,7 @@ def test_the_ai_score_is_the_floor_of_the_scored_areas_average():
 
 def test_a_review_never_changes_the_checks_score(roles: RoleClients, model, warehouse, fake_llm):
     before = roles.client("viewer").get(f"{dw(roles)}/score").json()
-    fake_llm.script(answer({"core": {"score": 5, "reason": "bad"}}, finding(severity="high")))
+    fake_llm.script(*answer({"core": {"score": 5, "reason": "bad"}}, finding(severity="high")))
 
     assert run(roles).status_code == 202
 
@@ -380,6 +382,127 @@ def test_a_review_never_changes_the_checks_score(roles: RoleClients, model, ware
         before["grade"],
         before["failed_checks"],
     )
+
+
+# -- the agent ---------------------------------------------------------------------------
+
+
+def job_of(roles: RoleClients, started) -> dict:
+    assert started.status_code == 202, started.text
+    response = roles.client("editor").get(f"/api/v1/jobs/{started.json()['job_id']}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_the_agent_plans_reads_with_tools_then_submits(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(
+        Reply(tool_calls=(tool("write_plan", "p", steps=["Read the overview", "Submit"]),)),
+        Reply(tool_calls=(tool("get_object", "o", id=warehouse["core"]["id"]),)),
+        *answer({"core": {"score": 66, "reason": "The grain is unclear."}}),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job
+    assert "write_plan ok" in job["log"] and "get_object ok" in job["log"]
+    assert "submit_ai_review ok" in job["log"]
+    assert [step["text"] for step in job["plan"]] == ["Read the overview", "Submit"]
+    [review] = listed(roles)["items"]
+    assert review["area_scores"] == {"core": {"score": 66, "reason": "The grain is unclear."}}
+
+
+def test_a_run_that_never_submits_fails(roles: RoleClients, model, warehouse, fake_llm):
+    fake_llm.script(Reply(text="Looks fine to me."))
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "failed"
+    assert listed(roles)["items"] == []
+    assert listed(roles)["last_failure_reason"] == "The AI finished without submitting a review."
+
+
+def test_a_second_submit_is_refused(roles: RoleClients, model, warehouse, fake_llm):
+    fake_llm.script(
+        submitted({"core": {"score": 70, "reason": "first"}}),
+        submitted({"core": {"score": 10, "reason": "second"}}),
+        Reply(text="Reviewed."),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded"
+    assert "submit_ai_review refused" in job["log"]
+    [review] = listed(roles)["items"]
+    assert review["area_scores"]["core"]["reason"] == "first"
+
+
+FORBIDDEN = {
+    "run_source_query",
+    "query_file",
+    "get_pii_findings",
+    "get_snapshot_diff",
+    "get_ai_review",
+    "ask_member",
+    "find_tools",
+    "start_job",
+    "evaluate_dw",
+    "generate_dw_schema",
+    "suggest_kpis",
+}
+
+
+def test_the_agent_gets_exactly_the_read_only_review_tools(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    assert {
+        "workspace_overview",
+        "get_schema",
+        "get_object",
+        "compare_objects",
+        "search_workspace",
+        "find_columns",
+        "render_diagram",
+        "list_kpis",
+        "run_validation",
+        "get_score",
+        "explain_check",
+        "get_relationships",
+        "get_profile",
+        "search_documents",
+        "list_files",
+        "read_file",
+        "describe_image",
+        "web_search",
+        "web_fetch",
+        "write_plan",
+        "update_plan",
+    } == ai_review.REVIEW_TOOLS
+    level(roles, "samples")
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+
+    assert run(roles).status_code == 202
+
+    offered = tool_names(fake_llm)
+    assert "submit_ai_review" in offered and "get_profile" in offered
+    assert offered <= ai_review.REVIEW_TOOLS | {"submit_ai_review"}
+    assert not offered & FORBIDDEN
+
+
+def test_without_shared_profiles_the_agent_may_not_read_profiles(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    level(roles, "metadata")
+    fake_llm.script(
+        Reply(tool_calls=(tool("get_profile", "g", table_ids=[warehouse["core"]["id"]]),)),
+        *answer({"core": {"score": 70, "reason": "ok"}}),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert "get_profile" not in tool_names(fake_llm)
+    assert "get_profile refused" in job["log"]
 
 
 # -- starting it -------------------------------------------------------------------------
@@ -440,7 +563,7 @@ def test_a_review_already_going_is_refused_and_listed(roles: RoleClients, model,
 def test_a_failed_run_after_the_newest_review_is_listed(
     roles: RoleClients, model, warehouse, fake_llm, clock
 ):
-    fake_llm.script(answer({"core": {"score": 80, "reason": "ok"}}))
+    fake_llm.script(*answer({"core": {"score": 80, "reason": "ok"}}))
     assert run(roles).status_code == 202
     clock.advance(timedelta(minutes=5))
     fake_llm.script(Reply(text="Sorry, I can't."))
@@ -450,27 +573,13 @@ def test_a_failed_run_after_the_newest_review_is_listed(
     page = listed(roles)
     assert len(page["items"]) == 1  # the review before it stays
     assert page["last_failure_at"] is not None
-    assert page["last_failure_reason"] == "The AI's answer was not valid JSON."
+    assert page["last_failure_reason"] == "The AI finished without submitting a review."
 
     clock.advance(timedelta(minutes=5))
-    fake_llm.script(answer({"core": {"score": 82, "reason": "ok"}}))
+    fake_llm.script(*answer({"core": {"score": 82, "reason": "ok"}}))
     assert run(roles).status_code == 202
     page = listed(roles)
     assert len(page["items"]) == 2 and page["last_failure_at"] is None
-
-
-def test_a_blank_answer_fails_the_job_with_a_short_reason(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    fake_llm.script(Reply(text="  "))
-
-    started = run(roles)
-
-    job = roles.client("editor").get(f"/api/v1/jobs/{started.json()['job_id']}").json()
-    assert job["status"] == "failed"
-    page = listed(roles)
-    assert page["items"] == []
-    assert page["last_failure_reason"] == "The AI gave no answer."
 
 
 # -- the Assistant -------------------------------------------------------------------------
@@ -489,7 +598,7 @@ def test_evaluate_dw_reports_a_review_already_going(roles: RoleClients, model, w
 def test_evaluate_dw_starts_the_job(roles: RoleClients, model, warehouse, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("evaluate_dw"),)),
-        answer({"core": {"score": 70, "reason": "ok"}}),  # the job, run inline
+        *answer({"core": {"score": 70, "reason": "ok"}}),  # the job, run inline
         Reply(text="Started."),
     )
     editor = roles.client("editor")
@@ -509,7 +618,7 @@ def test_a_viewer_is_not_offered_evaluate_dw(roles: RoleClients, model, warehous
 
 
 def test_get_ai_review_reads_the_latest_review(roles: RoleClients, model, warehouse, fake_llm):
-    fake_llm.script(answer({"core": {"score": 70, "reason": "ok"}}, finding(severity="high")))
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}, finding(severity="high")))
     assert run(roles).status_code == 202
 
     status, seen = use(roles, fake_llm, "get_ai_review")

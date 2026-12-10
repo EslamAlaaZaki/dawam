@@ -574,6 +574,34 @@ def test_get_score_tells_the_assistant_the_score_and_what_to_fix(
     assert no_dimension["severity"] == "error" and no_dimension["fix_hint"] and no_dimension["link"]
 
 
+def test_get_score_lists_passed_and_disabled_checks_of_one_layer(
+    warehouse: RoleClients,
+    model,
+    fake_llm,
+):
+    fact(warehouse)
+    disabled = warehouse.client("owner").put(
+        f"{base(warehouse)}/score/disabled-checks/fact_has_dimension_fk",
+        json={"reason": "Dimensions come later"},
+    )
+    assert disabled.status_code == 200, disabled.text
+
+    _, passed = use(warehouse, fake_llm, "get_score", status="passed", layer="core")
+    _, off = use(warehouse, fake_llm, "get_score", status="disabled")
+    _, everything = use(warehouse, fake_llm, "get_score", status="all", layer="kpis")
+
+    passed = payload(passed)
+    assert "failed_checks" not in passed and passed["passed_checks"]
+    assert {p["layer"] for p in passed["passed_checks"]} == {"core"}
+    assert all(p["title"] and p["objects"] >= 1 for p in passed["passed_checks"])
+    [listed] = payload(off)["disabled_checks"]
+    assert (listed["check"], listed["reason"]) == ("fact_has_dimension_fk", "Dimensions come later")
+    assert listed["disabled_by"] and listed["disabled_at"]
+    everything = payload(everything)
+    assert everything["failed_checks"] == [] and everything["passed_checks"] == []
+    assert everything["disabled_checks"] == []  # a fact check: not a KPI one
+
+
 def test_get_score_before_the_data_warehouse_is_set_up_is_an_error_not_a_crash(
     roles: RoleClients,
     model,

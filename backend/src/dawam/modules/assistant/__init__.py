@@ -25,7 +25,7 @@ Public interface. Other modules import only what is re-exported here:
   suggestions only, with formula SQL once the DW model exists.
 - The AI review of the whole Data Warehouse (spec §6.11): ``AssistantService.ai_review``
   (``AiReviewJobs``) starts an ``ai_review`` job (``AI_REVIEW_JOB``, one per Workspace, owners
-  and editors), one structured call to the agent model over the design's metadata, stored
+  and editors), an agent run with read-only tools that ends with ``submit_ai_review``, stored
   by the warehouse module's ``EvaluationService``; ``POST|GET
   /workspaces/{workspace_id}/data-warehouse/evaluations``.
 - ``router``: ``GET|POST /workspaces/{workspace_id}/assistant/conversations``,
