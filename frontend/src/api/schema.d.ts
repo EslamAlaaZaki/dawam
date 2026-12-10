@@ -5094,7 +5094,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Conversation
-         * @description Delete a conversation you started; it is gone for every member (soft delete). 403
+         * @description Delete a conversation you started; it is gone for every member (soft delete), and an
+         *     answer it is running is stopped. 403
          *     `not_your_conversation` for a shared conversation somebody else started, 409
          *     `workspace_archived`.
          */
