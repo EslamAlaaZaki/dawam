@@ -39,7 +39,6 @@ const WORKSPACE = {
 const EDITOR = [
   "assistant.ask",
   "dw_schema.edit",
-  "change_set.review",
   "workspace.view",
 ];
 

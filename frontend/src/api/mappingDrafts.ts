@@ -1,6 +1,6 @@
 // Mapping drafts (spec §6.9 "AI generation", story 101): Draft Core mappings, Draft Mart
 // mappings and Redraft mappings of a table run as background jobs; their output lands in
-// Mappings > Suggested, where owners and editors accept or reject each suggestion. No Change Set.
+// Mappings > Suggested, where owners and editors accept or reject each suggestion.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "./client";

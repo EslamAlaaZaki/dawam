@@ -1,5 +1,5 @@
 // DW generation (spec §6.9 "AI generation"): Generate Core layer and Generate Mart layer run as background jobs; their output lands in Model > Suggested, where
-// owners and editors accept or reject each suggestion. No Change Set.
+// owners and editors accept or reject each suggestion.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
@@ -12,7 +12,11 @@ export type DwGenerationState = components["schemas"]["DwGenerationState"];
 export type DwSuggestion = components["schemas"]["DwSuggestionOut"];
 export type SuggestedColumn = components["schemas"]["SuggestedColumn"];
 
-const ACTIVE: ReadonlySet<DwGenerationJob["status"]> = new Set(["queued", "running", "paused"]);
+const ACTIVE: ReadonlySet<DwGenerationJob["status"]> = new Set([
+  "queued",
+  "running",
+  "paused",
+]);
 const REFRESH_MS = 3_000;
 
 /** Whether the run has not ended yet. */
@@ -27,13 +31,18 @@ const suggestionsKey = (workspaceId: string, layer: ModelLayer) =>
 
 /** The Layer's newest run and why one may not start (owners and editors); refreshed while it
  * runs. */
-export function useDwGeneration(workspaceId: string, layer: ModelLayer, enabled: boolean) {
+export function useDwGeneration(
+  workspaceId: string,
+  layer: ModelLayer,
+  enabled: boolean,
+) {
   const client = useApiClient();
   return useQuery({
     queryKey: jobKey(workspaceId, layer),
     enabled,
     retry: false,
-    refetchInterval: (query) => (isGenerating(query.state.data?.job) ? REFRESH_MS : false),
+    refetchInterval: (query) =>
+      isGenerating(query.state.data?.job) ? REFRESH_MS : false,
     queryFn: async (): Promise<DwGenerationState> => {
       const { data, error, response } = await client.GET(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/generation/{layer}",
@@ -75,7 +84,11 @@ export function useStartDwGeneration(workspaceId: string, layer: ModelLayer) {
 }
 
 /** The Layer's pending suggestions, in the order they were suggested (owners and editors). */
-export function useDwSuggestions(workspaceId: string, layer: ModelLayer, enabled: boolean) {
+export function useDwSuggestions(
+  workspaceId: string,
+  layer: ModelLayer,
+  enabled: boolean,
+) {
   const client = useApiClient();
   return useQuery({
     queryKey: suggestionsKey(workspaceId, layer),
@@ -97,8 +110,11 @@ export type SkippedAction = components["schemas"]["SkippedActionOut"];
 /** The run whose skips are listed: a DW generation or a mapping job of the Layer. */
 export type SkipSource = "dw_generation" | "mapping";
 
-const skippedKey = (workspaceId: string, layer: ModelLayer, source: SkipSource) =>
-  ["workspace", workspaceId, "skipped-actions", source, layer] as const;
+const skippedKey = (
+  workspaceId: string,
+  layer: ModelLayer,
+  source: SkipSource,
+) => ["workspace", workspaceId, "skipped-actions", source, layer] as const;
 
 /** What the Layer's latest run skipped; empty once a member dismissed it (owners and
  * editors). `run` is the latest run's id or end, so a new run refetches it. */
@@ -155,7 +171,8 @@ export function useDismissSkippedActions(
         throw new ApiError(response.status, error.error);
       }
     },
-    onSuccess: () => queryClient.setQueriesData<SkippedAction[]>({ queryKey: key }, []),
+    onSuccess: () =>
+      queryClient.setQueriesData<SkippedAction[]>({ queryKey: key }, []),
     onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
   });
 }
@@ -165,9 +182,15 @@ function useRefresh(workspaceId: string) {
   const queryClient = useQueryClient();
   return () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId, "dw-suggestions"] }),
-      queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId, "dw-model"] }),
-      queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId, "dw-generation"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", workspaceId, "dw-suggestions"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", workspaceId, "dw-model"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", workspaceId, "dw-generation"],
+      }),
     ]);
 }
 
@@ -179,7 +202,11 @@ export function useAcceptDwSuggestion(workspaceId: string) {
     mutationFn: async (suggestionId: string) => {
       const { error, response } = await client.POST(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/accept",
-        { params: { path: { workspace_id: workspaceId, suggestion_id: suggestionId } } },
+        {
+          params: {
+            path: { workspace_id: workspaceId, suggestion_id: suggestionId },
+          },
+        },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
@@ -197,7 +224,11 @@ export function useRejectDwSuggestion(workspaceId: string) {
     mutationFn: async (suggestionId: string) => {
       const { data, error, response } = await client.POST(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/suggestions/{suggestion_id}/reject",
-        { params: { path: { workspace_id: workspaceId, suggestion_id: suggestionId } } },
+        {
+          params: {
+            path: { workspace_id: workspaceId, suggestion_id: suggestionId },
+          },
+        },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
