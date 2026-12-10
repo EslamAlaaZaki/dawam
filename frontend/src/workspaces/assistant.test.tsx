@@ -1411,6 +1411,48 @@ describe("answers that run in the background", () => {
     again.finish(run());
   });
 
+  it("waits longer after each drop with no event, then stops following and shows what was saved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let opened = 0;
+      const requests = renderApp(
+        backend({
+          answer: () => {
+            opened += 1;
+            return opened === 1
+              ? sse([frame("started", { run_id: RUN_ID, message_id: "m" })])
+              : sse([]); // the connection drops before any event
+          },
+        }),
+        PATH,
+      );
+      await openAssistant();
+      const streams = () => requests.filter((r) => r.path.endsWith("/stream")).length;
+
+      await ask("Long one?");
+      await waitFor(() => expect(streams()).toBe(1));
+      // The first connection brought an event, so the drops after it count from one.
+      for (const [wait, total] of [
+        [1000, 2],
+        [2000, 3],
+        [4000, 4],
+        [8000, 5],
+      ] as const) {
+        expect(streams()).toBe(total - 1);
+        await vi.advanceTimersByTimeAsync(wait - 50);
+        expect(streams()).toBe(total - 1);
+        await vi.advanceTimersByTimeAsync(100);
+        await waitFor(() => expect(streams()).toBe(total));
+      }
+      await vi.advanceTimersByTimeAsync(30000);
+
+      expect(streams()).toBe(5);
+      expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps New, switching, search results and Delete on while an answer runs", async () => {
     const live = pushed();
     const requests = renderApp(

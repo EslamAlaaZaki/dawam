@@ -427,13 +427,6 @@ export function useStreamAnswer(workspaceId: string) {
     onEvent: (event: AnswerEvent) => void,
     signal: AbortSignal,
   ): Promise<boolean> => {
-    const { response } = await client.GET(`${ROOT}/{conversation_id}/stream`, {
-      params: {
-        path: { workspace_id: workspaceId, conversation_id: conversationId },
-      },
-      parseAs: "stream",
-      signal,
-    });
     const refetch = () =>
       Promise.all([
         queryClient.invalidateQueries({
@@ -441,31 +434,44 @@ export function useStreamAnswer(workspaceId: string) {
         }),
         queryClient.invalidateQueries({ queryKey: conversationsKey(workspaceId) }),
       ]);
-    if (!response.ok || !response.body) {
-      await refetch();
-      return true;
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let finished = false;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
+    const follow = async (): Promise<boolean> => {
+      const { response } = await client.GET(`${ROOT}/{conversation_id}/stream`, {
+        params: {
+          path: { workspace_id: workspaceId, conversation_id: conversationId },
+        },
+        parseAs: "stream",
+        signal,
+      });
+      if (!response.ok || !response.body) {
+        return true;
       }
-      buffer += decoder.decode(value, { stream: true });
-      const { frames, rest } = splitFrames(buffer);
-      buffer = rest;
-      for (const frame of frames) {
-        const event = toAnswerEvent(frame);
-        if (event) {
-          finished ||= event.type === "done";
-          onEvent(event);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finished = false;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          return finished;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const { frames, rest } = splitFrames(buffer);
+        buffer = rest;
+        for (const frame of frames) {
+          const event = toAnswerEvent(frame);
+          if (event) {
+            finished ||= event.type === "done";
+            onEvent(event);
+          }
         }
       }
+    };
+    try {
+      return await follow();
+    } finally {
+      if (!signal.aborted) {
+        await refetch(); // ended or dropped: show what was saved meanwhile
+      }
     }
-    await refetch();
-    return finished;
   }, [client, queryClient, workspaceId]);
 }

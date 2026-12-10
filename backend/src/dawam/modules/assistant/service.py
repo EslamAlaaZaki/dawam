@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 import redis
 import sqlalchemy as sa
-from anyio import to_thread
+from anyio import CancelScope, to_thread
 from sqlalchemy.orm import Session, aliased
 
 from dawam.modules.auth import User
@@ -1066,7 +1066,8 @@ class AssistantService:
                             yield await to_thread.run_sync(self._saved_done, run_uuid)
                         return
         finally:
-            await reader.close()
+            with CancelScope(shield=True):  # a client that left cannot cut the close short
+                await reader.close()
 
     def _status_after_sweep(self, run_id: uuid.UUID) -> str | None:
         """The run's status once lost runs of its conversation are closed; ``None`` when it is

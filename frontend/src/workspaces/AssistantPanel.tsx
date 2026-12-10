@@ -240,8 +240,12 @@ interface Live {
   tools: ToolCall[];
 }
 
-/** How long to wait before following an answer again once its stream dropped. */
+/** How long to wait before following an answer again once its stream dropped; it doubles
+ * with each drop in a row that brought no event, up to `MAX_RECONNECT_MS`. */
 const RECONNECT_MS = 1000;
+const MAX_RECONNECT_MS = 15000;
+/** After this many drops in a row with no event, stop following; the saved state shows. */
+const MAX_DROPS = 5;
 
 const LIVE_START: Live = {
   messageId: null,
@@ -1191,6 +1195,8 @@ export function AssistantPanel({
   );
   // Bumped to follow the answer again after its stream dropped before `done`.
   const [reconnects, setReconnects] = useState(0);
+  // The drops in a row that brought no event, for the stream they belong to.
+  const drops = useRef({ key: "", count: 0 });
   const [question, setQuestion] = useState("");
   // The files picked with `@` for the message being written (their `@path` is in the text),
   // where the caret is, the list's active row, and the `@` whose list was closed with Escape.
@@ -1255,20 +1261,32 @@ export function AssistantPanel({
       return;
     }
     const key = `${selected}:${streaming}`;
+    if (drops.current.key !== key) {
+      drops.current = { key, count: 0 };
+    }
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     // A stream replays the answer from its start, so its first event starts afresh.
     let fresh = true;
     const dropped = () => {
-      if (!controller.signal.aborted) {
-        retry = setTimeout(() => setReconnects((n) => n + 1), RECONNECT_MS);
+      if (controller.signal.aborted) {
+        return;
       }
+      const count = ++drops.current.count;
+      if (count >= MAX_DROPS) {
+        // Give up: the conversation was fetched again, so it shows what was saved.
+        setSent((s) => (s?.runId === streaming ? null : s));
+        return;
+      }
+      const wait = Math.min(RECONNECT_MS * 2 ** (count - 1), MAX_RECONNECT_MS);
+      retry = setTimeout(() => setReconnects((n) => n + 1), wait);
     };
     streamAnswer(
       selected,
       (event) => {
         const restart = fresh;
         fresh = false;
+        drops.current.count = 0;
         setFollowing((f) => ({
           key,
           live: followed(!restart && f?.key === key ? f.live : LIVE_START, event),
