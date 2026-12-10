@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -482,8 +482,8 @@ def _sent(started: Started) -> SentOut:
     return SentOut(run_id=started.run_id, message_id=started.message_id)
 
 
-def _frames(events: Iterator[Event]) -> Iterator[str]:
-    for name, data in events:
+async def _frames(events: AsyncIterator[Event]) -> AsyncIterator[str]:
+    async for name, data in events:
         yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 

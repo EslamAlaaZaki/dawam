@@ -22,6 +22,7 @@ from contextvars import copy_context
 from typing import Any
 
 import redis
+import redis.asyncio
 
 logger = logging.getLogger(__name__)
 
@@ -44,16 +45,17 @@ class LiveEvents:
     """Each conversation's current answer as a Redis Stream, and running answers'
     heartbeats."""
 
-    def __init__(self, client: redis.Redis) -> None:
-        self._redis = client
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self._redis = redis.Redis.from_url(url, decode_responses=True)
 
     @classmethod
     def from_url(cls, url: str) -> LiveEvents:
-        return cls(redis.Redis.from_url(url, decode_responses=True))
+        return cls(url)
 
-    @staticmethod
-    def _events_key(conversation_id: uuid.UUID) -> str:
-        return f"{KEY_PREFIX}:events:{conversation_id}"
+    def reader(self) -> LiveReader:
+        """An async reader for one open stream, so a waiting reader holds no thread."""
+        return LiveReader(redis.asyncio.Redis.from_url(self._url, decode_responses=True))
 
     @staticmethod
     def _beat_key(run_id: uuid.UUID) -> str:
@@ -63,10 +65,10 @@ class LiveEvents:
         """Start a run's heartbeat and clear the previous run's events, before the run is
         saved: no reader may take it for a lost one."""
         self.beat(run_id)
-        self._redis.delete(self._events_key(conversation_id))
+        self._redis.delete(_events_key(conversation_id))
 
     def publish(self, conversation_id: uuid.UUID, name: str, data: dict[str, Any]) -> None:
-        key = self._events_key(conversation_id)
+        key = _events_key(conversation_id)
         payload = json.dumps(data, ensure_ascii=False, default=str)
         with self._redis.pipeline() as pipe:
             pipe.xadd(key, {"event": name, "data": payload})
@@ -75,30 +77,15 @@ class LiveEvents:
 
     def finish(self, conversation_id: uuid.UUID, run_id: uuid.UUID) -> None:
         """The run's answer is saved and ``done`` published: its events expire shortly."""
-        self._redis.expire(self._events_key(conversation_id), DONE_TTL_SECONDS)
+        self._redis.expire(_events_key(conversation_id), DONE_TTL_SECONDS)
         self._redis.delete(self._beat_key(run_id))
 
     def forget(self, conversation_id: uuid.UUID) -> None:
-        self._redis.delete(self._events_key(conversation_id))
-
-    def replay(self, conversation_id: uuid.UUID) -> tuple[list[Event], str]:
-        """Every event so far, and the id to follow from."""
-        entries = self._redis.xrange(self._events_key(conversation_id))
-        last = entries[-1][0] if entries else "0-0"
-        return [_event(fields) for _, fields in entries], last
-
-    def follow(
-        self, conversation_id: uuid.UUID, after: str, block_ms: int
-    ) -> tuple[list[Event], str]:
-        """The events after ``after``, waiting up to ``block_ms`` for one."""
-        found = self._redis.xread({self._events_key(conversation_id): after}, block=block_ms)
-        entries = found[0][1] if found else []
-        last = entries[-1][0] if entries else after
-        return [_event(fields) for _, fields in entries], last
+        self._redis.delete(_events_key(conversation_id))
 
     def text_so_far(self, conversation_id: uuid.UUID, run_id: uuid.UUID) -> str:
         """What the run had written, as its ``text`` events say."""
-        events, _ = self.replay(conversation_id)
+        events = [_event(f) for _, f in self._redis.xrange(_events_key(conversation_id))]
         return "".join(
             str(data.get("text", ""))
             for name, data in events
@@ -116,6 +103,35 @@ class LiveEvents:
         if found == len(run_ids):
             return set(run_ids)
         return {r for r in run_ids if self._redis.exists(self._beat_key(r))}
+
+
+class LiveReader:
+    """One open stream's reads of a conversation's events, on its own async connection."""
+
+    def __init__(self, client: redis.asyncio.Redis) -> None:
+        self._redis = client
+
+    async def replay(self, conversation_id: uuid.UUID) -> tuple[list[Event], str]:
+        """Every event so far, and the id to follow from."""
+        entries = await self._redis.xrange(_events_key(conversation_id))
+        last = entries[-1][0] if entries else "0-0"
+        return [_event(fields) for _, fields in entries], last
+
+    async def follow(
+        self, conversation_id: uuid.UUID, after: str, block_ms: int
+    ) -> tuple[list[Event], str]:
+        """The events after ``after``, waiting up to ``block_ms`` for one."""
+        found = await self._redis.xread({_events_key(conversation_id): after}, block=block_ms)
+        entries = found[0][1] if found else []
+        last = entries[-1][0] if entries else after
+        return [_event(fields) for _, fields in entries], last
+
+    async def close(self) -> None:
+        await self._redis.aclose()
+
+
+def _events_key(conversation_id: uuid.UUID) -> str:
+    return f"{KEY_PREFIX}:events:{conversation_id}"
 
 
 def _event(fields: dict[str, str]) -> Event:

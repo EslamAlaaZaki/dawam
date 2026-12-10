@@ -240,6 +240,9 @@ interface Live {
   tools: ToolCall[];
 }
 
+/** How long to wait before following an answer again once its stream dropped. */
+const RECONNECT_MS = 1000;
+
 const LIVE_START: Live = {
   messageId: null,
   text: "",
@@ -1186,6 +1189,8 @@ export function AssistantPanel({
   const [following, setFollowing] = useState<{ key: string; live: Live } | null>(
     null,
   );
+  // Bumped to follow the answer again after its stream dropped before `done`.
+  const [reconnects, setReconnects] = useState(0);
   const [question, setQuestion] = useState("");
   // The files picked with `@` for the message being written (their `@path` is in the text),
   // where the caret is, the list's active row, and the `@` whose list was closed with Escape.
@@ -1251,12 +1256,22 @@ export function AssistantPanel({
     }
     const key = `${selected}:${streaming}`;
     const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // A stream replays the answer from its start, so its first event starts afresh.
+    let fresh = true;
+    const dropped = () => {
+      if (!controller.signal.aborted) {
+        retry = setTimeout(() => setReconnects((n) => n + 1), RECONNECT_MS);
+      }
+    };
     streamAnswer(
       selected,
       (event) => {
+        const restart = fresh;
+        fresh = false;
         setFollowing((f) => ({
           key,
-          live: followed(f?.key === key ? f.live : LIVE_START, event),
+          live: followed(!restart && f?.key === key ? f.live : LIVE_START, event),
         }));
         // A fallback took over the agent pick: the picker follows it, and the member may
         // switch back. A light model's fallback is never one to pick.
@@ -1265,15 +1280,21 @@ export function AssistantPanel({
         }
       },
       controller.signal,
-    )
-      .catch(() => {}) // closed, or the connection dropped: the answer goes on
-      .finally(() => {
-        if (!controller.signal.aborted) {
+    ).then(
+      (over) => {
+        if (!over) {
+          dropped(); // the connection dropped mid-answer: the answer goes on, follow it again
+        } else if (!controller.signal.aborted) {
           setSent((s) => (s?.runId === streaming ? null : s));
         }
-      });
-    return () => controller.abort();
-  }, [selected, streaming, streamAnswer]);
+      },
+      dropped, // closed (aborted), or the network failed
+    );
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, [selected, streaming, streamAnswer, reconnects]);
 
   async function ask(
     conversationId: string,

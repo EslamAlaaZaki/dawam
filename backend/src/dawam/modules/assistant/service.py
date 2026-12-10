@@ -15,13 +15,14 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal
 
 import redis
 import sqlalchemy as sa
+from anyio import to_thread
 from sqlalchemy.orm import Session, aliased
 
 from dawam.modules.auth import User
@@ -467,8 +468,9 @@ def close_lost_runs(
     conversation_ids: Collection[uuid.UUID] | None = None,
 ) -> None:
     """Close each ``running`` run (of ``conversation_ids``, else every one) whose heartbeat is
-    gone, its process having died: ``failed`` with ``interrupted``, keeping the text it had
-    streamed. Safe to run from several processes at once: a run is closed once."""
+    gone, its process having died: ``failed`` with ``interrupted`` (``cancelled`` when Stop was
+    asked for), keeping the text it had streamed. Safe to run from several processes at once:
+    a run is closed once."""
     query = sa.select(RunRecord.id, RunRecord.conversation_id).where(RunRecord.status == "running")
     if conversation_ids is not None:
         if not conversation_ids:
@@ -508,10 +510,13 @@ def close_lost_runs(
                 db.flush()
                 run.answer_message_id = answer.id
                 conversation.updated_at = now
+            run.finished_at = now
+            if run.cancel_requested:  # it was being stopped: no failure to retry
+                run.status = "cancelled"
+                continue
             run.status = "failed"
             run.error_code = INTERRUPTED
             run.error_message = INTERRUPTED_MESSAGE
-            run.finished_at = now
         logger.warning("assistant run interrupted", extra={"run_id": str(run_id)})
 
 
@@ -982,17 +987,29 @@ class AssistantService:
         scope = self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
         self._roles.ensure_within_rate_limit(workspace_id, user.id)
         self._close_lost([conversation_id])
+        # Everything that can fail is read first, so a refusal leaves the failed answer as it is.
+        with Session(self._engine) as db:
+            self._load(db, user, workspace_id, conversation_id, access="post", scope=scope)
+            failed = self._failed_run(db, conversation_id)
+            files = list(
+                db.scalars(
+                    sa.select(MessageFileRecord.file_id).where(
+                        MessageFileRecord.message_id == failed.user_message_id
+                    )
+                )
+            )
+        mentioned = (
+            self._files.mentioned(user, workspace_id, files, skip_unavailable=True) if files else []
+        )
         now = self._clock()
         with Session(self._engine) as db, db.begin():
             record = self._load(
                 db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
             )
             self._ensure_idle(db, conversation_id)
-            last = self._latest_run(db, conversation_id)
-            if last is None or last.status != "failed":
-                raise ApiError(
-                    409, "nothing_to_retry", "Only an answer that failed can be asked again."
-                )
+            last = self._failed_run(db, conversation_id)
+            if last.id != failed.id:  # another tab retried it meanwhile
+                raise ApiError(409, "run_in_progress", "This answer is already being asked again.")
             message = db.get(MessageRecord, last.user_message_id)
             assert message is not None
             answer_id = last.answer_message_id
@@ -1000,60 +1017,69 @@ class AssistantService:
             db.flush()
             if answer_id is not None:
                 db.execute(sa.delete(MessageRecord).where(MessageRecord.id == answer_id))
-            files = list(
-                db.scalars(
-                    sa.select(MessageFileRecord.file_id).where(
-                        MessageFileRecord.message_id == message.id
-                    )
-                )
-            )
             context = PageContext(**message.page_context) if message.page_context else None
             run = self._new_run(db, user, workspace_id, record, message, now)
-        mentioned = (
-            self._files.mentioned(user, workspace_id, files, skip_unavailable=True) if files else []
-        )
         self._runner_for().start(run.started.run_id, lambda: self._answer(run, context, mentioned))
         return run.started
 
     def stream(
         self, user: User, workspace_id: uuid.UUID, conversation_id: uuid.UUID
-    ) -> Iterator[Event]:
+    ) -> AsyncIterator[Event]:
         """The events of the conversation's current (or last) run: every one so far, then each
         as it comes, up to ``done``. Once its events have expired, only its ``done``, from what
-        was saved. Any member who can read the conversation; 404 otherwise."""
+        was saved. Any member who can read the conversation; 404 otherwise. The events are
+        read asynchronously: an open stream waiting for the next one holds no thread."""
         self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         with Session(self._engine) as db:
             self._load(db, user, workspace_id, conversation_id)
         self._close_lost([conversation_id])
-        return self._follow(conversation_id)
-
-    def _follow(self, conversation_id: uuid.UUID) -> Iterator[Event]:
-        live = self._live_events()
         with Session(self._engine) as db:
             run = self._latest_run(db, conversation_id)
-        if run is None:
+            latest = (run.id, run.status) if run is not None else None
+        return self._follow(conversation_id, latest)
+
+    async def _follow(
+        self, conversation_id: uuid.UUID, latest: tuple[uuid.UUID, str] | None
+    ) -> AsyncIterator[Event]:
+        if latest is None:
             return
-        run_id = str(run.id)
-        events, last = live.replay(conversation_id)
-        if run.status != "running" and not any(d.get("run_id") == run_id for _, d in events):
-            yield self._saved_done(run.id)  # its events have expired
-            return
-        while True:
-            for name, data in events:
-                if data.get("run_id") != run_id:
-                    continue
-                yield name, data
-                if name == "done":
-                    return
-            events, last = live.follow(conversation_id, last, FOLLOW_BLOCK_MS)
-            if not events:  # quiet: the run may have ended without a `done` (lost, deleted)
-                self._close_lost([conversation_id])
-                with Session(self._engine) as db:
-                    status = db.scalar(sa.select(RunRecord.status).where(RunRecord.id == run.id))
-                if status != "running":
-                    if status is not None:
-                        yield self._saved_done(run.id)
-                    return
+        run_uuid, status = latest
+        run_id = str(run_uuid)
+        reader = self._live_events().reader()
+        try:
+            events, last = await reader.replay(conversation_id)
+            if status != "running" and not any(d.get("run_id") == run_id for _, d in events):
+                yield await to_thread.run_sync(self._saved_done, run_uuid)  # events expired
+                return
+            while True:
+                for name, data in events:
+                    if data.get("run_id") != run_id:
+                        continue
+                    yield name, data
+                    if name == "done":
+                        return
+                events, last = await reader.follow(conversation_id, last, FOLLOW_BLOCK_MS)
+                if not events:  # quiet: the run may have ended without a `done` (lost, deleted)
+                    status = await to_thread.run_sync(self._status_after_sweep, run_uuid)
+                    if status != "running":
+                        if status is not None:
+                            yield await to_thread.run_sync(self._saved_done, run_uuid)
+                        return
+        finally:
+            await reader.close()
+
+    def _status_after_sweep(self, run_id: uuid.UUID) -> str | None:
+        """The run's status once lost runs of its conversation are closed; ``None`` when it is
+        gone."""
+        with Session(self._engine) as db:
+            conversation_id = db.scalar(
+                sa.select(RunRecord.conversation_id).where(RunRecord.id == run_id)
+            )
+        if conversation_id is None:
+            return None
+        self._close_lost([conversation_id])
+        with Session(self._engine) as db:
+            return db.scalar(sa.select(RunRecord.status).where(RunRecord.id == run_id))
 
     def _saved_done(self, run_id: uuid.UUID) -> Event:
         """A finished run's ``done``, from what was saved."""
@@ -1129,6 +1155,16 @@ class AssistantService:
             .limit(1)
         ).first()
 
+    @classmethod
+    def _failed_run(cls, db: Session, conversation_id: uuid.UUID) -> RunRecord:
+        """The conversation's latest run when it failed; 409 ``nothing_to_retry`` otherwise."""
+        last = cls._latest_run(db, conversation_id)
+        if last is None or last.status != "failed":
+            raise ApiError(
+                409, "nothing_to_retry", "Only an answer that failed can be asked again."
+            )
+        return last
+
     @staticmethod
     def _ensure_idle(db: Session, conversation_id: uuid.UUID) -> None:
         busy = db.scalar(
@@ -1154,8 +1190,13 @@ class AssistantService:
         return self._runner
 
     def _close_lost(self, conversation_ids: Collection[uuid.UUID]) -> None:
-        if self._live is not None:
+        """Close the conversations' lost runs; with Redis down, skip it (reads keep working)."""
+        if self._live is None:
+            return
+        try:
             close_lost_runs(self._engine, self._live, self._clock, conversation_ids)
+        except redis.RedisError:
+            logger.warning("assistant lost-run check skipped: Redis is unreachable", exc_info=True)
 
     def _mentioned(
         self, user: User, workspace_id: uuid.UUID, file_ids: Sequence[uuid.UUID]

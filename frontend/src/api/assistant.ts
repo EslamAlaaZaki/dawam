@@ -416,7 +416,8 @@ export function useRetryAnswer(workspaceId: string) {
 /**
  * Follows a conversation's answer: every event so far, then each as it comes, until `done`
  * or `signal` aborts. Closing it leaves the answer running. Once it ends, the conversation
- * and the list are fetched again.
+ * and the list are fetched again. Resolves `true` when it is over for good (`done`, or the
+ * stream was refused), `false` when the connection dropped mid-answer: follow it again.
  */
 export function useStreamAnswer(workspaceId: string) {
   const client = useApiClient();
@@ -425,7 +426,7 @@ export function useStreamAnswer(workspaceId: string) {
     conversationId: string,
     onEvent: (event: AnswerEvent) => void,
     signal: AbortSignal,
-  ) => {
+  ): Promise<boolean> => {
     const { response } = await client.GET(`${ROOT}/{conversation_id}/stream`, {
       params: {
         path: { workspace_id: workspaceId, conversation_id: conversationId },
@@ -433,8 +434,16 @@ export function useStreamAnswer(workspaceId: string) {
       parseAs: "stream",
       signal,
     });
+    const refetch = () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: conversationKey(workspaceId, conversationId),
+        }),
+        queryClient.invalidateQueries({ queryKey: conversationsKey(workspaceId) }),
+      ]);
     if (!response.ok || !response.body) {
-      return;
+      await refetch();
+      return true;
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -456,13 +465,7 @@ export function useStreamAnswer(workspaceId: string) {
         }
       }
     }
-    if (finished) {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: conversationKey(workspaceId, conversationId),
-        }),
-        queryClient.invalidateQueries({ queryKey: conversationsKey(workspaceId) }),
-      ]);
-    }
+    await refetch();
+    return finished;
   }, [client, queryClient, workspaceId]);
 }

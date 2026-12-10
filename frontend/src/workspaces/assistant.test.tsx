@@ -1377,6 +1377,40 @@ describe("answers that run in the background", () => {
     );
   });
 
+  it("follows the answer again when its stream drops before the answer is done", async () => {
+    const so_far = [
+      frame("started", { run_id: RUN_ID, message_id: "m" }),
+      frame("text", { text: "Half" }),
+    ];
+    const again = pushed();
+    let opened = 0;
+    const requests = renderApp(
+      backend({
+        answer: () => {
+          opened += 1;
+          return opened === 1 ? sse(so_far) : again.response(); // the first drops: no `done`
+        },
+      }),
+      PATH,
+    );
+    await openAssistant();
+
+    await ask("Long one?");
+    await waitFor(() =>
+      expect(requests.filter((r) => r.path.endsWith("/stream"))).toHaveLength(2),
+    );
+    again.push(so_far.join("")); // the stream replays the answer from its start
+    again.push(frame("text", { text: " and the rest." }));
+
+    const reply = within(screen.getByRole("list", { name: "Conversation" })).getByRole(
+      "listitem",
+      { name: /DAWAM/ },
+    );
+    await waitFor(() => expect(reply).toHaveTextContent("Half and the rest."));
+    expect(reply).not.toHaveTextContent("HalfHalf");
+    again.finish(run());
+  });
+
   it("keeps New, switching, search results and Delete on while an answer runs", async () => {
     const live = pushed();
     const requests = renderApp(

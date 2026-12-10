@@ -15,17 +15,25 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
+import redis
 import sqlalchemy as sa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import ASSISTANT_JOB, close_lost_runs
-from dawam.modules.assistant.tables import MessageRecord, RunRecord, RunToolResultRecord
+from dawam.modules.assistant.tables import (
+    MessageFileRecord,
+    MessageRecord,
+    RunRecord,
+    RunToolResultRecord,
+)
+from dawam.modules.files import FileService
 from dawam.modules.jobs.tables import JobRecord
 from dawam.modules.llm import FakeAdapter, LlmError, Reply
 from dawam.modules.llm.gateway import AUTH
 from dawam.platform.csrf import CSRF_HEADER
+from dawam.platform.errors import ApiError
 from tests.assistant.test_chat import (  # noqa: F401 (model and settings are fixtures)
     add_kpi,
     ask,
@@ -249,8 +257,9 @@ def test_deleting_an_answering_conversation_stops_its_answer_quietly(roles, serv
 # -- interrupted -----------------------------------------------------------------------------
 
 
-def lost_run(app: FastAPI, cid: str, partial: str) -> uuid.UUID:
-    """A run left ``running`` by a process that died: no heartbeat, some text streamed."""
+def lost_run(app: FastAPI, cid: str, partial: str, *, stopping: bool = False) -> uuid.UUID:
+    """A run left ``running`` by a process that died: no heartbeat, some text streamed;
+    ``stopping`` when Stop had been asked for."""
     conversation_id = uuid.UUID(cid)
     message_id, run_id = uuid.uuid4(), uuid.uuid4()
     now = app.state.services.clock()
@@ -273,7 +282,7 @@ def lost_run(app: FastAPI, cid: str, partial: str) -> uuid.UUID:
                 conversation_id=conversation_id,
                 user_message_id=message_id,
                 status="running",
-                cancel_requested=False,
+                cancel_requested=stopping,
                 tool_calls=[],
                 input_tokens=0,
                 output_tokens=0,
@@ -317,6 +326,35 @@ def test_lost_runs_are_closed_at_startup_and_a_live_one_is_left_alone(roles, app
     assert run_row(app, str(alive_id)).status == "running"
 
 
+def test_a_lost_run_that_was_being_stopped_is_closed_as_stopped_with_no_retry(roles, app):
+    owner = roles.client("owner")
+    cid = conversation(owner, roles)
+    run_id = lost_run(app, cid, "Half", stopping=True)
+
+    detail = owner.get(f"{base(roles)}/conversations/{cid}").json()
+
+    run = detail["messages"][0]["run"]
+    assert (run["id"], run["status"], run["error_code"]) == (str(run_id), "cancelled", None)
+    assert detail["messages"][1]["content"] == "Half"
+    retried = owner.post(f"{base(roles)}/conversations/{cid}/retry")
+    assert retried.status_code == 409 and retried.json()["error"]["code"] == "nothing_to_retry"
+
+
+def test_reads_keep_working_while_redis_is_down(roles, app, monkeypatch):
+    owner = roles.client("owner")
+    cid = conversation(owner, roles)
+    run_id = lost_run(app, cid, "Half")
+
+    def down(*_: object) -> set[uuid.UUID]:
+        raise redis.ConnectionError("Redis is down")
+
+    monkeypatch.setattr(app.state.assistant_live, "alive", down)
+
+    assert owner.get(f"{base(roles)}/conversations").status_code == 200
+    assert owner.get(f"{base(roles)}/conversations/{cid}").status_code == 200
+    assert run_row(app, str(run_id)).status == "running"  # the check waits for Redis
+
+
 # -- retry -------------------------------------------------------------------------------------
 
 FAILURE = [LlmError(AUTH, "bad key")]
@@ -358,6 +396,39 @@ def test_retry_replaces_an_interrupted_answer_with_its_partial_text(roles, fake_
 
     detail = owner.get(f"{base(roles)}/conversations/{cid}").json()
     assert [m["content"] for m in detail["messages"]] == ["A long question", "Whole"]
+
+
+def test_a_retry_that_cannot_start_leaves_the_failed_answer_as_it_was(
+    roles, fake_llm, app, monkeypatch
+):
+    owner = roles.client("owner")
+    cid = conversation(owner, roles)
+    fake_llm.script(*FAILURE)
+    failed = done(ask(owner, roles, cid, "Hi"))
+    with Session(app.state.engine) as db, db.begin():
+        question = db.scalars(
+            sa.select(MessageRecord.id).where(MessageRecord.conversation_id == uuid.UUID(cid))
+        ).one()
+        db.add(
+            MessageFileRecord(
+                message_id=question,
+                file_id=uuid.uuid4(),
+                file_name="notes.md",
+                source_kind="data_warehouse",
+                source_id=uuid.uuid4(),
+                source_name="Data Warehouse",
+            )
+        )
+
+    def broken(*_: object, **__: object) -> list[object]:
+        raise ApiError(503, "storage_unavailable", "The file store cannot be reached.")
+
+    monkeypatch.setattr(FileService, "mentioned", broken)
+
+    assert owner.post(f"{base(roles)}/conversations/{cid}/retry").status_code == 503
+    detail = owner.get(f"{base(roles)}/conversations/{cid}").json()
+    assert detail["messages"][0]["run"]["id"] == failed["run_id"]
+    assert detail["messages"][0]["run"]["status"] == "failed"
 
 
 def test_retry_is_refused_after_a_completed_answer_or_with_none(roles, fake_llm):

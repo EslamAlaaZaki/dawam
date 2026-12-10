@@ -1,4 +1,4 @@
-"""A member's message keeps the page it was sent from, so Retry asks again from there (#739).
+"""A member's message keeps the page it was sent from, so Retry asks again from there.
 
 Revision ID: c2e8f4a6b593
 Revises: c4e8a2f6d913
