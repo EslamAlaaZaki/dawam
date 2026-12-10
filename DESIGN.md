@@ -160,7 +160,7 @@ Only weights 400, 500, 600. Sentence case everywhere ("Add source", not "Add Sou
 | Overview (header, stat cards, lists) | Workspace overview (root folder: header, stage progress as a stepper, Members, Deleted objects; no stat cards, they would need new data), workspaces list, KPIs |
 | Explorer (list or tree on the left, details on the right) | Schema, model |
 | Table page (header + one table) | Sources, snapshots, mappings, members, all admin lists |
-| Split view (before / after) | Change set review, snapshot diffs |
+| Split view (before / after) | Snapshot diffs |
 | Settings (form sections in cards) | Account, AI settings, admin settings |
 | Centered card | Auth pages |
 
@@ -198,7 +198,6 @@ Restyle the existing assistant where it lives today. Same features, new look.
 - Markdown rendered cleanly: headings, lists, tables
 - SQL and code in styled code blocks
 - Tool calls stay hidden, as they are today (the API sends them, but the assistant deliberately doesn't show them). Restyle only what is shown now: job cards, the can-write warning and the stop/limit hints. No reasoning block or step cards.
-- Change sets the assistant already creates are shown as a styled card linking to the existing review page
 - User and assistant messages clearly different (assistant: left with ✦ and tint; user: right, neutral)
 - Prompt input restyled as one clean box with the existing send button
 

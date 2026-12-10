@@ -61,7 +61,7 @@ The business documentation on Source Objects: table descriptions, classification
 _Avoid_: Data dictionary (the XLSX export of it), enhancements (the code's word)
 
 **Catalog suggestion**:
-The AI's suggested value for one empty field of the data catalog on one Source Object. Pending until an owner or editor accepts it (as written or edited) or rejects it; it is never a Change Set, and it expires when its Source Object leaves the latest Snapshot. An accepted one shows an AI tag until someone changes the value.
+The AI's suggested value for one empty field of the data catalog on one Source Object. Pending until an owner or editor accepts it (as written or edited) or rejects it; it expires when its Source Object leaves the latest Snapshot. An accepted one shows an AI tag until someone changes the value.
 _Avoid_: Catalog entry, AI enhancement
 
 **Database Schema**:
@@ -130,25 +130,21 @@ _Avoid_: Allowed Models (the former admin-set list it replaces), approved list
 Anything in a Workspace that a user or the AI can edit: the Source Schema's enhancements, a KPI, a DW Schema table, a Layer's table mapping, a document or file. Changes are forward-only; there is no revert.
 _Avoid_: Object, artifact, item
 
-**Change Set**:
-A group of proposed changes to Assets, shown as a diff and applied only after a user accepts some or all of it. Produced by the AI assistant; a new Snapshot lists Source changes instead, and what a change reaches downstream is applied at once, never proposed (Propagation). DW generation, mapping drafts and Auto-link are not Change Sets: they end in DW suggestions, mapping suggestions and link suggestions. KPI links are no longer produced as Change Sets.
-_Avoid_: Patch, proposal, suggestion
-
 **DW index**:
 A non-unique index of a Core or Mart table: one or more of its columns, in order, named by DAWAM (`ix_<table>_<col>...`). Only on PostgreSQL, SQL Server and Oracle. A run never removes or changes one.
 _Avoid_: Index name chosen by the user or the AI
 
 **DW suggestion**:
 One change a DW generation run proposes for the Core or Mart Layer: Add (a table, the date dimension, a column or an index), Change, Rename, Rename + Change, or Remove (with its **Also removes**). It waits in that Layer's Model > Suggested until an owner or editor accepts it (applied as the generator's) or rejects it (deleted, nothing remembered). A ⚠ marks one that overwrites a member's hand edit. A new run of the Layer replaces the pending ones. Generation is change-only: the AI sends actions for what changes, and an empty answer means "No changes suggested".
-_Avoid_: Generation Change Set, generation item
+_Avoid_: Generation item
 
 **Mapping suggestion**:
 One change a mapping draft run proposes for a Core or Mart table (a new branch with its column mappings, a mapping for an unmapped column, a table rule of integration rule and match keys, or a change to a mapping, with a ⚠ when it overwrites one a member wrote or edited), waiting in that Layer's Mappings > Suggested until an owner or editor accepts it (applied as the AI's) or rejects it (deleted, nothing remembered). A new run of the Layer replaces the waiting ones; a run of some tables replaces only theirs.
-_Avoid_: Mapping draft Change Set, draft item
+_Avoid_: Draft item
 
 **Suggested file**:
 A file the Assistant wrote (new, or replacing one of the same name), waiting in a file area's Documents > Suggested until an owner or editor accepts it (saved overwriting, no history, then indexed; Origin **AI generated**, an updated uploaded file stays **Uploaded**) or rejects it (deleted, nothing remembered). Its Action is **Added**, **Updated** or **Out of date** (only rejectable), worked out each time rows are read. A newer one for the same name in the same Source replaces the pending one. Files a member produces with a UI button save directly (Origin **Generated**).
-_Avoid_: File Change Set, file proposal
+_Avoid_: File proposal
 
 **Skipped action**:
 An action of a DW generation run, a mapping run or KPI Auto-link that DAWAM did not keep (invalid, or depending on one that is), stored with its target and reason. The AI gets up to 3 fix rounds to correct them; what stays skipped is listed in a collapsed Skipped section of the Layer's Suggested tab (Link suggestions for Auto-link) until a later run replaces it or a member dismisses it, which hides it for everyone. In a mapping run the branch is the unit of a skip; in Auto-link, the KPI.
@@ -167,11 +163,11 @@ _Avoid_: PII column (narrower), sensitive column (narrower)
 
 **Propagation**:
 Applying what a structural change (rename, type change, now nullable, delete…) reaches downstream at once, with the change itself: direct copies follow it up the chain, derived mappings are rewritten or unmapped (a kept column whose input changed is only listed as Needs review, nothing stored), and KPIs based on a deleted input become Not linked. Nothing is proposed and nothing waits for review; Activity records it. Readers are found through lineage edges.
-_Avoid_: Cascade, sync (sync means following a new Snapshot), propagation Change Set, Fix impacts (both gone)
+_Avoid_: Cascade, sync (sync means following a new Snapshot), Fix impacts (gone)
 
 **Source change**:
 One thing a Source System's latest Snapshot changed for Staging (New table, New column, Removed table, Removed column, Type changed, Now nullable, Now NOT NULL, Renamed), waiting in Staging > Mappings > Source changes until an owner or editor accepts it (applied in Staging, with what it reaches in Core, Mart and KPIs at once; a removal is confirmed first) or rejects it (kept out until the next Snapshot). A newer Snapshot replaces the waiting rows. A Removed column next to a New column of the same table, or a Removed table next to a New table of the same schema, can be marked as a rename.
-_Avoid_: Sync Change Set, drop removed, `source_removed` (on a Staging object)
+_Avoid_: Drop removed, `source_removed` (on a Staging object)
 
 **Direct copy**:
 A downstream column mapped `direct` from a column, followed up the chain Staging → Core → Mart. A delete in the UI keeps it and removes only its mapping; a source removal deletes it.

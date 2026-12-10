@@ -13,7 +13,7 @@ Today's design has strengths worth keeping whatever we adopt:
 1. **One gateway for every model call.** Budgets, internal-only, usage tracking, retries and redaction live there. Nothing new may call a provider directly, including LangChain or LangGraph integrations.
 2. **Tools run as the member, through the service layer.** Every tool call is authorized server-side. Any new orchestrator must call `BoundTools.execute`, never the services directly.
 3. **Data-sharing levels and internal-only apply to every new model call**: OCR via vision models, rerankers, summarizers and guard models included.
-4. **Humans approve writes** through Change Sets.
+4. **Humans approve writes**: the assistant only starts jobs, and what they suggest waits in a Suggested tab until a member accepts it.
 5. **Untrusted text is quoted data.** New sources (OCR text, image descriptions) are quoted too.
 
 ---
@@ -53,7 +53,7 @@ flowchart LR
         ROUTE --> MP["mapper<br/>subgraph"]
         SA & MO & MP --> REV["self-check node<br/>run_validation, get_score"]
         REV -->|"needs approval"| INT["interrupt():<br/>ask the member"]
-        REV --> FIN["summarise + submit Change Set"]
+        REV --> FIN["summarise + report"]
     end
     CK[("Postgres checkpointer")] --- LG
     LG -->|"every model call"| ADP["DawamChatModel adapter"] --> MG["MeteredGateway<br/>(unchanged)"]
@@ -211,7 +211,7 @@ flowchart TD
 | **Tool selection** | all allowed tools sent every turn | **Dynamic tool loading / tool search**: send a short list plus a `find_tools` tool; big win for small models and token cost. **Done** ([#408](https://github.com/EslamAlaaZaki/dawam/issues/408)); follow-up [#525](https://github.com/EslamAlaaZaki/dawam/issues/525): the web and plan tools are always sent when offered, `find_tools` names the hidden tools (stable per run for the prompt cache) and matches exact names and simple word forms; [#528](https://github.com/EslamAlaaZaki/dawam/issues/528): matches are ranked by IDF-weighted overlap (common words weigh little), measured on a 36-case `find_tools` retrieval set (top-1 0.871 to 0.903, top-5 0.944 to 0.944). Not done: short descriptions next to the hidden names, embedding search |
 | **Parallel tools** | calls in one turn run one after another | Run independent **read** tools concurrently (thread pool), keep writes sequential. **Done** ([#407](https://github.com/EslamAlaaZaki/dawam/issues/407)) |
 | **Ask the member** | jobs can't ask; chats just answer | An `ask_member` interrupt: the run pauses (checkpointed), the question shows in the chat, the answer resumes it. **Done** ([#402](https://github.com/EslamAlaaZaki/dawam/issues/402)) |
-| **Approvals mid-run** | approvals happen afterwards via Change Sets | Optional pre-approval for expensive actions (a long source query, a whole-layer regeneration). **Done** ([#411](https://github.com/EslamAlaaZaki/dawam/issues/411)) |
+| **Approvals mid-run** | approvals happen afterwards, row by row in the Suggested tabs | Optional pre-approval for expensive actions (a long source query, a whole-layer regeneration). **Done** ([#411](https://github.com/EslamAlaaZaki/dawam/issues/411)) |
 | **Structured final answers** | free Markdown | Use the gateway's `json_schema` support for answers the UI renders as cards (e.g. a KPI suggestion list). **Done** ([#410](https://github.com/EslamAlaaZaki/dawam/issues/410)) |
 | **Use the `light` role** | defined, unused | Conversation titles, summaries, query rewriting, routing, contextual chunk headers, classification. **Done**: titles ([#405](https://github.com/EslamAlaaZaki/dawam/issues/405)), summaries ([#354](https://github.com/EslamAlaaZaki/dawam/issues/354)), routing and classification ([#406](https://github.com/EslamAlaaZaki/dawam/issues/406)), headers ([#369](https://github.com/EslamAlaaZaki/dawam/issues/369)), rewriting ([#377](https://github.com/EslamAlaaZaki/dawam/issues/377)) |
 | **Model routing and fallback** | one model per message; retries only | Fallback chain (primary → secondary provider on `unavailable`); route by task (light for simple questions, agent for generation); per-model cost table to show cost in currency. Fallback and routing **done** ([#406](https://github.com/EslamAlaaZaki/dawam/issues/406)); fallback on any failure before the first event, within the Workspace's models, sticky per run and labelled `(fallback)` on the answer ([#550](https://github.com/EslamAlaaZaki/dawam/issues/550)); cost in currency already shipped (architecture §12.1) |
@@ -228,7 +228,7 @@ flowchart TD
     SA & DM & MP & KP --> VER{"Verify:<br/>validation + score OK?"}
     VER -->|no, retries left| SUP
     VER -->|needs a decision| ASK["ask_member interrupt"] --> SUP
-    VER -->|yes| CS["One Change Set + summary"]
+    VER -->|yes| CS["Summary; suggestions wait for review"]
 ```
 
 ---
