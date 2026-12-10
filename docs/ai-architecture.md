@@ -119,9 +119,7 @@ Module boundaries (enforced by the repo's module rules, see `modules/README.md`)
 - **Task routing** (`assistant/internal/routing.py`): a short single-line question goes to the light model when one with tool calling exists; generation goes to the agent model; a member's explicit pick always wins.
 - **Reasoning models**: a model can carry reasoning settings (a flag, token budget, show or hide) on `llm_models`. The **effort** is chosen per call: `Gateway.chat(effort=)` / `Gateway.vision(effort=)` override the model's `ReasoningSettings` for that call (no effect on non-reasoning models); `MeteredGateway.effort` carries it for a whole run so a fallback thinks at the same effort. A member picks Low / Medium / High in the chat (`effort` on `POST .../messages`, kept in `assistant_conversations.last_effort`, null = Medium); a job runs at the effort the conversation had at `start_job` (kept in its params); the light and vision models always use `low`. Each adapter sends it its provider's way (`internal/thinking.py` holds the shared rules):
   - **Anthropic:** Claude 4.6 and newer get `thinking: {type: "adaptive"}` plus `output_config.effort`; older models get `thinking: {type: "enabled", budget_tokens}`; the shape comes from the model id (an unknown id is looked up once in the Models API). `{type: "disabled"}` is never sent. **Preserved thinking:** thinking is asked for on every step; each reply's `thinking` / `redacted_thinking` blocks come back on `Done.thinking` exactly as received (with their `signature`), the loop keeps them on the assistant `Message` that made the calls, and the adapter sends them back unchanged first in that message. A signature binds to everything before it, so every thinking request carries `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` with its `anthropic-beta` header: a block whose prefix changed is dropped instead of failing. The response's `input_transformations` come back on `Done` and the loop logs each. **Guard** (`thinking.bare_tool_loop`): when the current tool loop has an assistant turn with tool calls but none of this provider's blocks (an old checkpoint, or a step a non-Anthropic fallback answered), the request goes without `thinking` (and its binding and beta); the effort stays. The same guard applies on Bedrock.
-  - **Bedrock:** Claude models get the same fields in `additionalModelRequestFields`; `reasoningContent` blocks are kept whole on `Done.thinking` and replayed only for Claude models.
-  - **Gemini:** Gemini 3 gets `thinkingConfig.thinkingLevel`; 2.5 gets `thinkingBudget`; "show" adds `includeThoughts`.
-  - **OpenAI-compatible / Azure:** `reasoning_effort`; `reasoning`/`reasoning_content` and `<think>` tags (Qwen3, DeepSeek-R1) are read as reasoning on every reply.
+  - **Bedrock, Gemini, OpenAI-compatible / Azure:** Bedrock Claude models get the Anthropic fields in `additionalModelRequestFields` (`reasoningContent` blocks kept whole on `Done.thinking`, replayed only for Claude); Gemini 3 gets `thinkingConfig.thinkingLevel`, 2.5 `thinkingBudget`, "show" adds `includeThoughts`; OpenAI-compatible and Azure get `reasoning_effort`, and `reasoning`/`reasoning_content` and `<think>` tags (Qwen3, DeepSeek-R1) are read as reasoning on every reply.
 
   Shown reasoning streams as `ReasoningDelta`; hidden reasoning is dropped at the gateway and never reaches SSE or the saved answer. `Usage.reasoning_tokens` is stored in `llm_usage`. **Detection:** "Test connection" on an agent or light model ticks "This is a reasoning model" when the provider's metadata or the probe's reply shows reasoning; it never unticks, and a temporary error stores nothing (§3.4's rule).
 - **Minimum window for `agent`:** `AGENT_MIN_CONTEXT = 32_768`. Assigning the role to a model with a known smaller window, or lowering its window below it, is 422 `context_window_too_small`; an unknown window is allowed with a warning (for Ollama "Test connection" reads `num_ctx` and warns when it is below 32K or unset).
@@ -155,50 +153,6 @@ Documents reach a model only through `DocumentAiPolicy` (files module): in produ
 
 ### 4.1 The loop, step by step
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor M as Member
-    participant UI as AssistantPanel
-    participant API as assistant/api.py
-    participant S as AssistantService
-    participant A as run_agent
-    participant G as MeteredGateway
-    participant P as Model provider
-    participant T as BoundTools
-    participant DB as Services and DB
-
-    M->>UI: types a question
-    UI->>API: POST message with page context and model pick
-    API->>S: send_message
-    S->>DB: authorize, check rate limit (429 if over), store user message, create run row
-    S-->>UI: SSE started
-    S->>A: system prompt + last 30 messages
-    loop until an answer or the tool-call cap
-        A->>A: fit_messages to the context window
-        A->>G: chat(messages, tool specs, stream)
-        G->>G: check budgets
-        G->>P: HTTPS request
-        P-->>G: streamed text and tool calls
-        G-->>A: TextDelta, ToolCallEvent, Done
-        A-->>UI: SSE text deltas
-        opt the model asked for tools
-            A->>T: execute(name, arguments)
-            T->>DB: authorize and run as the member
-            DB-->>T: result
-            T-->>A: ToolOutcome
-            A->>A: injection check, WARNING if flagged
-            A-->>UI: SSE tool event
-            A->>A: append quoted result as a tool message
-        end
-    end
-    A-->>S: Finished(status, text, calls, tokens)
-    S->>DB: save redacted answer and run
-    S-->>UI: SSE final event
-    M->>UI: Stop (optional)
-    UI->>API: stop
-    API->>DB: cancel_requested = true
-```
 
 Each iteration: stop if cancelled; offer the allowed tools (none once the cap is reached); `fit_messages` to the window (§4.3); in prompted mode append `tools_prompt` to the system message; stream `gateway.chat`; collect pending tool calls. With none, the run ends `completed` (or `tool_limit` when tools were withdrawn). Otherwise it appends the assistant message, runs the calls and appends each result as a tool message quoted with `quote_data("tool:<name>", shorten_result(...))`. A `context_overflow` before any event turns older tool results into digests and retries once (§4.3); any other `LlmError` / `ApiError` ends the run `failed`.
 
@@ -537,11 +491,11 @@ The job kinds below all run in the worker (`python -m dawam worker`, `worker.py`
 
 **Catalog suggestion jobs** (`sources/catalog_suggestion_service.py`, `CatalogSuggestionService`). `catalog_suggest` suggests descriptions, classifications and SCD hints for one Source System, one run per system at a time (409 `catalog_suggestions_running`; 409 `no_snapshot` before the first Snapshot). Started by the Data catalog tab (`POST .../systems/{id}/catalog-suggestions`) or the `suggest_catalog_entries` tool, which calls the same `start`. It returns at once with the job id; the member reviews in Source schema › Data catalog (spec §6.19). Relationships work the same way: `find_relationships` starts `infer_relationships` and the member decides each suggestion in the Relationships tab.
 
-**Auto-link jobs** (`assistant/kpi_auto_link.py`, `KpiAutoLinkJobs`). `kpi_auto_link` suggests KPI → DW column links with each KPI's Formula SQL (`POST|GET /workspaces/{id}/kpi-auto-link`, or the chat tool `start_kpi_auto_link`): 409 `kpi_auto_link_unavailable` (no Core or Mart table, or no agent model); 409 `kpi_auto_link_running` (one per Workspace). No agent loop and no tools: per batch of 20 KPIs the handler sends one `gateway.chat` with `json_schema=AUTO_LINK_SCHEMA` (`assistant/internal/structured.py`, parsed by `parse_auto_link`) whose task quotes the KPIs, the DW Schema's Core and Mart columns and the target platform; `AUTO_LINK_PROMPT` asks to keep what the KPI has unless wrong, incomplete or the model changed. `KpiLinkSuggestionService.store` (`kpis/link_suggestions.py`) validates each answer with `check_links` and its `formula_sql` with `validate_formula` plus a whole-word check that it names every linked column (`_sql_problem`), else the SQL is dropped and the KPI skipped with the reason (so it goes back in the fix rounds). The answer-to-suggestion rules are in spec §6.13.
+**Auto-link jobs** (`assistant/kpi_auto_link.py`, `KpiAutoLinkJobs`). `kpi_auto_link` suggests KPI → DW column links with each KPI's Formula SQL (`POST|GET /workspaces/{id}/kpi-auto-link`, or the chat tool `start_kpi_auto_link`): 409 `kpi_auto_link_unavailable` (no Core or Mart table, or no agent model); 409 `kpi_auto_link_running` (one per Workspace). No agent loop and no tools: per batch of 20 KPIs the handler sends one `gateway.chat` with `json_schema=AUTO_LINK_SCHEMA` (`assistant/internal/structured.py`, parsed by `parse_auto_link`) whose task quotes the KPIs, the DW Schema's Core and Mart columns and the target platform; `AUTO_LINK_PROMPT` asks to keep what the KPI has unless wrong, incomplete or the model changed. `KpiLinkSuggestionService.store` (`kpis/link_suggestions.py`) validates each answer with `check_links` and its `formula_sql` with `validate_formula` plus a whole-word check that it names every linked column (`_sql_problem`), else the SQL is dropped and the KPI skipped with the reason (so it goes back in the fix rounds). An answer with columns and no `formula_sql` is skipped the same way (`NO_SQL`); SQL equal to the KPI's own (`same_sql`: ignoring spaces and case) is no change. After the fix rounds each KPI still without usable SQL gets a row (`without_sql`, `_after_fixes`, N up to 2). Rows live in `kpi_link_suggestions` (one per KPI; `formula_sql`, `kpi_formula_sql`, a `schema_version` fingerprint re-checked on read for **Out of date**; `sql_fix_needed` → `needs_sql_fix` for Accept all); nothing is remembered between runs. Skipped KPIs are stored with `SkippedActionService.replace` (source `auto_link`, Layer `kpi`; a run for `all` replaces the list, any other run only its KPIs' entries via `replace_objects`). The result is `{linked, cannot_compute, skipped, unchanged}`; accepting goes through `KpiService.set_links`, the same save as `PUT /links`. Usage is recorded under `kpi_suggestions`. **Measures stay:** `KpiLinkSuggestionService.targets` reports KPIs linking a measure (`AutoLinkTargets.measures`), passed to `store` as `kpi_measures`; a measure-less answer is skipped with `DROPS_MEASURES` and goes back in the fix rounds. The answer-to-suggestion rules are in spec §6.13.
 
-**AI PII detection** (`pii_ai_detect`, `sources/pii_ai_service.py`). Not an agent loop: **Detect PII** queues it beside the value scan (`pii_scan`), independent of it (without a Connection only the AI job is queued). It runs on the Workspace's default **agent** model through `RoleService.gateway_for_role` (metered, budgeted, traced, with fallbacks) and is skipped with a log line, succeeding with no finding, when there is none. The prompt carries **metadata only** inside `<data>` tags (chosen tables' schema, names, types, nullability, keys, comments, descriptions, tags, existing findings, the rule catalogue); never defaults, sampled rows or profile statistics. Each column gets a short ref (`c1`, `c2`, …) the model answers with. **One tool**, `search_documents` (at most 8 calls, 5 passages each, as the starting member), is offered only when the Workspace has indexed Documents **and** shares them, through the `PiiDocumentSearch` port the composition root fills (`wiring.PiiDocuments`, since `files` imports `sources`). Where no tools are offered, or once spent, the request carries a JSON schema (`{"findings": [{column, rule, confidence, evidence}]}`) when the model supports it. The server keeps only known refs and rules of the Workspace's rule set, takes the category from the rule, clamps and floors confidence and redacts the evidence (spec §6.12).
+**AI PII detection** (`pii_ai_detect`, `sources/pii_ai_service.py`). Not an agent loop: **Detect PII** queues it beside the value scan (`pii_scan`), independent of it (without a Connection only the AI job is queued). It runs on the Workspace's default **agent** model through `RoleService.gateway_for_role` (metered, budgeted, traced, with fallbacks) and is skipped with a log line, succeeding with no finding, when there is none. The prompt carries **metadata only** inside `<data>` tags (chosen tables' schema, names, types, nullability, keys, comments, descriptions, tags, existing findings, the rule catalogue); never defaults, sampled rows or profile statistics. Each column gets a short ref (`c1`, `c2`, …) the model answers with. **One tool**, `search_documents` (at most 8 calls, 5 passages each, as the starting member), is offered only when the Workspace has indexed Documents **and** shares them, through the `PiiDocumentSearch` port the composition root fills (`wiring.PiiDocuments`, since `files` imports `sources`). Where no tools are offered, or once spent, the request carries a JSON schema (`{"findings": [{column, rule, confidence, evidence}]}`) when the model supports it. The server keeps only known refs and rules of the Workspace's rule set, takes the category from the rule, clamps and floors confidence and redacts the evidence (`redact_text`, then cut to 500 characters), keeping one finding per column and rule. Findings are written as `source = 'ai'` rows (`pii_findings` is unique per column, rule and source) with the value scan's update rule and the reopen rule (`internal.pii.upsert_finding`). The job log holds counts only ("Reviewed 3 tables, 41 columns; 2 new findings, 9 updated, 3 dropped"). Rules: spec §6.12.
 
-**AI relationship guessing** (inside `infer_relationships`). Not a job of its own: **Find relationships** runs one `infer_relationships` job (`sources/relationship_service.py`) that guesses, unions, counts and saves; the AI guess (`sources/relationship_ai.py`, `RelationshipGuesser`) is the second guesser beside the rules. Same gateway as PII detection. The prompt carries **metadata only** in `<data>` tags, in batches of up to 10 whole tables with every other table's columns in short; profile statistics only when shared (never for a protected column); `search_documents` (at most 4 calls per batch, through the same port) only when documents are shared and indexed. No data value and nothing from the count queries is ever sent. The model answers `{"relationships": [{child, parent, confidence, reason}]}` with columns named `schema.table.column`; the server keeps pairs of two known, different columns, clamps confidence, drops anything under the threshold and redacts the reason (`redact_text`, 300 characters). If the AI fails the job logs why and goes on with the rules' pairs.
+**AI relationship guessing** (inside `infer_relationships`). Not a job of its own: **Find relationships** runs one `infer_relationships` job (`sources/relationship_service.py`) that guesses, unions, counts and saves; the AI guess (`sources/relationship_ai.py`, `RelationshipGuesser`) is the second guesser beside the rules. Same gateway as PII detection. The prompt carries **metadata only** in `<data>` tags, in batches of up to 10 whole tables with every other table's columns in short; profile statistics only when shared (never for a protected column); `search_documents` (at most 4 calls per batch, through the same port) only when documents are shared and indexed. No data value and nothing from the count queries is ever sent. The model answers `{"relationships": [{child, parent, confidence, reason}]}` with columns named `schema.table.column`; the server keeps pairs of two known, different columns, clamps confidence, drops anything under the threshold and redacts the reason (`redact_text`, 300 characters). If the AI fails the job logs why and goes on with the rules' pairs; a later batch that fails keeps the earlier batches' guesses. The pure rules in `sources/internal/inference.py` then union both guessers' pairs, count each on the source (one sqlglot-built counts-only query, 45 s timeout, live Connection only) and compute the confidence; a pair found only by the AI is saved with `origin = ai` (formulas: spec §6.6).
 
 **`assistant_task` jobs.**
 
@@ -556,43 +510,6 @@ The job kinds below all run in the worker (`python -m dawam worker`, `worker.py`
 - **Supervisor mode** (ADR 0009): with `DAWAM_ASSISTANT_JOB_SUPERVISOR` on (default **off**), the job runs as a supervisor on the unchanged `run_agent` with `delegate`, `write_plan`/`update_plan`, `ask_member`, `run_validation`/`get_score`. `delegate` runs a nested `run_agent` for a specialist (source analyst, DW modeler, mapper, KPI analyst) with only its own tools and context. Every specialist call still goes through `BoundTools.execute`; one tool-call cap is shared across levels, the same metered gateway enforces budgets and specialist tokens roll into the job totals. The checkpoint stores the in-progress specialist, so a resume continues mid-specialist. A job keeps the mode it started in. Off until an eval shows it beats the single agent.
 - On success the summary is posted back into the conversation; on failure or cancellation the conversation is told why.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor M as Member
-    participant C as Chat run
-    participant Q as jobs table
-    participant W as Worker
-    participant A as run_agent (job mode)
-
-    M->>C: "Explore every table of the CRM"
-    C->>Q: start_job(task), queued as assistant_task
-    C-->>M: "Started a job"
-    W->>Q: claim highest priority, then oldest, FOR UPDATE SKIP LOCKED
-    W->>W: member still active and allowed?
-    W->>A: SYSTEM_PROMPT + JOB_PROMPT, cap 150 (resume: checkpoint)
-    A->>A: write_plan (saved in jobs.plan)
-    loop until the answer
-        A->>A: tool calls: leading read tools in parallel, writes one by one
-        A-->>Q: save checkpoint, job log and progress
-        opt ask_member, or an expensive call needs approval
-            A-->>Q: status paused, question shown to the member
-            M->>Q: POST /jobs/{id}/answer
-            Q->>W: queued again, resumes from the checkpoint
-        end
-        opt worker died
-            Q->>W: fail_lost requeues (up to 3 attempts), resume
-        end
-    end
-    A->>A: validation baseline after a write
-    alt completed
-        A-->>W: Finished: completed
-        W->>C: post the summary into the conversation
-    else failed or cancelled
-        W->>C: post why, nothing started
-    end
-    M->>M: review the suggestions it started, accept or reject
-```
 
 ---
 
