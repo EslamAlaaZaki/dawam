@@ -169,8 +169,13 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
                 "startup failed: DAWAM is not configured correctly", extra={"problem": str(exc)}
             )
             raise
-        # Answers that were running when a process died are closed as interrupted.
-        close_lost_runs(engine, assistant_live, services.clock)
+        # Answers that were running when a process died are closed as interrupted. Best effort:
+        # every list, read and send runs the same check, so a database that is not reachable or
+        # not migrated yet (or Redis being down) must not stop the app from starting.
+        try:
+            close_lost_runs(engine, assistant_live, services.clock)
+        except Exception:
+            logger.warning("startup: could not close lost assistant answers", exc_info=True)
         yield
         assistant_runner.wait(ANSWER_SHUTDOWN_SECONDS)
         uninstall_score_recalculation(engine)
