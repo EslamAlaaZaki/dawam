@@ -7,6 +7,7 @@ inline."""
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import timedelta
 
 from dawam.modules.assistant import AI_REVIEW_JOB, ai_review
@@ -69,6 +70,12 @@ def listed(roles: RoleClients, role="viewer") -> dict:
     response = roles.client(role).get(f"{dw(roles)}/evaluations")
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def version(roles: RoleClients, table_id: str) -> int:
+    response = roles.client("viewer").get(f"{dw(roles)}/tables/{table_id}")
+    assert response.status_code == 200, response.text
+    return response.json()["version"]
 
 
 def code(response) -> str:
@@ -232,7 +239,7 @@ def test_kpis_are_shown_with_their_definition_formula_sql_and_linked_measures(
         definition="Asked for by jane.doe@example.com.",
         formula_text="sum of amount",
         formula_sql="SELECT SUM(amount) FROM fact_loan WHERE 'jane.doe@example.com' <> ''",
-        unit="SAR",
+        unit="SAR per jane.doe@example.com",
     )
     linked = put_links(roles, total, [warehouse["amount"]["id"]])
     assert linked.status_code == 200, linked.text
@@ -247,7 +254,7 @@ def test_kpis_are_shown_with_their_definition_formula_sql_and_linked_measures(
     assert kpis["Total loans"]["formula_sql"] == (
         "SELECT SUM(amount) FROM fact_loan WHERE '[redacted: email]' <> ''"
     )
-    assert kpis["Total loans"]["unit"] == "SAR"
+    assert kpis["Total loans"]["unit"] == "SAR per [redacted: email]"
     assert kpis["Total loans"]["linked_measures"] == ["core.fact_loan.amount"]
     assert kpis["Total loans"]["not_computable"] is None
     assert kpis["Margin"]["not_computable"] == "not_in_sources"
@@ -287,6 +294,16 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
             roles, branched["mart"]["id"], name
         )
     two_branches(roles, branched)
+    ruled = roles.client("editor").patch(
+        mapping_path(roles, branched["mart"]["id"]),
+        json={"version": 0, "integration_rule": "Ask ops@example.com which wins"},
+    )
+    assert ruled.status_code == 200, ruled.text
+    regrained = roles.client("editor").patch(
+        f"{dw(roles)}/tables/{core}",
+        json={"grain": "One row per loan, ask ops@example.com", "version": version(roles, core)},
+    )
+    assert regrained.status_code == 200, regrained.text
     fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
 
     assert run(roles).status_code == 202
@@ -313,6 +330,9 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
     assert "system" not in key and "pii" not in key
     assert tables["mart_loan"]["mapping"]["reads"] == ["fact_loan"]
     assert tables["mart_loan"]["mapping"]["columns"]["amount_m"] == "direct"
+    assert fact["grain"] == "One row per loan, ask [redacted: email]"
+    rule = tables["dim_customer"]["mapping"]["integration_rule"]
+    assert rule == "Ask [redacted: email] which wins"
     branches = tables["dim_customer"]["mapping"]["branches"]
     assert [(b["name"], b["reads"]) for b in branches] == [
         ("CRM", ["crm_customer"]),
@@ -360,6 +380,101 @@ def test_a_payload_too_large_drops_mapping_detail_then_descriptions(
         assert "columns" not in shown_table.get("mapping", {})
     [review] = listed(roles)["items"]
     assert review["truncated"] is True
+
+
+def test_a_payload_still_too_large_shows_the_largest_tables_as_outlines(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(ai_review, "MAX_PAYLOAD_BYTES", 10)
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+
+    job = job_of(roles, run(roles))
+
+    tables = [t for layer in shown(fake_llm)["layers"].values() for t in layer]
+    assert tables and all("columns" not in t for t in tables)
+    fact = next(t for t in tables if t["name"] == "fact_loan")
+    assert set(fact) == {"id", "name", "kind", "grain", "column_count"}
+    assert fact["column_count"] >= 2
+    assert "without their columns" in job["log"] and "over 10" in job["log"]
+
+
+def test_a_run_at_the_tool_cap_can_still_submit(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(ai_review, "MAX_TOOL_CALLS", 2)
+    read = Reply(tool_calls=(tool("get_object", "o", id=warehouse["core"]["id"]),))
+    fake_llm.script(read, read, *answer({"core": {"score": 61, "reason": "ok"}}))
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    assert job["log"].count("get_object ok") == 2 and "submit_ai_review ok" in job["log"]
+    assert "submit_ai_review" in tool_names(fake_llm, 2)  # offered after the cap
+    assert tool_names(fake_llm, 2) == {"submit_ai_review"}
+    [review] = listed(roles)["items"]
+    assert review["area_scores"]["core"]["score"] == 61
+
+
+def test_an_empty_submit_is_refused_and_may_be_sent_again(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(
+        submitted({"gold": {"score": 70, "reason": "no such area"}}),
+        *answer({"core": {"score": 72, "reason": "ok"}}),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded"
+    assert "submit_ai_review error: empty_review" in job["log"]
+    [review] = listed(roles)["items"]
+    assert review["area_scores"] == {"core": {"score": 72, "reason": "ok"}}
+
+
+def test_an_unexpected_error_saving_fails_the_job_with_a_short_reason(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    def broken(*args, **kwargs):
+        raise RuntimeError("connection reset by peer at 10.0.0.1")
+
+    monkeypatch.setattr(evaluation_service.EvaluationService, "store", broken)
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "failed"
+    assert listed(roles)["last_failure_reason"] == "The review could not be saved."
+
+
+def test_a_resumed_job_that_already_stored_its_review_never_stores_another(
+    roles: RoleClients, model, warehouse, fake_llm, app
+):
+    from types import SimpleNamespace
+
+    from dawam.modules.assistant.api import assistant_service
+
+    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    started = run(roles)
+    job_id = started.json()["job_id"]
+    calls = len(fake_llm.calls)
+    log: list[str] = []
+    results: list[dict] = []
+    ctx = SimpleNamespace(
+        job_id=uuid.UUID(job_id),
+        checkpoint=None,
+        cancelled=False,
+        log=log.append,
+        progress=lambda value: None,
+        save_checkpoint=lambda state: None,
+        set_result=results.append,
+    )
+    params = {"workspace_id": str(roles.workspace_id), "user_id": str(roles.user("editor").id)}
+
+    assistant_service(SimpleNamespace(app=app)).ai_review().run(params, ctx)
+
+    assert len(fake_llm.calls) == calls  # the model is not asked again
+    [review] = listed(roles)["items"]
+    assert results == [{"review_id": review["id"], "findings": 0}]
 
 
 def test_the_ai_score_is_the_floor_of_the_scored_areas_average():
@@ -618,7 +733,12 @@ def test_a_viewer_is_not_offered_evaluate_dw(roles: RoleClients, model, warehous
     assert status == "refused"
 
 
-def test_get_kpi_coverage_gives_each_kpis_state(roles: RoleClients, model, warehouse, fake_llm):
+def test_get_kpi_coverage_gives_each_kpis_state(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    from dawam.modules.assistant.internal import tools as assistant_tools
+
+    monkeypatch.setattr(assistant_tools, "MAX_PAGE_SIZE", 1)  # names from every page
     linked = created(roles, name="Total loans")
     assert put_links(roles, linked, [warehouse["amount"]["id"]]).status_code == 200
     margin = created(roles, name="Margin")

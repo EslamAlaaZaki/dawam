@@ -195,7 +195,7 @@ def _column(
             "references": names.get(references) if references else None,
             "additivity": column.additivity,
             "scd_type_override": column.scd_type_override,
-            "role_name": column.role_name,
+            "role_name": redact_text(column.role_name) if column.role_name else None,
             "description": redact_text(column.description),
             "semantic_type": column.semantic_type,
             # Whether it holds PII, never the handling note's text.
@@ -222,7 +222,9 @@ def _mapping(view: TableMappingView) -> dict[str, Any]:
     filled. Never an expression: the SQL may quote a value."""
     if view.branches:
         return {
-            "integration_rule": view.integration_rule,
+            "integration_rule": redact_text(view.integration_rule)
+            if view.integration_rule
+            else None,
             "branches": [
                 {"name": b.name, "reads": _reads(b.columns), "columns": _filled(b.columns)}
                 for b in view.branches
@@ -286,7 +288,7 @@ class EvaluationService:
                 "name": table.name,
                 "kind": table.kind,
                 "fact_type": table.fact_type,
-                "grain": table.grain,
+                "grain": redact_text(table.grain) if table.grain else None,
                 "scd_type": table.scd_type,
                 "is_conformed": table.is_conformed,
                 "is_aggregate": table.is_aggregate,
@@ -324,6 +326,17 @@ class EvaluationService:
         if kpis_read:
             scorable.add("kpis")
         tables = {s.id: f"{s.layer}.{s.name}" for s in summaries}
+        area_scores = _area_scores(answer.get("area_scores"), scorable)
+        findings = _findings(answer.get("findings"), tables)
+        if scorable and not area_scores and not findings:
+            raise ApiError(
+                422,
+                "empty_review",
+                "The review has no valid area score and no valid finding, so it was not "
+                f"saved. Score each area with tables ({', '.join(sorted(scorable))}) as an "
+                "integer from 0 to 100 with a reason; each finding needs a title, a detail, a "
+                "severity (high, medium or low) and one of those areas.",
+            )
         with Session(self._engine) as db, db.begin():
             warehouse_id = self._warehouse_id(db, workspace_id)
             if warehouse_id is None:
@@ -331,8 +344,8 @@ class EvaluationService:
             record = AiEvaluationRecord(
                 id=uuid.uuid4(),
                 data_warehouse_id=warehouse_id,
-                area_scores=_area_scores(answer.get("area_scores"), scorable),
-                findings=_findings(answer.get("findings"), tables),
+                area_scores=area_scores,
+                findings=findings,
                 tables_read=tables_read,
                 kpis_read=kpis_read,
                 truncated=truncated,
@@ -375,6 +388,23 @@ class EvaluationService:
             if record is None or record.data_warehouse_id != self._warehouse_id(db, workspace_id):
                 raise ApiError(404, "not_found", "AI review not found.")
             return _view(record)
+
+    def by_job(self, workspace_id: uuid.UUID, job_id: uuid.UUID) -> AiEvaluation | None:
+        """The review the ``ai_review`` job ``job_id`` stored, if it stored one (its handler
+        asks, so a resumed job never stores a second). Authorizes nothing: the job has."""
+        with Session(self._engine) as db:
+            record = db.scalars(
+                sa.select(AiEvaluationRecord)
+                .join(
+                    DataWarehouseRecord,
+                    DataWarehouseRecord.id == AiEvaluationRecord.data_warehouse_id,
+                )
+                .where(
+                    DataWarehouseRecord.workspace_id == workspace_id,
+                    AiEvaluationRecord.job_id == job_id,
+                )
+            ).first()
+            return _view(record) if record is not None else None
 
     @staticmethod
     def _warehouse_id(db: Session, workspace_id: uuid.UUID) -> uuid.UUID | None:

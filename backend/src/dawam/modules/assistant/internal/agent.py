@@ -332,9 +332,10 @@ def _verification_line(validation: dict[str, Any] | None, score: dict[str, Any] 
     return "Verification: " + " ".join(parts)
 
 
-def _counted(calls: Sequence[ToolCallRecord]) -> int:
-    """The calls that count against the tool-call cap (not the loop's own checks)."""
-    return sum(1 for c in calls if not c.id.startswith(VERIFY_PREFIX))
+def _counted(calls: Sequence[ToolCallRecord], exempt: Collection[str] = ()) -> int:
+    """The calls that count against the tool-call cap (not the loop's own checks, nor the
+    ``exempt`` tools)."""
+    return sum(1 for c in calls if not c.id.startswith(VERIFY_PREFIX) and c.name not in exempt)
 
 
 class ChatGateway(Protocol):
@@ -763,6 +764,7 @@ def run_agent(
     member_answer: str | None = None,
     verify: Verify | None = None,
     history_results: Sequence[tuple[Message, Message]] = (),
+    exempt: Collection[str] = (),
 ) -> Iterator[AgentEvent]:
     """Run the conversation ``history`` (ending with the member's message) to an answer.
 
@@ -786,7 +788,10 @@ def run_agent(
 
     A call to ``ask_member`` (a job's tool) ends the run with ``Asked`` once its checkpoint is
     saved; resumed with the member's ``member_answer``, the call returns it as its result (quoted as
-    data, like any tool result). At most one question is asked per model step."""
+    data, like any tool result). At most one question is asked per model step.
+
+    ``exempt`` tools (a job's final submit) never count toward ``max_tool_calls`` and stay
+    offered once the cap is reached, so a run that spent its calls can still finish."""
     run = _Run()
     capabilities = gateway.capabilities()
     window = capabilities.context_window
@@ -963,7 +968,9 @@ def run_agent(
         while True:
             if pending:  # the calls of the last model step (left over when resuming)
                 executed = sum(
-                    1 for c in run.calls if c.status != "skipped" and c.id[:7] != VERIFY_PREFIX
+                    1
+                    for c in run.calls
+                    if c.status != "skipped" and c.id[:7] != VERIFY_PREFIX and c.name not in exempt
                 )
                 is_read = getattr(tools, "is_read", None)
                 approval = getattr(tools, "approval", None)
@@ -997,7 +1004,7 @@ def run_agent(
                         save()  # once the whole batch has finished
                         continue
                     call = pending[0]
-                    if executed >= max_tool_calls:
+                    if executed >= max_tool_calls and call.name not in exempt:
                         limit_hit = True
                         outcome, duration = ToolOutcome(LIMIT_MESSAGE, "skipped"), 0
                     elif _failed_twice(call, run.calls, is_read):  # not run; counts toward the cap
@@ -1039,7 +1046,7 @@ def run_agent(
                                 outcome = tools.execute(call.name, call.arguments)
                             span.result(outcome.status, outcome.content)
                         duration = round((timer() - started) * 1000)
-                        executed += 1
+                        executed += call.name not in exempt
                     yield from finish_call(call, outcome, duration, max_tool_calls - executed)
                     save()
             if is_cancelled():
@@ -1047,12 +1054,12 @@ def run_agent(
                 return
             if getattr(gateway, "model_id", None) != serving:
                 adopt()  # handed over outside this loop
-            under_cap = _counted(run.calls) < max_tool_calls
+            under_cap = _counted(run.calls, exempt) < max_tool_calls
             if searching:
                 visible = [s for s in all_specs if s.name in loaded] + [finder]
             else:
                 visible = all_specs
-            offered = visible if under_cap else ()
+            offered = visible if under_cap else [s for s in visible if s.name in exempt]
             answer: list[str] = []
             finish: str | None = None
             thinking: tuple[dict[str, Any], ...] = ()
@@ -1186,7 +1193,7 @@ def run_agent(
                 empty_retried = True
                 continue
             empty_retried = False
-            if not under_cap and _written_tool_call("".join(answer)):
+            if not under_cap and not offered and _written_tool_call("".join(answer)):
                 # Tools withdrawn at the cap, yet the model wrote a call as text: never the
                 # answer. Asked once for a plain one; a second time, a fixed message instead.
                 del run.text[streamed:]  # what streamed is replaced by the saved answer

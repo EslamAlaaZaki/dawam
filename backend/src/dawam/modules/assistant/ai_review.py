@@ -20,6 +20,7 @@ resumes there. One review runs per Workspace at a time.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -43,6 +44,8 @@ from dawam.platform.pii_validators import redact_json, redact_text
 from .internal.agent import Checkpoint, Finished, ToolFinished, ToolOutcome, call_line, run_agent
 from .internal.prompt import SYSTEM_PROMPT, quote_data, today_line
 from .internal.tools import ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 AI_REVIEW_JOB = "ai_review"
 JOB_TITLE = "AI review: Data Warehouse"
@@ -110,15 +113,16 @@ ALL) reads and how each column is filled: direct, expression, constant, lookup, 
 not_in_branch, system or unmapped. The KPIs come with definition, formula text, Formula \
 SQL, unit, aggregation, `linked_measures` (layer.table.column) and the not-computable \
 reason when marked. A field that is not set is left out. With `truncated`, you see part \
-of it: what the overview leaves out is not missing from the warehouse.
+of it: what the overview leaves out is not missing from the warehouse. A table shown with \
+`column_count` instead of its columns is read in full with get_object.
 - Before you claim something is missing (a system column, a Formula SQL, a mapping), check \
 it with a tool.
 - `failed_checks` are what the rule-based Checks already report: never repeat them. Judge \
 what rules can't: ambiguous grain, dimensions that need SCD type 2, missing conformed \
 dimensions, KPIs the model can't compute, tables that duplicate each other, and anything \
 else an architect would flag.
-- Write a short plan first (write_plan), and keep it up to date. You have about \
-{cap} tool calls.
+- Write a short plan first (write_plan), and keep it up to date. You have {cap} tool \
+calls for reading; submit_ai_review does not count and stays available after them.
 - Then call submit_ai_review once: a score out of 100 (an integer) with one short reason \
 per area (`kpis`, `staging`, `core`, `mart`; leave out an area with no tables, or for \
 `kpis` no KPIs) and your findings, the most important first. Each finding has a short \
@@ -215,8 +219,11 @@ class ReviewTools:
             )
         try:
             stored = self._store(arguments)
-        except ApiError as exc:
+        except ApiError as exc:  # an empty or invalid review: the model may send it again
             return ToolOutcome(f"{exc.code}: {exc.message}", "error")
+        except Exception:
+            logger.exception("the AI review could not be saved")
+            raise AiReviewError("The review could not be saved.") from None
         self.review_id = stored.id
         result = {
             "status": "submitted",
@@ -246,7 +253,7 @@ class AiReviewJobs:
         ai: WorkspaceAiService | None = None,
         tools: ToolRegistry | None = None,
         timer: Callable[[], float] = time.monotonic,
-        max_tool_calls: int = MAX_TOOL_CALLS,
+        max_tool_calls: int | None = None,
     ) -> None:
         """``ai`` and ``tools``: the Workspace's AI privacy policy and the assistant's
         registry, needed only to run a job."""
@@ -261,7 +268,7 @@ class AiReviewJobs:
         self._ai = ai
         self._tools = tools
         self._timer = timer
-        self._cap = max_tool_calls
+        self._cap = max_tool_calls  # ``None``: ``MAX_TOOL_CALLS``
 
     def _has_model(self, workspace_id: uuid.UUID) -> bool:
         try:
@@ -347,8 +354,9 @@ class AiReviewJobs:
         if user is None or not user.is_active:
             raise AiReviewError("The member who started this review can no longer sign in.")
         saved = ctx.checkpoint
-        if saved and saved.get("review_id"):  # submitted before the worker died
-            self._finish(ctx, uuid.UUID(str(saved["review_id"])), user, workspace_id)
+        stored_before = self._evaluations.by_job(workspace_id, ctx.job_id)
+        if stored_before is not None:  # submitted before the worker died: never twice
+            self._finish(ctx, stored_before)
             return
         resume = Checkpoint.from_json(saved.get("run") or {}) if saved else None
         try:
@@ -381,12 +389,12 @@ class AiReviewJobs:
                     "plan": redact_json(bound.saved_plan()),
                     "models": redact_json(gateway.run_state()),
                     "counts": counts,
-                    "review_id": str(tools.review_id) if tools.review_id else None,
                 }
             )
 
         def store(answer: dict[str, Any]) -> AiEvaluation:
-            stored = self._evaluations.store(
+            found = self._evaluations.by_job(workspace_id, ctx.job_id)
+            stored = found or self._evaluations.store(
                 user, workspace_id, answer, job_id=ctx.job_id, **counts
             )
             tools.review_id = stored.id
@@ -398,7 +406,7 @@ class AiReviewJobs:
             write()
 
         tools = ReviewTools(bound, store)
-        cap = self._cap
+        cap = self._cap or MAX_TOOL_CALLS
         calls = len(resume.calls) if resume else 0
         finished = Finished("completed", "", [], 0, 0)
         try:
@@ -413,6 +421,7 @@ class AiReviewJobs:
                 delta_poll_seconds=STOP_POLL_SECONDS,
                 checkpoint=save,
                 resume=resume,
+                exempt=(SUBMIT,),
             ):
                 if isinstance(event, ToolFinished):
                     calls += 1
@@ -424,7 +433,9 @@ class AiReviewJobs:
         except ApiError as exc:  # a spent budget, an external model in an internal Workspace
             finished = Finished("failed", "", [], 0, 0, exc.code, exc.message)
         if tools.review_id is not None:  # saved: what the model did after does not matter
-            self._finish(ctx, tools.review_id, user, workspace_id)
+            stored = self._evaluations.get(user, workspace_id, tools.review_id)
+            assert stored is not None  # an id that was just stored
+            self._finish(ctx, stored)
             return
         if finished.status == "cancelled":
             raise JobCancelledError
@@ -434,10 +445,7 @@ class AiReviewJobs:
             )
         raise AiReviewError(NOT_SUBMITTED)
 
-    def _finish(
-        self, ctx: JobContext, review_id: uuid.UUID, user: User, workspace_id: uuid.UUID
-    ) -> None:
-        stored = self._evaluations.get(user, workspace_id, review_id)
+    def _finish(self, ctx: JobContext, stored: AiEvaluation) -> None:
         ctx.log(
             f"Done: AI score {stored.score if stored.score is not None else 'not scored'}, "
             f"{len(stored.findings)} findings."
@@ -459,7 +467,7 @@ class AiReviewJobs:
                 "definition": redact_text(k.definition),
                 "formula_text": redact_text(k.formula_text),
                 "formula_sql": redact_text(k.formula_sql) if k.formula_sql else None,
-                "unit": k.unit,
+                "unit": redact_text(k.unit),
                 "aggregation": k.aggregation,
                 "linked_measures": [
                     f"{link.layer}.{link.table_name}.{link.column_name}"
@@ -527,18 +535,49 @@ def _drop_descriptions(payload: dict[str, Any]) -> None:
             column.pop("description", None)
 
 
+TABLE_OUTLINE = ("id", "name", "kind", "grain")
+"""What a table keeps once its column detail is cut from the overview."""
+
+
+def _size(payload: dict[str, Any]) -> int:
+    return len(_serialized(payload).encode())
+
+
+def _outline_largest(payload: dict[str, Any]) -> bool:
+    """Cut the largest table still in full to its outline (name, kind, grain and how many
+    columns it has); ``False`` when every table is an outline already."""
+    full = [t for t in _tables(payload) if "columns" in t]
+    if not full:
+        return False
+    largest = max(full, key=lambda t: len(_serialized(t)))
+    count = len(largest["columns"])
+    for key in [k for k in largest if k not in TABLE_OUTLINE]:
+        del largest[key]
+    largest["column_count"] = count
+    return True
+
+
 def _fit(payload: dict[str, Any], log: Callable[[str], None]) -> bool:
     """Keep the overview under ``MAX_PAYLOAD_BYTES``: drop the per-column mapping detail,
-    then the descriptions, while it is larger. Whether anything was dropped."""
+    then the descriptions, then cut the largest tables to their outline one by one, while it
+    is larger. Whether anything was dropped."""
     steps = (
         (_drop_mapping_columns, "how each column is mapped"),
         (_drop_descriptions, "table and column descriptions"),
     )
     dropped = False
     for drop, what in steps:
-        if len(_serialized(payload).encode()) <= MAX_PAYLOAD_BYTES:
+        if _size(payload) <= MAX_PAYLOAD_BYTES:
             break
         drop(payload)
         dropped = True
         log(f"The design is too large for the overview: it leaves out {what}.")
+    outlined = 0
+    while _size(payload) > MAX_PAYLOAD_BYTES and _outline_largest(payload):
+        outlined += 1
+    if outlined:
+        dropped = True
+        log(f"The overview shows {outlined} of the largest tables without their columns.")
+    if _size(payload) > MAX_PAYLOAD_BYTES:
+        log(f"The overview is still {_size(payload)} bytes, over {MAX_PAYLOAD_BYTES}.")
     return dropped

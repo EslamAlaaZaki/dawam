@@ -2434,6 +2434,8 @@ def _get_checks(ctx: ToolContext, args: _GetChecks) -> Any:
                     for f in items[: max(0, args.limit - shown)]
                 ]
                 shown += len(row["objects"])
+                if len(row["objects"]) < len(items):  # `limit` cut it: fails says how many
+                    row["objects_truncated"] = True
             rows.append(row)
     if args.status in ("passed", "all"):
         ran: dict[tuple[str, str], list[bool]] = {}
@@ -2453,10 +2455,17 @@ def _get_checks(ctx: ToolContext, args: _GetChecks) -> Any:
                     }
                 )
     if args.status in ("disabled", "all"):
+        # With `table_id`: the disabled checks that would run on that table's Layer.
+        table = (
+            ctx.services.model.find_table(ctx.user, ctx.workspace_id, args.table_id)
+            if args.table_id is not None
+            else None
+        )
         for d in score.disabled_checks:
             spec = scores.registry.spec(d.check_code)
             layers = spec.layers if spec else ()
-            if kept(d.check_code, layers, d.category, d.severity):
+            on_table = args.table_id is None or (table is not None and table.layer in layers)
+            if on_table and kept(d.check_code, layers, d.category, d.severity):
                 rows.append(
                     {
                         "check": d.check_code,
@@ -2504,7 +2513,14 @@ def _get_kpi_coverage(ctx: ToolContext, args: _GetKpiCoverage) -> Any:
     reason it was marked (when it was) and the count of KPIs in each state."""
     kpis = ctx.services.kpis
     items = kpis.coverage(ctx.user, ctx.workspace_id)
-    found = {k.id: k for k in kpis.list(ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE).items}
+    found: dict[uuid.UUID, Any] = {}
+    cursor: str | None = None
+    while True:  # every page, so no KPI past the first loses its name
+        page = kpis.list(ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor)
+        found.update((k.id, k) for k in page.items)
+        cursor = page.next_cursor
+        if not cursor:
+            break
     counts: dict[str, int] = {}
     for item in items:
         counts[item.state] = counts.get(item.state, 0) + 1
@@ -4025,7 +4041,8 @@ TOOLS: tuple[Tool, ...] = (
         "its catalogue text (title, category, severity, fix hint) and how many objects fail. "
         "Filters, combined: `status` (failed by default, passed, disabled, all), `layer`, "
         "`severity`, `category`, `check_code`, `table_id` (the table and its columns). "
-        "`detail` lists each failed object with its problem and link; `include_trend` adds "
+        "`detail=true` lists each failed object with its problem, link and `object_id` (what "
+        "explain_check needs); `include_trend` adds "
         "the last 10 scores per area.",
         _GetChecks,
         "read",

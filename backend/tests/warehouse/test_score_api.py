@@ -612,6 +612,7 @@ def test_get_checks_detail_lists_the_failed_objects_up_to_the_limit(
     assert {o["object"] for o in row["objects"]} == {"fact_sales", "fact_returns"}
     assert all(o["problem"] and o["link"] and o["object_id"] for o in row["objects"])
     assert len(capped["objects"]) == 1 and capped["fails"] == 2
+    assert capped["objects_truncated"] is True and "objects_truncated" not in row
 
 
 def test_get_checks_filters_combine(warehouse: RoleClients, model, fake_llm):
@@ -639,7 +640,7 @@ def test_get_checks_lists_passed_and_disabled_checks_with_their_catalogue_text(
     model,
     fake_llm,
 ):
-    fact(warehouse)
+    sales = fact(warehouse)
     disabled = warehouse.client("owner").put(
         f"{base(warehouse)}/score/disabled-checks/{NO_DIMENSION}",
         json={"reason": "Dimensions come later"},
@@ -648,6 +649,8 @@ def test_get_checks_lists_passed_and_disabled_checks_with_their_catalogue_text(
 
     passed = checks(warehouse, fake_llm, status="passed", layer="core")
     off = checks(warehouse, fake_llm, status="disabled")
+    on_sales = checks(warehouse, fake_llm, status="disabled", table_id=sales["id"])
+    elsewhere = checks(warehouse, fake_llm, status="disabled", table_id=str(uuid.uuid4()))
     kpis = checks(warehouse, fake_llm, status="all", layer="kpis")
 
     assert passed["checks"] and {r["status"] for r in passed["checks"]} == {"passed"}
@@ -664,6 +667,8 @@ def test_get_checks_lists_passed_and_disabled_checks_with_their_catalogue_text(
     assert (
         listed["title"] and listed["fix_hint"] and listed["disabled_by"] and listed["disabled_at"]
     )
+    assert [r["check"] for r in on_sales["checks"]] == [NO_DIMENSION]
+    assert elsewhere["checks"] == []  # no such table: no check runs on it
     assert kpis["checks"] == []  # a fact check is not a KPI one; no KPIs ran
 
 
