@@ -17,6 +17,7 @@ import {
   Network,
   Plug,
   Server,
+  Sparkle,
   ShieldAlert,
   Table2,
   Target,
@@ -49,6 +50,7 @@ const ICONS: Record<string, LucideIcon> = {
   lineage: GitBranch,
   files: FolderIcon,
   ddl: FileCode,
+  "ai-review": Sparkle,
 };
 
 function iconOf(id: string): LucideIcon {

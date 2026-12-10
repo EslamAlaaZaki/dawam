@@ -272,7 +272,7 @@ Tool(name, description, arguments: type[BaseModel], kind: "read"|"write",
 | `get_pii_findings` | Columns that look personal, with category and status; never values | review PII |
 | `explore_graph` | One object's neighbours N hops away: lineage up/downstream, KPI links, relationships, mentioning documents | view |
 | `get_score`, `explain_check` | DW score, failed checks with fix hints; explain one failed check | view / ask assistant |
-| `evaluate_dw` | Advisory evaluation of a Layer; stores findings (advice only, never changes the score) | ask assistant |
+| `evaluate_dw`, `get_ai_review` | Start the `ai_review` job (one structured call over the whole DW's metadata: a 0-100 score and reason per area, findings with a free-text category; advice only, never changes the Checks score); read the latest review or one by id | edit DW schema / view |
 | `run_validation` | Validate Core/Mart mappings (parse errors, GROUP BY gaps, unmapped columns, truncation, coverage) | view |
 | `get_jobs`, `get_activity` | Background jobs and the Workspace activity log, read-only, with the same visibility as their pages | view |
 | `compare_objects` | Two tables or two columns side by side, built on the `get_object` views (exposes no more than it) | view |

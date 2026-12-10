@@ -1,3 +1,4 @@
+import type { AiReviewFinding } from "../api/aiReview";
 import type { PageContext } from "../api/assistant";
 import type { FailedCheck } from "../api/score";
 
@@ -19,5 +20,22 @@ export function failedCheckContext(check: FailedCheck): PageContext {
     type: "failed_check",
     id: check.object_id,
     label: `${check.check_code}: ${check.object_name}`,
+  };
+}
+
+export function aiReviewPrompt(finding: AiReviewFinding): string {
+  return `Explain this AI review finding and how to fix it: ${finding.title}`;
+}
+
+/** The page context an AI review finding hands the assistant: `<review id>:<finding index>`. */
+export function aiReviewFindingContext(
+  reviewId: string,
+  index: number,
+  finding: AiReviewFinding,
+): PageContext {
+  return {
+    type: "ai_review_finding",
+    id: `${reviewId}:${index}`,
+    label: finding.title.slice(0, 200),
   };
 }

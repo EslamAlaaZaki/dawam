@@ -190,6 +190,7 @@ Restyle the existing assistant where it lives today. Same features, new look.
 
 **Visual signature (assistant only):**
 - ✦ mark next to the assistant's name and its messages
+- ✦ mark after the AI review page's title (the one page whose content the AI writes); nothing else on that page
 - 1px gradient border (`--ai-gradient`) on the assistant header
 - `--ai-subtle` background on assistant message cards
 - Shimmer on the "thinking" or loading state the assistant already shows

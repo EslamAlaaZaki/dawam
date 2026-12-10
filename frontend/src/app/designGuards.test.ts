@@ -7,8 +7,9 @@ import { describe, expect, it } from "vitest";
 const SRC = join(process.cwd(), "src");
 // The palette lives in theme.css; the generated API types aren't UI.
 const SKIP = new Set(["app/theme.css", "api/schema.d.ts"]);
-// The AI assistant: its panel, its message parts and its entry point.
+// The AI assistant: its panel, its message parts and its entry point; the AI review page's title.
 const ASSISTANT = new Set([
+  "workspaces/AiReviewPanel.tsx",
   "workspaces/AssistantPanel.tsx",
   "workspaces/chatParts.tsx",
   "workspaces/WorkspacePage.tsx",

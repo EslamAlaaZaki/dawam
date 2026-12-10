@@ -150,6 +150,12 @@ export function workspaceFolders(
                 layer("core", "Core"),
                 layer("mart", "Mart"),
                 {
+                  id: "dw/ai-review",
+                  label: "AI review",
+                  children: [],
+                  empty: "",
+                },
+                {
                   id: "dw/lineage",
                   label: "Lineage",
                   children: [],

@@ -174,12 +174,14 @@ describe("the folder tree", () => {
       "Model",
       "Mappings",
       "Checks",
+      "AI review",
       "Lineage",
       "Documents",
       "DDL",
       "Document index",
     ]);
     expect(item("Staging")).toHaveAttribute("aria-level", "3");
+    expect(item("AI review")).toHaveAttribute("aria-level", "3");
     expect(item("Staging")).toHaveAttribute("aria-expanded", "true");
     expect(item("KPIs")).toHaveAttribute("aria-expanded", "true");
   });
@@ -189,7 +191,7 @@ describe("the folder tree", () => {
     await tree();
     openAll();
 
-    expect(screen.getAllByRole("treeitem")).toHaveLength(20);
+    expect(screen.getAllByRole("treeitem")).toHaveLength(21);
     expect(
       screen.getByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
