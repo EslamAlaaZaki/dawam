@@ -123,12 +123,6 @@ def preview(roles: RoleClients, target: dict, **proposed) -> list[dict]:
     return response.json()["items"]
 
 
-def change_sets(roles: RoleClients) -> list[dict]:
-    response = roles.client("viewer").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
-    assert response.status_code == 200, response.text
-    return response.json()["items"]
-
-
 def activity(roles: RoleClients) -> list[dict]:
     response = roles.client("viewer").get(f"/api/v1/workspaces/{roles.workspace_id}/activity")
     assert response.status_code == 200, response.text
@@ -206,7 +200,6 @@ def test_a_rename_renames_direct_copies_and_rewrites_mappings_and_kpis_at_once(m
         "SELECT COUNT(DISTINCT m.full_name) FROM dim_customer_m AS m"
     )
     assert problems(warehouse, "broken_reference") == []
-    assert change_sets(warehouse) == []  # nothing is proposed, nothing waits for review
     verbs = [(a["verb"], a["object_label"]) for a in activity(warehouse)]
     assert ("dw_column.updated", "full_name") in verbs
     assert ("kpi.updated", "Customers") in verbs
@@ -255,7 +248,6 @@ def test_a_type_change_retypes_direct_copies_and_stores_no_flag_on_derived_colum
     assert get_column(warehouse, model["segment_m"])["data_type"]["length"] == 50
     assert flags(warehouse, model["domain_m"]) == []
     assert flags(warehouse, model["segment_m"]) == []
-    assert change_sets(warehouse) == []
 
 
 # -- nullability --------------------------------------------------------------------------
@@ -269,7 +261,6 @@ def test_now_nullable_makes_direct_copies_nullable_and_stores_no_flag_on_derived
     assert get_column(warehouse, model["segment_m"])["is_nullable"] is True
     assert flags(warehouse, model["domain_m"]) == []
     assert get_column(warehouse, model["domain_m"])["is_nullable"] is False
-    assert change_sets(warehouse) == []
 
 
 def test_now_not_null_changes_nothing_downstream(model, warehouse):
@@ -333,7 +324,6 @@ def test_a_column_delete_unmaps_readers_keeps_direct_copies_and_unlinks_kpis(
     untouched = get_kpi(warehouse, model["kpi"])
     assert (untouched["link_count"], untouched["formula_sql"]) == (1, model["kpi"]["formula_sql"])
     assert problems(warehouse, "broken_reference") == []
-    assert change_sets(warehouse) == []
 
 
 def test_a_derived_reader_is_unmapped_when_its_input_is_deleted(model, warehouse):
@@ -536,7 +526,6 @@ def test_the_edit_preview_lists_a_rename_and_changes_nothing(model, warehouse):
     assert {("mart", "rename"), ("mart", "rewrite"), ("kpi", "rewrite")} <= listed_items
     assert get_column(warehouse, model["name"])["name"] == "customer_name"
     assert get_column(warehouse, model["name_m"])["name"] == "customer_name"
-    assert change_sets(warehouse) == []
 
 
 def test_the_edit_preview_of_a_retype_names_the_columns_and_types_in_its_sentence(model, warehouse):

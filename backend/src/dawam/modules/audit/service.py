@@ -47,7 +47,6 @@ class AuditContext:
 
     actor_id: uuid.UUID | None
     via: str
-    change_set_id: uuid.UUID | None
 
 
 def audit_context(db: Session) -> AuditContext | None:
@@ -106,7 +105,6 @@ def record_audit(
     new: Mapping[str, Any] | None,
     at: datetime,
     via: str = "user",
-    change_set_id: uuid.UUID | None = None,
 ) -> None:
     """Add an audit entry in ``db``'s transaction. ``old`` / ``new`` are JSON-serializable
     and never hold secrets."""
@@ -115,7 +113,7 @@ def record_audit(
     entity_id_text = str(entity_id)
     if len(entity_type) > ENTITY_TYPE_MAX_LENGTH or len(entity_id_text) > ENTITY_ID_MAX_LENGTH:
         raise ValueError("audit entity type or id is too long")
-    db.info[_CONTEXT] = AuditContext(actor_id, via, change_set_id)
+    db.info[_CONTEXT] = AuditContext(actor_id, via)
     db.info.setdefault(_CHANGES, []).append(
         AuditedChange(
             workspace_id,
@@ -132,7 +130,6 @@ def record_audit(
             workspace_id=workspace_id,
             actor_id=actor_id,
             via=via,
-            change_set_id=change_set_id,
             entity_type=entity_type,
             entity_id=entity_id_text,
             old=dict(old) if old is not None else None,

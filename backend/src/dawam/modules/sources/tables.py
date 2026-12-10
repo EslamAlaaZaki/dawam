@@ -217,7 +217,7 @@ CATALOG_SUGGESTION_STATUSES = ("pending", "accepted", "rejected", "expired")
 class CatalogSuggestionRecord(Base):
     """An AI suggestion for one field of a Source Object's data catalog (spec §6.19): a table's
     description, classification or SCD hint, or a column's description. Made by a
-    ``catalog_suggest`` job and accepted or rejected one by one, never through a Change Set.
+    ``catalog_suggest`` job and accepted or rejected one by one.
     It attaches to the stable Source Objects, so a decision survives Snapshots; a rejected
     value is never suggested again for that object and field."""
 

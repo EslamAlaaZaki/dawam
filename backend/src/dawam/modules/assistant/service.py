@@ -1068,8 +1068,8 @@ class AssistantService:
     def run_job(self, params: Mapping[str, Any], ctx: JobContext) -> None:
         """The ``assistant_task`` job handler: the same agent loop as a chat, as the member
         who handed the task over, with the higher job cap. Progress and each tool call go to
-        the job's log. Success makes the changes it collected one Change Set; a failure,
-        spent budget or cancellation raises, so no Change Set is made. The outcome is also
+        the job's log. A failure,
+        spent budget or cancellation raises. The outcome is also
         written into the conversation the task came from. The run and the changes collected
         are checkpointed after each step, so a job whose worker died resumes there without
         repeating the tool calls it had finished. A job that calls ``ask_member`` pauses
@@ -1905,28 +1905,6 @@ def _system_prompt(context: PageContext | None) -> str:
     described = {"type": context.type, "id": context.id, "name": context.label}
     page = quote_data("page context", json.dumps(described, ensure_ascii=False))
     return f"{SYSTEM_PROMPT}\n\nThe member is looking at this object right now:\n{page}"
-
-
-def readable_conversations(engine: sa.Engine) -> Callable[..., set[uuid.UUID]]:
-    """The ``ReadableConversations`` port: which of some conversations a member may read."""
-
-    def readable(
-        user_id: uuid.UUID, workspace_id: uuid.UUID, conversation_ids: list[uuid.UUID]
-    ) -> set[uuid.UUID]:
-        with Session(engine) as db:
-            return set(
-                db.scalars(
-                    sa.select(ConversationRecord.id).where(
-                        ConversationRecord.workspace_id == workspace_id,
-                        ConversationRecord.id.in_(conversation_ids),
-                        ConversationRecord.deleted_at.is_(None),
-                        (ConversationRecord.user_id == user_id)
-                        | ConversationRecord.shared_with_workspace.is_(True),
-                    )
-                )
-            )
-
-    return readable
 
 
 def _routes_to_light(light: Any, history: _History) -> bool:

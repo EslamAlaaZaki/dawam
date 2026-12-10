@@ -92,7 +92,7 @@ Public interface. Other modules import only what is re-exported here:
   plan stored as suggestions, one row per change, reviewed in Model > Suggested; ``GET
   .../data-warehouse/suggestions`` and ``POST .../suggestions/{id}/accept|reject``. Only an
   accepted suggestion takes the generator's value; any other accepted change to a generated
-  object is a user edit. No Change Set is made.
+  object is a user edit.
 - ``MappingDraftService`` (``resolve``, ``inputs``, ``plan``): what a mapping draft job reads
   and how the model's answer is checked (spec §6.9, story 101): branches, column mappings,
   lookups and the table rule, as a save would check them, into a ``MappingDraftPlan``.
@@ -101,11 +101,11 @@ Public interface. Other modules import only what is re-exported here:
   change, conflict), reviewed in Mappings > Suggested; ``GET
   .../data-warehouse/mapping-suggestions`` and ``POST .../mapping-suggestions/{id}/accept|
   reject``. An accepted one applies as the AI's (``generated``); a hand save marks its fields
-  edited. No Change Set is made.
+  edited.
 - ``DwTableHandler`` / ``DwColumnHandler``: the handlers of Core and Mart ``dw_table`` and
-  ``dw_column`` changes (creates and updates): an accepted suggestion applies through them, and
-  the composition root registers them with the ``changesets`` engine for other Change Sets
-  (e.g. a check fix).
+  ``dw_column`` changes (creates and updates): an accepted suggestion applies through them.
+- ``ProposedItem`` / ``AppliedChange`` / ``AppliedChanges`` / ``AppliedHook``: a planned DW
+  object change, what applying one did, and the port that tells propagation of an accept.
 - ``RegenerationOffers`` (spec §6.9, stories 98, 98a): DAWAM offers (a ``regeneration``
   notification to the owners and editors), never runs, a regeneration once the DW Schema was
   generated and a mandatory input changes: a KPI change or a Source Schema enhancement
@@ -144,6 +144,7 @@ Owns the ``data_warehouses``, ``dw_tables``, ``dw_columns``, ``table_mappings``,
 """
 
 from .api import router
+from .applied import AppliedChange, AppliedChanges, AppliedHook, ProposedItem
 from .change_service import (
     staged_system_check,
     staged_systems_check,
@@ -269,6 +270,9 @@ __all__ = [
     "TARGET_PLATFORMS",
     "ActionPlan",
     "AiEvaluation",
+    "AppliedChange",
+    "AppliedChanges",
+    "AppliedHook",
     "BrokenBranch",
     "DataWarehouse",
     "DataWarehouseService",
@@ -324,6 +328,7 @@ __all__ = [
     "PiiPropagation",
     "PlannedTable",
     "PlatformProfile",
+    "ProposedItem",
     "RegenerationOffers",
     "Renames",
     "SchemaColumn",

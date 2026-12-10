@@ -1,7 +1,7 @@
 """Recalculating the score after every design change, debounced (spec §6.11, story 118).
 
 A design change is any committed write to the DW Schema or its mappings, whoever made it
-(the model editor, a mapping edit, a Change Set, propagation): the module watches what a
+(the model editor, a mapping edit, an accepted suggestion, propagation): the module watches what a
 session flushes rather than relying on each writer to remember. Once the transaction
 commits, the Data Warehouse is handed to a ``ScoreScheduler``, which scores it after a quiet
 moment (``debounce_seconds``; 0 scores at once, on the committing thread, for tests). A burst

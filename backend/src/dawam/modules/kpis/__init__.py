@@ -36,8 +36,6 @@ Public interface. Other modules import only what is re-exported here:
 - ``kpis_for_score`` (in the caller's session, no permission check): the Workspace's KPIs as
   the warehouse score's DW-wide KPI checks read them (``ScoreService(kpis=...)``); a change
   to a KPI or its links asks for a rescore.
-- ``KpiLinkHandler``: the Change Set handler for ``kpi`` objects (``formula_sql`` and
-  ``links``); the composition root registers it.
 - ``plan_kpi_downstream`` / ``apply_kpi_downstream`` (in the caller's session, no permission
   check): the KPI items of a warehouse ``DownstreamPlan`` and applying them: a KPI based on a
   removed input (linked, directly or downstream, or named in its formula) becomes Not linked
@@ -75,7 +73,6 @@ from .api import router as kpis_router
 from .deletion import KpiRef, SystemKpis, kpis_linked_to, release_system_kpis, system_kpis
 from .downstream import KpiReads, apply_kpi_downstream, plan_kpi_downstream, read_kpis
 from .formula_check import kpi_formulas_check
-from .link_changes import KpiLinkHandler
 from .link_suggestion_api import router as link_suggestion_router
 from .link_suggestions import (
     DROPS_MEASURES,
@@ -118,7 +115,6 @@ __all__ = [
     "Kpi",
     "KpiFeasibility",
     "KpiLink",
-    "KpiLinkHandler",
     "KpiLinkSuggestionService",
     "KpiLinks",
     "KpiPage",

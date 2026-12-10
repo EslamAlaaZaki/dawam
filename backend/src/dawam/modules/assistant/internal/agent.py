@@ -229,7 +229,6 @@ TOOL_KEYWORDS: dict[str, str] = {
     "evaluate_dw": "design review",
     "run_validation": "validate check",
     "search_documents": "documents policy",
-    "list_change_sets": "pending proposals review change set",
     "get_activity": "activity history who changed edited recently",
     "compare_objects": "compare diff difference between two tables columns versus",
 }

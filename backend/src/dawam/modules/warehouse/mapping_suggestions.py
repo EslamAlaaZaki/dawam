@@ -21,7 +21,7 @@ Owners and editors accept or reject each row. Accepting checks what the row need
 ``suggestion_blocked``), that it is not out of date (409 ``suggestion_stale``) and
 everything a save checks, then applies it as the AI's: the values are stored as ``generated``
 and their fields are no longer edited, so a later run may suggest a change to them. Rejecting
-deletes the row and every row that needs it: nothing is remembered. No Change Set is made.
+deletes the row and every row that needs it: nothing is remembered.
 """
 
 from __future__ import annotations
@@ -38,11 +38,11 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
-from dawam.modules.changesets import AppliedChange, AppliedChangeSet, ChangeSetAppliedHook
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .applied import AppliedChange, AppliedChanges, AppliedHook
 from .lineage_sql import ParsedExpression
 from .mapping_draft import MappingDraftPlan, PlannedTable
 from .mapping_service import MappingService, is_system_column
@@ -65,8 +65,6 @@ COMPARED = ("mapping_type", "sql_expression", "lookup")
 MAPPING_FIELDS = ("mapping_type", "rule_text", "sql_expression", "lookup")
 RULE_FIELDS = ("integration_rule", "match_keys")
 BRANCH_PARTS = ("driving_input", "joins", "filters", "group_by", "having")
-AI = {"kind": "mapping_draft"}
-"""The scope an accepted suggestion is reported under to whoever follows applied changes."""
 
 
 @dataclass(frozen=True)
@@ -242,9 +240,9 @@ class MappingSuggestionService:
         *,
         workspaces: WorkspaceService,
         clock: Clock,
-        on_applied: ChangeSetAppliedHook | None = None,
+        on_applied: AppliedHook | None = None,
     ) -> None:
-        """``on_applied`` hears of what an accept applied, as of an applied Change Set, so a
+        """``on_applied`` hears of what an accept applied, so a
         newly mapped Mart column re-points its KPIs as it always has."""
         self._engine = engine
         self._workspaces = workspaces
@@ -401,11 +399,11 @@ class MappingSuggestionService:
             )
             db.delete(row)
             db.flush()
-            done = AppliedChangeSet(row.id, workspace_id, "ai", dict(AI), [change])
+            done = AppliedChanges(workspace_id, [change])
         if self._on_applied is not None:
             try:
                 self._on_applied(user, done)
-            except Exception:  # the accept stands, as after an applied Change Set
+            except Exception:  # the accept stands
                 logger.exception(
                     "following an accepted mapping suggestion failed",
                     extra={"suggestion_id": str(suggestion_id)},

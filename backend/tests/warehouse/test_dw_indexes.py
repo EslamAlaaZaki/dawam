@@ -193,7 +193,7 @@ def test_dropping_scd2_drops_the_indexes_on_its_history_columns(warehouse):
 def test_indexes_are_dormant_on_a_platform_without_them(warehouse):
     table, ids = sales(warehouse)
     add_index(warehouse, table["id"], [ids["region"]])
-    with warehouse.app.state.engine.begin() as connection:  # switched since (a Change Set)
+    with warehouse.app.state.engine.begin() as connection:  # switched since
         connection.execute(sa.text("update data_warehouses set target_platform = 'snowflake'"))
 
     assert get_table(warehouse, table["id"])["indexes"] == []

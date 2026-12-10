@@ -4,7 +4,7 @@ An edit is saved and what it reaches downstream is applied with it, in the same
 transaction: Staging, Core and Mart by the warehouse's ``plan_downstream`` /
 ``apply_downstream``, the KPIs by the kpis module's ``plan_kpi_downstream`` /
 ``apply_kpi_downstream``. This service puts the two together as the warehouse's
-``Downstream`` port; an applied Change Set is followed the same way, in a transaction of its
+``Downstream`` port; an accepted suggestion is followed the same way, in a transaction of its
 own.
 """
 
@@ -18,9 +18,10 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
-from dawam.modules.changesets import AppliedChange, AppliedChangeSet
 from dawam.modules.kpis import apply_kpi_downstream, plan_kpi_downstream, read_kpis
 from dawam.modules.warehouse import (
+    AppliedChange,
+    AppliedChanges,
     DownstreamPlan,
     StructuralChange,
     apply_downstream,
@@ -31,7 +32,7 @@ from dawam.platform.clock import Clock
 
 
 def structural_changes(changes: Sequence[AppliedChange]) -> list[StructuralChange]:
-    """What applied Change Set items changed structurally in the DW Schema: renames, type and
+    """What an accepted suggestion changed structurally in the DW Schema: renames, type and
     nullability changes. Creates (new inputs) never reach anything, and a delete is of
     something nothing reads."""
     found: list[StructuralChange] = []
@@ -124,8 +125,8 @@ class DownstreamService:
         apply_kpi_downstream(db, user, workspace_id, plan.items, at=at)
         return plan
 
-    def after_change_set(self, user: User, applied: AppliedChangeSet) -> None:
-        """A Change Set was applied (committed): apply what it reaches downstream, in a
+    def after_applied(self, user: User, applied: AppliedChanges) -> None:
+        """A suggestion was accepted (committed): apply what it reaches downstream, in a
         transaction of its own."""
         changes = structural_changes(applied.changes)
         if not changes:

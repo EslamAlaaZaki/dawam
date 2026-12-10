@@ -24,7 +24,6 @@ from tests.assistant.test_jobs import (
     WorkerKilled,
     _DyingAdapter,
     answer_job,
-    change_sets,
     jobs_of,
     propose,
     staged,
@@ -268,4 +267,3 @@ def test_the_dw_modeler_starts_the_dw_generation_job(app, services, roles, model
     assert job.status == "succeeded", job.log
     assert "generate_dw_schema ok" in job.log
     assert len(suggested(roles)) == 3
-    assert change_sets(roles) == []

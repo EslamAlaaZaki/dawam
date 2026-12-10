@@ -14,7 +14,7 @@ Public interface. Other modules import only what is re-exported here:
   everything read from the Workspace reach the model as quoted data.
 - Long tasks as jobs (story 153): the ``start_job`` tool hands a task to an ``assistant_task``
   background job (``ASSISTANT_JOB``), run by ``AssistantService.run_job`` with a higher tool-call
-  cap; it logs progress, ends in at most one Change Set, and reports into the conversation.
+  cap; it logs progress and reports into the conversation.
   ``build_assistant_service`` assembles the service for both the API and the worker.
 - KPI suggestions per Source System (spec §6.13, story 75): ``AssistantService.kpi_suggestions``
   (``KpiSuggestionJobs``) starts a ``kpi_suggest`` job (``KPI_SUGGEST_JOB``, one per system at a
@@ -37,7 +37,7 @@ Public interface. Other modules import only what is re-exported here:
 
 Owns the ``assistant_conversations``, ``assistant_messages``, ``assistant_message_files``
 (files a member @mentioned), ``assistant_runs`` and ``assistant_run_feedback`` tables.
-Imports ``auth``, ``workspaces``, ``jobs``, ``llm``, ``files``, ``kpis``, ``changesets``,
+Imports ``auth``, ``workspaces``, ``jobs``, ``llm``, ``files``, ``kpis``,
 ``notifications``, ``sources``, ``warehouse`` and ``web``.
 """
 
@@ -70,7 +70,6 @@ from .service import (
     Sender,
     Started,
     ToolCallView,
-    readable_conversations,
 )
 
 router = APIRouter()
@@ -109,6 +108,5 @@ __all__ = [
     "ToolRegistry",
     "ToolServices",
     "build_assistant_service",
-    "readable_conversations",
     "router",
 ]

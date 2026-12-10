@@ -27,7 +27,6 @@ from dawam.modules.assistant import (
     build_assistant_service,
 )
 from dawam.modules.auth import AuthService
-from dawam.modules.changesets import ObjectHandlers
 from dawam.modules.files import (
     INDEX_JOB,
     REINDEX_JOB,
@@ -69,7 +68,7 @@ from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
 from dawam.platform.storage import create_storage
-from dawam.wiring import PiiDocuments, change_set_handlers, source_changes_after_snapshot
+from dawam.wiring import PiiDocuments, source_changes_after_snapshot
 
 JOB_HANDLERS: Mapping[str, JobHandler] = {}
 
@@ -100,11 +99,6 @@ def with_ai_call_context(job_type: str, handler: JobHandler) -> JobHandler:
             handler(params, ctx)
 
     return run
-
-
-def build_change_set_handlers() -> ObjectHandlers:
-    """Each module that owns objects a Change Set may change registers its handlers here."""
-    return change_set_handlers()
 
 
 @functools.cache
@@ -255,7 +249,6 @@ def _service_handlers(
         jobs=runner,
         storage=create_storage(settings),
         document_search=documents,
-        change_set_handlers=build_change_set_handlers(),
         llm_adapters=llm_adapters,
     )
     return {

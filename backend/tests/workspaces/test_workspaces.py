@@ -39,14 +39,12 @@ def test_creating_a_workspace_makes_the_creator_its_owner(signed_in_client: Test
         "permissions": [
             "assistant.ask",
             "assistant.view_feedback",
-            "change_set.review",
             "comment.create",
             "connection.manage",
             "connection.view",
             "data_warehouse.change_platform",
             "data_warehouse.set_up",
             "dw_schema.edit",
-            "dw_schema.retire_staging",
             "file.upload",
             "job.cancel_any",
             "job.cancel_own",
@@ -258,7 +256,6 @@ def test_editors_and_viewers_open_a_workspace_but_cannot_edit_it(roles: RoleClie
     permissions = {
         "editor": [
             "assistant.ask",
-            "change_set.review",
             "comment.create",
             "data_warehouse.set_up",
             "dw_schema.edit",

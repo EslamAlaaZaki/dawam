@@ -37,13 +37,11 @@ from sqlalchemy.orm import Session
 from starlette.routing import BaseRoute, Route
 
 from dawam.modules.auth import AuthService, Invitations
-from dawam.modules.changesets import ChangeSetService, ProposedItem
 from dawam.modules.files import FileService
 from dawam.modules.jobs import InlineJobRunner, JobPausedError, JobService, QueuedJobRunner
 from dawam.modules.kpis import KpiService, KpiSuggestion
 from dawam.modules.llm import FakeAdapter
 from dawam.modules.mail import MailService
-from dawam.modules.notifications import NotificationService
 from dawam.modules.sources import EXTRACT_JOB, SnapshotService, SourceSystemService
 from dawam.modules.sources.internal.connector import ColumnInfo, SourceCatalog, TableInfo
 from dawam.modules.warehouse import DataWarehouseService
@@ -458,37 +456,6 @@ def table_id(roles: RoleClients) -> str:
 def column_id(roles: RoleClients) -> str:
     system = f"/api/v1/workspaces/{roles.workspace_id}/systems/{system_id(roles)}"
     return roles.client("owner").get(f"{system}/schema").json()["tables"][0]["columns"][0]["id"]
-
-
-def change_set_id(roles: RoleClients) -> uuid.UUID:
-    """A pending Change Set the editor proposed: one built-in table for the model."""
-    state = roles.app.state
-    clock = state.services.clock
-    roles.client("editor")  # makes the user a member
-    service = ChangeSetService(
-        state.engine,
-        workspaces=WorkspaceService(state.engine, clock=clock),
-        handlers=state.change_set_handlers,
-        notifications=NotificationService(state.engine, clock=clock),
-        clock=clock,
-    )
-    detail = service.propose(
-        roles.user("editor"),
-        roles.workspace_id,
-        origin="ai",
-        scope={"kind": "model"},
-        title="Add the date dimension",
-        items=[
-            ProposedItem(
-                "d",
-                "dw_table",
-                "create",
-                {"id": str(uuid.uuid4()), "layer": "mart", "builtin": "date"},
-                label="dim_date",
-            )
-        ],
-    )
-    return detail.change_set.id
 
 
 _RENAME_TARGETS: dict[str, str] = {}
@@ -1047,7 +1014,6 @@ PATH_PARAMS: dict[str, Callable[[RoleClients], object]] = {
     "job_id": job_id,
     "notification_id": lambda roles: uuid.uuid4(),
     "kpi_id": kpi_id,
-    "change_set_id": change_set_id,
     "index": lambda roles: 0,
     "comment_id": comment_id,
     "file_id": file_id,

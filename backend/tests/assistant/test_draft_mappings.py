@@ -1,8 +1,8 @@
 """AI mapping drafts (spec §6.9 "AI generation", story 101): Draft Core mappings and Draft
 Mart mappings start a background job per Layer (Redraft mappings: one table); the Assistant's
 ``draft_core_mappings`` and ``draft_mart_mappings`` start the same job. The drafts land as
-suggestions in Mappings > Suggested, which owners and editors accept or reject one by one; no
-Change Set is made. The model is the scripted fake provider; jobs run inline in tests."""
+suggestions in Mappings > Suggested, which owners and editors accept or reject one by one.
+The model is the scripted fake provider; jobs run inline in tests."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_generate_dw import (
     CUSTOMERS,
     ORDERS,
-    change_sets,
     dw,
     generate_first,
 )
@@ -199,7 +198,6 @@ def test_draft_core_mappings_runs_a_job_whose_drafts_land_as_suggestions(staged,
     ]
     shop = {c["column_name"]: c for c in rows[0]["branch"]["columns"]}
     assert shop["name"]["sql_expression"] == f"TRIM({CUSTOMERS}.name)"
-    assert change_sets(staged) == []  # no Change Set, and nothing mapped yet
     assert mapping(staged, core[CUSTOMER]["id"])["branches"] == []
     [notice] = [
         n
@@ -218,7 +216,7 @@ def test_draft_core_mappings_runs_a_job_whose_drafts_land_as_suggestions(staged,
     assert generated["sql_expression"] == f"{ORDERS}.amount" and edited == []
 
 
-def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model, fake_llm):
+def test_the_assistant_starts_the_same_job_and_makes_no_mapping_change(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     fake_llm.script(
         Reply(tool_calls=(tool("draft_core_mappings", tables=["dim_customer"]),)),  # the chat
@@ -237,7 +235,6 @@ def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model
     job = status(staged)["job"]
     assert job["status"] == "succeeded" and job["tables"] == [CUSTOMER]
     assert [r["kind"] for r in suggested(staged)] == ["branch"]
-    assert change_sets(staged) == []
 
 
 def test_a_run_already_going_is_refused_and_the_assistant_reports_it(staged, model, fake_llm):

@@ -59,11 +59,6 @@ def jobs_of(roles: RoleClients, role: str = "owner") -> list[dict[str, Any]]:
     return [job for job in response.json()["items"] if job["type"] == JOB_TYPE]
 
 
-def change_sets(roles: RoleClients) -> list[dict[str, Any]]:
-    response = roles.client("owner").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
-    return response.json()["items"]
-
-
 def suggested_files(roles: RoleClients) -> list[dict[str, Any]]:
     """The files waiting in the Documents Suggested tab (what a job's file writes become)."""
     url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions"

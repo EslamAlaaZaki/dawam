@@ -1,8 +1,8 @@
 """AI generation of the Core and Mart Layers (spec §6.9, stories 88, 98, 98a): Generate Core
 layer and Generate Mart layer start a ``dw_generate`` job, which the
 Assistant's ``generate_dw_schema`` starts too; its design lands as suggestions in Model >
-Suggested, one row per change, which the member accepts or rejects. No Change Set is made. The
-model is the scripted fake provider, so handles, possible duplicates, user overrides and abort
+Suggested, one row per change, which the member accepts or rejects. Nothing is applied until then.
+The model is the scripted fake provider, so handles, possible duplicates, user overrides and abort
 paths are deterministic. Jobs run inline in tests: the fake model is asked
 for the job's turns in order."""
 
@@ -190,13 +190,6 @@ def results(fake_llm) -> list[str]:
     ]
 
 
-def change_sets(roles: RoleClients) -> list[dict[str, Any]]:
-    """As the editor, who starts everything here (a Change Set of a private chat is theirs)."""
-    response = roles.client("editor").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
-    assert response.status_code == 200, response.text
-    return response.json()["items"]
-
-
 def suggested(roles: RoleClients, layer: str = "core") -> list[dict[str, Any]]:
     response = roles.client("editor").get(f"{dw(roles)}/suggestions", params={"layer": layer})
     assert response.status_code == 200, response.text
@@ -325,7 +318,6 @@ def test_generate_core_layer_starts_a_job_whose_design_lands_as_suggestions(
         "scd_valid_from",
         "dw_created_ts",
     }
-    assert change_sets(staged) == []  # no Change Set, and nothing in the model yet
     assert "core.dim_customer" not in tables(staged)
     [notice] = [
         n
@@ -335,7 +327,7 @@ def test_generate_core_layer_starts_a_job_whose_design_lands_as_suggestions(
     assert notice["message"].startswith("Core layer: 3 suggestions.")
 
 
-def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model, fake_llm):
+def test_the_assistant_starts_the_same_job_and_makes_no_model_change(staged, model, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("generate_dw_schema"),)),  # the chat
         Reply(tool_calls=(tool("generate_dw_schema", "r"),)),  # the job reads the inputs
@@ -355,7 +347,6 @@ def test_the_assistant_starts_the_same_job_and_makes_no_change_set(staged, model
     assert status(staged)["job"]["status"] == "succeeded"
     assert status(staged, "mart")["job"] is None
     assert len(suggested(staged)) == 3
-    assert change_sets(staged) == []
 
 
 def test_a_run_already_going_is_refused_and_the_assistant_reports_it(staged, model, fake_llm):
@@ -462,7 +453,6 @@ def test_accepting_creates_kimball_tables_with_keys_scd2_lookups_and_provenance(
     assert stored["generation_key"] and stored["edited_fields"] == []
     assert stored["generated"]["scd_type"] == 2
     assert stored["generated"]["name"] == "dim_customer"
-    assert change_sets(staged) == []
 
 
 def test_a_suggestion_waits_for_the_one_it_needs(staged, model, fake_llm):
@@ -841,7 +831,7 @@ def test_a_provider_failure_before_a_design_is_collected_leaves_no_suggestion(
 
     job = status(staged)["job"]
     assert job["status"] == "failed"
-    assert suggested(staged) == [] and change_sets(staged) == []
+    assert suggested(staged) == []
 
 
 def test_a_spent_budget_aborts_generation_with_no_suggestion(staged, model, fake_llm, admin_client):
@@ -1665,7 +1655,6 @@ def queued_generation(roles: RoleClients):
         jobs=queue,
         storage=state.storage,
         document_search=state.document_search,
-        change_set_handlers=state.change_set_handlers,
         llm_adapters=state.services.llm_adapters,
     ).dw_generation()
 

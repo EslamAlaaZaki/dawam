@@ -1,10 +1,9 @@
 """Composition-root pieces shared by the API (``dawam.app``) and the worker.
 
 Modules never import each other's internals, so what one module must tell another is wired
-here: the Change Set object handlers every module that owns changeable objects registers, and
-what follows a new Snapshot (listing its Source changes, which ``sources`` cannot call because
+here: what follows a new Snapshot (listing its Source changes, which ``sources`` cannot call because
 ``warehouse`` imports it) and what a structural change does downstream (``propagation``,
-which ``warehouse`` and ``changesets`` cannot call because it imports them).
+which ``warehouse`` cannot call because it imports it).
 """
 
 from __future__ import annotations
@@ -14,15 +13,11 @@ import uuid
 import sqlalchemy as sa
 
 from dawam.modules.auth import AuthService
-from dawam.modules.changesets import ObjectHandlers
 from dawam.modules.files import DocumentSearchService
-from dawam.modules.kpis import KpiLinkHandler
 from dawam.modules.llm import workspace_document_sharing
 from dawam.modules.notifications import NotificationService
 from dawam.modules.propagation import DownstreamService
 from dawam.modules.warehouse import (
-    DwColumnHandler,
-    DwTableHandler,
     RegenerationOffers,
     SourceChangesService,
 )
@@ -30,15 +25,6 @@ from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
 from dawam.platform.hooks import SnapshotCreatedHook
-
-
-def change_set_handlers() -> ObjectHandlers:
-    """One handler per object type a Change Set may change."""
-    return ObjectHandlers(
-        DwTableHandler(),
-        DwColumnHandler(),
-        KpiLinkHandler(),
-    )
 
 
 class PiiDocuments:
@@ -71,7 +57,7 @@ class PiiDocuments:
 
 def downstream(engine: sa.Engine, clock: Clock) -> DownstreamService:
     """What a structural change does downstream, applied at once (the warehouse's
-    ``Downstream`` port, and the changesets' hook for an applied Change Set)."""
+    ``Downstream`` port, and the hook for an accepted suggestion)."""
     return DownstreamService(engine, clock=clock)
 
 

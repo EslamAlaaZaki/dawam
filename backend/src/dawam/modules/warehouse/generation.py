@@ -16,8 +16,7 @@ and column the generator creates and stores the last generated value of each fie
 item the user accepts. Nothing remembers a generated object a user deleted: a later run may
 propose it again. Every fact can rely on a date dimension: when there is none, the plan
 creates the built-in one. A Layer run changes that Layer only; a Mart run reads the Core Layer
-as it is. Only an accepted suggestion applies as the generator's (``GENERATOR``); an item of
-any Change Set is a user edit.
+as it is. Only an accepted suggestion applies as the generator's (``GENERATOR``).
 
 A plan that is collected always applies (#617): planning checks the rules the handlers
 enforce, then dry-runs the items through the handlers in a savepoint it always rolls back.
@@ -33,7 +32,7 @@ index.
 
 ``DwTableHandler``, ``DwColumnHandler`` and ``DwIndexHandler`` apply ``dw_table``,
 ``dw_column`` and ``dw_index`` changes (Core and Mart creates and updates; an index is only
-created): an accepted suggestion, or an item of another Change Set.
+created): an accepted suggestion.
 """
 
 from __future__ import annotations
@@ -52,11 +51,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
-from dawam.modules.changesets import AppliedChange, ProposedItem
 from dawam.modules.sources import source_table_indexes
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 
+from .applied import AppliedChange, ProposedItem
 from .calendar import DATE_KEY, DATE_KEY_TYPE
 from .ddl import has_indexes, index_name
 from .indexes import INDEX, add_index, check_columns, table_indexes
@@ -105,7 +104,7 @@ AUDIT_COLUMNS = "audit_columns"
 naming rules name (a column that already has one of those names is kept)."""
 GENERATOR: Mapping[str, Any] = {"kind": "dw_suggestion"}
 """What a handler is told when it applies an accepted suggestion: the change is the
-generator's. No Change Set carries it."""
+generator's."""
 PROVENANCE = "provenance"
 GENERATION = "generation"
 """``payload[PROVENANCE]`` of an item the generator proposed: accepting it takes the AI's
@@ -2016,7 +2015,7 @@ class _Planner:
 
 
 def _invalid_item(message: str) -> ApiError:
-    return ApiError(422, "invalid_change_set", message)
+    return ApiError(422, "invalid_suggestion", message)
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -2145,7 +2144,7 @@ def _take_generated(
 ) -> None:
     """Provenance after an accepted update: the generator's value is the last generated one
     and no longer an override; anyone else's change to a generated object is a user edit,
-    including an item of any Change Set, whatever its payload claims."""
+    whatever its payload claims."""
     generating = (scope or {}).get("kind") == GENERATOR["kind"]
     if payload.get(PROVENANCE) != GENERATION or not generating:
         mark_edited(record, before, after, fields)

@@ -24,7 +24,7 @@ foreign key to a suggested dimension) cannot be accepted before it (409
 applies the row through ``DwTableHandler`` / ``DwColumnHandler`` / ``DwIndexHandler`` as the
 generator (``GENERATOR``): it stores the generated values and generation keys, and writes a new Core
 fact's lookups to Core > Mappings. Rejecting deletes the row: nothing is remembered, and a
-later run may suggest it again. No Change Set is made.
+later run may suggest it again.
 """
 
 from __future__ import annotations
@@ -41,12 +41,12 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
-from dawam.modules.changesets import AppliedChangeSet, ChangeSetAppliedHook, ProposedItem
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
 from . import removals
+from .applied import AppliedChanges, AppliedHook, ProposedItem
 from .ddl import index_name
 from .downstream import Downstream
 from .generation import (
@@ -330,11 +330,10 @@ class DwSuggestionService:
         *,
         workspaces: WorkspaceService,
         clock: Clock,
-        on_applied: ChangeSetAppliedHook | None = None,
+        on_applied: AppliedHook | None = None,
         downstream: Downstream | None = None,
     ) -> None:
-        """``on_applied`` hears of what an accept applied, as of an applied Change Set, so a
-        rename propagates as it always has."""
+        """``on_applied`` hears of what an accept applied, so a rename propagates."""
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
@@ -490,11 +489,11 @@ class DwSuggestionService:
                 )
             db.delete(row)
             db.flush()
-            done = AppliedChangeSet(row.id, workspace_id, "ai", dict(GENERATOR), [applied])
+            done = AppliedChanges(workspace_id, [applied])
         if applied.old != applied.new and self._on_applied is not None:
             try:
                 self._on_applied(user, done)
-            except Exception:  # the accept stands, as after an applied Change Set
+            except Exception:  # the accept stands
                 logger.exception(
                     "following an accepted suggestion failed",
                     extra={"suggestion_id": str(suggestion_id)},

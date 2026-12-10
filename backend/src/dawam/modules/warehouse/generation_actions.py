@@ -24,9 +24,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dawam.modules.changesets import ProposedItem
 from dawam.platform.errors import ApiError
 
+from .applied import ProposedItem
 from .ddl import has_indexes
 from .generation import (
     COLUMN,

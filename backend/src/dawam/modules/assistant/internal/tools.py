@@ -30,7 +30,6 @@ from pydantic.json_schema import SkipJsonSchema
 
 from dawam.modules.activity import ActivityService
 from dawam.modules.auth import User
-from dawam.modules.changesets import ChangeSetService
 from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService, Passage, PassageFilters
 from dawam.modules.jobs import PRIORITY_CHAT, JobService
@@ -96,7 +95,6 @@ ASSISTANT_JOB = "assistant_task"
 class ToolServices:
     kpis: KpiService
     files: FileService
-    change_sets: ChangeSetService
     snapshots: SnapshotService
     profiling: ProfilingService
     pii: PiiService
@@ -470,29 +468,6 @@ class _GetJobs(BaseModel):
     type: str | None = Field(default=None, max_length=64, description="A job type, e.g. `extract`.")
     since: datetime | None = Field(default=None, description="Only jobs created at or after this.")
     started_by_me: bool = Field(default=False, description="Only jobs the member started.")
-    cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
-
-
-class _ListChangeSets(BaseModel):
-    id: uuid.UUID | None = Field(
-        default=None,
-        description="A Change Set's id: its items with before and after values. Leave out to "
-        "list Change Sets.",
-    )
-    status: Literal["pending", "applied", "partially_applied", "rejected", "superseded"] | None = (
-        None
-    )
-    origin: str | None = Field(
-        default=None, max_length=24, description="Where it came from, e.g. `ai`, `sync`."
-    )
-    scope: str | None = Field(default=None, max_length=64, description="A scope kind, e.g. `kpi`.")
-    this_chat: bool = Field(default=False, description="Only those proposed in this chat.")
-    since: datetime | None = Field(default=None, description="Only those created at or after this.")
-    with_items: bool = Field(
-        default=False,
-        description="Put each Change Set's items in the list (5 a page), for \"what did my "
-        'last proposal change?" in one call.',
-    )
     cursor: str | None = Field(default=None, description="The `next_cursor` of the last page.")
 
 
@@ -882,7 +857,7 @@ class _StartKpiAutoLink(BaseModel):
 def _start_kpi_auto_link(ctx: ToolContext, args: _StartKpiAutoLink) -> Any:
     """Starts an Auto-link job, the same start as the Auto-link KPIs button (or a KPI's
     Auto-link); the member accepts or rejects each suggestion in KPIs > Link suggestions, so
-    no Change Set. A run already going is reported, not raised."""
+    nothing is applied by it. A run already going is reported, not raised."""
     jobs = ctx.services.kpi_auto_link_jobs
     if jobs is None:
         raise ApiError(409, "kpi_auto_link_unavailable", "Auto-link is not available here.")
@@ -2758,115 +2733,6 @@ def _get_jobs(ctx: ToolContext, args: _GetJobs) -> Any:
     return _without_none({"jobs": rows, "next_cursor": page.next_cursor})
 
 
-CHANGE_SETS_PAGE = 25
-CHANGE_SETS_PAGE_WITH_ITEMS = 5
-CHANGE_SET_ITEMS = 100
-CHANGE_SET_TEXT_CHARS = 300
-CHANGE_SET_LIST_ITEMS = 20
-CHANGE_SET_VALUE_KEYS = 40
-
-
-def _capped(value: Any) -> Any:
-    """A before/after value cut down for the model: long text (a file's text diff) is
-    clipped with its length, long lists and objects are cut with a count. Text is redacted
-    first (``_redacted``), then cut."""
-    if isinstance(value, str):
-        if len(value) <= CHANGE_SET_TEXT_CHARS:
-            return value
-        return f"{value[: CHANGE_SET_TEXT_CHARS - 1]}… ({len(value)} characters)"
-    if isinstance(value, list):
-        rows = [_capped(v) for v in value[:CHANGE_SET_LIST_ITEMS]]
-        if len(value) > CHANGE_SET_LIST_ITEMS:
-            rows.append(f"… {len(value) - CHANGE_SET_LIST_ITEMS} more")
-        return rows
-    if isinstance(value, dict):
-        out = {k: _capped(v) for k, v in list(value.items())[:CHANGE_SET_VALUE_KEYS]}
-        if len(value) > CHANGE_SET_VALUE_KEYS:
-            out["…"] = f"{len(value) - CHANGE_SET_VALUE_KEYS} more fields"
-        return out
-    return value
-
-
-def _change_set_item(item: Any) -> dict[str, Any]:
-    return _without_none(
-        {
-            "id": item.id,
-            "object_type": item.object_type,
-            "object_id": item.object_id,
-            "name": redact_text(item.label) if item.label else None,
-            "operation": item.operation,
-            "before": _capped(_redacted(item.base_values)) if item.base_values else None,
-            "after": _capped(_redacted(item.payload)) if item.payload else None,
-            "required_role": item.required_role,
-            "is_conflict": item.is_conflict,
-            "status": item.status,
-            "status_reason": (
-                _clip(redact_text(item.status_reason), JOB_TEXT_CHARS)
-                if item.status_reason
-                else None
-            ),
-            "depends_on": item.depends_on or None,
-        }
-    )
-
-
-def _change_set_row(cs: Any) -> dict[str, Any]:
-    return _without_none(
-        {
-            "id": cs.id,
-            "title": redact_text(cs.title),
-            "origin": cs.origin,
-            "scope": cs.scope,
-            "status": cs.status,
-            "conversation_id": cs.conversation_id,
-            "created_by": cs.created_by,
-            "created_at": cs.created_at,
-            "applied_by": cs.applied_by,
-            "applied_at": cs.applied_at,
-            "item_counts": cs.item_counts,
-        }
-    )
-
-
-def _list_change_sets(ctx: ToolContext, args: _ListChangeSets) -> Any:
-    """The Workspace's Change Sets, with the visibility the Change Sets page gives the
-    member (the service hides those of a conversation they cannot read). Read-only."""
-    service = ctx.services.change_sets
-    if args.id is not None:
-        detail = service.get(ctx.user, ctx.workspace_id, args.id)
-        items = detail.items[:CHANGE_SET_ITEMS]
-        return _without_none(
-            {
-                **_change_set_row(detail.change_set),
-                "items": [_change_set_item(i) for i in items],
-                "items_omitted": len(detail.items) - len(items) or None,
-            }
-        )
-    if args.this_chat and ctx.conversation_id is None:
-        return {"change_sets": []}
-    page = service.list(
-        ctx.user,
-        ctx.workspace_id,
-        status=args.status,
-        conversation_id=ctx.conversation_id if args.this_chat else None,
-        origin=args.origin,
-        scope_kind=args.scope,
-        since=args.since.replace(tzinfo=UTC)
-        if args.since and not args.since.tzinfo
-        else args.since,
-        limit=CHANGE_SETS_PAGE_WITH_ITEMS if args.with_items else CHANGE_SETS_PAGE,
-        cursor=args.cursor,
-    )
-    rows = []
-    for cs in page.items:
-        row = {**_change_set_row(cs), "open": {"tool": "list_change_sets", "id": cs.id}}
-        if args.with_items:
-            items = service.get(ctx.user, ctx.workspace_id, cs.id).items
-            row["items"] = [_change_set_item(i) for i in items[:CHANGE_SET_ITEMS]]
-        rows.append(_without_none(row))
-    return _without_none({"change_sets": rows, "next_cursor": page.next_cursor})
-
-
 ACTIVITY_PAGE = 50
 ACTIVITY_DETAIL_CHARS = 200
 ACTIVITY_OPENABLE = frozenset({"kpi", "dw_table", "dw_column", "source_table", "source_column"})
@@ -3353,7 +3219,7 @@ def _query_file(ctx: ToolContext, args: _QueryFile) -> Any:
 
 def _suggest_catalog_entries(ctx: ToolContext, args: _SuggestCatalogEntries) -> Any:
     """Starts the Source System's ``catalog_suggest`` job; the member reviews its results in
-    the Data catalog, so no Change Set. A run already going is reported, not raised."""
+    the Data catalog. A run already going is reported, not raised."""
     try:
         job = ctx.services.catalog_suggestions.start(ctx.user, ctx.workspace_id, args.system_id)
     except ApiError as exc:
@@ -3378,7 +3244,7 @@ def _suggest_catalog_entries(ctx: ToolContext, args: _SuggestCatalogEntries) -> 
 def _find_relationships(ctx: ToolContext, args: _FindRelationships) -> Any:
     """Starts the Source System's ``infer_relationships`` job, the same start as the Find
     relationships button; the member accepts or rejects each suggestion in the Relationships
-    tab, so no Change Set. A run already going is reported, not raised."""
+    tab. A run already going is reported, not raised."""
     running = ctx.services.jobs.latest(
         ctx.workspace_id, INFER_JOB, {"source_system_id": str(args.system_id)}, active=True
     )
@@ -3603,7 +3469,7 @@ def _generated_table(table: _GenTable) -> GeneratedTable:
 def _generate_dw_schema(ctx: ToolContext, args: _GenerateDwSchema) -> Any:
     """Starts a DW generation job, the same start as the Generate Core layer and Generate
     Mart layer buttons; the member accepts or rejects each
-    suggestion in that Layer's Model > Suggested, so no Change Set. A run already going is
+    suggestion in that Layer's Model > Suggested. A run already going is
     reported, not raised."""
     jobs = ctx.services.dw_generation
     if jobs is None:
@@ -3651,7 +3517,7 @@ DRAFT_DESCRIPTION = (
     "branches, column mappings, lookups and, for a table fed by several systems, its "
     "integration rule and match keys. Leave out `tables` for every {layer} table, or name "
     "some tables for one job over those only. The member accepts or rejects each suggestion "
-    "in {layer} > Mappings > Suggested; you never do, and no Change Set is made. It returns "
+    "in {layer} > Mappings > Suggested; you never do. It returns "
     "at once: answer then, without waiting for the job. If a run is already going it says so."
 )
 
@@ -3668,7 +3534,7 @@ class _DraftLayerMappings(BaseModel):
 def _draft_layer_mappings(ctx: ToolContext, args: _DraftLayerMappings, layer: str) -> Any:
     """Starts a mapping draft job, the same start as the Draft Core mappings and Draft Mart
     mappings buttons (or Redraft mappings of a table); the member accepts or rejects each
-    suggestion in that Layer's Mappings > Suggested, so no Change Set. A run already going is
+    suggestion in that Layer's Mappings > Suggested. A run already going is
     reported, not raised."""
     jobs = ctx.services.mapping_draft_jobs
     if jobs is None:
@@ -4075,22 +3941,6 @@ TOOLS: tuple[Tool, ...] = (
         _get_jobs,
     ),
     Tool(
-        "list_change_sets",
-        "Read the Change Sets (proposals) and their review status, newest first, 25 a page: "
-        "filters status (pending, applied, partially_applied, rejected, superseded), origin, "
-        "scope (a kind), this_chat, since (a timestamp). Each row carries id, title, origin, "
-        "scope, status, who created and applied it and when, item counts by status and an "
-        "`open` call. With `id` you get its items: object type and name, operation, before "
-        "and after values (long text cut), required role, conflict flag, status and reason. "
-        "`with_items` puts the items in the list (5 a page). Read-only: it cannot accept or "
-        'reject. `next_cursor` (pass it as `cursor`) gets the next page. "What is pending?" '
-        'is status pending; "what did my last proposal change?" is this_chat with_items.',
-        _ListChangeSets,
-        "read",
-        Action.VIEW_WORKSPACE,
-        _list_change_sets,
-    ),
-    Tool(
         "get_activity",
         "Read the Workspace activity log: who changed what and when, newest first, 50 a page. "
         "Filters: since, until (timestamps), object_id, object_type (kpi, dw_table, dw_column, "
@@ -4212,7 +4062,7 @@ TOOLS: tuple[Tool, ...] = (
         "and statuses), a master, transactional or reference classification and SCD hints for "
         "every table and column of a Source System. Use it when asked to document or "
         "classify tables or columns. The member reviews the suggestions in Source schema > "
-        "Data catalog; no Change Set is made. If a run is already going it says so.",
+        "Data catalog. If a run is already going it says so.",
         _SuggestCatalogEntries,
         "write",
         Action.EDIT_SOURCE_ENHANCEMENTS,
@@ -4223,7 +4073,7 @@ TOOLS: tuple[Tool, ...] = (
         "Start the background job that finds a Source System's undeclared relationships (the "
         "Find relationships button). Use it when asked to find, infer, accept or reject "
         "relationships: the member accepts or rejects each suggestion in Source schema > "
-        "Relationships > Suggested; you never do, and no Change Set is made. It returns at "
+        "Relationships > Suggested; you never do. It returns at "
         "once: answer then, saying the job started and where to review, without waiting for "
         "it, polling get_jobs or reading its results. If a run is already going it says so.",
         _FindRelationships,
@@ -4236,7 +4086,7 @@ TOOLS: tuple[Tool, ...] = (
         "Start the Auto-link job (the Auto-link KPIs button, or Auto-link on one KPI): the AI "
         "suggests what KPIs link to, with their Formula SQL. Use it when asked to link KPIs or "
         "draft their Formula SQL; pick the `scope`, or one `kpi_id`. Suggestions wait in "
-        "KPIs > Link suggestions for the member to accept, edit or reject; no Change Set. It "
+        "KPIs > Link suggestions for the member to accept, edit or reject. It "
         "returns at once: answer then, saying the job started and where to review, without "
         "waiting for it. A run already going is reported.",
         _StartKpiAutoLink,
@@ -4251,7 +4101,7 @@ TOOLS: tuple[Tool, ...] = (
         "comes first; Mart needs a Core fact the member accepted. Asked for both Layers, start "
         "the Core job only and tell the member to accept Core first, then ask for Mart; never "
         "start both. The member accepts or rejects each suggestion in that Layer's Model > "
-        "Suggested; you never do, and no Change Set is made. It returns at once: answer then, "
+        "Suggested; you never do. It returns at once: answer then, "
         "without waiting for the job (in a job too: it starts its own). If a run is already "
         "going it says so.",
         _GenerateDwSchema,
@@ -4359,7 +4209,7 @@ TOOLS: tuple[Tool, ...] = (
         "start_job",
         "Hand a large task (exploring many tables, generating a whole layer) to a background "
         "job that can make many more tool calls than this chat. It reports progress here and "
-        "ends in one Change Set for the user to review. Give the complete task.",
+        "ends with a summary for the user. Give the complete task.",
         _StartJob,
         "write",
         Action.ASK_ASSISTANT,

@@ -2,7 +2,7 @@
 
 The model reads the inferred relationships (``get_relationships``) and starts the Find
 relationships job (``find_relationships``), the same start as the button; it never accepts
-or rejects one, and no Change Set is made: the member decides each suggestion in the
+or rejects one: the member decides each suggestion in the
 Relationships tab. Reading uses a scratch PostgreSQL database where ``orders.customer_id``
 -> ``customers.id`` is an undeclared relationship that inference suggests; starting uses a
 Schema Import (no Connection). Jobs run inline, so the inference job's own model call comes
@@ -49,11 +49,6 @@ def relationship(roles: RoleClients, system: str, pair: tuple[str, str]) -> dict
     return by_link(listed(roles, system, min_confidence=0))[pair]
 
 
-def change_sets(roles: RoleClients) -> list[dict]:
-    response = roles.client("owner").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
-    return response.json()["items"]
-
-
 def inference_jobs(roles: RoleClients) -> list[dict]:
     response = roles.client("owner").get(f"/api/v1/workspaces/{roles.workspace_id}/jobs")
     assert response.status_code == 200, response.text
@@ -95,7 +90,7 @@ def test_get_relationships_lists_the_suggested_ones_at_the_metadata_level(
 # -- find_relationships --------------------------------------------------------------------
 
 
-def test_the_tool_starts_the_inference_job_and_makes_no_change_set(roles, model, fake_llm):
+def test_the_tool_starts_the_inference_job_and_makes_no_relationship_change(roles, model, fake_llm):
     system = imported(roles)
 
     events = chat(
@@ -115,7 +110,6 @@ def test_the_tool_starts_the_inference_job_and_makes_no_change_set(roles, model,
     assert '"started"' in result and job["id"] in result
     assert f"systems/{system_id(system)}/source-schema&tab=relationships" in result
     assert "Suggested" in result and "Nothing has changed" in result
-    assert change_sets(roles) == []
 
 
 def test_the_tool_reports_a_run_that_is_already_going(roles, model, fake_llm):
@@ -139,7 +133,6 @@ def test_the_tool_reports_a_run_that_is_already_going(roles, model, fake_llm):
     assert shown["status"] == "ok"  # reported, not an error
     assert "already_running" in told(fake_llm) and str(waiting.id) in told(fake_llm)
     assert [job["id"] for job in inference_jobs(roles)] == [str(waiting.id)]
-    assert change_sets(roles) == []
 
 
 def test_a_viewer_is_not_offered_the_tool_and_cannot_start_the_job(roles, model, fake_llm):
