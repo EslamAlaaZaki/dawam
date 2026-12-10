@@ -1027,20 +1027,20 @@ class KpiService:
                     {"current_version": record.version},
                 )
             before = _snapshot(record)
-            for field, value in changes.items():
-                if field == "name":
+            for name, value in changes.items():
+                if name == "name":
                     record.name = _clean(value, "name", "name", NAME_MAX_LENGTH, required=True)
-                elif field in _TEXT_FIELDS:
-                    label, limit = _TEXT_FIELDS[field]
-                    setattr(record, field, _clean(value, label, field, limit))
-                elif field == "formula_sql":
+                elif name in _TEXT_FIELDS:
+                    label, limit = _TEXT_FIELDS[name]
+                    setattr(record, name, _clean(value, label, name, limit))
+                elif name == "formula_sql":
                     record.formula_sql = _clean_sql(value)
                     if record.formula_sql is not None:
                         validate_formula(read_schema(db, workspace_id), record.formula_sql)
-                elif field == "targets":
+                elif name == "targets":
                     record.targets = _clean_targets(value)
                 else:  # pragma: no cover - a programming error
-                    raise ValueError(f"cannot change KPI field {field!r}")
+                    raise ValueError(f"cannot change KPI field {name!r}")
             after = _snapshot(record)
             changed = [f for f in AUDITED_FIELDS if before[f] != after[f]]
             if not changed:
