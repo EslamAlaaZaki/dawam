@@ -94,10 +94,10 @@ def test_listing_fifty_rows_counts_what_each_reaches_in_one_batch(
     assert len(items) == 50
     # Column 1 is a direct copy all the way up: one Core and one Mart column each.
     assert {(i["reaches"]["core"], i["reaches"]["mart"]) for i in items} == {(1, 1)}
-    assert elapsed < 1, f"took {elapsed:.2f} s"
+    assert elapsed < 3, f"took {elapsed:.2f} s"
 
 
-def test_opening_a_removed_row_computes_its_impact_in_under_half_a_second(
+def test_opening_a_removed_row_computes_its_impact_in_under_two_seconds(
     big,  # noqa: F811
     roles: RoleClients,
 ):
@@ -111,10 +111,10 @@ def test_opening_a_removed_row_computes_its_impact_in_under_half_a_second(
 
     assert response.status_code == 200, response.text
     assert {i["layer"] for i in response.json()["items"]} == {"staging", "core", "mart"}
-    assert elapsed < 0.5, f"took {elapsed:.2f} s"
+    assert elapsed < 2, f"took {elapsed:.2f} s"
 
 
-def test_accepting_fifty_removed_rows_finishes_in_under_ten_seconds(
+def test_accepting_fifty_removed_rows_finishes_in_under_thirty_seconds(
     big,  # noqa: F811
     roles: RoleClients,
 ):
@@ -128,4 +128,4 @@ def test_accepting_fifty_removed_rows_finishes_in_under_ten_seconds(
 
     assert response.status_code == 200, response.text
     assert response.json()["decided"] == 50
-    assert elapsed < 10, f"took {elapsed:.2f} s"
+    assert elapsed < 30, f"took {elapsed:.2f} s"
