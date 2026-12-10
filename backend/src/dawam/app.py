@@ -9,15 +9,12 @@ from __future__ import annotations
 import functools
 import logging
 import re
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, FastAPI
-from sqlalchemy.orm import Session
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import dawam
@@ -25,9 +22,7 @@ from dawam import job_handlers
 from dawam.job_handlers import default_ocr, default_parser
 from dawam.modules import ALL_MODULES
 from dawam.modules.admin import SystemSettingsService
-from dawam.modules.assistant import readable_conversations
 from dawam.modules.auth import AuthService
-from dawam.modules.changesets import reject_pending_change_sets
 from dawam.modules.files import DocumentAiPolicy, DocumentParser, OcrEngine
 from dawam.modules.jobs import JobRunner, JobService, QueuedJobRunner
 from dawam.modules.kpis import kpi_formulas_check, kpis_for_score
@@ -204,26 +199,15 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     # Accepting an invitation into a Workspace (auth) joins it through the workspaces module.
     app.state.invited_membership = InvitedWorkspaceMembership(clock=services.clock)
 
-    # Archiving a Workspace (workspaces) cancels its jobs and rejects its pending Change Sets:
-    # workspaces cannot import jobs or changesets.
-    cancel_jobs = JobService(
+    # Archiving a Workspace (workspaces) cancels its jobs: workspaces cannot import jobs.
+    app.state.on_workspace_archived = JobService(
         engine, runner=services.jobs, clock=services.clock
     ).cancel_for_workspace
-
-    def on_workspace_archived(db: Session, workspace_id: uuid.UUID, at: datetime) -> None:
-        cancel_jobs(db, workspace_id, at)
-        reject_pending_change_sets(db, workspace_id, at)
-
-    app.state.on_workspace_archived = on_workspace_archived
-    # Change Sets proposed in a private conversation are hidden from everyone else.
-    app.state.readable_conversations = readable_conversations(engine)
-    # Each module that owns objects a Change Set may change registers its handlers here.
-    app.state.change_set_handlers = job_handlers.build_change_set_handlers()
-    # A structural change (a direct edit, or an applied Change Set) is applied downstream at
-    # once: warehouse and changesets cannot import propagation, which imports them.
+    # A structural change (a direct edit, or an accepted suggestion) is applied downstream at
+    # once: warehouse cannot import propagation, which imports it.
     downstream = downstream_service(engine, services.clock)
     app.state.downstream = downstream
-    app.state.on_change_set_applied = downstream.after_change_set
+    app.state.on_applied = downstream.after_applied
     # A staged system's System Code is locked: sources cannot import warehouse.
     app.state.system_has_staging = staged_system_check(engine)
     app.state.systems_with_staging = staged_systems_check(engine)

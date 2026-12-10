@@ -111,7 +111,7 @@
     {
       "id": "cs",
       "type": "security",
-      "label": "Change Sets",
+      "label": "Suggested tabs",
       "sublabel": "review",
       "sources": [
         {
@@ -119,12 +119,6 @@
           "line": 3168,
           "end_line": 3240,
           "label": "check / submit_proposals"
-        },
-        {
-          "path": "backend/src/dawam/modules/changesets/service.py",
-          "line": 321,
-          "end_line": 335,
-          "label": "propose"
         }
       ]
     }
@@ -222,7 +216,7 @@
       "from": "run",
       "to": "cs",
       "y": 510,
-      "label": "verify, propose one Change Set",
+      "label": "verify, suggestions wait for review",
       "variant": "emphasis",
       "note": "run_validation on proposals"
     },
@@ -267,7 +261,7 @@
       "items": [
         "The member can no longer sign in, or a refusal (budget, internal-only): the job fails with a message in its log.",
         "cancelled: a message 'No changes were proposed' is posted; failed: same, with the reason.",
-        "A refused Change Set fails the job; otherwise the collected changes become exactly one Change Set to review."
+        "A failed job applies nothing; the suggestions a job starts wait in the Suggested tabs for review."
       ]
     },
     {

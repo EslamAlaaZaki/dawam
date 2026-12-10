@@ -40,7 +40,7 @@ Issue labels:
 ## Before you start
 
 1. **Learn the vocabulary.** [`CONTEXT.md`](CONTEXT.md) is the glossary (Workspace,
-   Source System, Snapshot, Change Set, Layer…). Use these terms in code, UI text and
+   Source System, Snapshot, Layer…). Use these terms in code, UI text and
    pull requests.
 2. **Read the relevant part of the spec.** [`docs/spec.md`](docs/spec.md) is large, so
    search for the heading you need rather than reading it end to end.
@@ -173,8 +173,8 @@ Dockerfile          the image for the `app` and `worker` services
 - **FastAPI is the only backend.** The frontend has no API routes, no server actions and
   no database access. Screens are client components that call the API through the
   generated client (ADR 0003).
-- **Nothing changes silently.** Changes that come from the AI, a regeneration, a sync or
-  propagation are offered to the user as Change Sets. Never apply them directly.
+- **Nothing changes silently.** What the AI suggests and what a new Snapshot changes wait as rows the user accepts or
+  rejects. Never apply them directly. An edit applies what it reaches downstream at once.
 - **Forward-only.** There is no revert or version history (ADR 0001). The audit trail
   records old values.
 - **Secrets are encrypted at rest** with `DAWAM_ENCRYPTION_KEY` (see

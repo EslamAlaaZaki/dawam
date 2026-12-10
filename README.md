@@ -40,7 +40,7 @@ Building a data warehouse usually means the same disconnected sequence on every 
 DAWAM keeps all of this in one self-hosted web application. Each Workspace holds your
 source systems and one data warehouse design. Every table, mapping and KPI stays linked
 to the real source schema, and every change, whether from a person, the AI or a schema
-sync, arrives as a reviewable **Change Set**.
+sync, arrives as a reviewable suggestion or is applied with its downstream effects at once.
 
 ## Use cases
 
@@ -52,7 +52,7 @@ sync, arrives as a reviewable **Change Set**.
 | **Design a Kimball warehouse** | Generate staging automatically, have the AI propose Core and Mart models (facts, dimensions, grain, SCD types) from your sources and KPIs, then edit everything. |
 | **Replace mapping spreadsheets** | Maintain validated source-to-target mappings per layer, always linked to real columns. |
 | **Answer "where does this number come from?"** | Trace lineage from any KPI or warehouse column back to its source columns. |
-| **Handle source schema changes safely** | Re-sync a source, see every affected Asset, and apply the propagated changes as a Change Set you accept in full or in part. |
+| **Handle source schema changes safely** | Re-sync a source, see every affected Asset, and accept or reject each change in Staging > Source changes; what it reaches downstream is applied with it. |
 | **Check design quality** | Get a rule-based score per warehouse, layer and table, with fix hints, plus an advisory AI evaluation. |
 | **Hand over to engineering** | Export DDL and design documentation from the finished model. |
 | **Work in a restricted environment** | Run fully air-gapped with self-hosted models (Ollama, vLLM, SGLang); nothing has to leave your network. |
@@ -74,9 +74,8 @@ Across all stages:
 - **AI assistant.** An agentic chat in every Workspace that explores sources using real
   schema, statistics and data rather than guesses. It runs on any model: OpenAI-compatible
   servers (Ollama, vLLM, SGLang, OpenAI), Anthropic, Azure OpenAI, Gemini or AWS Bedrock.
-- **Nothing changes silently.** AI output, regenerations, syncs and propagated changes all
-  arrive as Change Sets, except suggested KPIs, KPI link suggestions (Auto-link) and data catalog
-  suggestions, which wait for your accept or reject in their own review. Fields you override are remembered and never silently undone.
+- **Nothing changes silently.** AI output (DW and mapping suggestions, KPI link suggestions, data catalog suggestions,
+  suggested files) and schema syncs wait for your accept or reject, row by row, in their own review. Fields you override are remembered and never silently undone.
 - **Collaboration.** Workspaces with Owner, Editor and Viewer roles, invitations, activity,
   notifications and an audit trail.
 - **Source engines.** Live connections to PostgreSQL, SQL Server, MySQL/MariaDB and Oracle.
@@ -205,7 +204,7 @@ Only `DAWAM_ENCRYPTION_KEY` is required.
 | [`docs/architecture/`](docs/architecture/README.md) | Interactive architecture diagrams ([hosted versions](https://eslamalaazaki.github.io/dawam/)): system, use cases and the AI layer |
 | [`docs/ai-enhancements.md`](docs/ai-enhancements.md) | The AI roadmap and the status of each item |
 | [`DESIGN.md`](DESIGN.md) | The UI design system |
-| [`CONTEXT.md`](CONTEXT.md) | The domain glossary: Workspace, Source System, Snapshot, Change Set… |
+| [`CONTEXT.md`](CONTEXT.md) | The domain glossary: Workspace, Source System, Snapshot… |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
 | [`samples/bank/README.md`](samples/bank/README.md) | A ready-to-run bank demo (Core Banking on PostgreSQL, CRM on MySQL, documents, KPIs) with a step-by-step demo script |
 | [`samples/retail/README.md`](samples/retail/README.md) | The same for retail (POS on PostgreSQL, e-commerce on MySQL) |

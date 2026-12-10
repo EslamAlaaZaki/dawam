@@ -680,7 +680,6 @@ METADATA_TOOLS = {
     "get_relationships",
     "list_kpis",
     "get_jobs",
-    "list_change_sets",
     "get_activity",
     "compare_objects",
 }

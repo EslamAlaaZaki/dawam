@@ -267,7 +267,6 @@ function backend(
                     : [
                         "assistant.ask",
                         "dw_schema.edit",
-                        "change_set.review",
                         "workspace.view",
                       ],
               },
@@ -681,7 +680,6 @@ describe("the Staging Checks page", () => {
           permissions: [
             "assistant.ask",
             "dw_schema.edit",
-            "change_set.review",
             "workspace.view",
           ],
         });

@@ -72,16 +72,6 @@ class WorkspaceCreatedHook(Protocol):
         ...
 
 
-class ReadableConversations(Protocol):
-    def __call__(
-        self, user_id: uuid.UUID, workspace_id: uuid.UUID, conversation_ids: list[uuid.UUID]
-    ) -> set[uuid.UUID]:
-        """Of ``conversation_ids``, those ``user_id`` may read (their own, or shared with the
-        Workspace). ``assistant`` imports ``changesets``, so ``changesets`` asks through this
-        port."""
-        ...
-
-
 class SnapshotCreatedHook(Protocol):
     def __call__(
         self, workspace_id: uuid.UUID, source_system_id: uuid.UUID, actor_id: uuid.UUID | None

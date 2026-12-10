@@ -1,6 +1,6 @@
 """Data catalog suggestions (spec §6.19, #626): the AI suggests the empty descriptions,
 classifications and SCD hints of a Source System's tables and the empty descriptions of its
-columns; owners and editors accept or reject them one by one, never through a Change Set.
+columns; owners and editors accept or reject them one by one.
 
 ``start`` queues a ``catalog_suggest`` job for a whole Source System (owners and editors who
 may ask the assistant); one runs per system at a time (an advisory lock and

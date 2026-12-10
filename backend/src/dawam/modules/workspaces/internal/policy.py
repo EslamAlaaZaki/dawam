@@ -19,8 +19,7 @@ Endpoints, services and (later) assistant tools ask it; nothing else compares ro
   those of later modules, is refused once archived), to ``archived`` ones, or to
   ``any``. ``WorkspaceScope.archived`` carries the state, resolved on the server.
 
-The same rules are meant to drive a Change Set item's required role and the
-assistant's tool checks later; they must not grow a second copy of this table.
+The same rules drive the assistant's tool checks; they must not grow a second copy of this table.
 """
 
 from __future__ import annotations
@@ -85,9 +84,6 @@ class Action(StrEnum):
     """Create, edit and delete the DW Schema's Core and Mart tables and columns (owners and
     editors; spec §4.3 "Edit KPIs, DW Schema, mappings", stories 89-93a). Reading the model
     needs only ``VIEW_WORKSPACE``."""
-    RETIRE_STAGING = "dw_schema.retire_staging"
-    """Delete staging tables and columns whose source is gone, through a "drop removed"
-    Change Set (owners only; spec §6.7). An editor may propose it; its items need an owner."""
     DELETE_OBJECTS = "objects.delete"
     """Soft-delete a Source System, see what goes with it and confirm the permanent delete
     of a system or a DW table (owners only; spec §4.3, §7 "Soft deletes"). Soft-deleting a DW
@@ -122,11 +118,6 @@ class Action(StrEnum):
     MANAGE_PII_RULES = "pii.manage_rules"
     """List, add, edit and delete the Workspace's custom PII rules and switch built-in rules
     on or off (owners only; spec §6.12, story 136)."""
-    REVIEW_CHANGE_SETS = "change_set.review"
-    """Propose Change Sets (through the assistant) and accept or reject their items (owners
-    and editors; spec §4.3 "Accept / reject Change Set items"). Owner-only items need an
-    owner whatever this action says: each item carries the role its own action requires
-    (``required_role``). Reading Change Sets needs only ``VIEW_WORKSPACE``."""
     CANCEL_OWN_JOB = "job.cancel_own"
     """Cancel a background job the user started (any member who started one)."""
     CANCEL_ANY_JOB = "job.cancel_any"
@@ -233,7 +224,6 @@ _RULES: dict[Action, _SystemRule | _WorkspaceRule] = {
     Action.VIEW_AI_FEEDBACK: _WorkspaceRule(min_role="owner", admin=True, state="any"),
     Action.CHANGE_DW_PLATFORM: _WorkspaceRule(min_role="owner"),
     Action.EDIT_DW_SCHEMA: _WorkspaceRule(min_role="editor"),
-    Action.RETIRE_STAGING: _WorkspaceRule(min_role="owner"),
     Action.DELETE_OBJECTS: _WorkspaceRule(min_role="owner"),
     Action.CREATE_SOURCE_SYSTEM: _WorkspaceRule(min_role="editor"),
     Action.EDIT_SOURCE_SYSTEM: _WorkspaceRule(min_role="editor"),
@@ -253,7 +243,6 @@ _RULES: dict[Action, _SystemRule | _WorkspaceRule] = {
     Action.REVIEW_PII: _WorkspaceRule(min_role="editor"),
     Action.VIEW_PII_REVIEW: _WorkspaceRule(min_role="editor", state="any"),
     Action.MANAGE_PII_RULES: _WorkspaceRule(min_role="owner"),
-    Action.REVIEW_CHANGE_SETS: _WorkspaceRule(min_role="editor"),
     Action.CANCEL_OWN_JOB: _WorkspaceRule(min_role="viewer"),
     Action.CANCEL_ANY_JOB: _WorkspaceRule(min_role="owner"),
     Action.LIST_ALL_WORKSPACES: _SystemRule(admin_only=True),
@@ -274,18 +263,6 @@ WORKSPACE_ACTIONS: tuple[Action, ...] = tuple(
     action for action, rule in _RULES.items() if isinstance(rule, _WorkspaceRule)
 )
 """The actions whose resource is a ``WorkspaceScope``."""
-
-
-def required_role(action: Action) -> Literal["editor", "owner"]:
-    """The lowest Workspace role that may accept a Change Set item whose change needs
-    ``action``: what the item carries as its ``required_role``, so it never drifts from the
-    matrix. Items are decided by editors and owners, so a viewer-level action needs an
-    editor. ``ValueError`` for an action no Workspace role performs or one that is not
-    Workspace-scoped."""
-    rule = _RULES[action]
-    if not isinstance(rule, _WorkspaceRule) or rule.min_role is None:
-        raise ValueError(f"no Workspace role performs {action}")
-    return "owner" if rule.min_role == "owner" else "editor"
 
 
 def can(user: User, action: Action, resource: Resource) -> bool:

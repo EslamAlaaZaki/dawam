@@ -194,7 +194,7 @@ def audit_columns(rules: NamingRules) -> tuple[tuple[str, dict[str, Any], bool],
 
 def check_column_shape(table_kind: str, column: Mapping[str, Any]) -> None:
     """The rules that need only the column and its table's kind (422 ``invalid_model``):
-    shared by the model editor, the Change Set handlers and generation planning."""
+    shared by the model editor, the DW handlers and generation planning."""
     role = column["role"]
     if role in ("measure", "degenerate_dimension") and table_kind != "fact":
         raise _invalid("role", f"Only a fact has a {role.replace('_', ' ')} column.")
@@ -1778,7 +1778,7 @@ class ModelService:
         column: DwColumnRecord,
         now: datetime,
     ) -> None:
-        """Not for a Change Set's apply (``user`` ``None``): the engine audits the item."""
+        """Not for an accepted suggestion's apply (``user`` ``None``): it audits the change."""
         if user is None:
             return
         record_audit(
@@ -2011,7 +2011,7 @@ def generated_table_name(rules: NamingRules, which: str) -> str:
 
 def editing_rules(clock: Clock) -> ModelService:
     """The model's editing rules for code that already holds a session in a transaction (a
-    Change Set handler): only the private helpers that take ``db`` may be called on it."""
+    DW handler): only the private helpers that take ``db`` may be called on it."""
     return ModelService(None, workspaces=None, clock=clock)  # type: ignore[arg-type]
 
 

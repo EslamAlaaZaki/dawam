@@ -28,7 +28,6 @@ const ADA: Me = {
 };
 
 const ACTIVE_OWNER: Workspace["permissions"] = [
-  "change_set.review",
   "workspace.archive",
   "workspace.delete",
   "workspace.edit",

@@ -52,6 +52,7 @@ AI enhancement tickets (label `ai`, from `docs/ai-enhancements.md`) change step 
 - When the merge issue unblocks, sync `main` into the feature branch with a "Sync main into feature/ai-X" PR (CI must pass, merge commit), then open the feature → `main` PR. The maintainer reviews and merges it.
 - If `main` changes while a feature branch is open, sync it the same way before continuing. The ruleset blocks direct pushes, so syncing always goes through a PR.
 - Leftover nice-to-have or backlog tickets after their feature has merged: change only "Target branch" to `main` (keep the Feature, the Feature branch line and the feature label), and run each as a single-ticket PR into `main` that also updates `docs/ai-architecture.md` and `docs/ai-enhancements.md`.
+- Doc updates in a ticket (`docs/spec.md`, `docs/ai-architecture.md`) add one or two lines, not a paragraph, and carry no ticket numbers.
 - Tickets that write or amend an ADR: label the PR `ready-for-human` and wait for the maintainer's review before merging, even though the ruleset allows 0 approvals.
 - A ruleset on `feature/ai-**` requires a PR (0 approvals, merge commits only, no force pushes) and every CI check. CI runs on every PR and on pushes to `main` and `feature/**`.
 

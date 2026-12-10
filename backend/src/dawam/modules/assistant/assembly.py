@@ -10,7 +10,6 @@ import sqlalchemy as sa
 
 from dawam.modules.activity import ActivityService
 from dawam.modules.auth import AuthService
-from dawam.modules.changesets import ChangeSetService, ObjectHandlers
 from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService
 from dawam.modules.jobs import JobRunner, JobService
@@ -55,7 +54,7 @@ from .dw_generation import DwGenerationJobs
 from .internal.tools import ToolRegistry, ToolServices
 from .kpi_auto_link import KpiAutoLinkJobs
 from .mapping_drafts import MappingDraftJobs
-from .service import AssistantService, readable_conversations
+from .service import AssistantService
 
 
 def build_assistant_service(
@@ -66,7 +65,6 @@ def build_assistant_service(
     jobs: JobRunner,
     storage: FileStorage,
     document_search: DocumentSearchService,
-    change_set_handlers: ObjectHandlers,
     llm_adapters: AdapterFactory | None = None,
     web_network: Network | None = None,
 ) -> AssistantService:
@@ -85,14 +83,6 @@ def build_assistant_service(
         engine, workspaces=workspaces, jobs=jobs, encryption_key=encryption_key, clock=clock
     )
     ai = WorkspaceAiService(engine, workspaces=workspaces, clock=clock)
-    change_sets = ChangeSetService(
-        engine,
-        workspaces=workspaces,
-        handlers=change_set_handlers,
-        notifications=NotificationService(engine, clock=clock),
-        clock=clock,
-        conversations=readable_conversations(engine),
-    )
     roles = RoleService(engine, providers=providers, clock=clock)
     kpis = KpiService(engine, workspaces=workspaces, systems=systems, clock=clock)
     jobs_service = JobService(engine, runner=jobs, clock=clock)
@@ -102,7 +92,6 @@ def build_assistant_service(
         workspaces,
         ToolServices(
             kpis=kpis,
-            change_sets=change_sets,
             files=FileService(
                 engine,
                 workspaces=workspaces,

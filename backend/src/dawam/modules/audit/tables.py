@@ -45,7 +45,6 @@ class AuditEntryRecord(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )
     via: Mapped[str] = mapped_column(sa.String(24))
-    change_set_id: Mapped[uuid.UUID | None] = mapped_column()
     entity_type: Mapped[str] = mapped_column(sa.String(ENTITY_TYPE_MAX_LENGTH))
     entity_id: Mapped[str] = mapped_column(sa.String(ENTITY_ID_MAX_LENGTH))
     old: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

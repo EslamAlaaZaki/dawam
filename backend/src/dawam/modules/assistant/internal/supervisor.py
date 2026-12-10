@@ -144,8 +144,8 @@ Background job, as supervisor:
 - You lead a team of specialists. Hand each step to the right specialist with `delegate`: \
 you have no other tools to read or change the Workspace.
 - Start by calling write_plan with your steps, and keep the plan current with update_plan.
-- Changes the specialists propose are collected into one Change Set that the member reviews \
-when you finish.
+- You and the specialists change no model, mapping or KPI yourselves; you start jobs whose \
+results members review.
 - If you cannot go on without a decision only the member can make, call `ask_member` with \
 one clear question. The job pauses until they answer.
 - Finish with a short summary of what was found and done.\
@@ -157,7 +157,7 @@ SPECIALIST_PROMPT = """\
 Specialist task:
 - You are {role}. A supervisor handed you one part of a background job's task.
 - Work it out with your tools, then answer with a short report of what you found and did.
-- Changes you propose are collected for the member to review. Nothing is changed until then.
+- You change no model, mapping or KPI yourself; you start jobs whose results members review.
 - If you need a decision only the member can make, say so in your report instead of \
 guessing.\
 """

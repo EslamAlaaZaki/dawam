@@ -7,7 +7,7 @@ job.
   a member, extract a Source Schema, generate staging, generate core (with the assistant),
   map a column and view its lineage.
 - **`walkthrough`** (`tests/walkthrough.spec.ts`) repeats the core flows with the keyboard
-  only. It depends on `smoke` and uses the Workspace and pending Change Set that the smoke
+  only. It depends on `smoke` and uses the Workspace that the smoke
   journey leaves behind.
 
 It runs against the full Compose stack with the fake LLM provider (`DAWAM_FAKE_LLM=true`:

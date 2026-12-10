@@ -11,8 +11,8 @@ invalid ones with their dependents; the model gets at most ``MAX_FIX_ROUNDS`` fi
 with only the skipped actions (the first also lists the KPIs not covered). When the job ends,
 the plan is stored as suggestions (``DwSuggestionService.replace``) for the member to accept or
 reject in Model > Suggested, and what stayed skipped as the Layer's skipped actions
-(``SkippedActionService.replace``). Nothing in the model changes until then; no Change Set is
-made. A job that fails after an answer keeps its valid actions.
+(``SkippedActionService.replace``). Nothing in the model changes until then. A job that fails
+after an answer keeps its valid actions.
 
 A Core run writes Core suggestions only (and the built-in date dimension when a fact needs it
 and there is none). A Mart run writes Mart suggestions only, reads the Core Layer as it is

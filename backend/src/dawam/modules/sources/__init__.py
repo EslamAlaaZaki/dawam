@@ -127,7 +127,7 @@ Owns the ``source_systems`` and ``connections`` tables, the Source Objects
 (``snapshots``, ``snapshot_*``, ``definition_texts``). ``internal/`` holds the Connector
 interface, its PostgreSQL implementation and the Snapshot writer, which other code
 reaches only through the service API. Imports ``activity``, ``audit``, ``auth``,
-``changesets``, ``jobs``, ``llm`` (the AI PII detection's and relationship guessing's
+``jobs``, ``llm`` (the AI PII detection's and relationship guessing's
 model) and ``workspaces``.
 """
 

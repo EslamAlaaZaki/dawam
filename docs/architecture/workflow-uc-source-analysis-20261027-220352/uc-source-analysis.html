@@ -5730,7 +5730,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>Owners/editors only; the password is sealed with AES-256-GCM and never returned.</li>
           <li>Extraction runs in the worker, outside any app-database transaction; a Snapshot is written only if something changed.</li>
-          <li>A new Snapshot triggers a staging-sync Change Set and a regeneration offer (wiring.py).</li>
+          <li>A new Snapshot lists Source changes in Staging and a regeneration offer (wiring.py).</li>
           <li>Analysis jobs need a live Connection; imported systems cannot be profiled or scanned.</li>
         </ul>
       </div>

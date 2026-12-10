@@ -1,5 +1,5 @@
 """``suggest_catalog_entries`` (spec §6.16, #627): the assistant starts the data catalog
-suggestion job instead of proposing table and column text as a Change Set. Jobs run inline,
+suggestion job instead of proposing table and column text. Jobs run inline,
 so the catalog job's own model call comes from the same scripted fake provider, between the
 chat's tool call and its final answer."""
 
@@ -16,11 +16,6 @@ from tests.sources.test_catalog_suggestions import answer, imported, path
 model = test_catalog_suggestions.model
 
 
-def change_sets(roles: RoleClients) -> list[dict]:
-    response = roles.client("owner").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
-    return response.json()["items"]
-
-
 def suggest(system: str, call_id: str = "c1"):
     return tool("suggest_catalog_entries", call_id, system_id=system.rsplit("/", 1)[1])
 
@@ -31,7 +26,7 @@ def chat(roles: RoleClients, fake_llm, role: str, *replies: Reply):
     return ask(client, roles, conversation(client, roles), "Document every table")
 
 
-def test_the_tool_starts_the_job_and_makes_no_change_set(roles, model, fake_llm):
+def test_the_tool_starts_the_job_and_makes_no_catalog_change(roles, model, fake_llm):
     system = imported(roles)
 
     events = chat(
@@ -49,7 +44,6 @@ def test_the_tool_starts_the_job_and_makes_no_change_set(roles, model, fake_llm)
     assert job["status"] == "succeeded"
     told = [c.messages[-1].content or "" for c in fake_llm.calls if c.kind == "chat"][-1]
     assert "started" in told and "Data catalog" in told
-    assert change_sets(roles) == []
 
 
 def test_the_tool_reports_a_run_that_is_already_going(roles, model, fake_llm):
@@ -74,7 +68,6 @@ def test_the_tool_reports_a_run_that_is_already_going(roles, model, fake_llm):
     told = [c.messages[-1].content or "" for c in fake_llm.calls if c.kind == "chat"][-1]
     assert "already_running" in told and str(waiting.id) in told
     assert roles.client("editor").get(path(system)).json()["job"]["job_id"] == str(waiting.id)
-    assert change_sets(roles) == []
 
 
 def test_a_viewer_is_not_offered_the_tool_and_cannot_start_the_job(roles, model, fake_llm):

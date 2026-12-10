@@ -10,12 +10,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from dawam.modules.audit import AuditService
-from dawam.modules.changesets import ChangeSetService, ProposedItem
 from dawam.modules.kpis import KpiService, kpis_for_score
 from dawam.modules.kpis.api import kpi_service as build
-from dawam.modules.notifications import NotificationService
-from dawam.modules.workspaces import WorkspaceService
-from dawam.platform.errors import ApiError
 from tests.kpis.test_kpis import add, created, error_code, kpis_path
 from tests.roles import RoleClients
 
@@ -492,51 +488,11 @@ def test_before_the_dw_exists_formula_sql_is_only_parsed(roles: RoleClients):
     assert fine.status_code == 200
 
 
-# --- the AI's Change Set ---------------------------------------------------------------
-
-
-def engine(roles: RoleClients) -> ChangeSetService:
-    state = roles.app.state
-    clock = state.services.clock
-    return ChangeSetService(
-        state.engine,
-        workspaces=WorkspaceService(state.engine, clock=clock),
-        handlers=state.change_set_handlers,
-        notifications=NotificationService(state.engine, clock=clock),
-        clock=clock,
-    )
+# --- link candidates -------------------------------------------------------------------
 
 
 def kpi_service(roles: RoleClients) -> KpiService:
     return build(SimpleNamespace(app=roles.app))  # type: ignore[arg-type]
-
-
-def propose(roles: RoleClients, kpi: dict, **payload):
-    return engine(roles).propose(
-        roles.user("editor"),
-        roles.workspace_id,
-        origin="ai",
-        scope={"kind": "kpi_links"},
-        title="Link KPIs",
-        items=[
-            ProposedItem(
-                key="k",
-                object_type="kpi",
-                operation="update",
-                object_id=uuid.UUID(kpi["id"]),
-                payload=payload,
-                label=kpi["name"],
-            )
-        ],
-    )
-
-
-def accept(roles: RoleClients, change_set_id) -> dict:
-    response = roles.client("editor").post(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set_id}/accept", json={}
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 def test_the_candidates_are_the_kpis_without_links_or_formula_sql(roles: RoleClients, model):
@@ -553,70 +509,6 @@ def test_the_candidates_are_the_kpis_without_links_or_formula_sql(roles: RoleCli
     assert found.schema is not None
     assert {t.name for t in found.schema.tables} == {"fact_loan", "mart_loan"}
     assert bare["id"] and no_links["id"]
-
-
-def test_an_accepted_change_set_links_the_kpi_and_writes_its_formula_sql(
-    roles: RoleClients, model, app
-):
-    kpi = created(roles, formula_text="Total loan amount")
-    proposed = propose(
-        roles,
-        kpi,
-        formula_sql="SELECT SUM(amount) FROM fact_loan",
-        links=[model["amount"]["id"]],
-    )
-    assert proposed.items[0].required_role == "editor"
-    assert proposed.items[0].base_values == {"formula_sql": None, "links": []}
-
-    result = accept(roles, proposed.change_set.id)
-
-    assert result["change_set"]["change_set"]["status"] == "applied"
-    applied = roles.client("viewer").get(f"{kpis_path(roles)}/{kpi['id']}").json()
-    assert applied["formula_sql"] == "SELECT SUM(amount) FROM fact_loan"
-    assert applied["version"] == 2
-    assert [
-        i["column_name"] for i in roles.client("viewer").get(links_path(roles, kpi)).json()["items"]
-    ] == ["amount"]
-    # The test clock is frozen, so the creation and the change share a timestamp: find the
-    # change by its content rather than by position.
-    entry = next(
-        e
-        for e in AuditService(app.state.engine).list(
-            roles.workspace_id, entity_type="kpi", entity_id=kpi["id"]
-        )
-        if (e.new or {}).get("formula_sql") == "SELECT SUM(amount) FROM fact_loan"
-    )
-    assert entry.via == "ai"
-    assert entry.new == {
-        "formula_sql": "SELECT SUM(amount) FROM fact_loan",
-        "links": [model["amount"]["id"]],
-    }
-
-
-def test_a_proposal_the_dw_schema_cannot_satisfy_is_refused_at_once(roles: RoleClients, model):
-    kpi = created(roles)
-
-    with pytest.raises(ApiError) as bad_sql:
-        propose(roles, kpi, formula_sql="SELECT SUM( FROM")
-    with pytest.raises(ApiError) as bad_link:
-        propose(roles, kpi, links=[str(uuid.uuid4())])
-    with pytest.raises(ApiError) as bad_field:
-        propose(roles, kpi, name="Renamed")
-
-    for refused in (bad_sql, bad_link, bad_field):
-        assert refused.value.status_code == 422
-
-
-def test_a_kpi_changed_since_the_proposal_makes_the_item_stale(roles: RoleClients, model):
-    kpi = created(roles)
-    proposed = propose(roles, kpi, formula_sql="SELECT SUM(amount) FROM fact_loan")
-    patch_formula(roles, kpi, "SELECT SUM(rate) FROM fact_loan")
-
-    result = accept(roles, proposed.change_set.id)
-
-    assert [s["reason"] for s in result["skipped"]] == ["stale"]
-    unchanged = roles.client("viewer").get(f"{kpis_path(roles)}/{kpi['id']}").json()
-    assert unchanged["formula_sql"] == "SELECT SUM(rate) FROM fact_loan"
 
 
 def test_linkable_columns_include_core_columns_a_mart_column_reads(roles: RoleClients, model):

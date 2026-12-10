@@ -10,12 +10,12 @@ Public interface. Other modules import only what is re-exported here:
   ``plan_kpi_downstream``); ``apply`` applies it in the caller's transaction. A removal
   unmaps what reads it and keeps direct copies (only their mapping goes) unless the caller
   asks to delete them (``delete_direct_copies``, a source removal). Nothing is proposed and
-  nothing waits for review: Activity records what was applied. ``after_change_set`` is the
-  changesets ``ChangeSetAppliedHook``: what an applied AI or regeneration Change Set changed
-  structurally is applied downstream the same way.
-- ``structural_changes``: what an applied Change Set changed structurally.
+  nothing waits for review: Activity records what was applied. ``after_applied`` is the
+  warehouse's ``AppliedHook``: what an accepted suggestion changed structurally is applied
+  downstream the same way.
+- ``structural_changes``: what an accepted suggestion changed structurally.
 
-Owns no tables. Imports ``auth``, ``changesets``, ``kpis`` and ``warehouse``.
+Owns no tables. Imports ``auth``, ``kpis`` and ``warehouse``.
 """
 
 from .service import DownstreamService, structural_changes

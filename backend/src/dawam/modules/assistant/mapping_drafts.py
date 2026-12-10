@@ -13,7 +13,7 @@ it, and the model gets at most ``MAX_FIX_ROUNDS`` fix rounds per table, each sen
 the skipped ones. When the job ends, the drafts are stored as suggestions
 (``MappingSuggestionService.replace``) for the member to accept or reject in Mappings >
 Suggested, and what stayed skipped as the Layer's skipped actions
-(``SkippedActionService.replace``). Nothing changes until then; no Change Set is made.
+(``SkippedActionService.replace``). Nothing changes until then.
 
 One run per Layer at a time, a table run included: a second start is refused (409
 ``mapping_draft_running``). Mart does not wait for Core's mappings.

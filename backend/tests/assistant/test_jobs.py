@@ -59,11 +59,6 @@ def jobs_of(roles: RoleClients, role: str = "owner") -> list[dict[str, Any]]:
     return [job for job in response.json()["items"] if job["type"] == JOB_TYPE]
 
 
-def change_sets(roles: RoleClients) -> list[dict[str, Any]]:
-    response = roles.client("owner").get(f"/api/v1/workspaces/{roles.workspace_id}/change-sets")
-    return response.json()["items"]
-
-
 def suggested_files(roles: RoleClients) -> list[dict[str, Any]]:
     """The files waiting in the Documents Suggested tab (what a job's file writes become)."""
     url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions"
@@ -213,7 +208,7 @@ def test_a_provider_failure_aborts_the_job_with_nothing_suggested_and_keeps_the_
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job failed")]
     assert "The provider refused the API key." in report
-    assert "No changes were proposed" in report
+    assert "Nothing was changed" in report
 
 
 def test_a_spent_budget_aborts_the_job(app, services, roles, model, fake_llm, admin_client):

@@ -69,7 +69,7 @@ def test_a_viewer_stores_findings_and_every_member_reads_them(
 
     assert status == "ok"
     reply = payload(seen)
-    assert reply["finding_count"] == 1 and "Change Set" not in reply["note"]
+    assert reply["finding_count"] == 1
     for role in ("viewer", "editor", "owner"):
         [evaluation] = stored(roles, role, layer="core")
         [finding] = evaluation["findings"]
@@ -124,20 +124,3 @@ def test_before_set_up_the_tool_reports_an_error(roles: RoleClients, model, fake
     status, _ = use(roles, fake_llm, "evaluate_dw", layer="core")
 
     assert status == "error"
-
-
-def test_the_finding_change_set_route_is_gone(roles: RoleClients, model, warehouse, fake_llm):
-    use(
-        roles,
-        fake_llm,
-        "evaluate_dw",
-        layer="core",
-        findings=[{"title": "Rename it", "detail": "A clearer name would help."}],
-    )
-    [evaluation] = stored(roles)
-
-    response = roles.client("editor").post(
-        f"{dw(roles)}/evaluations/{evaluation['id']}/findings/0/change-set"
-    )
-
-    assert response.status_code == 404

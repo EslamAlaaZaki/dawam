@@ -12,18 +12,13 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from dawam.modules.changesets import ChangeSetService, ProposedItem
-from dawam.modules.notifications import NotificationService
-from dawam.modules.workspaces import WorkspaceService
 from tests.assistant.test_generate_dw import (
     ORDERS,
     accept_all,
     again,
     dw,
     generate_first,
-    provenance,
     run,
-    tables,
 )
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
 from tests.assistant.test_jobs import model as model  # a fixture
@@ -63,37 +58,6 @@ def source_table(roles: RoleClients, name: str = "customers") -> tuple[str, str]
             {"n": name},
         ).one()
     return str(row[0]), str(row[1])
-
-
-def change_set_engine(roles: RoleClients) -> ChangeSetService:
-    state = roles.app.state
-    clock = state.services.clock
-    return ChangeSetService(
-        state.engine,
-        workspaces=WorkspaceService(state.engine, clock=clock),
-        handlers=state.change_set_handlers,
-        notifications=NotificationService(state.engine, clock=clock),
-        clock=clock,
-    )
-
-
-def propose(roles: RoleClients, origin: str, item: ProposedItem) -> str:
-    detail = change_set_engine(roles).propose(
-        roles.user("editor"),
-        roles.workspace_id,
-        origin=origin,
-        scope={"kind": f"test_{origin}"},
-        title="A test Change Set",
-        items=[item],
-    )
-    return str(detail.change_set.id)
-
-
-def accept(roles: RoleClients, change_set_id: str) -> None:
-    response = roles.client("editor").post(
-        f"/api/v1/workspaces/{roles.workspace_id}/change-sets/{change_set_id}/accept", json={}
-    )
-    assert response.status_code == 200, response.text
 
 
 # -- when DAWAM offers a regeneration ----------------------------------------------------
@@ -202,40 +166,3 @@ def test_a_mapping_edit_that_adds_an_input_offers_to_regenerate_its_layer(
 
     save("order_no", mapping_type="direct", sql_expression=f"{ORDERS}.order_no")
     assert len(offers(staged)) == 1
-    # Offered, never run: nothing was proposed.
-    assert not [
-        c
-        for c in staged.client("editor")
-        .get(f"/api/v1/workspaces/{staged.workspace_id}/change-sets")
-        .json()["items"]
-        if c["status"] == "pending"
-    ]
-
-
-# -- provenance --------------------------------------------------------------------------------
-
-
-def test_any_change_set_item_is_a_user_edit_whatever_it_claims(
-    app, services, staged, model, fake_llm
-):
-    dim = generate_first(staged, fake_llm)["core.dim_customer"]
-
-    accept(
-        staged,
-        propose(
-            staged,
-            "ai",
-            ProposedItem(
-                key="d",
-                object_type="dw_table",
-                operation="update",
-                object_id=uuid.UUID(dim["id"]),
-                payload={"description": "From the chat.", "provenance": "generation"},
-            ),
-        ),
-    )
-
-    stored = provenance(staged, dim["id"])
-    assert stored["edited_fields"] == ["description"]
-    assert stored["generated"]["description"] != "From the chat."
-    assert tables(staged)["core.dim_customer"]["description"] == "From the chat."

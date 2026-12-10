@@ -22,10 +22,9 @@
           "kpis",
           "warehouse",
           "sources",
-          "changesets",
           "jobs"
         ],
-        "note": "files → lineage → kpis → warehouse → sources → changesets/jobs: the import spine of the design data."
+        "note": "files → lineage → kpis → warehouse → sources → jobs: the import spine of the design data."
       },
       {
         "id": "foundation",
@@ -307,28 +306,6 @@
       ]
     },
     {
-      "id": "changesets",
-      "type": "backend",
-      "label": "changesets",
-      "sublabel": "Change Set engine",
-      "pos": [
-        390,
-        880
-      ],
-      "size": [
-        140,
-        64
-      ],
-      "sources": [
-        {
-          "path": "backend/src/dawam/modules/changesets/__init__.py",
-          "line": 1,
-          "end_line": 27,
-          "label": "module docstring, public interface"
-        }
-      ]
-    },
-    {
       "id": "jobs",
       "type": "backend",
       "label": "jobs",
@@ -591,11 +568,6 @@
       "to": "sources"
     },
     {
-      "id": "sources-changesets",
-      "from": "sources",
-      "to": "changesets"
-    },
-    {
       "id": "sources-jobs",
       "from": "sources",
       "to": "jobs"
@@ -608,11 +580,6 @@
     {
       "id": "llm-workspaces",
       "from": "llm",
-      "to": "workspaces"
-    },
-    {
-      "id": "changesets-workspaces",
-      "from": "changesets",
       "to": "workspaces"
     },
     {
@@ -677,16 +644,15 @@
       "items": [
         "activity: auth",
         "admin: auth, notifications, workspaces",
-        "assistant: auth, changesets, files, jobs, kpis, lineage, llm, memory, notifications, sources, warehouse, web, workspaces",
+        "assistant: auth, files, jobs, kpis, lineage, llm, memory, notifications, sources, warehouse, web, workspaces",
         "audit: (no module imports)",
         "auth: (no module imports)",
-        "changesets: activity, audit, auth, notifications, workspaces",
         "collaboration: auth, notifications, workspaces",
         "deletions: activity, auth, files, kpis, sources, warehouse, workspaces",
         "docpack: auth, files, kpis, sources, warehouse, workspaces",
-        "files: activity, auth, changesets, jobs, lineage, llm, sources, warehouse, workspaces",
+        "files: activity, auth, jobs, lineage, llm, sources, warehouse, workspaces",
         "jobs: auth, notifications, workspaces",
-        "kpis: activity, audit, auth, changesets, sources, warehouse, workspaces"
+        "kpis: activity, audit, auth, sources, warehouse, workspaces"
       ]
     },
     {
@@ -696,11 +662,11 @@
         "lineage: auth, kpis, sources, warehouse, workspaces",
         "llm: activity, audit, auth, workspaces",
         "mail: auth, workspaces",
-        "memory: auth, changesets, sources, workspaces",
+        "memory: auth, sources, workspaces",
         "notifications: auth",
-        "propagation: audit, auth, changesets, kpis, notifications, warehouse, workspaces",
-        "sources: activity, audit, auth, changesets, jobs, notifications, workspaces",
-        "warehouse: activity, audit, auth, changesets, notifications, sources, workspaces",
+        "propagation: audit, auth, kpis, notifications, warehouse, workspaces",
+        "sources: activity, audit, auth, jobs, notifications, workspaces",
+        "warehouse: activity, audit, auth, notifications, sources, workspaces",
         "web: audit, auth, workspaces",
         "workspaces: activity, audit, auth, notifications"
       ]
@@ -709,11 +675,10 @@
       "dot": "violet",
       "title": "Runtime ports wired by composition roots (not imports)",
       "items": [
-        "workspaces archive → jobs.cancel_for_workspace + changesets.reject_pending (app.state.on_workspace_archived, app.py:203-211).",
+        "workspaces archive → jobs.cancel_for_workspace (app.state.on_workspace_archived, app.py:203-211).",
         "sources new Snapshot → warehouse staging sync + regeneration offer (wiring.staging_sync_after_snapshot).",
-        "structural change / accepted Change Set → propagation (wiring.propagation, after_change_set).",
-        "llm embedding model changed → files.start_reembed; workspaces created → llm.on_workspace_created; auth → mail through the Mailer port.",
-        "Change Set object handlers from sources, warehouse, kpis, memory, files registered in wiring.change_set_handlers."
+        "structural change / accepted suggestion → propagation (wiring.downstream, after_applied).",
+        "llm embedding model changed → files.start_reembed; workspaces created → llm.on_workspace_created; auth → mail through the Mailer port."
       ]
     },
     {
