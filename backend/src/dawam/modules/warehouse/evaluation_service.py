@@ -316,10 +316,13 @@ class EvaluationService:
         kpis_read: int,
         truncated: bool,
         job_id: uuid.UUID | None = None,
+        every_area: bool = False,
     ) -> AiEvaluation:
         """Validate the model's ``answer`` (``area_scores`` and ``findings``) and save it as
         a review (owners and editors; refused in an archived Workspace). An area is scored
-        only when it has tables (KPIs: when ``kpis_read``)."""
+        only when it has tables (KPIs: when ``kpis_read``). With ``every_area``, an answer
+        that scores some areas but leaves out another it could score is refused (422
+        ``missing_area_scores``): the AI score would average part of the warehouse."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         summaries = self._model.list_tables(user, workspace_id)
         scorable = {s.layer for s in summaries} & set(LAYERS)
@@ -336,6 +339,16 @@ class EvaluationService:
                 f"saved. Score each area with tables ({', '.join(sorted(scorable))}) as an "
                 "integer from 0 to 100 with a reason; each finding needs a title, a detail, a "
                 "severity (high, medium or low) and one of those areas.",
+            )
+        missing = sorted(scorable - set(area_scores))
+        if every_area and area_scores and missing:
+            raise ApiError(
+                422,
+                "missing_area_scores",
+                f"The review leaves out {', '.join(missing)}, which "
+                f"{'has' if len(missing) == 1 else 'have'} something to score, so it was not "
+                "saved. Send submit_ai_review again with a score and reason for every area "
+                f"({', '.join(sorted(scorable))}) and the same findings.",
             )
         with Session(self._engine) as db, db.begin():
             warehouse_id = self._warehouse_id(db, workspace_id)

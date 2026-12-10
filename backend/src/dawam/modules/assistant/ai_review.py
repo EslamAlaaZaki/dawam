@@ -111,10 +111,12 @@ DAWAM-managed audit or load column such as `load_ts` or `source_system`: no mapp
 it. A Core or Mart table's `mapping` names the tables it (each branch, combined by UNION \
 ALL) reads and how each column is filled: direct, expression, constant, lookup, \
 not_in_branch, system or unmapped. The KPIs come with definition, formula text, Formula \
-SQL, unit, aggregation, `linked_measures` (layer.table.column) and the not-computable \
-reason when marked. A field that is not set is left out. With `truncated`, you see part \
-of it: what the overview leaves out is not missing from the warehouse. A table shown with \
-`column_count` instead of its columns is read in full with get_object.
+SQL, unit, aggregation, `linked_measures` (layer.table.column), the not-computable \
+reason when marked, and `cross_system` for a Data Warehouse KPI (the others belong to \
+one Source System; their Formula SQL runs on the warehouse too). A field that is not set \
+is left out. With `truncated`, you see part of it: what the overview leaves out is not \
+missing from the warehouse. A table shown with `column_count` instead of its columns is \
+read in full with get_object.
 - Before you claim something is missing (a system column, a Formula SQL, a mapping), check \
 it with a tool.
 - `failed_checks` are what the rule-based Checks already report: never repeat them. Judge \
@@ -124,10 +126,11 @@ else an architect would flag.
 - Write a short plan first (write_plan), and keep it up to date. You have {cap} tool \
 calls for reading; submit_ai_review does not count and stays available after them.
 - Then call submit_ai_review once: a score out of 100 (an integer) with one short reason \
-per area (`kpis`, `staging`, `core`, `mart`; leave out an area with no tables, or for \
-`kpis` no KPIs) and your findings, the most important first. Each finding has a short \
-`title`, a `detail` (what is wrong and why it matters), a `category` (a label of at most \
-40 characters you choose, such as "Ambiguous grain" or "SCD2 candidate"), a `severity` \
+per area (`kpis`, `staging`, `core`, `mart`: score every area that has tables, and \
+`kpis` when there are KPIs; leave out only an area with nothing in it) and your \
+findings, the most important first. Each finding has a short `title`, a `detail` \
+(what is wrong and why it matters), a `category` (a label of at most 40 characters you \
+choose, such as "Ambiguous grain" or "SCD2 candidate"), a `severity` \
 (high, medium or low), its `area`, the `table_id` at fault (an id from the overview, or \
 empty) and a `suggestion` in words. No findings is a normal answer.
 - You see only what the Workspace's AI privacy settings share. Never quote a data value \
@@ -192,10 +195,13 @@ class ReviewTools:
     """The job's ``ToolSet``: the member's bound tools narrowed to ``REVIEW_TOOLS``, plus
     ``submit_ai_review``, which ``store`` saves once; a second call is refused."""
 
-    def __init__(self, tools: Any, store: Callable[[dict[str, Any]], AiEvaluation]) -> None:
+    def __init__(self, tools: Any, store: Callable[[dict[str, Any], bool], AiEvaluation]) -> None:
         self._tools = tools
         self._store = store
         self.review_id: uuid.UUID | None = None
+        self.incomplete: dict[str, Any] | None = None
+        """A review sent back once for an area it left out: saved as it is if the model
+        does not send it again."""
 
     def specs(self) -> Sequence[ToolSpec]:
         offered = [s for s in self._tools.specs() if s.name in REVIEW_TOOLS]
@@ -218,8 +224,10 @@ class ReviewTools:
                 "refused",
             )
         try:
-            stored = self._store(arguments)
+            stored = self._store(arguments, self.incomplete is None)
         except ApiError as exc:  # an empty or invalid review: the model may send it again
+            if exc.code == "missing_area_scores":
+                self.incomplete = arguments
             return ToolOutcome(f"{exc.code}: {exc.message}", "error")
         except Exception:
             logger.exception("the AI review could not be saved")
@@ -392,12 +400,13 @@ class AiReviewJobs:
                 }
             )
 
-        def store(answer: dict[str, Any]) -> AiEvaluation:
+        def store(answer: dict[str, Any], every_area: bool) -> AiEvaluation:
             found = self._evaluations.by_job(workspace_id, ctx.job_id)
             stored = found or self._evaluations.store(
-                user, workspace_id, answer, job_id=ctx.job_id, **counts
+                user, workspace_id, answer, job_id=ctx.job_id, every_area=every_area, **counts
             )
             tools.review_id = stored.id
+            bound.restore_plan(_closed(bound.saved_plan()))  # submitted: the plan is done
             write()  # a worker that dies now does not review again
             return stored
 
@@ -432,6 +441,14 @@ class AiReviewJobs:
                     break
         except ApiError as exc:  # a spent budget, an external model in an internal Workspace
             finished = Finished("failed", "", [], 0, 0, exc.code, exc.message)
+        if tools.review_id is None and tools.incomplete is not None and not ctx.cancelled:
+            try:  # sent back for an area and not sent again: keep what it scored
+                store(tools.incomplete, False)
+            except ApiError:
+                pass
+            except Exception:
+                logger.exception("the AI review could not be saved")
+                raise AiReviewError("The review could not be saved.") from None
         if tools.review_id is not None:  # saved: what the model did after does not matter
             stored = self._evaluations.get(user, workspace_id, tools.review_id)
             assert stored is not None  # an id that was just stored
@@ -458,7 +475,8 @@ class AiReviewJobs:
         """The member's message to the job's model, the starting overview quoted as data, and
         what it read (``tables_read``, ``kpis_read``, ``truncated``, for ``store``)."""
         review = self._evaluations.review(user, workspace_id)
-        page = self._kpis.list(user, workspace_id, data_warehouse=True, limit=MAX_PAGE_SIZE)
+        # Every KPI in the catalog: a Source System's KPIs are computed on the warehouse too.
+        page = self._kpis.list(user, workspace_id, limit=MAX_PAGE_SIZE)
         links = self._kpis.links_of(user, workspace_id, [k.id for k in page.items])
         failed = self._scores.current(user, workspace_id).failed_checks
         kpis = [
@@ -475,6 +493,7 @@ class AiReviewJobs:
                     if link.role == "measure"
                 ],
                 "not_computable": k.not_computable_reason if k.not_computable else None,
+                **({"cross_system": True} if k.source_system_id is None else {}),
             }
             for k in page.items
         ]
@@ -503,6 +522,14 @@ class AiReviewJobs:
             "truncated": truncated,
         }
         return task, counts
+
+
+def _closed(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The plan once the review is submitted: every step still open is done."""
+    return [
+        step | {"status": "done"} if step.get("status") in ("pending", "in_progress") else step
+        for step in plan
+    ]
 
 
 def _reason(error: str | None) -> str:
