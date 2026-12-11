@@ -109,11 +109,13 @@ function layer(
 /**
  * `dwSetUp`: whether the Data Warehouse has been set up (spec story 87). Until then its
  * folder holds only the setup step and KPIs. `systems` are the Workspace's Source Systems.
+ * `canAudit`: the member may read the Audit page (owners only).
  */
 export function workspaceFolders(
   workspaceName: string,
   dwSetUp: boolean,
   systems: readonly SystemFolderInfo[] = [],
+  canAudit = false,
 ): Folder {
   return {
     id: "",
@@ -183,6 +185,9 @@ export function workspaceFolders(
         children: [],
         empty: "Indexing of uploaded documents will appear here.",
       },
+      ...(canAudit
+        ? [{ id: "audit", label: "Audit", children: [], empty: "" }]
+        : []),
     ],
   };
 }
