@@ -195,7 +195,7 @@ Actors: **Visitor**, **User**, **Admin**, **Owner**, **Editor**, **Viewer**, **M
 34. Member leaves a Workspace; the last owner can't without transferring ownership.
 35. Owner archives a Workspace (read-only: running jobs cancelled, chat read-only, exports work) and unarchives it.
 36. Owner deletes a Workspace by typing its name; a non-member admin only an archived one.
-37. Member sees stage progress. 38. Member sees the Workspace activity feed.
+38. Member sees the Workspace activity feed.
 
 ### Epic D: Source Systems, Connections & Schema Import
 

@@ -29,8 +29,8 @@ from dawam.platform.request_context import client_ip
 from .internal.members import Member as MemberView
 from .internal.members import MemberAdded, MembershipService
 from .internal.policy import Action, WorkspaceRole, can
-from .service import Layer, StageStatus, WorkspaceService, WorkspaceStatus
 from .service import Workspace as WorkspaceView
+from .service import WorkspaceService, WorkspaceStatus
 from .tables import DESCRIPTION_MAX_LENGTH, DOMAIN_MAX_LENGTH, NAME_MAX_LENGTH
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -44,9 +44,7 @@ def workspace_service(request: Request) -> WorkspaceService:
         clock=clock,
         events=SecurityEventRecorder(state.engine, clock=clock),
         on_archived=getattr(state, "on_workspace_archived", None),
-        source_analysis=getattr(state, "source_analysis", None),
         on_created=getattr(state, "on_workspace_created", None),
-        modeling_progress=getattr(state, "modeling_progress", None),
     )
 
 
@@ -154,37 +152,6 @@ class UpdateWorkspaceRequest(BaseModel):
 
 class DeleteWorkspaceRequest(BaseModel):
     name: str = Field(description="The Workspace's name, typed exactly, to confirm.")
-
-
-class SystemProgress(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    system_id: uuid.UUID
-    name: str
-    status: StageStatus
-
-
-class KpiProgress(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    status: StageStatus
-
-
-class LayerProgress(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    layer: Layer
-    status: StageStatus
-
-
-class StageProgress(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    source_analysis: list[SystemProgress] = Field(
-        description="Source Analysis, one entry per Source System (none until one is added)."
-    )
-    kpis: KpiProgress
-    dw_modeling: list[LayerProgress] = Field(description="DW Modeling, one entry per Layer.")
 
 
 def _out(workspace: WorkspaceView) -> Workspace:
@@ -309,15 +276,6 @@ def delete_workspace(
     `name_mismatch`. Recorded as a security event."""
     workspaces.delete(user, workspace_id, name=body.name, ip=client_ip(request))
     return Response(status_code=204)
-
-
-@router.get("/{workspace_id}/progress", operation_id="getStageProgress")
-def get_stage_progress(
-    workspace_id: uuid.UUID, user: CurrentUser, workspaces: WorkspaceServiceDep
-) -> StageProgress:
-    """Where the Workspace's work stands: Source Analysis per Source System, KPIs and
-    DW Modeling per Layer. Every member sees the same."""
-    return StageProgress.model_validate(workspaces.stage_progress(user, workspace_id))
 
 
 class Member(BaseModel):

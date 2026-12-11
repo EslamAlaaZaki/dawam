@@ -53,14 +53,6 @@ function backend(current: Workspace = workspace()) {
         });
       case `GET ${API}`:
         return json(current);
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [
-            { system_id: "s1", name: "Core Banking", status: "complete" },
-          ],
-          kpis: { status: "in_progress" },
-          dw_modeling: [{ layer: "staging", status: "not_started" }],
-        });
       case `GET ${API}/jobs`:
         return json({ items: [], next_cursor: null });
       case `GET ${API}/assistant/conversations`:
@@ -119,23 +111,13 @@ describe("the Workspace frame", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the name, role and stage progress as a stepper in the page header", async () => {
+  it("shows the name and role in the page header", async () => {
     renderApp(backend(), PATH);
 
     expect(
       await screen.findByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Your role: Editor")).toBeInTheDocument();
-    const stepper = await screen.findByRole("region", {
-      name: "Stage progress",
-    });
-    const steps = within(stepper).getAllByRole("listitem");
-    expect(steps.map((step) => step.textContent)).toEqual([
-      "Source Analysis: Core BankingComplete",
-      "KPIsIn progress",
-      "DW Modeling: StagingNot started",
-    ]);
-    expect(steps[1]).toHaveAttribute("aria-current", "step");
   });
 
   it("shows the archived banner", async () => {

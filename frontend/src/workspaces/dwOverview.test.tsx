@@ -173,16 +173,6 @@ function backend(warehouse: object = WAREHOUSE) {
         return json(ADA);
       case `GET ${API}`:
         return json(WORKSPACE);
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [
-            { layer: "staging", status: "complete" },
-            { layer: "core", status: "in_progress" },
-            { layer: "mart", status: "in_progress" },
-          ],
-        });
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${API}/data-warehouse`:
@@ -299,9 +289,9 @@ describe("the Data Warehouse overview", () => {
     const table = await screen.findByRole("table", { name: "Layers" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map(cells)).toEqual([
-      ["Staging", "stg", "Complete", "2", "30", "1:1", "0", "95 A", "Open"],
-      ["Core", "core", "In progress", "2", "12", "82%", "2", "81 B", "Open"],
-      ["Mart", "mart", "In progress", "1", "3", "95%", "0", "90 A", "Open"],
+      ["Staging", "stg", "2", "30", "1:1", "0", "95 A", "Open"],
+      ["Core", "core", "2", "12", "82%", "2", "81 B", "Open"],
+      ["Mart", "mart", "1", "3", "95%", "0", "90 A", "Open"],
     ]);
   });
 

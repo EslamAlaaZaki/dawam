@@ -271,12 +271,6 @@ function backend(
                       ],
               },
         );
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${API}/data-warehouse`:

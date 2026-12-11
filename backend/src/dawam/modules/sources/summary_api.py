@@ -7,7 +7,7 @@ call through the workspaces module's policy.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,10 +46,6 @@ class SourceSummary(BaseModel):
     pii_found: int = Field(description="Columns with a suggested or accepted PII finding.")
     pii_accepted: int
     pii_to_review: int = Field(description="Columns whose finding is still suggested.")
-    status: Literal["not_started", "in_progress", "complete"] = Field(
-        description="Source Analysis: `complete` once every table is documented and profiled "
-        "and no PII finding or relationship waits for review."
-    )
 
 
 @router.get("/summary", operation_id="getSourceSummary")

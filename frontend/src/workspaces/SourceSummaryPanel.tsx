@@ -24,24 +24,11 @@ import { Loading } from "../shell/Loading";
 import { ErrorText } from "./parts";
 import { SystemDetails } from "./SourceSystemPanels";
 
-const STATUS_LABELS = {
-  not_started: "Not started",
-  in_progress: "In progress",
-  complete: "Complete",
-} as const;
-
-const STATUS_VARIANTS = {
-  not_started: "neutral",
-  in_progress: "accent",
-  complete: "success",
-} as const;
-
 const sectionLabelClasses =
   "text-xs font-medium tracking-wide text-subtle-foreground uppercase";
 
 /**
- * A Source System's root page: its details, then how complete its analysis is (spec
- * story 63). Every number tile links to the page where that work happens.
+ * A Source System's root page: its details, then its analysis numbers (spec story 63). Every number tile links to the page where that work happens.
  */
 export function SourceSummaryPanel({
   workspace,
@@ -71,15 +58,7 @@ export function SourceSummaryPanel({
           className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xl font-semibold tracking-tight text-balance text-foreground"
         >
           <span className="min-w-0 break-words">{system.name}</span>
-          {summary.isSuccess && (
-            <Badge variant={STATUS_VARIANTS[summary.data.status]} dot>
-              {STATUS_LABELS[summary.data.status]}
-            </Badge>
-          )}
         </h1>
-        <p className="text-sm text-muted-foreground">
-          How complete the analysis of this source is.
-        </p>
       </header>
       <SystemDetails workspace={workspace} system={system} reload={reload} />
       <div

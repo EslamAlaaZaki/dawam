@@ -11,8 +11,6 @@ import {
 import { useCoverage } from "../api/mappings";
 import { useScore } from "../api/score";
 import {
-  useStageProgress,
-  type StageStatus,
   type Workspace,
 } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
@@ -39,18 +37,6 @@ import {
 type Layer = "core" | "mart";
 
 const LAYER_NAMES: Record<Layer, string> = { core: "Core", mart: "Mart" };
-
-const STATUS_LABELS: Record<StageStatus, string> = {
-  not_started: "Not started",
-  in_progress: "In progress",
-  complete: "Complete",
-};
-
-const STATUS_VARIANTS = {
-  not_started: "neutral",
-  in_progress: "accent",
-  complete: "success",
-} as const;
 
 const GRADE_VARIANTS = {
   A: "success",
@@ -92,12 +78,8 @@ export function LayerOverviewPanel({
 }) {
   const name = LAYER_NAMES[layer];
   const tables = useDwTables(workspace.id, layer);
-  const progress = useStageProgress(workspace.id);
   const score = useScore(workspace.id);
   const coverage = useCoverage(workspace.id);
-
-  const status = progress.data?.dw_modeling.find((l) => l.layer === layer)
-    ?.status;
 
   const header = () => (
     <header className="flex flex-col gap-2 border-b border-border pb-5 sm:flex-row sm:items-start">
@@ -107,11 +89,6 @@ export function LayerOverviewPanel({
           className={cn(h3Classes, "flex flex-wrap items-center gap-x-2 gap-y-1")}
         >
           {name} Layer
-          {status && (
-            <Badge variant={STATUS_VARIANTS[status]} dot>
-              {STATUS_LABELS[status]}
-            </Badge>
-          )}
         </h3>
       </div>
     </header>

@@ -15,8 +15,6 @@ from dawam.modules.auth import SecurityEventRecorder, User
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.hooks import (
-    ModelingProgressProvider,
-    SourceAnalysisProvider,
     WorkspaceArchivedHook,
     WorkspaceCreatedHook,
 )
@@ -60,43 +58,6 @@ class Workspace:
     version: int
     created_at: datetime
     updated_at: datetime
-
-
-StageStatus = Literal["not_started", "in_progress", "complete"]
-Layer = Literal["staging", "core", "mart"]
-LAYERS: tuple[Layer, ...] = ("staging", "core", "mart")
-
-
-@dataclass(frozen=True)
-class SystemProgress:
-    """Source Analysis of one Source System."""
-
-    system_id: uuid.UUID
-    name: str
-    status: StageStatus
-
-
-@dataclass(frozen=True)
-class LayerProgress:
-    """DW Modeling of one Layer."""
-
-    layer: Layer
-    status: StageStatus
-
-
-@dataclass(frozen=True)
-class KpiProgress:
-    status: StageStatus
-
-
-@dataclass(frozen=True)
-class StageProgress:
-    """Where a Workspace's work stands. Later tickets fill in the statuses (and the
-    Source Systems) from what they build; today nothing can be started."""
-
-    source_analysis: list[SystemProgress]
-    kpis: KpiProgress
-    dw_modeling: list[LayerProgress]
 
 
 @dataclass(frozen=True)
@@ -265,23 +226,17 @@ class WorkspaceService:
         clock: Clock,
         events: SecurityEventRecorder | None = None,
         on_archived: WorkspaceArchivedHook | None = None,
-        source_analysis: SourceAnalysisProvider | None = None,
         on_created: WorkspaceCreatedHook | None = None,
-        modeling_progress: ModelingProgressProvider | None = None,
     ) -> None:
         """``events`` records Workspace deletions; ``delete`` needs it. ``on_archived`` is
         called in the transaction that archives a Workspace (the composition root sets
         it, e.g. to cancel the Workspace's jobs); ``on_created`` in the one that creates
-        it (e.g. to give it its AI settings). ``source_analysis`` tells the stage progress
-        how far each Source System's analysis is (without it: no systems);
-        ``modeling_progress`` how far each Layer of the DW Schema is (without it: not started)."""
+        it (e.g. to give it its AI settings)."""
         self._engine = engine
         self._clock = clock
         self._events = events
         self._on_archived = on_archived
-        self._source_analysis = source_analysis
         self._on_created = on_created
-        self._modeling_progress = modeling_progress
 
     def authorize(self, user: User, action: Action, workspace_id: uuid.UUID) -> WorkspaceScope:
         """Check that ``user`` may perform ``action`` in the Workspace ``workspace_id``
@@ -449,25 +404,6 @@ class WorkspaceService:
                 )
             )
             return {row.id: row.name for row in rows}
-
-    def stage_progress(self, user: User, workspace_id: uuid.UUID) -> StageProgress:
-        """Stage progress of a Workspace, for any member (viewers included)."""
-        with Session(self._engine) as db:
-            authorized(db, user, Action.VIEW_WORKSPACE, workspace_id)
-        # No KPIs exist yet, so nothing there has been started.
-        analysis = self._source_analysis(workspace_id) if self._source_analysis else []
-        modeling = {
-            m.layer: m.status
-            for m in (self._modeling_progress(workspace_id) if self._modeling_progress else [])
-        }
-        return StageProgress(
-            source_analysis=[SystemProgress(a.system_id, a.name, a.status) for a in analysis],
-            kpis=KpiProgress(status="not_started"),
-            dw_modeling=[
-                LayerProgress(layer=layer, status=modeling.get(layer, "not_started"))
-                for layer in LAYERS
-            ],
-        )
 
     def update(
         self,

@@ -3025,27 +3025,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/progress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Stage Progress
-         * @description Where the Workspace's work stands: Source Analysis per Source System, KPIs and
-         *     DW Modeling per Layer. Every member sees the same.
-         */
-        get: operations["getStageProgress"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/members": {
         parameters: {
             query?: never;
@@ -9075,14 +9054,6 @@ export interface components {
              */
             rejected_rule_suggestions: components["schemas"]["RejectedKpiSuggestion"][];
         };
-        /** KpiProgress */
-        KpiProgress: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "not_started" | "in_progress" | "complete";
-        };
         /** KpiRef */
         KpiRef: {
             /**
@@ -9237,19 +9208,6 @@ export interface components {
             /** Tables */
             tables: components["schemas"]["TableCoverageOut"][];
             coverage: components["schemas"]["CoverageOut"];
-        };
-        /** LayerProgress */
-        LayerProgress: {
-            /**
-             * Layer
-             * @enum {string}
-             */
-            layer: "staging" | "core" | "mart";
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "not_started" | "in_progress" | "complete";
         };
         /** LayerSchemas */
         LayerSchemas: {
@@ -12961,12 +12919,6 @@ export interface components {
              * @description Columns whose finding is still suggested.
              */
             pii_to_review: number;
-            /**
-             * Status
-             * @description Source Analysis: `complete` once every table is documented and profiled and no PII finding or relationship waits for review.
-             * @enum {string}
-             */
-            status: "not_started" | "in_progress" | "complete";
         };
         /** SourceSystem */
         SourceSystem: {
@@ -13148,20 +13100,6 @@ export interface components {
              * @description The `cursor` of the next page; null on the last.
              */
             next_cursor: string | null;
-        };
-        /** StageProgress */
-        StageProgress: {
-            /**
-             * Source Analysis
-             * @description Source Analysis, one entry per Source System (none until one is added).
-             */
-            source_analysis: components["schemas"]["SystemProgress"][];
-            kpis: components["schemas"]["KpiProgress"];
-            /**
-             * Dw Modeling
-             * @description DW Modeling, one entry per Layer.
-             */
-            dw_modeling: components["schemas"]["LayerProgress"][];
         };
         /** StagingColumnMapping */
         StagingColumnMapping: {
@@ -13874,21 +13812,6 @@ export interface components {
              * @enum {string}
              */
             status: "suggested" | "accepted";
-        };
-        /** SystemProgress */
-        SystemProgress: {
-            /**
-             * System Id
-             * Format: uuid
-             */
-            system_id: string;
-            /** Name */
-            name: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "not_started" | "in_progress" | "complete";
         };
         /** TableChange */
         TableChange: {
@@ -21839,46 +21762,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getStageProgress: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StageProgress"];
-                };
             };
             /** @description Validation error */
             422: {

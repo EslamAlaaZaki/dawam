@@ -34,12 +34,9 @@ from dawam.modules.llm import (
     on_workspace_created,
 )
 from dawam.modules.mail import MailService
-from dawam.modules.sources import SourceSummaryService
 from dawam.modules.warehouse import (
-    MappingService,
     ScoreScheduler,
     ScoreService,
-    ValidationService,
     hashed_staging_mappings,
     install_regeneration_clock,
     install_score_recalculation,
@@ -233,18 +230,6 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     app.state.workspace_has_kpi_formulas = kpi_formulas_check(engine)
     # A new Snapshot (Schema Import) lists its Source changes: sources cannot import warehouse.
     app.state.on_snapshot_created = source_changes_after_snapshot(engine, services.clock)
-    # The stage progress (workspaces) shows each Source System's analysis: workspaces cannot
-    # import sources, which computes it.
-    app.state.source_analysis = SourceSummaryService(
-        engine, workspaces=WorkspaceService(engine, clock=services.clock)
-    ).source_analysis
-    # The same for DW Modeling per Layer: warehouse computes it from the mappings' coverage.
-    modeling_workspaces = WorkspaceService(engine, clock=services.clock)
-    app.state.modeling_progress = ValidationService(
-        engine,
-        workspaces=modeling_workspaces,
-        mappings=MappingService(engine, workspaces=modeling_workspaces, clock=services.clock),
-    ).modeling_progress
 
     # A new Workspace gets its AI settings (llm) as it is created: workspaces cannot import llm.
     app.state.on_workspace_created = on_workspace_created

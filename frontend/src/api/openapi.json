@@ -10855,60 +10855,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/progress": {
-      "get": {
-        "tags": [
-          "workspaces"
-        ],
-        "summary": "Get Stage Progress",
-        "description": "Where the Workspace's work stands: Source Analysis per Source System, KPIs and\nDW Modeling per Layer. Every member sees the same.",
-        "operationId": "getStageProgress",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StageProgress"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/members": {
       "get": {
         "tags": [
@@ -28349,24 +28295,6 @@
         ],
         "title": "KpiPage"
       },
-      "KpiProgress": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "not_started",
-              "in_progress",
-              "complete"
-            ],
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status"
-        ],
-        "title": "KpiProgress"
-      },
       "KpiRef": {
         "properties": {
           "id": {
@@ -28735,34 +28663,6 @@
           "coverage"
         ],
         "title": "LayerCoverageOut"
-      },
-      "LayerProgress": {
-        "properties": {
-          "layer": {
-            "type": "string",
-            "enum": [
-              "staging",
-              "core",
-              "mart"
-            ],
-            "title": "Layer"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "not_started",
-              "in_progress",
-              "complete"
-            ],
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "layer",
-          "status"
-        ],
-        "title": "LayerProgress"
       },
       "LayerSchemas": {
         "properties": {
@@ -37193,16 +37093,6 @@
             "type": "integer",
             "title": "Pii To Review",
             "description": "Columns whose finding is still suggested."
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "not_started",
-              "in_progress",
-              "complete"
-            ],
-            "title": "Status",
-            "description": "Source Analysis: `complete` once every table is documented and profiled and no PII finding or relationship waits for review."
           }
         },
         "type": "object",
@@ -37219,8 +37109,7 @@
           "relationships_to_review",
           "pii_found",
           "pii_accepted",
-          "pii_to_review",
-          "status"
+          "pii_to_review"
         ],
         "title": "SourceSummary"
       },
@@ -37570,36 +37459,6 @@
           "next_cursor"
         ],
         "title": "SourcedFilePage"
-      },
-      "StageProgress": {
-        "properties": {
-          "source_analysis": {
-            "items": {
-              "$ref": "#/components/schemas/SystemProgress"
-            },
-            "type": "array",
-            "title": "Source Analysis",
-            "description": "Source Analysis, one entry per Source System (none until one is added)."
-          },
-          "kpis": {
-            "$ref": "#/components/schemas/KpiProgress"
-          },
-          "dw_modeling": {
-            "items": {
-              "$ref": "#/components/schemas/LayerProgress"
-            },
-            "type": "array",
-            "title": "Dw Modeling",
-            "description": "DW Modeling, one entry per Layer."
-          }
-        },
-        "type": "object",
-        "required": [
-          "source_analysis",
-          "kpis",
-          "dw_modeling"
-        ],
-        "title": "StageProgress"
       },
       "StagingColumnMapping": {
         "properties": {
@@ -39152,35 +39011,6 @@
           "status"
         ],
         "title": "SuspectedPiiColumn"
-      },
-      "SystemProgress": {
-        "properties": {
-          "system_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "System Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "not_started",
-              "in_progress",
-              "complete"
-            ],
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "system_id",
-          "name",
-          "status"
-        ],
-        "title": "SystemProgress"
       },
       "TableChange": {
         "properties": {

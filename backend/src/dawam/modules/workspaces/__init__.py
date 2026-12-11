@@ -25,8 +25,8 @@ Public interface. Other modules import only what is re-exported here:
   ``workspace_archived``.
 - ``router``: ``GET|POST /workspaces``, ``GET|PATCH|DELETE /workspaces/{workspace_id}``,
   ``POST .../archive``, ``POST .../unarchive``,
-  ``GET /workspaces/{workspace_id}/progress``, ``GET .../activity`` (the activity feed,
-  served from the ``activity`` module's service), ``GET|POST .../members``,
+  ``GET .../activity`` (the activity feed, served from the ``activity`` module's service),
+  ``GET|POST .../members``,
   ``PATCH|DELETE .../members/{member_id}``, ``POST .../leave``,
   ``POST .../transfer-ownership``.
 

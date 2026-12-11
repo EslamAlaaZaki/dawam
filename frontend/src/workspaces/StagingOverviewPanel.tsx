@@ -6,11 +6,7 @@ import { useDwTables } from "../api/dwModel";
 import { useStagingMappings } from "../api/mappings";
 import { useScore } from "../api/score";
 import { useSourceSystems } from "../api/systems";
-import {
-  useStageProgress,
-  type StageStatus,
-  type Workspace,
-} from "../api/workspaces";
+import { type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -27,18 +23,6 @@ import { TopFailedChecks } from "./checksParts";
 import { Big, Card } from "./overviewParts";
 import { EmptyState, ErrorText, h3Classes, monoClasses } from "./parts";
 import { groupTables } from "./stagingParts";
-
-const STATUS_LABELS: Record<StageStatus, string> = {
-  not_started: "Not started",
-  in_progress: "In progress",
-  complete: "Complete",
-};
-
-const STATUS_VARIANTS = {
-  not_started: "neutral",
-  in_progress: "accent",
-  complete: "success",
-} as const;
 
 const GRADE_VARIANTS = {
   A: "success",
@@ -72,12 +56,7 @@ export function StagingOverviewPanel({
   const tables = useDwTables(workspace.id, "staging");
   const mappings = useStagingMappings(workspace.id);
   const systems = useSourceSystems(workspace.id);
-  const progress = useStageProgress(workspace.id);
   const score = useScore(workspace.id);
-
-  const status = progress.data?.dw_modeling.find(
-    (l) => l.layer === "staging",
-  )?.status;
 
   const header = () => (
     <header className="flex flex-col gap-2 border-b border-border pb-5 sm:flex-row sm:items-start">
@@ -90,11 +69,6 @@ export function StagingOverviewPanel({
           )}
         >
           Staging Layer
-          {status && (
-            <Badge variant={STATUS_VARIANTS[status]} dot>
-              {STATUS_LABELS[status]}
-            </Badge>
-          )}
         </h3>
       </div>
     </header>

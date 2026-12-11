@@ -61,7 +61,7 @@ Public interface. Other modules import only what is re-exported here:
   ``system_code_locked``) for a system that has Staging Tables, which are named after it.
 - ``SourceSummaryService``: any member reads a Source System's dashboard (``SourceSummary``: table
   count, documented %, profiled %, relationships and PII found, computed on read) at
-  ``GET .../systems/{system_id}/summary``; ``source_analysis`` fills the stage-progress port.
+  ``GET .../systems/{system_id}/summary``.
 - ``PiiRuleService``: owners add, edit and delete the Workspace's custom PII rules (name
   keywords and/or a regex, a category and a confidence) and switch built-in rules off or on;
   built-in rules are never edited. ``internal.pii.load_rule_set`` feeds them to the name scan

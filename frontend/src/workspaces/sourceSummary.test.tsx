@@ -60,7 +60,6 @@ const SUMMARY: SourceSummary = {
   pii_found: 4,
   pii_accepted: 1,
   pii_to_review: 3,
-  status: "in_progress",
 };
 
 function backend(summary: () => Response) {
@@ -70,12 +69,6 @@ function backend(summary: () => Response) {
         return json(ADA);
       case `GET ${API}`:
         return json(VIEWER);
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [{ system_id: CBS.id, name: CBS.name, status: "in_progress" }],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${API}/systems`:
@@ -117,9 +110,6 @@ describe("the Source System dashboard", () => {
       "7 to review5 reviewed",
     );
     expect(await tile(/^PII found: 4 found, 3 to review/)).toHaveTextContent("3 to review1 reviewed");
-    expect(
-      within(await screen.findByRole("heading", { level: 1 })).getByText("In progress"),
-    ).toBeInTheDocument();
   });
 
   it("opens each tile's folder", async () => {
@@ -155,7 +145,7 @@ describe("the Source System dashboard", () => {
 
   it("says so before the first Snapshot", async () => {
     renderApp(
-      backend(() => json({ ...SUMMARY, has_snapshot: false, table_count: 0, status: "not_started" })),
+      backend(() => json({ ...SUMMARY, has_snapshot: false, table_count: 0 })),
       FOLDER,
     );
 
@@ -171,13 +161,5 @@ describe("the Source System dashboard", () => {
     renderApp(backend(() => apiError(500, "internal", "Boom")), FOLDER);
 
     expect(await screen.findByText(/Could not load the source summary/)).toBeInTheDocument();
-  });
-
-  it("shows each system's Source Analysis in the stage progress panel", async () => {
-    renderApp(backend(() => json(SUMMARY)), FOLDER);
-
-    const item = await screen.findByText("Source Analysis: Core Banking");
-
-    expect(item.parentElement).toHaveTextContent("In progress");
   });
 });

@@ -191,12 +191,6 @@ function backend(
         return json(ADA);
       case `GET /api/v1/workspaces/${WORKSPACE_ID}`:
         return json(workspace(role));
-      case `GET /api/v1/workspaces/${WORKSPACE_ID}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/members`:
         return json({
           items: [{ user_id: ADA.id, display_name: ADA.display_name }],

@@ -701,12 +701,6 @@ ROWS: list[Row] = [
     ),
     Row(
         "GET",
-        "/api/v1/workspaces/{workspace_id}/progress",
-        "Open Workspace content (stage progress, story 37)",
-        workspace(admin=False, owner=True, editor=True, viewer=True),
-    ),
-    Row(
-        "GET",
         "/api/v1/workspaces/{workspace_id}/activity",
         "Open Workspace content (activity feed, story 38)",
         workspace(admin=False, owner=True, editor=True, viewer=True),

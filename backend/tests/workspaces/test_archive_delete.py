@@ -121,7 +121,6 @@ def test_reads_still_work_while_archived_and_the_permissions_say_read_only(roles
     for role in ("owner", "viewer"):
         client = roles.client(role)
         assert client.get(path(roles)).status_code == 200
-        assert client.get(path(roles, "/progress")).status_code == 200
         assert client.get(path(roles, "/members")).status_code == 200
     permissions = set(roles.client("owner").get(path(roles)).json()["permissions"])
     assert permissions == {

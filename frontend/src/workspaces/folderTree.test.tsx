@@ -19,16 +19,6 @@ const ADA: Me = {
   must_change_password: false,
 };
 
-const PROGRESS = {
-  source_analysis: [],
-  kpis: { status: "not_started" },
-  dw_modeling: [
-    { layer: "staging", status: "not_started" },
-    { layer: "core", status: "not_started" },
-    { layer: "mart", status: "not_started" },
-  ],
-};
-
 function workspace(role: WorkspaceRole): Workspace {
   return {
     id: ID,
@@ -64,9 +54,6 @@ function open(role: WorkspaceRole, query = "") {
     }
     if (path === `/api/v1/workspaces/${ID}`) {
       return json(workspace(role));
-    }
-    if (path === `/api/v1/workspaces/${ID}/progress`) {
-      return json(PROGRESS);
     }
     if (path === `/api/v1/workspaces/${ID}/data-warehouse`) {
       return json({ set_up: true, version: 1 });
@@ -347,29 +334,6 @@ describe("the folder tree", () => {
     fireEvent.click(item("DDL"));
     expect(
       screen.getByText("DDL is generated here once there is a DW Schema."),
-    ).toBeInTheDocument();
-  });
-});
-
-describe("the stage-progress panel", () => {
-  it("shows every stage as not started", async () => {
-    open("viewer");
-
-    const panel = await screen.findByRole("region", { name: "Stage progress" });
-
-    const rows = (await within(panel).findAllByRole("listitem")).map(
-      (row) => row.textContent,
-    );
-    expect(rows).toEqual([
-      "KPIsNot started",
-      "DW Modeling: StagingNot started",
-      "DW Modeling: CoreNot started",
-      "DW Modeling: MartNot started",
-    ]);
-    expect(
-      within(panel).getByText(
-        "No Source Systems yet, so there is no Source Analysis to show.",
-      ),
     ).toBeInTheDocument();
   });
 });

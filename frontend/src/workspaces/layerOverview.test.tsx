@@ -193,15 +193,6 @@ function backend(tables: { core: DwTableSummary[]; mart: DwTableSummary[] }) {
         return json(ADA);
       case `GET ${API}`:
         return json(WORKSPACE);
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [
-            { layer: "core", status: "in_progress" },
-            { layer: "mart", status: "in_progress" },
-          ],
-        });
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${API}/data-warehouse`:
@@ -243,11 +234,11 @@ const cells = (row: HTMLElement) =>
 const all = { core: CORE_TABLES, mart: MART_TABLES };
 
 describe("the Core overview", () => {
-  it("shows only the title and status in the header", async () => {
+  it("shows only the title in the header", async () => {
     renderApp(backend(all), CORE);
 
     const heading = await screen.findByRole("heading", { name: /Core Layer/ });
-    expect(within(heading).getByText("In progress")).toBeInTheDocument();
+    expect(heading).toBeInTheDocument();
     await screen.findByRole("link", { name: /^Model: 5 tables/ });
     expect(screen.queryByText(/The integrated model/)).toBeNull();
     expect(screen.queryByText(/77 columns · schema/)).toBeNull();
