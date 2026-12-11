@@ -69,7 +69,9 @@ function fileName(file: DdlFile): string {
   return file.path.split("/").pop() ?? file.path;
 }
 
-function meta(file: DdlFile, platform: string): string {
+function meta(file: DdlFile, platform: string, count: number): string {
+  const joined =
+    file.layer === null ? ` � all ${count} files joined in run order` : "";
   return `${platform} · Updated ${dateTime.format(new Date(file.updated_at)).replace(" at ", ", ")} · ${file.line_count} lines`;
 }
 
@@ -241,7 +243,7 @@ function Files({
                 {selected.path}
               </span>
               <span className="text-xs text-subtle-foreground">
-                {meta(selected, platform)}
+                {meta(selected, platform, list.items.length)}
               </span>
             </div>
             <div className="flex gap-1">

@@ -527,7 +527,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               key={folder.id}
               workspace={workspace.data}
               system={profilingSystem}
-              empty={folder.empty}
+              empty={folder.empty ?? ""}
             />
           ) : piiSystem ? (
             <PiiPanel

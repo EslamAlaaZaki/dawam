@@ -52,8 +52,13 @@ export function useDdlFileText(workspaceId: string, path: string | null) {
     queryKey: [...listKey(workspaceId), "text", path],
     enabled: path !== null,
     queryFn: async (): Promise<string> => {
+      // The URL is given whole, so the slash of `staging/stg_x.sql` stays literal, as in the
+      // download link (a path parameter would be sent as `%2F`).
       const { data, response } = await client.GET(
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files/{path}",
+        ddlFileUrl(
+          workspaceId,
+          path ?? "",
+        ) as "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files/{path}",
         {
           params: { path: { workspace_id: workspaceId, path: path ?? "" } },
           parseAs: "text",
@@ -87,7 +92,11 @@ export function useResetDdlFiles(workspaceId: string) {
       }
       return data;
     },
+    // Files and their text refresh when the reset is started and when the call settles.
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: jobsKey(workspaceId) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: jobsKey(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: listKey(workspaceId) }),
+      ]),
   });
 }

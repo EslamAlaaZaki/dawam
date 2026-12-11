@@ -77,7 +77,7 @@ const SQL: Record<string, string> = {
 
 function backend(role: "owner" | "editor" | "viewer", listing = LISTING) {
   return (r: ApiRequest) => {
-    const route = `${r.method} ${decodeURIComponent(r.path)}`;
+    const route = `${r.method} ${r.path}`;
     switch (route) {
       case "GET /api/v1/me":
         return json(ADA);
