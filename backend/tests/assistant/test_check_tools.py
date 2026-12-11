@@ -4,7 +4,7 @@ member."""
 from __future__ import annotations
 
 from tests.assistant import test_chat
-from tests.assistant.test_evaluate_dw import dw, warehouse
+from tests.assistant.test_ai_review import dw, warehouse
 from tests.assistant.test_source_tools import payload, use
 from tests.roles import RoleClients
 

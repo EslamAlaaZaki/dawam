@@ -14,6 +14,9 @@ const ASSISTANT = new Set([
   "workspaces/WorkspacePage.tsx",
 ]);
 
+// The AI review page's title carries the ✦ mark, but never the AI gradient.
+const STAR_ONLY = new Set(["workspaces/AiReviewPanel.tsx"]);
+
 const sources = (readdirSync(SRC, { recursive: true }) as string[])
   .map((file) => file.replaceAll("\\", "/"))
   .filter((file) => /\.(tsx?|css)$/.test(file))
@@ -42,7 +45,9 @@ describe("the AI signature", () => {
     "%s uses neither the ✦ mark nor the AI gradient",
     (file) => {
       const source = read(file);
-      expect(source).not.toContain("✦");
+      if (!STAR_ONLY.has(file)) {
+        expect(source).not.toContain("✦");
+      }
       expect(source).not.toMatch(/ai-gradient|gradient\(/);
     },
   );

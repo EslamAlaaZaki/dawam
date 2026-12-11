@@ -669,7 +669,7 @@ def test_a_job_that_proposed_changes_checks_its_work_and_reports_the_result(
     job = submit(app, services, roles, cid=cid)
 
     assert job.status == "succeeded"
-    assert job.log.count("run_validation") == 1 and job.log.count("get_score") == 1
+    assert job.log.count("run_validation") == 1 and job.log.count("get_checks") == 1
     assert job.log.index("generate_file") < job.log.index("run_validation")
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]
     [report] = [m["content"] for m in messages if m["content"].startswith("Job finished")]
@@ -681,7 +681,7 @@ def test_a_job_that_wrote_nothing_runs_no_checks(app, services, roles, model, fa
 
     job = submit(app, services, roles)
 
-    assert "run_validation" not in job.log and "get_score" not in job.log
+    assert "run_validation" not in job.log and "get_checks" not in job.log
 
 
 def test_a_blank_plan_step_is_refused(roles, model, fake_llm):

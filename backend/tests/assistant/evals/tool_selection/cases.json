@@ -298,11 +298,11 @@
    "label": "Data Warehouse"
   },
   "expected": {
-   "tool": "get_score",
+   "tool": "get_checks",
    "arguments": {}
   },
   "recorded": {
-   "tool": "get_score",
+   "tool": "get_checks",
    "arguments": {}
   }
  },
@@ -684,7 +684,7 @@
    "label": "Data Warehouse"
   },
   "expected": {
-   "tool": "get_score",
+   "tool": "get_checks",
    "arguments": {}
   },
   "recorded": {

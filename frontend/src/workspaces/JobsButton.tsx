@@ -12,7 +12,7 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   isActive,
@@ -61,6 +61,13 @@ function StatusBadge({ status }: { status: JobStatus }) {
   );
 }
 
+const OPEN_JOBS = "dawam:open-jobs";
+
+/** Opens the top bar's Jobs popover, e.g. from a page's "See the job". */
+export function openJobs() {
+  window.dispatchEvent(new Event(OPEN_JOBS));
+}
+
 /**
  * The top bar's Jobs (spec story 46): a button with the number of jobs still active, and
  * the Workspace's background jobs in a Popover: each one's status, progress and log.
@@ -79,6 +86,17 @@ function JobsPopover({ workspace }: { workspace: Workspace }) {
   const active = items.filter(isActive);
   const recent = items.filter((job) => !isActive(job));
   const running = items.filter(isActive).length;
+  const [open, setOpen] = useState(false);
+  const refetch = jobs.refetch;
+
+  useEffect(() => {
+    const show = () => {
+      setOpen(true);
+      void refetch();
+    };
+    window.addEventListener(OPEN_JOBS, show);
+    return () => window.removeEventListener(OPEN_JOBS, show);
+  }, [refetch]);
 
   function canCancel(job: Job): boolean {
     return (
@@ -92,8 +110,10 @@ function JobsPopover({ workspace }: { workspace: Workspace }) {
 
   return (
     <Popover
-      onOpenChange={(open) => {
-        if (open) {
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
           void jobs.refetch();
         }
       }}

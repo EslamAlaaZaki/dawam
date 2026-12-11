@@ -790,7 +790,7 @@ def test_other_answers_make_no_structuring_call():
 
 WRITE = ToolSpec("write_it", "Write it.", {"type": "object"})
 VALIDATE = ToolSpec("run_validation", "Validate.", {"type": "object"})
-SCORE = ToolSpec("get_score", "Score.", {"type": "object"})
+SCORE = ToolSpec("get_checks", "Score.", {"type": "object"})
 
 
 class Verifying:
@@ -806,7 +806,7 @@ class Verifying:
         self.ran.append(name)
         if name == "run_validation":
             return ToolOutcome(json.dumps({"error_count": 2, "warning_count": 1}), "ok")
-        if name == "get_score":
+        if name == "get_checks":
             return ToolOutcome(json.dumps({"score": 80, "grade": "B"}), "ok")
         return ToolOutcome("written", "ok")
 
@@ -831,7 +831,7 @@ def test_a_run_that_wrote_ends_with_the_validation_and_score_of_the_warehouse():
         "Done.\n\nVerification: "
         "Current warehouse: validation 2 errors / 1 warnings; score 80 (grade B)."
     )
-    assert tools.ran == ["write_it", "run_validation", "get_score"]
+    assert tools.ran == ["write_it", "run_validation", "get_checks"]
 
 
 def test_the_checks_do_not_count_against_the_tool_call_cap():
@@ -842,7 +842,7 @@ def test_the_checks_do_not_count_against_the_tool_call_cap():
 
     final = events[-1]
     assert final.status == "completed" and "Verification:" in final.text
-    assert [c.name for c in final.tool_calls] == ["write_it", "run_validation", "get_score"]
+    assert [c.name for c in final.tool_calls] == ["write_it", "run_validation", "get_checks"]
 
 
 def test_nothing_is_verified_when_the_run_wrote_nothing():

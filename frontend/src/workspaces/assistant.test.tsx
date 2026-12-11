@@ -1403,6 +1403,81 @@ describe("explaining and fixing a failed check", () => {
   });
 });
 
+describe("explaining an AI review finding", () => {
+  const REVIEW_ID = "r1000000-0000-4000-8000-000000000001";
+  const FINDING = {
+    title: "Grain mixes returns",
+    detail: "Order lines and returns share the fact.",
+    category: "Ambiguous grain",
+    severity: "high",
+    area: "core",
+    table_id: null,
+    table: null,
+    suggestion: "Split returns out.",
+  };
+
+  it("asks how to fix it, sending the finding as context", async () => {
+    const base = backend({
+      answer: () =>
+        sse([
+          frame("started", { run_id: "r", message_id: "m" }),
+          frame("done", { run: run(), message_id: "a" }),
+        ]),
+    });
+    const requests = renderApp((r: ApiRequest) => {
+      if (r.method === "GET" && r.path === API) {
+        return json({ ...workspace(), permissions: ["assistant.ask", "workspace.view"] });
+      }
+      if (r.method === "GET" && r.path === `${API}/data-warehouse`) {
+        return json({ set_up: true, version: 1 });
+      }
+      if (r.method === "GET" && r.path === `${API}/systems`) {
+        return json({ items: [], next_cursor: null });
+      }
+      if (r.path === `${API}/data-warehouse/evaluations`) {
+        return json({
+          items: [
+            {
+              id: REVIEW_ID,
+              area_scores: { core: { score: 64, reason: "Unclear grain." } },
+              score: 64,
+              grade: "D",
+              findings: [FINDING],
+              tables_read: 3,
+              kpis_read: 0,
+              truncated: false,
+              created_by: null,
+              created_at: "2026-12-10T14:32:00Z",
+            },
+          ],
+          running_job_id: null,
+          last_failure_at: null,
+          last_failure_reason: null,
+          has_agent_model: true,
+        });
+      }
+      return base(r);
+    }, `${PATH}?folder=dw/ai-review`);
+    await openAssistant();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Explain" }));
+
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.method === "POST" && r.path.endsWith("/messages")),
+      ).toBe(true),
+    );
+    const sent = requests.find((r) => r.method === "POST" && r.path.endsWith("/messages"));
+    expect(sent).toMatchObject({
+      body: {
+        content: "Explain this AI review finding and how to fix it: Grain mixes returns",
+        context: { type: "ai_review_finding", id: `${REVIEW_ID}:0`, label: FINDING.title },
+      },
+    });
+    expect(screen.getByText("Opened the Assistant with this finding")).toBeInTheDocument();
+  });
+});
+
 const BIG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SMALL = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const AI = {

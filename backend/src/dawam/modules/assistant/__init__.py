@@ -23,6 +23,11 @@ Public interface. Other modules import only what is re-exported here:
   are dropped and counted in the job's result. ``start_dw`` runs it at Data Warehouse scope
   (one per Workspace, only with two or more Source Systems or a DW model): cross-system
   suggestions only, with formula SQL once the DW model exists.
+- The AI review of the whole Data Warehouse (spec §6.11): ``AssistantService.ai_review``
+  (``AiReviewJobs``) starts an ``ai_review`` job (``AI_REVIEW_JOB``, one per Workspace, owners
+  and editors), an agent run with read-only tools that ends with ``submit_ai_review``, stored
+  by the warehouse module's ``EvaluationService``; ``POST|GET
+  /workspaces/{workspace_id}/data-warehouse/evaluations``.
 - ``router``: ``GET|POST /workspaces/{workspace_id}/assistant/conversations``,
   ``GET|PATCH .../conversations/{conversation_id}``, ``POST .../conversations/{id}/messages``
   (answers over Server-Sent Events), ``POST .../conversations/{id}/stop``,
@@ -44,6 +49,8 @@ Imports ``auth``, ``workspaces``, ``jobs``, ``llm``, ``files``, ``kpis``,
 from fastapi import APIRouter
 
 from .admin_api import router as admin_router
+from .ai_review import AI_REVIEW_JOB, AiReviewJobs
+from .ai_review_api import router as ai_review_router
 from .api import router as chat_router
 from .assembly import build_assistant_service
 from .dw_generation import DW_GENERATE_JOB, DwGenerationJobs
@@ -80,8 +87,10 @@ router.include_router(dw_kpi_job_router)
 router.include_router(auto_link_router)
 router.include_router(dw_generation_router)
 router.include_router(mapping_draft_router)
+router.include_router(ai_review_router)
 
 __all__ = [
+    "AI_REVIEW_JOB",
     "ASSISTANT_JOB",
     "DEFAULT_MAX_JOB_TOOL_CALLS",
     "DEFAULT_MAX_TOOL_CALLS",
@@ -89,6 +98,7 @@ __all__ = [
     "KPI_AUTO_LINK_JOB",
     "KPI_SUGGEST_JOB",
     "MAPPING_DRAFT_JOB",
+    "AiReviewJobs",
     "AssistantService",
     "ChatMessage",
     "Completed",

@@ -1258,13 +1258,21 @@ ROWS: list[Row] = [
         setup=_set_up_disabled_check,
         path_params={"check_code": lambda roles: "fact_has_grain"},
     ),
-    # AI evaluation (story 122): any member reads findings.
+    # AI review (story 122): any member reads the reviews; owners and editors run one (needs
+    # the warehouse and an agent model).
     Row(
         "GET",
         "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations",
-        "View lineage, scores, AI evaluation findings, exports, audit log (AI evaluations)",
+        "View lineage, scores, AI evaluation findings, exports, audit log (AI reviews)",
         workspace(admin=False, owner=True, editor=True, viewer=True),
         setup=_set_up_data_warehouse,
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations",
+        "Edit KPIs, DW Schema, mappings (run an AI review)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=agent_model,
     ),
     Row(
         "GET",

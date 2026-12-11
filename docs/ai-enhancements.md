@@ -51,7 +51,7 @@ flowchart LR
         ROUTE --> SA["source analyst<br/>subgraph"]
         ROUTE --> MO["DW modeler<br/>subgraph"]
         ROUTE --> MP["mapper<br/>subgraph"]
-        SA & MO & MP --> REV["self-check node<br/>run_validation, get_score"]
+        SA & MO & MP --> REV["self-check node<br/>run_validation, get_checks"]
         REV -->|"needs approval"| INT["interrupt():<br/>ask the member"]
         REV --> FIN["summarise + report"]
     end
@@ -206,7 +206,7 @@ flowchart TD
 | Area | Today | Enhancement |
 |---|---|---|
 | **Planning** | none: the model improvises | Plan-then-execute for jobs: a `write_plan` / `update_plan` (todo list) tool, the plan shown in the job UI; re-plan after failures. **Done** ([#403](https://github.com/EslamAlaaZaki/dawam/issues/403)) |
-| **Self-verification** | none built in | After generation, automatically call `run_validation` / `get_score`, fix and retry (bounded), "reflection" before the final answer. **Done** ([#404](https://github.com/EslamAlaaZaki/dawam/issues/404)) |
+| **Self-verification** | none built in | After generation, automatically call `run_validation` / `get_checks`, fix and retry (bounded), "reflection" before the final answer. **Done** ([#404](https://github.com/EslamAlaaZaki/dawam/issues/404)) |
 | **Multi-agent** | one agent with 35 catalogue tools plus a few loop and job-only ones (architecture §6.2); the supervisor is behind a flag, off by default | Specialist sub-agents with fewer tools each (source analyst, DW modeler, mapper, KPI analyst, documentation writer) under a supervisor; each with its own context window (context isolation). Good for small self-hosted models, which choose better among fewer tools. **Done** ([#412](https://github.com/EslamAlaaZaki/dawam/issues/412)): supervisor and four specialists (no documentation writer) on our own loop, behind `DAWAM_ASSISTANT_JOB_SUPERVISOR`, off by default |
 | **Tool selection** | all allowed tools sent every turn | **Dynamic tool loading / tool search**: send a short list plus a `find_tools` tool; big win for small models and token cost. **Done** ([#408](https://github.com/EslamAlaaZaki/dawam/issues/408)); follow-up [#525](https://github.com/EslamAlaaZaki/dawam/issues/525): the web and plan tools are always sent when offered, `find_tools` names the hidden tools (stable per run for the prompt cache) and matches exact names and simple word forms; [#528](https://github.com/EslamAlaaZaki/dawam/issues/528): matches are ranked by IDF-weighted overlap (common words weigh little), measured on a 36-case `find_tools` retrieval set (top-1 0.871 to 0.903, top-5 0.944 to 0.944). Not done: short descriptions next to the hidden names, embedding search |
 | **Parallel tools** | calls in one turn run one after another | Run independent **read** tools concurrently (thread pool), keep writes sequential. **Done** ([#407](https://github.com/EslamAlaaZaki/dawam/issues/407)) |
@@ -245,7 +245,7 @@ The real gap today is **discovery**: almost every tool needs ids the model has n
 |---|---|---|
 | No way to list Source Systems | `search_workspace`, `get_profile`, `get_snapshot_diff`, `get_pii_findings`, `get_relationships` all need a `system_id`, which only comes from the page the member is on. On the Workspace home page, "which systems do we have?" can't be answered | `workspace_overview`: Source Systems (name, engine, Connection and Snapshot status), DW Layers with table counts, KPI count, file areas, all with ids and links |
 | No KPI list or search | `get_object(kind="kpi")` needs an id; the Auto-link job reads only KPIs missing links | `search_kpis(query)`, or part of `search_workspace` |
-| No DW catalog search | `search_workspace` covers source objects only; for the DW the model reads a whole Layer via `evaluate_dw` | `search_dw(query, layer?)` for tables and columns |
+| No DW catalog search | `search_workspace` covers source objects only; for the DW the model reads a whole Layer via `get_schema` | `search_dw(query, layer?)` for tables and columns |
 | One search per object family | the model must guess which tool to search with | optionally one `search_workspace(query, kinds?)` across sources, DW, KPIs and documents, instead of the three above |
 
 All of these are read-only, need only `VIEW_WORKSPACE` and no data-sharing level beyond `metadata`, so they're low risk.

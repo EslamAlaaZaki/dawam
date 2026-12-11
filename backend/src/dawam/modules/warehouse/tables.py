@@ -449,21 +449,31 @@ class ScoreCheckResultRecord(Base):
 
 
 class AiEvaluationRecord(Base):
-    """The stored result of one AI evaluation of a Layer (spec §6.11 ``AiEvaluation``)."""
+    """One AI review of the whole Data Warehouse (spec §6.11 ``AiEvaluation``): the AI's score
+    and one-line reason per area, and its findings. Advice only: it never touches the Checks
+    score."""
 
     __tablename__ = "ai_evaluations"
     __table_args__ = (
-        sa.Index(
-            "ix_ai_evaluations_dw_layer_created_at", "data_warehouse_id", "layer", "created_at"
-        ),
+        sa.Index("ix_ai_evaluations_dw_created_at", "data_warehouse_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
         sa.ForeignKey("data_warehouses.id", ondelete="CASCADE")
     )
-    layer: Mapped[str] = mapped_column(sa.String(16))
+    area_scores: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
+    """``{area: {score, reason}}`` for each scored area (``kpis``, ``staging``, ``core``,
+    ``mart``); an area with nothing to score is left out."""
     findings: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON)
+    """``{title, detail, category, severity, area, table_id, suggestion}`` each, high severity
+    first; ``category`` is a short label the AI chose."""
+    tables_read: Mapped[int]
+    kpis_read: Mapped[int]
+    truncated: Mapped[bool]
+    """The Data Warehouse had more tables than the AI was shown."""
+    job_id: Mapped[uuid.UUID | None]
+    """The ``ai_review`` job that made it (its id only: the job row may since be gone)."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("users.id", ondelete="SET NULL")
     )

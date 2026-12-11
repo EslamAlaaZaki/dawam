@@ -228,12 +228,10 @@ class _Registry:
         return None if name == "missing" else type("T", (), {"kind": self.kind})()
 
 
-def test_evaluate_dw_with_findings_is_a_write_without_findings_a_read():
+def test_a_read_tool_call_is_a_read_an_unknown_or_write_tool_call_is_not():
     reads = BoundTools(_Registry("read"), None, None)  # type: ignore[arg-type]
 
-    assert reads.is_read("evaluate_dw", {"layer": "silver"}) is True
-    assert reads.is_read("evaluate_dw", {"layer": "silver", "findings": []}) is False
-    assert reads.is_read("evaluate_dw", {"layer": "silver", "findings": [{"a": 1}]}) is False
+    assert reads.is_read("get_ai_review", {}) is True
     assert reads.is_read("missing", {}) is False
     assert BoundTools(_Registry("write"), None, None).is_read("x", {}) is False  # type: ignore[arg-type]
 

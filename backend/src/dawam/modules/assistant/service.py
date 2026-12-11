@@ -46,6 +46,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_json, redact_text
 
+from .ai_review import AiReviewJobs
 from .dw_generation import DwGenerationJobs
 from .internal.agent import (
     DEFAULT_MAX_JOB_TOOL_CALLS,
@@ -471,6 +472,23 @@ class AssistantService:
             skips=SkippedActionService(
                 self._engine, workspaces=self._workspaces, clock=self._clock
             ),
+            tools=self._tools,
+            timer=self._timer,
+        )
+
+    def ai_review(self) -> AiReviewJobs:
+        """The AI review jobs (one per Workspace), on this assistant's model and tools."""
+        services = self._tools.services
+        return AiReviewJobs(
+            self._engine,
+            workspaces=self._workspaces,
+            roles=self._roles,
+            jobs=services.jobs,
+            evaluations=services.evaluations,
+            kpis=services.kpis,
+            scores=services.scores,
+            users=self._users,
+            ai=self._ai,
             tools=self._tools,
             timer=self._timer,
         )

@@ -142,6 +142,20 @@ class Score:
     disabled_checks: list[DisabledCheck] = field(default_factory=list)
     last_failure_at: datetime | None = None
     """The latest scoring run failed at this time (what is shown is the score before it)."""
+    last_failure_reason: str | None = None
+    """Why that run failed, short."""
+    results: list[CheckResult] = field(default_factory=list)
+    """Every check's result on every object it ran on, passed or not."""
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    check_code: str
+    layer: str
+    """``staging``, ``core``, ``mart``, or ``dw`` for the KPI checks."""
+    table_id: uuid.UUID
+    """The table the object is, or belongs to (a KPI's own id for a KPI)."""
+    passed: bool
 
 
 @dataclass(frozen=True)
@@ -268,10 +282,12 @@ class ScoreService:
             warehouse = db.get(DataWarehouseRecord, warehouse_id)
             assert warehouse is not None
             failed_at = warehouse.score_failed_at
+            failure_reason = warehouse.score_failure_reason
         return replace(
             self._view(run, rows),
             disabled_checks=disabled,
             last_failure_at=failed_at,
+            last_failure_reason=failure_reason,
         )
 
     def recalculate_now(self, user: User, workspace_id: uuid.UUID) -> Score:
@@ -673,7 +689,14 @@ class ScoreService:
             failed_checks=[self._failed(r) for r in failed],
             checks_passed=len(rows) - len(failed),
             checks_failed=len(failed),
+            results=[CheckResult(r.check_code, r.layer, r.table_id, r.passed) for r in rows],
         )
+
+    def title(self, code: str, layer: str) -> str:
+        """A check's title, as the given Layer words it."""
+        spec = self._registry.spec(code)
+        staging = STAGING_TITLES.get(code) if layer == "staging" else None
+        return staging or (spec.title if spec else code)
 
     def _failed(self, row: ScoreCheckResultRecord) -> FailedCheck:
         spec = self._registry.spec(row.check_code)

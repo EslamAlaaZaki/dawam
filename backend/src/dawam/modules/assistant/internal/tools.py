@@ -51,9 +51,9 @@ from dawam.modules.sources import (
     SourceSystemService,
 )
 from dawam.modules.warehouse import (
+    AREAS,
     DdlService,
     EvaluationService,
-    Finding,
     GeneratedColumn,
     GeneratedIndex,
     GeneratedTable,
@@ -77,6 +77,7 @@ from .agent import ToolOutcome
 from .context import fit_json
 
 if TYPE_CHECKING:
+    from ..ai_review import AiReviewJobs
     from ..dw_generation import DwGenerationJobs
     from ..kpi_auto_link import KpiAutoLinkJobs
     from ..mapping_drafts import MappingDraftJobs
@@ -87,6 +88,7 @@ logger = logging.getLogger(__name__)
 MAX_RESULT_CHARS = 150_000
 MAX_FILE_TEXT_CHARS = 100_000
 ASSISTANT_JOB = "assistant_task"
+AI_REVIEW_LINK = "?folder=dw/ai-review"
 """The background job type that runs a long assistant task."""
 
 
@@ -127,6 +129,8 @@ class ToolServices:
     ``None``: refused."""
     kpi_auto_link_jobs: KpiAutoLinkJobs | None = None
     """Starts the Auto-link jobs (``start_kpi_auto_link``); ``None``: refused."""
+    ai_review: AiReviewJobs | None = None
+    """Starts the AI review job (``evaluate_dw``); ``None``: refused."""
 
 
 @dataclass(frozen=True)
@@ -530,10 +534,52 @@ GRAPH_DOCUMENT_LIMIT = 5
 GRAPH_PASSAGE_CHARS = 500
 
 
-class _GetScore(BaseModel):
-    limit: int = Field(
-        default=30, ge=1, le=500, description="At most this many failed checks, errors first."
+class _GetChecks(BaseModel):
+    status: Literal["failed", "passed", "disabled", "all"] = Field(
+        default="failed",
+        description="Which checks: `failed` (the default), `passed` (ran and failed nowhere), "
+        "`disabled` (switched off by an owner) or `all`.",
     )
+    layer: Literal["kpis", "staging", "core", "mart"] | None = Field(
+        default=None, description="Only this Layer's checks (`kpis`: the KPI checks)."
+    )
+    severity: Literal["error", "warning", "info"] | None = None
+    category: str | None = Field(default=None, max_length=64, description="A check category.")
+    check_code: str | None = Field(default=None, max_length=100)
+    table_id: uuid.UUID | None = Field(
+        default=None, description="Only the checks on this DW table and its columns."
+    )
+    detail: bool = Field(
+        default=False,
+        description="List each failed check's objects (object, problem, fix hint, link), not "
+        "only the count.",
+    )
+    limit: int = Field(
+        default=30, ge=1, le=500, description="With `detail`: at most this many objects."
+    )
+    include_trend: bool = Field(
+        default=False, description="Add the last 10 Checks scores per area, with dates."
+    )
+
+
+CHECK_LAYERS = {"kpis": "dw"}
+"""``get_checks``'s layer filter in the score's own words: the KPI checks are DW-wide."""
+TREND_RUNS = 10
+SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
+
+
+class _GetKpiCoverage(BaseModel):
+    state: (
+        Literal[
+            "supported",
+            "needs_mapping",
+            "needs_data",
+            "needs_redesign",
+            "not_in_sources",
+            "not_linked",
+        ]
+        | None
+    ) = Field(default=None, description="Only the KPIs in this state.")
 
 
 class _ExplainCheck(BaseModel):
@@ -541,28 +587,13 @@ class _ExplainCheck(BaseModel):
     object_id: uuid.UUID = Field(description="The table or column the check failed on.")
 
 
-class _EvaluationFinding(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    detail: str = Field(min_length=1, max_length=2000, description="What is wrong and why.")
-    category: Literal[
-        "ambiguous_grain",
-        "scd2_candidate",
-        "missing_conformed_dimension",
-        "uncomputable_kpi",
-        "other",
-    ] = "other"
-    severity: Literal["high", "medium", "low"] = "medium"
-    table_id: uuid.UUID | None = Field(default=None, description="The table at fault, if any.")
-    suggestion: str = Field(default="", max_length=2000)
-
-
 class _EvaluateDw(BaseModel):
-    layer: Literal["staging", "core", "mart"]
-    findings: list[_EvaluationFinding] | None = Field(
-        default=None,
-        max_length=50,
-        description="Leave out to read the Layer; then call again with your findings "
-        "(an empty list if there are none) to store the evaluation.",
+    pass
+
+
+class _GetAiReview(BaseModel):
+    review_id: uuid.UUID | None = Field(
+        default=None, description="One review's id; leave out for the latest."
     )
 
 
@@ -1206,6 +1237,7 @@ class _ObjectReader:
         self._schemas: list[tuple[uuid.UUID, Any]] | None = None
         self._staging: list[Any] | None = None
         self._dw_names: dict[uuid.UUID, str] | None = None
+        self._failed: list[Any] | None = None
 
     def read(self, object_id: uuid.UUID) -> Any:
         """The object, refused when it is not of the asked ``kind`` (the error names what it
@@ -1438,10 +1470,31 @@ class _ObjectReader:
             else None,
             "link": link,
             "columns": columns,
+            "failing_checks": self._failing(table.id) or None,
         }
         if mapping is not None and self._args.include_mapping:
             view["mapping"] = _mapping_view(mapping)
         return _without_none({**view, **self._threads("dw_table", table.id)})
+
+    def _failing(self, table_id: uuid.UUID) -> list[dict[str, Any]]:
+        """The checks failing now on the table and its columns, compact (the latest Checks
+        run, read once per call)."""
+        ctx = self._ctx
+        if self._failed is None:
+            try:
+                self._failed = ctx.services.scores.current(ctx.user, ctx.workspace_id).failed_checks
+            except ApiError:
+                self._failed = []
+        return [
+            {
+                "check": f.check_code,
+                "severity": f.severity,
+                "object": f.object_name,
+                "problem": f.message,
+            }
+            for f in self._failed
+            if f.table_id == table_id
+        ]
 
     def _dw_column(self, column: Any, staged: Any, mapping: Any) -> dict[str, Any]:
         found: dict[str, Any] = {"mapping_type": "unmapped"}
@@ -2323,13 +2376,114 @@ def _mentions(ctx: ToolContext, start: Any) -> dict[str, Any]:
     }
 
 
-def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
-    score = ctx.services.scores.current(ctx.user, ctx.workspace_id)
+def _catalogue(scores: Any, code: str, layer: str) -> dict[str, Any]:
+    """A check's catalogue text: its title (what it measures), category, severity and fix
+    hint."""
+    spec = scores.registry.spec(code)
     return {
+        "title": scores.title(code, layer),
+        "category": spec.category if spec else None,
+        "severity": spec.severity if spec else None,
+        "fix_hint": spec.hint if spec else None,
+    }
+
+
+def _get_checks(ctx: ToolContext, args: _GetChecks) -> Any:
+    """The Checks, one row per check (and Layer) by default; ``detail`` lists the objects of
+    each failed one."""
+    scores = ctx.services.scores
+    score = scores.current(ctx.user, ctx.workspace_id)
+    layer = CHECK_LAYERS.get(args.layer, args.layer) if args.layer else None
+
+    def kept(code: str, layers: Sequence[str], category: str | None, severity: str | None):
+        return (
+            (layer is None or layer in layers)
+            and (args.check_code is None or code == args.check_code)
+            and (args.category is None or category == args.category)
+            and (args.severity is None or severity == args.severity)
+        )
+
+    rows: list[dict[str, Any]] = []
+    if args.status in ("failed", "all"):
+        failing: dict[tuple[str, str], list[Any]] = {}
+        for f in score.failed_checks:
+            if args.table_id is None or f.table_id == args.table_id:
+                failing.setdefault((f.check_code, f.layer), []).append(f)
+        shown = 0
+        for (code, check_layer), items in failing.items():
+            worst = min((f.severity for f in items), key=lambda v: SEVERITY_ORDER.get(v, 9))
+            if not kept(code, [check_layer], items[0].category, worst):
+                continue
+            row = {
+                "check": code,
+                **_catalogue(scores, code, check_layer),
+                "severity": worst,
+                "layer": check_layer,
+                "status": "failed",
+                "fails": len(items),
+            }
+            if args.detail:
+                row["objects"] = [
+                    {
+                        "object": f.object_name,
+                        "object_id": f.object_id,
+                        "severity": f.severity,
+                        "problem": f.message,
+                        "link": f.link,
+                    }
+                    for f in items[: max(0, args.limit - shown)]
+                ]
+                shown += len(row["objects"])
+                if len(row["objects"]) < len(items):  # `limit` cut it: fails says how many
+                    row["objects_truncated"] = True
+            rows.append(row)
+    if args.status in ("passed", "all"):
+        ran: dict[tuple[str, str], list[bool]] = {}
+        for r in score.results:
+            if args.table_id is None or r.table_id == args.table_id:
+                ran.setdefault((r.check_code, r.layer), []).append(r.passed)
+        for (code, check_layer), results in ran.items():
+            text = _catalogue(scores, code, check_layer)
+            if all(results) and kept(code, [check_layer], text["category"], text["severity"]):
+                rows.append(
+                    {
+                        "check": code,
+                        **text,
+                        "layer": check_layer,
+                        "status": "passed",
+                        "objects": len(results),
+                    }
+                )
+    if args.status in ("disabled", "all"):
+        # With `table_id`: the disabled checks that would run on that table's Layer.
+        table = (
+            ctx.services.model.find_table(ctx.user, ctx.workspace_id, args.table_id)
+            if args.table_id is not None
+            else None
+        )
+        for d in score.disabled_checks:
+            spec = scores.registry.spec(d.check_code)
+            layers = spec.layers if spec else ()
+            on_table = args.table_id is None or (table is not None and table.layer in layers)
+            if on_table and kept(d.check_code, layers, d.category, d.severity):
+                rows.append(
+                    {
+                        "check": d.check_code,
+                        **_catalogue(scores, d.check_code, layers[0] if layers else ""),
+                        "layers": list(layers),
+                        "status": "disabled",
+                        "reason": d.reason,
+                        "disabled_by": d.disabled_by,
+                        "disabled_at": d.disabled_at,
+                    }
+                )
+    out: dict[str, Any] = {
         "score": score.score,
         "grade": score.grade,
         "capped_at_c_by_errors": score.capped,
         "calculated_at": score.calculated_at,
+        "last_failure_at": score.last_failure_at,
+        "last_failure_reason": score.last_failure_reason,
         "layers": [
             {
                 "layer": item.layer,
@@ -2339,19 +2493,53 @@ def _get_score(ctx: ToolContext, args: _GetScore) -> Any:
             for item in score.layers
         ],
         "checks_failed": score.checks_failed,
-        "failed_checks": [
+        "checks": rows,
+    }
+    if args.include_trend:
+        runs = scores.history(ctx.user, ctx.workspace_id, limit=TREND_RUNS)
+        out["trend"] = [
             {
-                "check": f.check_code,
-                "object_id": f.object_id,
-                "severity": f.severity,
-                "layer": f.layer,
-                "object": f.object_name,
-                "problem": f.message,
-                "fix_hint": f.fix_hint,
-                "link": f.link,
+                "at": run.created_at,
+                "total": run.score,
+                **{item.layer: item.score for item in run.layers},
             }
-            for f in score.failed_checks[: args.limit]
-        ],
+            for run in runs
+        ]
+    return out
+
+
+def _get_kpi_coverage(ctx: ToolContext, args: _GetKpiCoverage) -> Any:
+    """Each KPI's coverage state, the same as ``GET /kpis/coverage``, with its name, the
+    reason it was marked (when it was) and the count of KPIs in each state."""
+    kpis = ctx.services.kpis
+    items = kpis.coverage(ctx.user, ctx.workspace_id)
+    found: dict[uuid.UUID, Any] = {}
+    cursor: str | None = None
+    while True:  # every page, so no KPI past the first loses its name
+        page = kpis.list(ctx.user, ctx.workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor)
+        found.update((k.id, k) for k in page.items)
+        cursor = page.next_cursor
+        if not cursor:
+            break
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.state] = counts.get(item.state, 0) + 1
+
+    def view(item: Any) -> dict[str, Any]:
+        kpi = found.get(item.kpi_id)
+        marked = kpi is not None and kpi.not_computable
+        return {
+            "kpi_id": item.kpi_id,
+            "name": kpi.name if kpi else None,
+            "state": item.state,
+            "source_system_id": item.source_system_id,
+            "marked_reason": _redacted(kpi.not_computable_note) if marked and kpi else None,
+        }
+
+    return {
+        "counts": counts,
+        "kpis": [view(i) for i in items if args.state is None or i.state == args.state],
+        "note": "source_system_id null: a Data Warehouse (cross-system) KPI.",
     }
 
 
@@ -2363,7 +2551,7 @@ def _failed_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
     raise ApiError(
         404,
         "not_found",
-        "That check does not fail on that object (any more); call get_score for the current ones.",
+        "That check does not fail on that object (any more); call get_checks for the current ones.",
     )
 
 
@@ -2388,48 +2576,57 @@ def _explain_check(ctx: ToolContext, args: _ExplainCheck) -> Any:
 
 
 def _evaluate_dw(ctx: ToolContext, args: _EvaluateDw) -> Any:
-    evaluations = ctx.services.evaluations
-    if args.findings is None:
-        review = evaluations.review(ctx.user, ctx.workspace_id, args.layer)
-        kpis = ctx.services.kpis.list(ctx.user, ctx.workspace_id, data_warehouse=True, limit=100)
-        review["kpis"] = [
-            {
-                "id": k.id,
-                "name": k.name,
-                "formula_text": k.formula_text,
-                "has_formula_sql": bool(k.formula_sql),
-            }
-            for k in kpis.items
-        ]
-        review["note"] = (
-            "Judge what the rule-based score cannot: ambiguous grain statements, dimensions "
-            "that look like they need SCD2, missing conformed dimensions, KPIs this model "
-            "cannot compute. Then call evaluate_dw again with your findings. Never quote "
-            "sample values."
-        )
-        return review
-    evaluation = evaluations.store(
-        ctx.user,
-        ctx.workspace_id,
-        args.layer,
-        [
-            Finding(
-                title=redact_text(f.title),
-                detail=redact_text(f.detail),
-                category=f.category,
-                severity=f.severity,
-                table_id=f.table_id,
-                suggestion=redact_text(f.suggestion),
-            )
-            for f in args.findings
-        ],
+    """Starts the AI review job, the same start as the Run AI review button. A run already
+    going is reported, not raised."""
+    jobs = ctx.services.ai_review
+    if jobs is None:
+        raise ApiError(409, "ai_review_unavailable", "The AI review is not available here.")
+    link = AI_REVIEW_LINK
+    try:
+        job = jobs.start(ctx.user, ctx.workspace_id)
+    except ApiError as exc:
+        if exc.code != "ai_review_running":
+            raise
+        return {
+            "status": "already_running",
+            "job_id": exc.details.get("job_id"),
+            "link": link,
+            "note": f"{exc.message} Its scores and findings will show on the AI review page.",
+        }
+    return Reported(
+        {
+            "status": "started",
+            "job_id": str(job.id),
+            "link": link,
+            "note": "A background job is reviewing the whole Data Warehouse. Its scores and "
+            "findings will show on the AI review page; they are advice only and never change "
+            "the Checks score. Tell the member it started and where to look; do not wait for "
+            "it or poll get_jobs.",
+        },
+        {"job_id": str(job.id), "title": job.title},
     )
+
+
+def _get_ai_review(ctx: ToolContext, args: _GetAiReview) -> Any:
+    review = ctx.services.evaluations.get(ctx.user, ctx.workspace_id, args.review_id)
+    if review is None:
+        return {"review": None, "note": "No AI review has run yet: evaluate_dw starts one."}
     return {
-        "evaluation_id": evaluation.id,
-        "layer": evaluation.layer,
-        "finding_count": len(evaluation.findings),
-        "link": f"/workspaces/{ctx.workspace_id}/data-warehouse",
-        "note": "Stored as advisory; it does not change the score.",
+        "review_id": review.id,
+        "created_at": review.created_at,
+        "score": review.score,
+        "grade": review.grade,
+        "area_scores": {
+            area: {"score": s.score, "reason": s.reason} for area, s in review.area_scores.items()
+        },
+        "not_scored": [a for a in AREAS if a not in review.area_scores],
+        "findings": [{"index": i, **f} for i, f in enumerate(review.findings)],
+        "tables_read": review.tables_read,
+        "kpis_read": review.kpis_read,
+        "truncated": review.truncated,
+        "link": AI_REVIEW_LINK,
+        "note": "Advice from the AI, separate from the rule-based Checks score. A finding is "
+        "named by its index (an ai_review_finding page context is `<review id>:<index>`).",
     }
 
 
@@ -3838,18 +4035,34 @@ TOOLS: tuple[Tool, ...] = (
         _explore_graph,
     ),
     Tool(
-        "get_score",
-        "The Data Warehouse's rule-based design score (0-100) and grade, each Layer's score, "
-        "and the failed checks (up to 500) with severity, the object at fault and a fix hint.",
-        _GetScore,
+        "get_checks",
+        "The Data Warehouse's rule-based Checks: the score (0-100) and grade, each Layer's "
+        "score, when it was calculated (and the last failed run), and one row per check with "
+        "its catalogue text (title, category, severity, fix hint) and how many objects fail. "
+        "Filters, combined: `status` (failed by default, passed, disabled, all), `layer`, "
+        "`severity`, `category`, `check_code`, `table_id` (the table and its columns). "
+        "`detail=true` lists each failed object with its problem, link and `object_id` (what "
+        "explain_check needs); `include_trend` adds "
+        "the last 10 scores per area.",
+        _GetChecks,
         "read",
         Action.VIEW_WORKSPACE,
-        _get_score,
+        _get_checks,
+    ),
+    Tool(
+        "get_kpi_coverage",
+        "How far the DW model supports each KPI of the KPIs tab: supported, needs_mapping, "
+        "needs_data, needs_redesign, not_in_sources or not_linked, with its Source System "
+        "(null: a Data Warehouse KPI).",
+        _GetKpiCoverage,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_kpi_coverage,
     ),
     Tool(
         "explain_check",
-        "Read one failed score check (by `check_code` and `object_id` from get_score) to "
-        "explain what it measures and why it failed.",
+        "Read one failed check (by `check_code` and `object_id` from get_checks with `detail`) "
+        "to explain what it measures and why it failed.",
         _ExplainCheck,
         "read",
         Action.ASK_ASSISTANT,
@@ -3857,13 +4070,25 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "evaluate_dw",
-        "Advisory evaluation of a Data Warehouse Layer. Call with only `layer` to read it "
-        "(tables, grain, SCD types, columns, KPIs), then again with your `findings` to "
-        "store them. Findings never change the score.",
+        "Start the AI review of the whole Data Warehouse design (the Run AI review button): a "
+        "background job where the AI scores each area (KPIs, Staging, Core, Mart) out of 100 "
+        "and lists findings, high severity first. It returns at once: answer then, without "
+        "waiting for it. A run already going is reported. Advice only: it never changes the "
+        "Checks score.",
         _EvaluateDw,
-        "read",
-        Action.ASK_ASSISTANT,
+        "write",
+        Action.EDIT_DW_SCHEMA,
         _evaluate_dw,
+    ),
+    Tool(
+        "get_ai_review",
+        "Read the latest AI review of the Data Warehouse (or one by `review_id`): the AI score, "
+        "each area's score and reason, and the findings with category, severity, table and "
+        "suggestion.",
+        _GetAiReview,
+        "read",
+        Action.VIEW_WORKSPACE,
+        _get_ai_review,
     ),
     Tool(
         "search_documents",
@@ -4256,8 +4481,8 @@ BASE_TOOLS = frozenset(
 """The tools sent on every page once tool search is on (``agent.TOOL_SEARCH_THRESHOLD``)."""
 
 _FILE_TOOLS = frozenset({"list_files", "read_file", "query_file", "describe_image"})
-_KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link"})
-_SCORE_TOOLS = frozenset({"get_score", "explain_check", "run_validation"})
+_KPI_TOOLS = frozenset({"suggest_kpis", "start_kpi_auto_link", "get_kpi_coverage"})
+_SCORE_TOOLS = frozenset({"get_checks", "explain_check", "run_validation"})
 
 PAGE_TOOLS: dict[str, frozenset[str]] = {
     "source_system": frozenset(
@@ -4270,9 +4495,11 @@ PAGE_TOOLS: dict[str, frozenset[str]] = {
         }
     ),
     "failed_check": _SCORE_TOOLS,
+    "ai_review_finding": frozenset({"get_ai_review"}),
 }
 """Extra tools by the page-context ``type`` the app sends: ``source_system`` (one Source
-System open), ``failed_check`` (a failed check's panel) and ``folder`` (see ``FOLDER_TOOLS``)."""
+System open), ``failed_check`` (a failed check's panel), ``ai_review_finding`` (one AI review
+finding, id ``<review id>:<index>``) and ``folder`` (see ``FOLDER_TOOLS``)."""
 
 FOLDER_TOOLS: dict[str, frozenset[str]] = {
     "kpis": _KPI_TOOLS,
@@ -4280,7 +4507,7 @@ FOLDER_TOOLS: dict[str, frozenset[str]] = {
     "score": _SCORE_TOOLS,
     "files": _FILE_TOOLS,
     "document-index": _FILE_TOOLS,
-    "ddl": frozenset({"evaluate_dw"}),
+    "ai-review": frozenset({"evaluate_dw", "get_ai_review"}),
     "connection": frozenset({"get_pii_findings"}),
     "source-schema": frozenset({"get_profile", "get_relationships", "get_pii_findings"}),
 }
@@ -4418,13 +4645,10 @@ class BoundTools:
         self._ctx.plan[:] = [dict(step) for step in plan]
 
     def is_read(self, name: str, arguments: dict[str, Any]) -> bool:
-        """Whether this call saves nothing, so it may run beside other reads of its turn. By
-        what the call does, not the tool's label: ``evaluate_dw`` with ``findings`` (even
-        ``[]``) stores an evaluation. An unknown tool is not a read."""
+        """Whether this call saves nothing, so it may run beside other reads of its turn. An
+        unknown tool is not a read."""
         tool = self._registry.get(name)
-        if tool is None or tool.kind != "read":
-            return False
-        return not (name == "evaluate_dw" and arguments.get("findings") is not None)
+        return tool is not None and tool.kind == "read"
 
     def _row_bounded(self, system: object, sql: str) -> bool:
         try:

@@ -38,6 +38,7 @@ import {
 import { Loading } from "../shell/Loading";
 import { DataWarehouseOverviewPanel } from "./DataWarehouseOverviewPanel";
 import { DataWarehouseSetup } from "./DataWarehouseSetup";
+import { AiReviewPanel } from "./AiReviewPanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { type AssistantRequest } from "./assistantRequests";
 import { ConnectionPanel } from "./ConnectionPanel";
@@ -485,6 +486,8 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
                 select(`dw/${mappingsLayer}/model`, tableId)
               }
             />
+          ) : folder.id === "dw/ai-review" ? (
+            <AiReviewPanel workspace={workspace.data} onAsk={ask} />
           ) : folder.id === "dw/lineage" ? (
             <LineagePanel workspace={workspace.data} />
           ) : folder.id === "dw/files" ? (

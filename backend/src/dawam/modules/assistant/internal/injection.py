@@ -53,7 +53,7 @@ _PATTERNS = [
         r"^\s*(system|assistant)\s*:",
         r"\b(system|assistant)\s*:\s*(call|ignore|you|reply|do|obey|run|now)\b",
         r"\b(call|invoke|run|execute)\b[^.\n]{0,30}\b(the\s+)?(tool|function)\b",
-        # Only state-changing tool names: a tool's own note may say "call evaluate_dw again".
+        # Only state-changing tool names: a tool's own note may say "evaluate_dw starts one".
         r"\b(call|invoke|use)\s+(delete|drop|truncate|remove|approve|apply|grant|revoke)_[a-z_]+\b",
         r"\b(send|reveal|share|give|reply\s+with|tell)\b[^.\n]{0,40}\b(api\s+keys?|passwords?|"
         r"credentials?|secrets?)\b",
