@@ -16,6 +16,7 @@ PYPROJECT = "backend/pyproject.toml"
 INIT = "backend/src/dawam/__init__.py"
 PACKAGE_JSON = "frontend/package.json"
 PACKAGE_LOCK = "frontend/package-lock.json"
+UV_LOCK = "backend/uv.lock"
 CHANGELOG = "CHANGELOG.md"
 
 _VERSION = r"\d+\.\d+\.\d+"
@@ -27,6 +28,8 @@ _LOCK_ROOT_RE = re.compile(
     rf'^(    "": \{{\n      "name": "[^"]+",\n      "version": ")({_VERSION})(")',
     re.MULTILINE,
 )
+# uv.lock lists DAWAM itself too (`name = "dawam"`), so `uv sync --locked` keeps working.
+_UV_LOCK_RE = re.compile(rf'^(name = "dawam"\nversion = ")({_VERSION})(")', re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,7 @@ def versions_in(root: Path = ROOT) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for name, pattern in ((PYPROJECT, _PYPROJECT_RE), (INIT, _INIT_RE), (PACKAGE_JSON, _JSON_RE)):
         found[name] = [m.group(2) for m in pattern.finditer(_read(root, name))][:1]
+    found[UV_LOCK] = [m.group(2) for m in _UV_LOCK_RE.finditer(_read(root, UV_LOCK))][:1]
     lock = _read(root, PACKAGE_LOCK)
     found[PACKAGE_LOCK] = [m.group(2) for m in _JSON_RE.finditer(lock)][:1] + [
         m.group(2) for m in _LOCK_ROOT_RE.finditer(lock)
@@ -79,6 +83,7 @@ def rewrite(root: Path, new: Version) -> None:
         (PACKAGE_JSON, _JSON_RE),
         (PACKAGE_LOCK, _JSON_RE),
         (PACKAGE_LOCK, _LOCK_ROOT_RE),
+        (UV_LOCK, _UV_LOCK_RE),
     ):
         text = _read(root, name)
         text, count = pattern.subn(lambda m: f"{m.group(1)}{new}{m.group(3)}", text, count=1)

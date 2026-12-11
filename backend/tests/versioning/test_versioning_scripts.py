@@ -23,6 +23,7 @@ FILES = [
     versioning.INIT,
     versioning.PACKAGE_JSON,
     versioning.PACKAGE_LOCK,
+    versioning.UV_LOCK,
 ]
 
 
@@ -47,7 +48,7 @@ def at(root: Path, version: str) -> Path:
 @pytest.mark.parametrize(
     ("kind", "expected"), [("major", "2.0.0"), ("minor", "1.5.0"), ("patch", "1.4.1")]
 )
-def test_bump_writes_the_new_version_to_all_five_places(repo: Path, kind: str, expected: str):
+def test_bump_writes_the_new_version_to_all_the_places(repo: Path, kind: str, expected: str):
     at(repo, "1.4.0")
 
     old, new = bump_version.bump(kind, repo, today=date(2026, 12, 20))
@@ -58,6 +59,7 @@ def test_bump_writes_the_new_version_to_all_five_places(repo: Path, kind: str, e
         versioning.INIT: [expected],
         versioning.PACKAGE_JSON: [expected],
         versioning.PACKAGE_LOCK: [expected, expected],
+        versioning.UV_LOCK: [expected],
     }
     assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == (
         f"# Changelog\n\n## {expected} — 2026-12-20\n\n## 1.4.0 — 2026-12-12\n- First.\n"

@@ -20,7 +20,7 @@ Every PR title starts with a prefix, and the prefix decides the version change.
 ## Steps
 
 1. Give the PR a title with a prefix.
-2. Run `python scripts/bump_version.py major|minor|patch`. It writes the new version to `backend/pyproject.toml`, `backend/src/dawam/__init__.py`, `frontend/package.json` and the root package's two `version` fields in `frontend/package-lock.json`, and adds `## X.Y.Z — YYYY-MM-DD` at the top of `CHANGELOG.md`.
+2. Run `python scripts/bump_version.py major|minor|patch`. It writes the new version to `backend/pyproject.toml`, `backend/src/dawam/__init__.py`, `frontend/package.json` the root package's two `version` fields in `frontend/package-lock.json`, DAWAM's own entry in `backend/uv.lock`, and adds `## X.Y.Z — YYYY-MM-DD` at the top of `CHANGELOG.md`.
 3. Write the lines under that heading, for users.
 4. Before merging, rebase on `main`. If another PR took that version, run the bump again (on top of main's version) and move the changelog section on top.
 5. After the merge, the Release workflow tags `vX.Y.Z` and publishes a GitHub Release with that changelog section. Nobody has to do it by hand.
