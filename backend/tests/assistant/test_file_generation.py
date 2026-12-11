@@ -12,6 +12,8 @@ from openpyxl import load_workbook
 from dawam.modules.llm import Reply
 from tests.assistant import test_chat
 from tests.assistant.test_source_tools import payload, use
+from tests.files.test_files import error_code
+from tests.files.test_markdown_pdf import needs_pdf_engine
 from tests.kpis import test_kpi_links
 from tests.roles import RoleClients
 from tests.warehouse.test_ddl import modelled
@@ -330,3 +332,36 @@ def test_the_whole_workspace_list_carries_each_files_area(roles, model, warehous
     [item] = page["items"]
     assert item["name"] == "notes.md" and item["kind"] == "uploaded"
     assert item["source"]["kind"] == "data_warehouse" and item["source"]["name"] == "Data Warehouse"
+
+
+# -- downloading a suggestion as a PDF (spec §6.17) --------------------------------------
+
+
+@needs_pdf_engine
+def test_a_suggested_markdown_file_downloads_as_a_pdf(roles, model, warehouse, fake_llm):
+    call = test_chat.tool("generate_file", name="kpi-docs.md", content="# KPIs\n")
+    fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
+    editor = roles.client("editor")
+    test_chat.ask(editor, roles, test_chat.conversation(editor, roles), "Write")
+    [pending] = suggestions(roles)
+    url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions/{pending['id']}/download"
+
+    as_pdf = roles.client("viewer").get(url, params={"format": "pdf"})
+    original = roles.client("viewer").get(url)
+
+    assert as_pdf.headers["content-type"] == "application/pdf"
+    assert as_pdf.content.startswith(b"%PDF")
+    assert "filename*=UTF-8''kpi-docs.pdf" in as_pdf.headers["content-disposition"]
+    assert original.content == b"# KPIs\n"
+
+
+def test_a_suggested_non_markdown_file_is_not_convertible(roles, model, modelled, fake_llm):
+    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
+    assert status == "ok"
+    [pending] = suggestions(roles)
+    url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions/{pending['id']}/download"
+
+    response = roles.client("viewer").get(url, params={"format": "pdf"})
+
+    assert response.status_code == 422
+    assert error_code(response) == "not_convertible"

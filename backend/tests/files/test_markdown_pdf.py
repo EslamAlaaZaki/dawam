@@ -11,13 +11,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from dawam.modules.files.internal.markdown_pdf import markdown_html, render_markdown_pdf
-from dawam.modules.llm import Reply
-from tests.assistant import test_chat
-from tests.assistant.test_file_generation import model, suggestions, warehouse  # noqa: F401
-from tests.assistant.test_source_tools import use
 from tests.files.test_files import error_code, system, upload
 from tests.roles import RoleClients
-from tests.warehouse.test_ddl import modelled  # noqa: F401
 
 
 def _weasyprint_loads() -> bool:
@@ -185,36 +180,6 @@ def test_a_pdf_of_a_non_markdown_file_is_not_convertible(roles: RoleClients):
     file = md_file(roles, "notes.txt", b"plain")
 
     response = download(roles, file, format="pdf")
-
-    assert response.status_code == 422
-    assert error_code(response) == "not_convertible"
-
-
-@needs_pdf_engine
-def test_a_suggested_markdown_file_downloads_as_a_pdf(roles, model, warehouse, fake_llm):  # noqa: F811
-    call = test_chat.tool("generate_file", name="kpi-docs.md", content="# KPIs\n")
-    fake_llm.script(Reply(tool_calls=(call,)), Reply(text="ok"))
-    editor = roles.client("editor")
-    test_chat.ask(editor, roles, test_chat.conversation(editor, roles), "Write")
-    [pending] = suggestions(roles)
-    url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions/{pending['id']}/download"
-
-    as_pdf = roles.client("viewer").get(url, params={"format": "pdf"})
-    original = roles.client("viewer").get(url)
-
-    assert as_pdf.headers["content-type"] == "application/pdf"
-    assert as_pdf.content.startswith(b"%PDF")
-    assert "filename*=UTF-8''kpi-docs.pdf" in as_pdf.headers["content-disposition"]
-    assert original.content == b"# KPIs\n"
-
-
-def test_a_suggested_non_markdown_file_is_not_convertible(roles, model, modelled, fake_llm):  # noqa: F811
-    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
-    assert status == "ok"
-    [pending] = suggestions(roles)
-    url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions/{pending['id']}/download"
-
-    response = roles.client("viewer").get(url, params={"format": "pdf"})
 
     assert response.status_code == 422
     assert error_code(response) == "not_convertible"
