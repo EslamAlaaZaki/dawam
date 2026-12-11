@@ -1,8 +1,10 @@
 "use client";
 
-import { Check, Download, X } from "lucide-react";
+import { Check, ChevronDown, Download, X } from "lucide-react";
 
 import {
+  isMarkdown,
+  pdfName,
   suggestedFileDownloadUrl,
   useAcceptSuggestedFile,
   useRejectSuggestedFile,
@@ -10,6 +12,12 @@ import {
 } from "../api/files";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { toast } from "../components/ui/sonner";
 import {
   Table,
@@ -120,16 +128,54 @@ function SuggestionRow({
       </TableCell>
       <TableCell>
         <div className="flex justify-end gap-1.5">
-          <Button variant="ghost" asChild>
-            <a
-              href={suggestedFileDownloadUrl(workspaceId, suggestion.id)}
-              download={suggestion.name}
-              aria-label={`Download suggested ${suggestion.name}`}
-            >
-              <Download aria-hidden />
-              Download
-            </a>
-          </Button>
+          {isMarkdown(suggestion) ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Download suggested ${suggestion.name}`}
+                >
+                  <Download aria-hidden />
+                  Download
+                  <ChevronDown aria-hidden className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem asChild>
+                  <a
+                    href={suggestedFileDownloadUrl(
+                      workspaceId,
+                      suggestion.id,
+                      "pdf",
+                    )}
+                    download={pdfName(suggestion.name)}
+                  >
+                    Download as PDF
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a
+                    href={suggestedFileDownloadUrl(workspaceId, suggestion.id)}
+                    download={suggestion.name}
+                  >
+                    Download as Markdown
+                  </a>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button variant="ghost" asChild>
+              <a
+                href={suggestedFileDownloadUrl(workspaceId, suggestion.id)}
+                download={suggestion.name}
+                aria-label={`Download suggested ${suggestion.name}`}
+              >
+                <Download aria-hidden />
+                Download
+              </a>
+            </Button>
+          )}
           {canEdit && suggestion.action !== "out_of_date" && (
             <Button
               type="button"

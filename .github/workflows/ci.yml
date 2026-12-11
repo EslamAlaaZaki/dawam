@@ -38,6 +38,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
+      - name: Pango (WeasyPrint renders the PDF download of Markdown files)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core
       - run: pip install -e ".[dev]"
       - name: Lint (ruff)
         run: |

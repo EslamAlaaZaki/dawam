@@ -3762,7 +3762,7 @@ export interface paths {
         /**
          * Download Suggested File
          * @description A suggested file's content (any member), always as an attachment: the way to check
-         *     it before accepting.
+         *     it before accepting. ``format=pdf`` renders a Markdown file as a PDF.
          */
         get: operations["downloadSuggestedFile"];
         put?: never;
@@ -3966,6 +3966,7 @@ export interface paths {
         /**
          * Download File
          * @description A file's content (any member), always as an attachment, never shown inline.
+         *     ``format=pdf`` renders a Markdown file as a PDF (422 ``not_convertible`` for others).
          */
         get: operations["downloadFile"];
         put?: never;
@@ -23520,7 +23521,10 @@ export interface operations {
     };
     downloadSuggestedFile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `pdf` renders a Markdown file as a PDF; absent is the original file. */
+                format?: "pdf" | null;
+            };
             header?: never;
             path: {
                 workspace_id: string;
@@ -23537,6 +23541,7 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation error */
@@ -23947,7 +23952,10 @@ export interface operations {
     };
     downloadFile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `pdf` renders a Markdown file as a PDF; absent is the original file. */
+                format?: "pdf" | null;
+            };
             header?: never;
             path: {
                 workspace_id: string;
@@ -23964,6 +23972,7 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation error */

@@ -53,9 +53,9 @@ ENV HF_HUB_OFFLINE=1
 # Fonts for the PDF renderer (pdfium): a PDF that names a font without embedding it (e.g.
 # Helvetica) renders without glyphs on a fontless image, and the layout model then reads its
 # text as a picture. Liberation is metric-compatible with Helvetica/Times/Courier; DejaVu
-# covers Arabic.
+# covers Arabic. Pango is for the PDF download of Markdown files (WeasyPrint).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core \
+    && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core libpango-1.0-0 libpangoft2-1.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/src ./src

@@ -9,6 +9,8 @@ import {
   areaZipUrl,
   fileDownloadUrl,
   isEditable,
+  isMarkdown,
+  pdfName,
   useAreaFiles,
   useDeleteFile,
   useFileText,
@@ -186,18 +188,20 @@ function TextEditor({
 }
 
 /**
- * The row's `⋯` menu: download, then edit (text files) or replace (the others), then
- * delete.
+ * The row's `⋯` menu: download (a Markdown file as PDF or as Markdown), then, for owners
+ * and editors, edit (text files) or replace (the others), then delete.
  */
 function RowActions({
   workspaceId,
   file,
+  canEdit,
   replace,
   onEdit,
   onDelete,
 }: {
   workspaceId: string;
   file: WorkspaceFile;
+  canEdit: boolean;
   replace: ReturnType<typeof useReplaceFile>;
   onEdit: () => void;
   onDelete: () => void;
@@ -230,30 +234,55 @@ function RowActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem asChild>
-            <a
-              href={fileDownloadUrl(workspaceId, file.id)}
-              download={file.name}
-            >
-              Download
-            </a>
-          </DropdownMenuItem>
-          {isEditable(file) ? (
-            <DropdownMenuItem
-              aria-label={`Edit ${file.name}`}
-              onSelect={onEdit}
-            >
-              Edit
-            </DropdownMenuItem>
+          {isMarkdown(file) ? (
+            <>
+              <DropdownMenuItem asChild>
+                <a
+                  href={fileDownloadUrl(workspaceId, file.id, "pdf")}
+                  download={pdfName(file.name)}
+                >
+                  Download as PDF
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a
+                  href={fileDownloadUrl(workspaceId, file.id)}
+                  download={file.name}
+                >
+                  Download as Markdown
+                </a>
+              </DropdownMenuItem>
+            </>
           ) : (
-            <DropdownMenuItem onSelect={() => picker.current?.click()}>
-              Replace…
+            <DropdownMenuItem asChild>
+              <a
+                href={fileDownloadUrl(workspaceId, file.id)}
+                download={file.name}
+              >
+                Download
+              </a>
             </DropdownMenuItem>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="danger" onSelect={onDelete}>
-            Delete…
-          </DropdownMenuItem>
+          {canEdit && (
+            <>
+              {isEditable(file) ? (
+                <DropdownMenuItem
+                  aria-label={`Edit ${file.name}`}
+                  onSelect={onEdit}
+                >
+                  Edit
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onSelect={() => picker.current?.click()}>
+                  Replace…
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="danger" onSelect={onDelete}>
+                Delete…
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -285,8 +314,12 @@ function FileRow({
     <TableRow>
       <TableCell className={monoClasses}>
         <a
-          href={fileDownloadUrl(workspaceId, file.id)}
-          download={file.name}
+          href={fileDownloadUrl(
+            workspaceId,
+            file.id,
+            isMarkdown(file) ? "pdf" : undefined,
+          )}
+          download={isMarkdown(file) ? pdfName(file.name) : file.name}
           className={`${linkClasses} block truncate`}
         >
           {file.name}
@@ -320,18 +353,19 @@ function FileRow({
           </span>
         </div>
       </TableCell>
-      {canEdit && (
-        <TableCell className="text-right">
-          <RowActions
-            workspaceId={workspaceId}
-            file={file}
-            replace={replace}
-            onEdit={onEdit}
-            onDelete={() => {
-              remove.reset();
-              setConfirming(true);
-            }}
-          />
+      <TableCell className="text-right">
+        <RowActions
+          workspaceId={workspaceId}
+          file={file}
+          canEdit={canEdit}
+          replace={replace}
+          onEdit={onEdit}
+          onDelete={() => {
+            remove.reset();
+            setConfirming(true);
+          }}
+        />
+        {canEdit && (
           <ConfirmDialog
             open={confirming}
             onOpenChange={setConfirming}
@@ -349,8 +383,8 @@ function FileRow({
               })
             }
           />
-        </TableCell>
-      )}
+        )}
+      </TableCell>
     </TableRow>
   );
 }
@@ -358,7 +392,7 @@ function FileRow({
 /**
  * The file area of a Source System (its Documents folder) or of the Data Warehouse: every
  * file with its type, size, author and last update; any member downloads a file or the
- * whole area as a zip; owners and editors edit text files in the browser, replace
+ * whole area as a zip (a Markdown file as PDF or Markdown); owners and editors edit text files in the browser, replace
  * binary ones, delete files, and upload.
  */
 export function DocumentsPanel({
@@ -520,11 +554,9 @@ export function DocumentsPanel({
                 <TableHead scope="col" className="w-36">
                   Updated
                 </TableHead>
-                {canEdit && (
-                  <TableHead scope="col" className="w-16">
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                )}
+                <TableHead scope="col" className="w-16">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

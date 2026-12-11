@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
@@ -277,27 +277,35 @@ def list_source_system_suggested_files(
     )
 
 
+DownloadFormat = Annotated[
+    Literal["pdf"] | None,
+    Query(description="`pdf` renders a Markdown file as a PDF; absent is the original file."),
+]
+
+
 @router.get(
     "/files/suggestions/{suggestion_id}/download",
     operation_id="downloadSuggestedFile",
     response_class=Response,
-    responses={200: {"content": {"application/octet-stream": {}}, "description": "The file."}},
+    responses={
+        200: {
+            "content": {"application/octet-stream": {}, "application/pdf": {}},
+            "description": "The file.",
+        }
+    },
 )
 def download_suggested_file(
-    workspace_id: uuid.UUID, suggestion_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+    workspace_id: uuid.UUID,
+    suggestion_id: uuid.UUID,
+    user: CurrentUser,
+    files: FileServiceDep,
+    format: DownloadFormat = None,
 ) -> Response:
     """A suggested file's content (any member), always as an attachment: the way to check
-    it before accepting."""
-    content = files.suggested_file(user, workspace_id, suggestion_id)
-    return Response(
-        content.data,
-        media_type=content.mime,
-        headers={
-            "Content-Disposition": _attachment(content.name),
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    it before accepting. ``format=pdf`` renders a Markdown file as a PDF."""
+    if format == "pdf":
+        return _download_response(files.suggested_file_pdf(user, workspace_id, suggestion_id))
+    return _download_response(files.suggested_file(user, workspace_id, suggestion_id))
 
 
 @router.post("/files/suggestions/{suggestion_id}/accept", operation_id="acceptSuggestedFile")
@@ -455,6 +463,18 @@ def save_pii_inventory(
     )
 
 
+def _download_response(content) -> Response:
+    return Response(
+        content.data,
+        media_type=content.mime,
+        headers={
+            "Content-Disposition": _attachment(content.name),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 def _attachment(name: str) -> str:
     """A ``Content-Disposition: attachment`` value for ``name`` (RFC 6266 / 5987)."""
     fallback = "".join(
@@ -467,34 +487,25 @@ def _attachment(name: str) -> str:
     "/files/{file_id}/download",
     operation_id="downloadFile",
     response_class=Response,
-    responses={200: {"content": {"application/octet-stream": {}}, "description": "The file."}},
+    responses={
+        200: {
+            "content": {"application/octet-stream": {}, "application/pdf": {}},
+            "description": "The file.",
+        }
+    },
 )
 def download_file(
-    workspace_id: uuid.UUID, file_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    user: CurrentUser,
+    files: FileServiceDep,
+    format: DownloadFormat = None,
 ) -> Response:
-    """A file's content (any member), always as an attachment, never shown inline."""
-    content = files.download(user, workspace_id, file_id)
-    return Response(
-        content.data,
-        media_type=content.mime,
-        headers={
-            "Content-Disposition": _attachment(content.name),
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
-
-
-def _zip_response(content) -> Response:
-    return Response(
-        content.data,
-        media_type=content.mime,
-        headers={
-            "Content-Disposition": _attachment(content.name),
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    """A file's content (any member), always as an attachment, never shown inline.
+    ``format=pdf`` renders a Markdown file as a PDF (422 ``not_convertible`` for others)."""
+    if format == "pdf":
+        return _download_response(files.download_pdf(user, workspace_id, file_id))
+    return _download_response(files.download(user, workspace_id, file_id))
 
 
 _ZIP_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -512,7 +523,7 @@ def download_source_system_files(
     workspace_id: uuid.UUID, system_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
 ) -> Response:
     """The whole file area of a Source System as a zip (any member)."""
-    return _zip_response(files.zip_system_area(user, workspace_id, system_id))
+    return _download_response(files.zip_system_area(user, workspace_id, system_id))
 
 
 @router.get("/data-warehouse/files", operation_id="listDataWarehouseFiles")
@@ -555,7 +566,7 @@ def download_data_warehouse_files(
     workspace_id: uuid.UUID, user: CurrentUser, files: FileServiceDep
 ) -> Response:
     """The whole file area of the Data Warehouse as a zip (any member)."""
-    return _zip_response(files.zip_warehouse_area(user, workspace_id))
+    return _download_response(files.zip_warehouse_area(user, workspace_id))
 
 
 class TextContent(BaseModel):

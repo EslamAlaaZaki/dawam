@@ -37,6 +37,8 @@ dependencies = [
     "opentelemetry-sdk>=1.30",
     "opentelemetry-exporter-otlp-proto-http>=1.30",
     "duckdb>=1.1",  # query_file: sandboxed in-process SQL over an uploaded CSV or XLSX
+    "markdown-it-py>=3",  # Markdown to HTML for the PDF download of .md files
+    "weasyprint>=68",  # HTML to PDF (needs Pango; imported only when a PDF is asked for)
     "redis>=5",  # the Assistant's live answer events (Redis Streams) and run heartbeats
 ]
 

@@ -389,6 +389,72 @@ describe("a Source System's Documents folder", () => {
   });
 });
 
+describe("downloading a Markdown file", () => {
+  const NOTES: WorkspaceFile = {
+    ...SAD,
+    id: NOTES_ID,
+    name: "notes.md",
+    mime: "text/markdown",
+  };
+  const URL = `/api/v1/workspaces/${WORKSPACE_ID}/files/${NOTES_ID}/download`;
+
+  it("links the name to the PDF", async () => {
+    renderApp(backend("viewer", [SAD, NOTES]), FOLDER);
+
+    const link = await screen.findByRole("link", { name: "notes.md" });
+
+    expect(link).toHaveAttribute("href", `${URL}?format=pdf`);
+    expect(link).toHaveAttribute("download", "notes.pdf");
+    expect(screen.getByRole("link", { name: "sad.pdf" })).toHaveAttribute(
+      "href",
+      `/api/v1/workspaces/${WORKSPACE_ID}/files/${SAD.id}/download`,
+    );
+  });
+
+  it("offers PDF and Markdown in the menu, for a viewer too", async () => {
+    renderApp(backend("viewer", [NOTES]), FOLDER);
+
+    openMenu(
+      await screen.findByRole("button", { name: "Actions for notes.md" }),
+    );
+
+    const pdf = await screen.findByRole("menuitem", {
+      name: "Download as PDF",
+    });
+    expect(pdf).toHaveAttribute("href", `${URL}?format=pdf`);
+    expect(
+      screen.getByRole("menuitem", { name: "Download as Markdown" }),
+    ).toHaveAttribute("href", URL);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+  });
+
+  it("keeps Edit and Delete after the downloads for an editor", async () => {
+    renderApp(backend("editor", [NOTES]), FOLDER);
+
+    openMenu(
+      await screen.findByRole("button", { name: "Actions for notes.md" }),
+    );
+
+    await screen.findByRole("menuitem", { name: "Download as PDF" });
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Download as PDF", "Download as Markdown", "Edit", "Delete…"]);
+  });
+
+  it("keeps Download for the other types", async () => {
+    renderApp(backend("editor", [SAD]), FOLDER);
+
+    openMenu(
+      await screen.findByRole("button", { name: "Actions for sad.pdf" }),
+    );
+
+    await screen.findByRole("menuitem", { name: "Download" });
+    expect(
+      screen.queryByRole("menuitem", { name: /Download as/ }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("deleting a file", () => {
   it("lets an editor delete a file after confirming, and the list drops it", async () => {
     let files = [SAD];
@@ -426,13 +492,17 @@ describe("deleting a file", () => {
     expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
   });
 
-  it("does not offer delete to a viewer", async () => {
+  it("offers a viewer the download items only, no delete", async () => {
     renderApp(backend("viewer", [SAD]), FOLDER);
 
-    await screen.findByRole("link", { name: "sad.pdf" });
+    openMenu(
+      await screen.findByRole("button", { name: "Actions for sad.pdf" }),
+    );
+
     expect(
-      screen.queryByRole("button", { name: "Actions for sad.pdf" }),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("menuitem", { name: "Download" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
   });
 });
 
@@ -570,11 +640,46 @@ describe("the Suggested tab of Documents", () => {
     expect(
       within(stale).getByRole("button", { name: /Reject/ }),
     ).toBeInTheDocument();
+  });
+
+  it("offers a Markdown suggestion as PDF or Markdown, and other types as a plain download", async () => {
+    const URL = `/api/v1/workspaces/${WORKSPACE_ID}/files/suggestions/${SUGGESTION.id}/download`;
+    renderApp(
+      suggested("viewer", [
+        SUGGESTION,
+        {
+          ...SUGGESTION,
+          id: "c",
+          name: "ddl.sql",
+          mime: "application/sql",
+        },
+      ]),
+      FOLDER,
+    );
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Suggested/ }));
+
+    const markdown = await screen.findByRole("row", { name: /gaps\.md/ });
+    const sql = screen.getByRole("row", { name: /ddl\.sql/ });
+    openMenu(
+      within(markdown).getByRole("button", {
+        name: /Download suggested gaps\.md/,
+      }),
+    );
     expect(
-      within(added).getByRole("link", { name: /Download suggested gaps\.md/ }),
+      await screen.findByRole("menuitem", { name: "Download as PDF" }),
+    ).toHaveAttribute("href", `${URL}?format=pdf`);
+    expect(
+      screen.getByRole("menuitem", { name: "Download as Markdown" }),
+    ).toHaveAttribute("href", URL);
+
+    expect(
+      within(sql).getByRole("link", {
+        name: /Download suggested ddl\.sql/,
+        hidden: true,
+      }),
     ).toHaveAttribute(
       "href",
-      `/api/v1/workspaces/${WORKSPACE_ID}/files/suggestions/${SUGGESTION.id}/download`,
+      `/api/v1/workspaces/${WORKSPACE_ID}/files/suggestions/c/download`,
     );
   });
 
@@ -627,7 +732,7 @@ describe("the Suggested tab of Documents", () => {
 
     const row = await screen.findByRole("row", { name: /gaps\.md/ });
     expect(
-      within(row).getByRole("link", { name: /Download/ }),
+      within(row).getByRole("button", { name: /Download/ }),
     ).toBeInTheDocument();
     expect(
       within(row).queryByRole("button", { name: /Accept/ }),
