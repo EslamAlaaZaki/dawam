@@ -142,7 +142,7 @@ function ChatResizer({
 
 /**
  * A Workspace's page: its folder tree, the selected folder (kept in the `folder` URL
- * parameter, so it can be linked and reloaded) and the stage progress. The Workspace's
+ * parameter, so it can be linked and reloaded). The Workspace's
  * own folder shows its details, editable by owners and read-only for everyone else, and
  * its members.
  */

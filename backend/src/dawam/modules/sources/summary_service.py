@@ -1,10 +1,8 @@
-"""The Source System dashboard (spec story 63) and Source Analysis progress (story 37).
+"""The Source System dashboard (spec story 63).
 
 Every number is computed on read from the Source Schema (the latest Snapshot), the column
 profiles, the relationships and the PII findings; nothing is stored. Any member reads it
-(counts only, never a finding or a value). Source Analysis of a system is ``not_started``
-before its first Snapshot, ``complete`` once every table is documented and profiled and no
-PII finding or relationship waits for review, and ``in_progress`` in between.
+(counts only, never a finding or a value).
 """
 
 from __future__ import annotations
