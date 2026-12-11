@@ -200,9 +200,15 @@ def test_a_rename_noticed_late_is_merged_by_hand_and_audited(
     columns = {c["name"]: c for c in table_of(roles, system, "orders")["columns"]}
     assert columns["customer_no"]["id"] == column["id"]
     assert schema(roles, system)["removed_columns"] == []
-    [entry] = AuditService(app.state.engine).list(
-        roles.workspace_id, entity_type="source_column", entity_id=column["id"]
+    # The rejected suggestion and the merge by hand are two changes, so two entries.
+    rejected, entry = sorted(
+        AuditService(app.state.engine).list(
+            roles.workspace_id, entity_type="source_column", entity_id=column["id"]
+        ),
+        key=lambda e: e.action != "reject",
     )
+    assert (rejected.action, rejected.new) == ("reject", {"rename": "rejected"})
+    assert entry.action == "rename"
     assert entry.actor_id == roles.user("editor").id and entry.via == "user"
     assert entry.old == {"name": "cust_no"}
     assert entry.new == {"name": "customer_no", "merged_object_id": added}
