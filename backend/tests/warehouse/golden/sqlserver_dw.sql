@@ -19,7 +19,7 @@ CREATE TABLE stg.stg_orders (
 );
 
 CREATE TABLE core.dim_customer (
-    customer_key BIGINT NOT NULL,
+    customer_key BIGINT IDENTITY(1,1) NOT NULL,
     customer_id NVARCHAR(20) NOT NULL,
     full_name NVARCHAR(200) NOT NULL,
     segment NCHAR(1),
@@ -35,7 +35,7 @@ CREATE TABLE core.dim_customer (
 );
 
 CREATE TABLE core.dim_product (
-    product_key BIGINT NOT NULL,
+    product_key BIGINT IDENTITY(1,1) NOT NULL,
     product_code NVARCHAR(30) NOT NULL,
     weight FLOAT(53) NOT NULL,
     launched_at DATETIMEOFFSET NOT NULL,
@@ -69,10 +69,20 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT fk_fact_sales_product_key FOREIGN KEY
 
 ALTER TABLE mart.fact_sales_monthly ADD CONSTRAINT fk_fact_sales_monthly_customer_key FOREIGN KEY (customer_key) REFERENCES core.dim_customer (customer_key);
 
+-- Comments
+
+EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'Customers of the shop', @level0type = N'SCHEMA', @level0name = N'core', @level1type = N'TABLE', @level1name = N'dim_customer';
+
+EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'The customer''s full name', @level0type = N'SCHEMA', @level0name = N'core', @level1type = N'TABLE', @level1name = N'dim_customer', @level2type = N'COLUMN', @level2name = N'full_name';
+
 -- Unknown members
 
+SET IDENTITY_INSERT core.dim_customer ON;
 INSERT INTO core.dim_customer (customer_key, customer_id, full_name, segment, birth_date, is_vip, credit_limit, profile, scd_valid_from, scd_valid_to, scd_current_flag, row_hash)
 VALUES (-1, N'Unknown', N'Unknown customer''s name', N'?', NULL, 0, NULL, NULL, '1900-01-01 00:00:00', '9999-12-31 00:00:00', 1, N'unknown');
+SET IDENTITY_INSERT core.dim_customer OFF;
 
+SET IDENTITY_INSERT core.dim_product ON;
 INSERT INTO core.dim_product (product_key, product_code, weight, launched_at, opens_at, guid, blob, [order], doc)
 VALUES (-1, N'Unknown', 1.5, '1900-01-01 00:00:00+00:00', '00:00:00', CAST('00000000-0000-0000-0000-000000000000' AS UNIQUEIDENTIFIER), 0x00, 0, '{}');
+SET IDENTITY_INSERT core.dim_product OFF;

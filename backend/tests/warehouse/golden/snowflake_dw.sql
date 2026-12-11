@@ -16,7 +16,7 @@ CREATE TABLE stg.stg_orders (
 );
 
 CREATE TABLE core.dim_customer (
-    customer_key BIGINT NOT NULL,
+    customer_key BIGINT IDENTITY(1,1) NOT NULL,
     customer_id VARCHAR(20) NOT NULL,
     full_name VARCHAR(200) NOT NULL,
     segment CHAR(1),
@@ -32,7 +32,7 @@ CREATE TABLE core.dim_customer (
 );
 
 CREATE TABLE core.dim_product (
-    product_key BIGINT NOT NULL,
+    product_key BIGINT IDENTITY(1,1) NOT NULL,
     product_code VARCHAR(30) NOT NULL,
     weight DOUBLE NOT NULL,
     launched_at TIMESTAMP_TZ NOT NULL,
@@ -65,6 +65,12 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT fk_fact_sales_customer_key FOREIGN KE
 ALTER TABLE core.fact_sales ADD CONSTRAINT fk_fact_sales_product_key FOREIGN KEY (product_key) REFERENCES core.dim_product (product_key);
 
 ALTER TABLE mart.fact_sales_monthly ADD CONSTRAINT fk_fact_sales_monthly_customer_key FOREIGN KEY (customer_key) REFERENCES core.dim_customer (customer_key);
+
+-- Comments
+
+COMMENT ON TABLE core.dim_customer IS 'Customers of the shop';
+
+COMMENT ON COLUMN core.dim_customer.full_name IS 'The customer''s full name';
 
 -- Unknown members
 

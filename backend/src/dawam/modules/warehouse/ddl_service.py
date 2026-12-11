@@ -11,7 +11,7 @@ from dawam.modules.auth import User
 from dawam.platform.errors import ApiError
 
 from .calendar import DATE_KEY, TIME_KEY, date_rows, seed_csv, time_rows
-from .ddl import DdlColumn, DdlTable, SeedData, generate_ddl, seed_statements
+from .ddl import UNKNOWN_MEMBER_KEY, DdlColumn, DdlTable, SeedData, generate_ddl, seed_statements
 from .model_service import ModelService, ModelTable
 from .service import DataWarehouse, DataWarehouseService, DateDimension
 
@@ -33,9 +33,16 @@ def _ddl_table(t: ModelTable) -> DdlTable:
         layer=t.layer,
         name=t.name,
         kind=t.kind,
-        unknown_member=t.unknown_member,
+        unknown_member=(
+            {"surrogate_key": UNKNOWN_MEMBER_KEY, "defaults": {}}
+            if t.kind == "generated"
+            else t.unknown_member
+        ),
+        description=t.description,
         columns=[
-            DdlColumn(c.name, c.data_type, c.is_nullable, c.role, c.references_table_id)
+            DdlColumn(
+                c.name, c.data_type, c.is_nullable, c.role, c.references_table_id, c.description
+            )
             for c in t.columns
         ],
         indexes=[[c.name for c in i.columns] for i in t.indexes],

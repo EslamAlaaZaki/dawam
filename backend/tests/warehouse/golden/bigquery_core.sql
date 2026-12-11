@@ -49,6 +49,12 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT fk_fact_sales_customer_key FOREIGN KE
 
 ALTER TABLE core.fact_sales ADD CONSTRAINT fk_fact_sales_product_key FOREIGN KEY (product_key) REFERENCES core.dim_product (product_key) NOT ENFORCED;
 
+-- Comments
+
+ALTER TABLE core.dim_customer SET OPTIONS (description = 'Customers of the shop');
+
+ALTER TABLE core.dim_customer ALTER COLUMN full_name SET OPTIONS (description = 'The customer\'s full name');
+
 -- Unknown members
 
 INSERT INTO core.dim_customer (customer_key, customer_id, full_name, segment, birth_date, is_vip, credit_limit, profile, scd_valid_from, scd_valid_to, scd_current_flag, row_hash)

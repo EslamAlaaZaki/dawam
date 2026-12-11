@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -118,7 +119,9 @@ def sample_model() -> list[DdlTable]:
         [
             col("customer_key", "bigint", role="sk"),
             col("customer_id", "string", role="nk", length=20),
-            col("full_name", "string", length=200),
+            dataclasses.replace(
+                col("full_name", "string", length=200), description="The customer's full name"
+            ),
             col("segment", "char", nullable=True, length=1),
             col("birth_date", "date", nullable=True),
             col("is_vip", "boolean"),
@@ -130,6 +133,7 @@ def sample_model() -> list[DdlTable]:
             col("row_hash", "string", role="row_hash", length=64),
         ],
         {"surrogate_key": -1, "defaults": {"full_name": "Unknown customer's name", "segment": "?"}},
+        description="Customers of the shop",
     )
     dim_product = DdlTable(
         PRODUCT,
@@ -246,7 +250,7 @@ def default_insert(platform: str, kind: str, default) -> str:
         {"surrogate_key": -1, "defaults": {"v": default}},
     )
     ddl = generate_ddl(platform, SCHEMAS, [table])
-    return ddl.split("-- Unknown members")[1]
+    return re.sub(r"SET IDENTITY_INSERT [^;]*;\n?", "", ddl.split("-- Unknown members")[1])
 
 
 # default -> the literal expected per platform: postgresql, sqlserver, oracle, snowflake, bigquery
@@ -415,3 +419,189 @@ def test_a_long_index_name_is_shortened_with_a_stable_hash():
     assert len(name) <= 63 and name.startswith("ix_")
     assert name == index_name("postgresql", "fact_" + "x" * 40, ["customer_key", "product_key"])
     assert index_name("postgresql", "fact_sales", ["a", "b"]) == "ix_fact_sales_a_b"
+
+
+# --- comments, identity, bridges, generated tables --------------------------------------
+
+BRIDGE = uuid.UUID(int=10)
+
+
+def bridge_model() -> list[DdlTable]:
+    """A dimension (with descriptions), a bridge over it, a fact pointing at the bridge, and
+    the generated date and time dimensions."""
+    member = DdlTable(
+        CUSTOMER,
+        "core",
+        "dim_member",
+        "dimension",
+        [
+            col("member_key", "bigint", role="sk"),
+            DdlColumn("note", {"type": "text"}, True, "attribute", None, "It's a note"),
+            DdlColumn("blank", {"type": "text"}, True, "attribute", None, "  "),
+        ],
+        {"surrogate_key": -1, "defaults": {}},
+        description="Members",
+    )
+    bridge = DdlTable(
+        BRIDGE,
+        "core",
+        "bridge_group",
+        "bridge",
+        [
+            col("bridge_group_group_key", "bigint", role="sk"),
+            DdlColumn("member_key", {"type": "bigint"}, False, "fk", CUSTOMER),
+            col("weight", "double", nullable=True),
+        ],
+    )
+    fact = DdlTable(
+        uuid.UUID(int=11),
+        "core",
+        "fact_x",
+        "fact",
+        [
+            DdlColumn("bridge_group_group_key", {"type": "bigint"}, False, "fk", BRIDGE),
+            DdlColumn("member_key", {"type": "bigint"}, False, "fk", CUSTOMER),
+        ],
+    )
+    dim_date = DdlTable(
+        uuid.UUID(int=12),
+        "core",
+        "dim_date",
+        "generated",
+        [
+            col("date_key", "integer", role="sk"),
+            col("full_date", "date"),
+            col("day_name", "string", nullable=True, length=10),
+        ],
+        {"surrogate_key": -1, "defaults": {}},
+    )
+    dim_time = DdlTable(
+        uuid.UUID(int=13),
+        "core",
+        "dim_time",
+        "generated",
+        [col("time_key", "integer", role="sk"), col("label", "string", length=10)],
+        {"surrogate_key": -1, "defaults": {}},
+    )
+    return [member, bridge, fact, dim_date, dim_time]
+
+
+def section(ddl: str, title: str) -> list[str]:
+    body = re.split(r"\n\n-- (?=[A-Z])", ddl.split(f"-- {title}\n\n")[1])[0]
+    return [p for p in body.split("\n\n") if p]
+
+
+@pytest.mark.parametrize(
+    "platform,expected",
+    [
+        (
+            "postgresql",
+            [
+                "COMMENT ON TABLE core.dim_member IS 'Members';",
+                "COMMENT ON COLUMN core.dim_member.note IS 'It''s a note';",
+            ],
+        ),
+        (
+            "oracle",
+            [
+                "COMMENT ON TABLE core.dim_member IS 'Members';",
+                "COMMENT ON COLUMN core.dim_member.note IS 'It''s a note';",
+            ],
+        ),
+        (
+            "snowflake",
+            [
+                "COMMENT ON TABLE core.dim_member IS 'Members';",
+                "COMMENT ON COLUMN core.dim_member.note IS 'It''s a note';",
+            ],
+        ),
+        (
+            "sqlserver",
+            [
+                "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'Members', "
+                "@level0type = N'SCHEMA', @level0name = N'core', "
+                "@level1type = N'TABLE', @level1name = N'dim_member';",
+                "EXEC sp_addextendedproperty @name = N'MS_Description', "
+                "@value = N'It''s a note', @level0type = N'SCHEMA', @level0name = N'core', "
+                "@level1type = N'TABLE', @level1name = N'dim_member', "
+                "@level2type = N'COLUMN', @level2name = N'note';",
+            ],
+        ),
+        (
+            "bigquery",
+            [
+                "ALTER TABLE core.dim_member SET OPTIONS (description = 'Members');",
+                "ALTER TABLE core.dim_member ALTER COLUMN note "
+                "SET OPTIONS (description = 'It\\'s a note');",
+            ],
+        ),
+    ],
+)
+def test_descriptions_become_comments_and_blank_ones_do_not(platform, expected):
+    ddl = generate_ddl(platform, SCHEMAS, bridge_model())
+    assert section(ddl, "Comments") == expected
+    assert ddl.index("-- Foreign keys") < ddl.index("-- Comments") < ddl.index("-- Unknown")
+
+
+def test_no_comments_section_when_nothing_is_described():
+    staging = [t for t in sample_model() if t.name == "stg_orders"]
+    assert "-- Comments" not in generate_ddl("postgresql", SCHEMAS, staging)
+
+
+@pytest.mark.parametrize(
+    "platform,clause",
+    [
+        ("postgresql", "member_key BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL"),
+        ("oracle", "member_key NUMBER(19) GENERATED BY DEFAULT AS IDENTITY NOT NULL"),
+        ("sqlserver", "member_key BIGINT IDENTITY(1,1) NOT NULL"),
+        ("snowflake", "member_key BIGINT IDENTITY(1,1) NOT NULL"),
+        ("bigquery", "member_key INT64 NOT NULL"),
+    ],
+)
+def test_only_a_dimension_key_is_an_identity(platform, clause):
+    ddl = generate_ddl(platform, SCHEMAS, bridge_model())
+    assert f"    {clause}," in ddl
+    assert ddl.count("IDENTITY") == (
+        0 if platform == "bigquery" else 1 + (platform == "sqlserver") * 2
+    )
+    assert "bridge_group_group_key BIGINT NOT NULL" in ddl.replace("INT64", "BIGINT").replace(
+        "NUMBER(19)", "BIGINT"
+    )
+
+
+def test_sql_server_wraps_the_dimension_unknown_row_in_identity_insert():
+    ddl = generate_ddl("sqlserver", SCHEMAS, bridge_model())
+    assert "SET IDENTITY_INSERT core.dim_member ON;\nINSERT INTO core.dim_member" in ddl
+    assert "\nSET IDENTITY_INSERT core.dim_member OFF;" in ddl
+    assert "IDENTITY_INSERT core.dim_date" not in ddl
+    assert "IDENTITY_INSERT" not in generate_ddl("postgresql", SCHEMAS, bridge_model())
+
+
+def test_a_bridge_key_is_its_group_key_plus_its_foreign_keys():
+    ddl = generate_ddl("postgresql", SCHEMAS, bridge_model())
+    assert "PRIMARY KEY (bridge_group_group_key, member_key)" in ddl
+    bigquery = generate_ddl("bigquery", SCHEMAS, bridge_model())
+    assert "PRIMARY KEY (bridge_group_group_key, member_key) NOT ENFORCED" in bigquery
+
+
+@pytest.mark.parametrize("platform", TARGET_PLATFORMS)
+def test_a_fact_gets_no_constraint_to_a_bridge_only_a_comment_line(platform):
+    ddl = generate_ddl(platform, SCHEMAS, bridge_model())
+    lines = section(ddl, "Foreign keys")
+    assert (
+        "-- bridge_group_group_key links to core.bridge_group; "
+        "group keys repeat in a bridge, so there is no constraint." in lines
+    )
+    assert not any("REFERENCES core.bridge_group" in line for line in lines)
+    assert sum("FOREIGN KEY (member_key)" in line for line in lines) == 2  # bridge and fact
+
+
+@pytest.mark.parametrize("platform", TARGET_PLATFORMS)
+def test_the_generated_date_and_time_dimensions_get_an_unknown_row(platform):
+    ddl = generate_ddl(platform, SCHEMAS, bridge_model())
+    unknown = section(ddl, "Unknown members")
+    date_row = next(r for r in unknown if "core.dim_date" in r)
+    time_row = next(r for r in unknown if "core.dim_time" in r)
+    assert "-1, " in date_row and "1900-01-01" in date_row and "NULL" in date_row
+    assert "-1, " in time_row and "Unknown" in time_row
+    assert len(unknown) == 3

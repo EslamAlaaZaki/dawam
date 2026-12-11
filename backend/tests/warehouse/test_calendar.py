@@ -290,9 +290,13 @@ def test_the_ddl_package_seeds_the_generated_tables(roles: RoleClients):
 
     assert "CREATE TABLE core.dim_date" in sql and "PRIMARY KEY (date_key)" in sql
     assert "-- Seed data" in sql
-    assert sql.count("INSERT INTO core.dim_date") == 1  # 366 rows in one batch
+    assert (
+        sql.count("INSERT INTO core.dim_date") == 2
+    )  # the unknown row, then 366 rows in one batch
     assert "20240229" in sql and "'Ramadan'" in sql
-    assert sql.count("INSERT INTO core.dim_time") == 3  # 1440 rows in batches of 500
+    assert (
+        sql.count("INSERT INTO core.dim_time") == 4
+    )  # the unknown row, then 1440 rows in batches of 500
 
 
 def test_saving_the_package_also_saves_the_seed_files(roles: RoleClients):
