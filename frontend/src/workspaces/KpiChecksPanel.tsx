@@ -80,6 +80,12 @@ const CHECKS: Check[] = [
     title: "Every KPI has a description",
     hint: "Write the KPI's business definition.",
   },
+  {
+    code: "kpi_has_owner",
+    category: "Documentation",
+    title: "Every KPI has an owner",
+    hint: "Name the person or team accountable for the KPI.",
+  },
 ];
 
 const SEVERITY_ICONS: Record<Severity, string> = {
@@ -113,8 +119,8 @@ const unmappedOf = (message: string) =>
   /^Needs mapping: (.*) aren't mapped yet$/.exec(message)?.[1] ?? null;
 
 /**
- * The KPI Checks page, the fourth area of the Checks score: the KPIs score, how far the
- * model covers the KPIs (overall and by Source System) and the three rule-based checks. A
+ * The KPI Checks page, the fourth area of the Checks score: its Checks score, how far the
+ * model covers the KPIs (overall and by Source System) and the four rule-based checks. A
  * failing check lists the KPIs at fault; each name opens its side panel. Run checks scores
  * again (owners and editors).
  */
@@ -276,7 +282,7 @@ export function KpiChecksPanel({
         <section aria-labelledby="kpis-score-title" className={cardClasses}>
           <span id="kpis-score-title" className={labelClasses}>
             <Gauge aria-hidden />
-            KPIs score
+            Checks score
           </span>
           <span className="flex items-baseline gap-2 text-3xl font-semibold tabular-nums">
             {value === null ? "Not scored" : Math.floor(value)}
@@ -288,7 +294,7 @@ export function KpiChecksPanel({
           </span>
           <p className="text-sm text-muted-foreground">
             The average of the {total} KPIs&apos; own scores. A KPI without
-            links scores 25, marked or not: a gap still counts.
+            links scores 40 at most, marked or not: a gap still counts.
           </p>
         </section>
         <section aria-labelledby="coverage-title" className={cardClasses}>
