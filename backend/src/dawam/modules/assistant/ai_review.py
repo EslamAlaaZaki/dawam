@@ -195,13 +195,16 @@ class ReviewTools:
     """The job's ``ToolSet``: the member's bound tools narrowed to ``REVIEW_TOOLS``, plus
     ``submit_ai_review``, which ``store`` saves once; a second call is refused."""
 
-    def __init__(self, tools: Any, store: Callable[[dict[str, Any], bool], AiEvaluation]) -> None:
+    def __init__(
+        self,
+        tools: Any,
+        store: Callable[[dict[str, Any]], AiEvaluation],
+        log: Callable[[str], None] = lambda line: None,
+    ) -> None:
         self._tools = tools
         self._store = store
+        self._log = log
         self.review_id: uuid.UUID | None = None
-        self.incomplete: dict[str, Any] | None = None
-        """A review sent back once for an area it left out: saved as it is if the model
-        does not send it again."""
 
     def specs(self) -> Sequence[ToolSpec]:
         offered = [s for s in self._tools.specs() if s.name in REVIEW_TOOLS]
@@ -223,13 +226,10 @@ class ReviewTools:
                 "Refused: this run's review is already submitted. Finish with one short sentence.",
                 "refused",
             )
-        if self.incomplete is not None:  # sent again: what it scored before is not lost
-            arguments = _merged(self.incomplete, arguments)
+        self._log(_submitted_line(arguments))
         try:
-            stored = self._store(arguments, self.incomplete is None)
+            stored = self._store(arguments)
         except ApiError as exc:  # an empty or invalid review: the model may send it again
-            if exc.code == "missing_area_scores":
-                self.incomplete = arguments
             return ToolOutcome(f"{exc.code}: {exc.message}", "error")
         except Exception:
             logger.exception("the AI review could not be saved")
@@ -402,10 +402,10 @@ class AiReviewJobs:
                 }
             )
 
-        def store(answer: dict[str, Any], every_area: bool) -> AiEvaluation:
+        def store(answer: dict[str, Any]) -> AiEvaluation:
             found = self._evaluations.by_job(workspace_id, ctx.job_id)
             stored = found or self._evaluations.store(
-                user, workspace_id, answer, job_id=ctx.job_id, every_area=every_area, **counts
+                user, workspace_id, answer, job_id=ctx.job_id, **counts
             )
             tools.review_id = stored.id
             bound.restore_plan(_closed(bound.saved_plan()))  # submitted: the plan is done
@@ -416,7 +416,7 @@ class AiReviewJobs:
             latest["run"] = redact_json(state.to_json())
             write()
 
-        tools = ReviewTools(bound, store)
+        tools = ReviewTools(bound, store, ctx.log)
         cap = self._cap or MAX_TOOL_CALLS
         calls = len(resume.calls) if resume else 0
         finished = Finished("completed", "", [], 0, 0)
@@ -443,14 +443,6 @@ class AiReviewJobs:
                     break
         except ApiError as exc:  # a spent budget, an external model in an internal Workspace
             finished = Finished("failed", "", [], 0, 0, exc.code, exc.message)
-        if tools.review_id is None and tools.incomplete is not None and not ctx.cancelled:
-            try:  # sent back for an area and not sent again: keep what it scored
-                store(tools.incomplete, False)
-            except ApiError:
-                pass
-            except Exception:
-                logger.exception("the AI review could not be saved")
-                raise AiReviewError("The review could not be saved.") from None
         if tools.review_id is not None:  # saved: what the model did after does not matter
             stored = self._evaluations.get(user, workspace_id, tools.review_id)
             assert stored is not None  # an id that was just stored
@@ -526,23 +518,19 @@ class AiReviewJobs:
         return task, counts
 
 
-def _scored(entry: Any) -> bool:
-    score = entry.get("score") if isinstance(entry, Mapping) else None
-    return isinstance(score, int | float) and not isinstance(score, bool)
+SUBMITTED_LINE_MAX = 1500
 
 
-def _merged(before: dict[str, Any], again: dict[str, Any]) -> dict[str, Any]:
-    """A review sent again after it was sent back for an area: each area's new score, else
-    the one sent before; the new findings, else the ones sent before."""
-    old = before.get("area_scores") if isinstance(before.get("area_scores"), Mapping) else {}
-    new = again.get("area_scores") if isinstance(again.get("area_scores"), Mapping) else {}
-    scores = {area: entry for area, entry in old.items() if _scored(entry)}
-    scores |= {area: entry for area, entry in new.items() if _scored(entry)}
-    findings = again.get("findings")
-    return {
-        "area_scores": scores,
-        "findings": findings if isinstance(findings, list) and findings else before.get("findings"),
-    }
+def _submitted_line(arguments: dict[str, Any]) -> str:
+    """The job log's record of what the AI sent: its top-level fields and its
+    ``area_scores`` exactly as written (redacted), the findings only counted."""
+    sent = {k: v for k, v in arguments.items() if k != "findings"}
+    findings = arguments.get("findings")
+    count = len(findings) if isinstance(findings, list) else type(findings).__name__
+    text = redact_text(json.dumps(sent, ensure_ascii=False, default=str))
+    return f"AI submitted (fields {sorted(arguments)}, findings {count}): {text}"[
+        :SUBMITTED_LINE_MAX
+    ]
 
 
 def _closed(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:

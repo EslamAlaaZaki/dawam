@@ -538,74 +538,27 @@ def test_the_agent_plans_reads_with_tools_then_submits(
     assert review["area_scores"]["core"] == {"score": 66, "reason": "The grain is unclear."}
 
 
-def test_a_review_that_leaves_out_an_area_is_sent_back_once(
-    roles: RoleClients, model, warehouse, fake_llm
-):
+def test_the_job_log_shows_what_the_ai_submitted(roles: RoleClients, model, warehouse, fake_llm):
     created(roles, name="Total loans")
-    fake_llm.script(
-        submitted(BOTH),
-        *answer(BOTH | {"kpis": {"score": 55, "reason": "No Formula SQL."}}),
-    )
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "succeeded", job["log"]
-    assert "submit_ai_review error: missing_area_scores" in job["log"]
-    assert "submit_ai_review ok" in job["log"]
-    [review] = listed(roles)["items"]
-    assert set(review["area_scores"]) == {"kpis", "core", "mart"}
-    assert review["score"] == 65  # floor((55 + 70 + 70) / 3)
-
-
-def test_a_review_sent_again_keeps_the_scores_and_findings_sent_before(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    created(roles, name="Total loans")
-    fake_llm.script(
-        submitted(BOTH, finding(title="Kept from the first")),
-        *answer({"kpis": {"score": 55, "reason": "No Formula SQL."}, "core": "not a score"}),
-    )
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "succeeded", job["log"]
-    [review] = listed(roles)["items"]
-    assert {area: s["score"] for area, s in review["area_scores"].items()} == {
-        "kpis": 55,
-        "core": 70,
-        "mart": 70,
+    review = {
+        "area_scores": {"core": {"score": 70, "reason": "Ask jane.doe@example.com"}},
+        "KPIs": {"score": 55, "reason": "outside area_scores"},
+        "findings": [finding()],
     }
-    assert [f["title"] for f in review["findings"]] == ["Kept from the first"]
-
-
-def test_a_review_sent_back_is_kept_as_it_is_if_the_ai_does_not_send_it_again(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    created(roles, name="Total loans")
-    fake_llm.script(*answer(BOTH))
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "succeeded", job["log"]
-    assert "submit_ai_review error: missing_area_scores" in job["log"]
-    [review] = listed(roles)["items"]
-    assert set(review["area_scores"]) == {"core", "mart"}
-
-
-def test_a_review_sent_back_twice_is_saved_the_second_time(
-    roles: RoleClients, model, warehouse, fake_llm
-):
     fake_llm.script(
-        submitted({"core": {"score": 70, "reason": "first"}}),
-        *answer({"core": {"score": 60, "reason": "second"}}),
+        Reply(tool_calls=(tool("submit_ai_review", "submit", **review),)),
+        Reply(text="Reviewed."),
     )
 
     job = job_of(roles, run(roles))
 
     assert job["status"] == "succeeded", job["log"]
-    assert job["log"].count("missing_area_scores") == 1 and "submit_ai_review ok" in job["log"]
-    [review] = listed(roles)["items"]
-    assert review["area_scores"] == {"core": {"score": 60, "reason": "second"}}
+    [line] = [x for x in job["log"].splitlines() if "AI submitted" in x]
+    assert "fields ['KPIs', 'area_scores', 'findings'], findings 1" in line
+    assert '"KPIs": {"score": 55' in line and '"core": {"score": 70' in line
+    assert "jane.doe@example.com" not in line
+    [saved] = listed(roles)["items"]
+    assert set(saved["area_scores"]) == {"core"}  # saved as sent: nothing is asked again
 
 
 def test_a_run_that_never_submits_fails(roles: RoleClients, model, warehouse, fake_llm):
