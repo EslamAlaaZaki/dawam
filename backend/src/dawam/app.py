@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import dawam
-from dawam import job_handlers
+from dawam import job_handlers, update_check
 from dawam.job_handlers import default_ocr, default_parser
 from dawam.modules import ALL_MODULES
 from dawam.modules.admin import SystemSettingsService
@@ -274,6 +274,7 @@ def _api_router() -> APIRouter:
         prefix=API_PREFIX, responses=ERROR_RESPONSES, dependencies=[Depends(require_csrf)]
     )
     api.include_router(meta.router)
+    api.include_router(update_check.router)
     for module in ALL_MODULES:
         router = getattr(module, "router", None)
         if router is not None:
