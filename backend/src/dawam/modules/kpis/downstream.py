@@ -241,6 +241,8 @@ def apply_kpi_downstream(
             actor_id=user.id,
             entity_type="kpi",
             entity_id=kpi.id,
+            action="edit",
+            object_name=kpi.name,
             old=old,
             new=new,
             at=at,

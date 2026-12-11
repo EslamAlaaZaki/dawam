@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.audit import record_audit
 
+from . import audit_names
 from .lineage_sql import Unparsable, parse_branch
 from .mapping_service import SOURCE_LAYER, purge_edges_reading
 from .tables import (
@@ -249,6 +250,8 @@ def _delete_tables(
             actor_id=actor_id,
             entity_type="dw_table",
             entity_id=table.id,
+            action="delete",
+            object_name=audit_names.table_name(db, table),
             old=_table_snapshot(table),
             new=None,
             at=at,

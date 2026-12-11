@@ -21,8 +21,10 @@ from dawam.modules.auth import (
     CurrentUser,
     Invitations,
     SecurityEventRecorder,
+    User,
 )
 from dawam.platform.email import Delivery
+from dawam.platform.errors import ApiError
 from dawam.platform.pagination import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 from dawam.platform.request_context import client_ip
 
@@ -81,13 +83,6 @@ def audit_service(request: Request) -> AuditService:
 
 AuditServiceDep = Annotated[AuditService, Depends(audit_service)]
 
-
-def auth_service(request: Request) -> AuthService:
-    state = request.app.state
-    return AuthService(state.engine, state.settings, clock=state.services.clock)
-
-
-AuthServiceDep = Annotated[AuthService, Depends(auth_service)]
 
 Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_LENGTH)
@@ -481,15 +476,25 @@ AuditChannel = Literal[
     "import",
     "platform_change",
     "system_code_change",
+    "system",
+]
+AuditAction = Literal[
+    "add", "rename", "edit", "delete", "upload", "accept", "reject", "start", "cancel"
 ]
 
 
 class AuditEntry(BaseModel):
     id: uuid.UUID
-    actor: ActivityActor | None = Field(description="Who did it; null if that user is gone.")
-    via: AuditChannel = Field(description="How: by hand, the AI, a sync, an import, ...")
-    entity_type: str = Field(description="What kind of entity changed: `kpi`, `member`, ...")
+    action: AuditAction = Field(description="The kind of change.")
+    actor_id: uuid.UUID | None = Field(description="Who made it; null for the system.")
+    actor_name: str | None = Field(description="Their name at the time; null for the system.")
+    actor_former: bool = Field(description="The actor is no longer a member.")
+    via: AuditChannel = Field(
+        description="How: by hand, the AI, propagation downstream, the system, ..."
+    )
+    entity_type: str = Field(description="What kind of object changed: `dw_column`, `job`, ...")
     entity_id: str
+    object_name: str | None = Field(description="The object's name at the time.")
     old: dict[str, Any] | None = Field(
         description="The changed fields before the change, so they can be re-entered by "
         "hand; null for a create."
@@ -505,55 +510,94 @@ class AuditPage(BaseModel):
     next_cursor: str | None = Field(description="The `cursor` of the next page; null on the last.")
 
 
+class AuditActor(BaseModel):
+    actor_id: uuid.UUID | None = Field(description="Null for the system.")
+    name: str
+    former: bool = Field(description="No longer a member of the Workspace.")
+
+
+def _authorize_audit(workspaces: WorkspaceService, user: User, workspace_id: uuid.UUID) -> None:
+    """Owners only; anyone else, members included, gets 404: the page is not theirs to know."""
+    scope = workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+    if not can(user, Action.VIEW_AUDIT, scope):
+        raise ApiError(404, "not_found", "Workspace not found.")
+
+
 @router.get("/{workspace_id}/audit", operation_id="listAudit")
 def list_audit(
     workspace_id: uuid.UUID,
     user: CurrentUser,
     workspaces: WorkspaceServiceDep,
     audit: AuditServiceDep,
-    auth: AuthServiceDep,
-    entity_type: Annotated[str | None, Query(max_length=64)] = None,
-    entity_id: Annotated[str | None, Query(max_length=64, description="One object.")] = None,
-    actor_id: uuid.UUID | None = None,
-    via: AuditChannel | None = None,
+    action: AuditAction | None = None,
+    actor: Annotated[
+        uuid.UUID | Literal["system"] | None,
+        Query(description="One actor's user id, or `system` for entries nobody made."),
+    ] = None,
     since: Annotated[datetime | None, Query(description="From this moment, inclusive.")] = None,
     until: Annotated[datetime | None, Query(description="Until this moment, inclusive.")] = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     cursor: PageCursor = None,
 ) -> AuditPage:
-    """The audit trail of the Workspace's critical entities, newest first, with old and
-    new values (any member, viewers included; 404 for anyone else). Entries are
-    read-only: old values are re-entered by hand as a new change, never restored.
-    Connection entries never hold secrets, and show host and username to owners only."""
-    scope = workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+    """The Workspace's Audit page: every design change and every job started or
+    cancelled, newest first, with who, how and the old and new values (owners only; 404
+    for anyone else). Entries are read-only: old values are re-entered by hand as a new
+    change, never restored. Connection entries never hold secrets."""
+    _authorize_audit(workspaces, user, workspace_id)
     page = audit.page(
         workspace_id,
-        see_connection_details=can(user, Action.VIEW_CONNECTION, scope),
-        entity_type=entity_type,
-        entity_id=entity_id,
-        actor_id=actor_id,
-        via=via,
+        action=action,
+        actor=actor,
         since=since,
         until=until,
         limit=limit,
         cursor=cursor,
     )
-    actors = auth.users_by_id({e.actor_id for e in page.items if e.actor_id is not None})
-    items = []
-    for e in page.items:
-        actor = actors.get(e.actor_id) if e.actor_id is not None else None
-        items.append(
+    members = workspaces.member_ids_among(
+        workspace_id, {e.actor_id for e in page.items if e.actor_id is not None}
+    )
+    return AuditPage(
+        items=[
             AuditEntry(
                 id=e.id,
-                actor=ActivityActor(user_id=actor.id, display_name=actor.display_name)
-                if actor
-                else None,
+                action=e.action,
+                actor_id=e.actor_id,
+                actor_name=e.actor_name,
+                actor_former=e.actor_id is not None and e.actor_id not in members,
                 via=e.via,
                 entity_type=e.entity_type,
                 entity_id=e.entity_id,
+                object_name=e.object_name,
                 old=e.old,
                 new=e.new,
                 created_at=e.created_at,
             )
+            for e in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.get("/{workspace_id}/audit/actors", operation_id="listAuditActors")
+def list_audit_actors(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    workspaces: WorkspaceServiceDep,
+    audit: AuditServiceDep,
+) -> list[AuditActor]:
+    """Who the Workspace's Audit page names, for its Who filter: each actor with their
+    latest name and whether they have left, then the system if anything was done by
+    nobody (owners only; 404 for anyone else)."""
+    _authorize_audit(workspaces, user, workspace_id)
+    actors = audit.actors(workspace_id)
+    members = workspaces.member_ids_among(
+        workspace_id, {a.actor_id for a in actors if a.actor_id is not None}
+    )
+    return [
+        AuditActor(
+            actor_id=a.actor_id,
+            name=a.name,
+            former=a.actor_id is not None and a.actor_id not in members,
         )
-    return AuditPage(items=items, next_cursor=page.next_cursor)
+        for a in actors
+    ]

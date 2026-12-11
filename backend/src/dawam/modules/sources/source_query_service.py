@@ -439,6 +439,8 @@ class SourceQueryService:
                 actor_id=user.id,
                 entity_type=AUDIT_ENTITY,
                 entity_id=system_id,
+                action=None,
+                object_name=None,
                 old=None,
                 new={"sql": redact_text(sql, entities=False)[:MAX_AUDIT_SQL_CHARS], **outcome},
                 at=self._clock(),

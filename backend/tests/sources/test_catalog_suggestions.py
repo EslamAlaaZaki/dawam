@@ -19,6 +19,7 @@ from dawam.modules.audit import AuditService
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import Reply, ToolCall
 from dawam.modules.sources import CATALOG_SUGGEST_JOB
+from tests.audit.trail import listed as audit_listed
 from tests.llm.test_roles_budgets import register, use_models
 from tests.roles import RoleClients
 from tests.sources import test_extraction
@@ -402,6 +403,13 @@ def test_accept_all_takes_every_pending_suggestion_of_a_table(roles: RoleClients
     assert table_of(roles, system, "customer")["classification"] == "master"
     counts = roles.client("editor").get(f"{path(system)}/items").json()["counts"]
     assert counts["accepted"] == 5 and counts["pending"] > 0
+    accepted = audit_listed(roles, action="accept")
+    assert len(accepted) == 5  # one entry per suggestion it applied
+    assert {e["entity_type"] for e in accepted} <= {"source_table", "source_column"}
+    assert all(
+        e["object_name"].endswith(("customer",)) or ".customer." in e["object_name"]
+        for e in accepted
+    )
 
 
 # -- one job per system, permissions -------------------------------------------------------

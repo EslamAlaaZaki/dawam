@@ -18,9 +18,11 @@ logger = logging.getLogger(__name__)
 
 
 class WorkspaceArchivedHook(Protocol):
-    def __call__(self, db: Session, workspace_id: uuid.UUID, at: datetime) -> None:
+    def __call__(
+        self, db: Session, workspace_id: uuid.UUID, at: datetime, actor_id: uuid.UUID | None
+    ) -> None:
         """Called inside the transaction that archives the Workspace, so the hook's
-        changes are kept only if the archive is."""
+        changes are kept only if the archive is. ``actor_id`` archived it."""
         ...
 
 

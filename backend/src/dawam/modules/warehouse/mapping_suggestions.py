@@ -42,6 +42,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from . import audit_names
 from .applied import AppliedChange, AppliedChanges, AppliedHook
 from .lineage_sql import ParsedExpression
 from .mapping_draft import MappingDraftPlan, PlannedTable
@@ -392,6 +393,8 @@ class MappingSuggestionService:
                 actor_id=user.id,
                 entity_type=change.entity_type,
                 entity_id=change.entity_id,
+                action="accept",
+                object_name=audit_names.object_name(db, change.entity_type, change.entity_id),
                 old=change.old,
                 new=change.new,
                 at=at,
@@ -438,6 +441,27 @@ class MappingSuggestionService:
                     MappingSuggestionRecord.id.in_([uuid.UUID(g) for g in gone])
                 )
             )
+            now = self._clock()
+            for rejected in (r for r in rows if str(r.id) in gone):
+                record_audit(
+                    db,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    entity_type="mapping_suggestion",
+                    entity_id=rejected.id,
+                    action="reject",
+                    object_name=audit_names.suggested_name(
+                        warehouse,
+                        rejected.layer,
+                        rejected.table_name,
+                        rejected.column_name,
+                        rejected.branch_name,
+                    ),
+                    old=None,
+                    new=audit_names.plain_values(rejected.payload),
+                    at=now,
+                    via="ai",
+                )
             return [r.id for r in rows if str(r.id) in gone]
 
     def _row(

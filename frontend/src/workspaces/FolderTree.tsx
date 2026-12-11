@@ -13,6 +13,7 @@ import {
   FileText,
   Folder as FolderIcon,
   GitBranch,
+  History,
   Layers,
   Network,
   Plug,
@@ -51,6 +52,7 @@ const ICONS: Record<string, LucideIcon> = {
   files: FolderIcon,
   ddl: FileCode,
   "ai-review": Sparkle,
+  audit: History,
 };
 
 function iconOf(id: string): LucideIcon {

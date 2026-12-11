@@ -509,7 +509,7 @@ def test_the_name_rules_run_first_if_they_have_not_run_on_the_latest_snapshot(
     assert [f["column"] for f in findings(roles, system, status="suggested")] == ["national_id"]
 
 
-def test_every_run_is_audited_without_result_values(roles, model, fake_llm, source):
+def test_every_run_is_audited_without_result_values(app, roles, model, fake_llm, source):
     run_queries(
         roles,
         fake_llm,
@@ -518,8 +518,16 @@ def test_every_run_is_audited_without_result_values(roles, model, fake_llm, sour
         "DELETE FROM public.people",
     )
 
-    audit = roles.client("owner").get(f"/api/v1/workspaces/{roles.workspace_id}/audit")
-    entries = [e for e in audit.json()["items"] if e["entity_type"] == "source_query"]
+    with app.state.engine.connect() as conn:
+        entries = [
+            dict(row._mapping)
+            for row in conn.execute(
+                sa.text(
+                    "SELECT actor_id, via, new FROM audit_entries"
+                    " WHERE entity_type = 'source_query'"
+                )
+            )
+        ]
     assert len(entries) == 2
     [ran] = [e for e in entries if e["new"]["outcome"] == "ok"]
     [rejected] = [e for e in entries if e["new"]["outcome"] == "rejected"]
@@ -527,8 +535,8 @@ def test_every_run_is_audited_without_result_values(roles, model, fake_llm, sour
     assert ran["new"]["outcome"] == "ok" and ran["new"]["row_count"] == 3
     assert ran["new"]["columns"] == ["id", "ref"] and ran["new"]["masked_columns"] == ["ref"]
     assert rejected["new"]["outcome"] == "rejected" and rejected["new"]["error_code"]
-    assert not any(value in json.dumps(entries) for value in SECRETS)
-    assert ran["actor"] == rejected["actor"] and ran["actor"] is not None
+    assert not any(value in json.dumps([e["new"] for e in entries]) for value in SECRETS)
+    assert ran["actor_id"] == rejected["actor_id"] and ran["actor_id"] is not None
 
 
 # -- engine limits, weak rules, the wire ---------------------------------------------------

@@ -604,6 +604,8 @@ class KpiLinkSuggestionService:
                 actor_id=user.id,
                 entity_type="kpi_link_suggestion",
                 entity_id=kpi_id,
+                action="reject",
+                object_name=kpi.name if (kpi := db.get(KpiRecord, kpi_id)) else None,
                 old=old,
                 new={"decision": "rejected"},
                 at=self._clock(),

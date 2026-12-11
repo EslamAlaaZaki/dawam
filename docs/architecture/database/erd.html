@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "d3f9a5b7c604"
+  "d5a9c3e7f182"
  ],
  "modules": [
   {
@@ -2524,14 +2524,9 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "workspace_id",
      "app_default": null,
-     "description": null,
+     "description": "The Workspace's id (no foreign key: deleting the Workspace deletes its entries in code).",
      "pk": false,
-     "fk": [
-      {
-       "table": "workspaces",
-       "column": "id"
-      }
-     ]
+     "fk": []
     },
     {
      "name": "actor_id",
@@ -2544,14 +2539,9 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "actor_id",
      "app_default": null,
-     "description": null,
+     "description": "Who made the change; null for the system (e.g. indexing an uploaded file).",
      "pk": false,
-     "fk": [
-      {
-       "table": "users",
-       "column": "id"
-      }
-     ]
+     "fk": []
     },
     {
      "name": "via",
@@ -2570,7 +2560,8 @@ a.tlink:hover { text-decoration: underline; }
        "propagation",
        "import",
        "platform_change",
-       "system_code_change"
+       "system_code_change",
+       "system"
       ]
      },
      "in_orm": true,
@@ -2654,61 +2645,86 @@ a.tlink:hover { text-decoration: underline; }
      "description": null,
      "pk": false,
      "fk": []
+    },
+    {
+     "name": "actor_name",
+     "type": "character varying(400)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "actor_name",
+     "app_default": null,
+     "description": "The actor's display name at the time of the change.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "action",
+     "type": "character varying(16)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": {
+      "source": "CHECK ck_audit_entries_action",
+      "values": [
+       "add",
+       "rename",
+       "edit",
+       "delete",
+       "upload",
+       "accept",
+       "reject",
+       "start",
+       "cancel"
+      ]
+     },
+     "in_orm": true,
+     "attribute": "action",
+     "app_default": null,
+     "description": "The kind of change the Audit page lists it under; null: recorded but not listed.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "object_name",
+     "type": "character varying(400)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "object_name",
+     "app_default": null,
+     "description": "The object's name at the time of the change, e.g. ``core.dim_customer.email``.",
+     "pk": false,
+     "fk": []
     }
    ],
    "primary_key": [
     "id"
    ],
-   "foreign_keys": [
-    {
-     "name": "fk_audit_entries_actor_id_users",
-     "columns": [
-      "actor_id"
-     ],
-     "ref_table": "users",
-     "ref_columns": [
-      "id"
-     ],
-     "on_update": "NO ACTION",
-     "on_delete": "SET NULL"
-    },
-    {
-     "name": "fk_audit_entries_workspace_id_workspaces",
-     "columns": [
-      "workspace_id"
-     ],
-     "ref_table": "workspaces",
-     "ref_columns": [
-      "id"
-     ],
-     "on_update": "NO ACTION",
-     "on_delete": "CASCADE"
-    }
-   ],
+   "foreign_keys": [],
    "constraints": [
+    {
+     "name": "ck_audit_entries_action",
+     "kind": "CHECK",
+     "columns": [
+      "action"
+     ],
+     "definition": "CHECK (((action)::text = ANY ((ARRAY['add'::character varying, 'rename'::character varying, 'edit'::character varying, 'delete'::character varying, 'upload'::character varying, 'accept'::character varying, 'reject'::character varying, 'start'::character varying, 'cancel'::character varying])::text[])))"
+    },
     {
      "name": "ck_audit_entries_via",
      "kind": "CHECK",
      "columns": [
       "via"
      ],
-     "definition": "CHECK (((via)::text = ANY ((ARRAY['user'::character varying, 'ai'::character varying, 'regeneration'::character varying, 'sync'::character varying, 'propagation'::character varying, 'import'::character varying, 'platform_change'::character varying, 'system_code_change'::character varying])::text[])))"
-    },
-    {
-     "name": "fk_audit_entries_actor_id_users",
-     "kind": "FOREIGN KEY",
-     "columns": [
-      "actor_id"
-     ],
-     "definition": "FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL"
-    },
-    {
-     "name": "fk_audit_entries_workspace_id_workspaces",
-     "kind": "FOREIGN KEY",
-     "columns": [
-      "workspace_id"
-     ],
-     "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+     "definition": "CHECK (((via)::text = ANY ((ARRAY['user'::character varying, 'ai'::character varying, 'regeneration'::character varying, 'sync'::character varying, 'propagation'::character varying, 'import'::character varying, 'platform_change'::character varying, 'system_code_change'::character varying, 'system'::character varying])::text[])))"
     },
     {
      "name": "pk_audit_entries",
@@ -2721,6 +2737,17 @@ a.tlink:hover { text-decoration: underline; }
    ],
    "indexes": [
     {
+     "name": "ix_audit_entries_actor_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "actor_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_audit_entries_actor_id ON public.audit_entries USING btree (actor_id)",
+     "backs_constraint": false
+    },
+    {
      "name": "ix_audit_entries_entity",
      "unique": false,
      "method": "btree",
@@ -2732,6 +2759,19 @@ a.tlink:hover { text-decoration: underline; }
      ],
      "predicate": null,
      "definition": "CREATE INDEX ix_audit_entries_entity ON public.audit_entries USING btree (workspace_id, entity_type, entity_id, created_at)",
+     "backs_constraint": false
+    },
+    {
+     "name": "ix_audit_entries_trail",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "workspace_id",
+      "created_at",
+      "id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_audit_entries_trail ON public.audit_entries USING btree (workspace_id, created_at, id)",
      "backs_constraint": false
     },
     {
@@ -2751,7 +2791,7 @@ a.tlink:hover { text-decoration: underline; }
    "module": "audit",
    "orm_class": "AuditEntryRecord",
    "source": "backend/src/dawam/modules/audit/tables.py",
-   "description": "One change to a critical entity (spec §7 ``AuditEntry``). Append-only."
+   "description": "One change to a critical entity (spec §7 ``AuditEntry``). Append-only, with no\nforeign keys: it keeps the actor's and the object's names as they were, so it stays\nreadable after the member leaves or the object is deleted."
   },
   {
    "name": "catalog_suggestions",
@@ -22568,36 +22608,6 @@ a.tlink:hover { text-decoration: underline; }
     "user_message_id"
    ],
    "to_table": "assistant_messages",
-   "to_columns": [
-    "id"
-   ],
-   "cardinality": "N:1",
-   "optional": false,
-   "on_delete": "CASCADE",
-   "on_update": "NO ACTION"
-  },
-  {
-   "name": "fk_audit_entries_actor_id_users",
-   "from_table": "audit_entries",
-   "from_columns": [
-    "actor_id"
-   ],
-   "to_table": "users",
-   "to_columns": [
-    "id"
-   ],
-   "cardinality": "N:1",
-   "optional": true,
-   "on_delete": "SET NULL",
-   "on_update": "NO ACTION"
-  },
-  {
-   "name": "fk_audit_entries_workspace_id_workspaces",
-   "from_table": "audit_entries",
-   "from_columns": [
-    "workspace_id"
-   ],
-   "to_table": "workspaces",
    "to_columns": [
     "id"
    ],

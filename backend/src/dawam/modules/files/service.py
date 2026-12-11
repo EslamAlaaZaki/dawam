@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from dawam.modules.activity import record_activity
+from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.sources import SourceSystemService
 from dawam.modules.warehouse import DataWarehouseService
@@ -155,6 +156,8 @@ class _Area:
     owner_id: uuid.UUID
     details: dict[str, str]
     """What the activity feed records about the area."""
+    label: str
+    """How the audit trail names the area: the System Code, or ``Data Warehouse``."""
 
 
 @dataclass(frozen=True)
@@ -261,7 +264,13 @@ class FileService:
         self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
         area = self._system_area(user, workspace_id, system_id)
         return self._put(
-            user, workspace_id, area, filename=name, content=io.BytesIO(data), kind="generated"
+            user,
+            workspace_id,
+            area,
+            filename=name,
+            content=io.BytesIO(data),
+            kind="generated",
+            action=None,
         )
 
     def upload_to_warehouse(
@@ -279,18 +288,35 @@ class FileService:
         self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
         area = self._warehouse_area(user, workspace_id)
         return self._put(
-            user, workspace_id, area, filename=name, content=io.BytesIO(data), kind="generated"
+            user,
+            workspace_id,
+            area,
+            filename=name,
+            content=io.BytesIO(data),
+            kind="generated",
+            action=None,
         )
 
     def _system_area(self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID) -> _Area:
         system = self._systems.get(user, workspace_id, system_id)
-        return _Area("source_system", system.id, {"system_code": system.code})
+        return _Area("source_system", system.id, {"system_code": system.code}, system.code)
 
     def _warehouse_area(self, user: User, workspace_id: uuid.UUID) -> _Area:
         warehouse = self._warehouses.get(user, workspace_id)
         if warehouse is None:
             raise ApiError(404, "not_found", "The Data Warehouse is not set up yet.")
-        return _Area("data_warehouse", warehouse.id, {})
+        return _Area("data_warehouse", warehouse.id, {}, WAREHOUSE_SOURCE_NAME)
+
+    def _area_label(
+        self, user: User, workspace_id: uuid.UUID, owner_kind: str, owner_id: uuid.UUID
+    ) -> str:
+        """The audit trail's name for a file area (see ``_Area.label``)."""
+        if owner_kind == "data_warehouse":
+            return WAREHOUSE_SOURCE_NAME
+        try:
+            return self._systems.get(user, workspace_id, owner_id).code
+        except ApiError:  # a soft-deleted system's files are still the Workspace's
+            return "Source System"
 
     def _put(
         self,
@@ -302,9 +328,13 @@ class FileService:
         content: BinaryIO,
         kind: str = "uploaded",
         keep_uploaded: bool = False,
+        action: str | None = "upload",
+        via: str = "user",
     ) -> WorkspaceFile:
         """Store ``content`` under ``filename`` in ``area``. ``keep_uploaded``: a replaced
-        file that was uploaded stays ``uploaded`` instead of taking ``kind``."""
+        file that was uploaded stays ``uploaded`` instead of taking ``kind``. Audited as
+        ``action`` (``accept`` for an accepted suggestion; ``None``: a saved export, not
+        listed)."""
         name = clean_file_name(filename)
         data = read_limited(content, self.max_upload_bytes)
         try:
@@ -342,6 +372,19 @@ class FileService:
                 if not (keep_uploaded and replacing and record.kind == "uploaded"):
                     record.kind = kind
                 self._store(db, record, user, file_type.mime, key, data)
+                record_audit(
+                    db,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    action=action,
+                    entity_type="file",
+                    entity_id=record.id,
+                    object_name=f"{area.label} / {name}",
+                    old=None,
+                    new=None,
+                    at=record.updated_at,
+                    via=via,
+                )
                 record_activity(
                     db,
                     workspace_id=workspace_id,
@@ -407,6 +450,8 @@ class FileService:
             if record is None or record.workspace_id != workspace_id:
                 raise _not_found()
             name, mime = record.path, record.mime
+            owner_kind, owner_id = record.owner_kind, record.owner_id
+        label = self._area_label(user, workspace_id, owner_kind, owner_id)
         if text_only and mime not in {t.mime for t in TEXT_TYPES}:
             raise _not_editable()
         try:
@@ -429,6 +474,18 @@ class FileService:
                     raise _not_found()
                 old_key = record.storage_key
                 self._store(db, record, user, file_type.mime, key, data)
+                record_audit(
+                    db,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    action="upload",
+                    entity_type="file",
+                    entity_id=record.id,
+                    object_name=f"{label} / {name}",
+                    old=None,
+                    new=None,
+                    at=record.updated_at,
+                )
                 record_activity(
                     db,
                     workspace_id=workspace_id,
@@ -474,6 +531,19 @@ class FileService:
             if record is None:
                 raise _not_found()
             key, name = record.storage_key, record.path
+            label = self._area_label(user, workspace_id, record.owner_kind, record.owner_id)
+            record_audit(
+                db,
+                workspace_id=workspace_id,
+                actor_id=user.id,
+                action="delete",
+                entity_type="file",
+                entity_id=record.id,
+                object_name=f"{label} / {name}",
+                old=None,
+                new=None,
+                at=self._clock(),
+            )
             record_activity(
                 db,
                 workspace_id=workspace_id,
@@ -808,6 +878,8 @@ class FileService:
             content=io.BytesIO(data),
             kind="ai_generated",
             keep_uploaded=True,
+            action="accept",
+            via="ai",
         )
         self._drop_suggestion(suggestion_id)
         return saved
@@ -819,7 +891,23 @@ class FileService:
         Assistant may suggest it again. 404 ``not_found``."""
         self._workspaces.authorize(user, Action.UPLOAD_FILE, workspace_id)
         with Session(self._engine) as db:
-            self._suggestion(db, workspace_id, suggestion_id)
+            record = self._suggestion(db, workspace_id, suggestion_id)
+            owner_kind, owner_id, name = record.owner_kind, record.owner_id, record.name
+        label = self._area_label(user, workspace_id, owner_kind, owner_id)
+        with Session(self._engine) as db, db.begin():
+            record_audit(
+                db,
+                workspace_id=workspace_id,
+                actor_id=user.id,
+                action="reject",
+                entity_type="file_suggestion",
+                entity_id=suggestion_id,
+                object_name=f"{label} / {name}",
+                old=None,
+                new=None,
+                at=self._clock(),
+                via="ai",
+            )
         self._drop_suggestion(suggestion_id)
 
     def _drop_suggestion(self, suggestion_id: uuid.UUID) -> None:

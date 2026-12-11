@@ -24,6 +24,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .internal import audit_names
 from .internal.renames import MergeError, merge_objects
 from .tables import (
     RenameCandidateRecord,
@@ -39,6 +40,16 @@ _ENTITY_TYPES = {
     "table": "source_table",
     "column": "source_column",
 }
+
+
+def _object_name(db: Session, object_type: str, object_id: uuid.UUID) -> str | None:
+    """The audit name of a source schema, table or column."""
+    if object_type == "db_schema":
+        schema = db.get(SrcDbSchemaRecord, object_id)
+        return None if schema is None else schema.name
+    if object_type == "table":
+        return audit_names.table_name(db, object_id)
+    return audit_names.column_name(db, object_id)
 
 
 @dataclass(frozen=True)
@@ -124,11 +135,27 @@ class RenameService:
     def reject(
         self, user: User, workspace_id: uuid.UUID, system_id: uuid.UUID, candidate_id: uuid.UUID
     ) -> None:
-        """Reject a suggested rename: the removal and the addition stand."""
+        """Reject a suggested rename: the removal and the addition stand. Audited."""
         self._workspaces.authorize(user, Action.EDIT_SOURCE_ENHANCEMENTS, workspace_id)
         with Session(self._engine) as db, db.begin():
-            self._lock_system(db, workspace_id, system_id)
-            self._open_candidate(db, system_id, candidate_id).status = "rejected"
+            system = self._lock_system(db, workspace_id, system_id)
+            candidate = self._open_candidate(db, system_id, candidate_id)
+            candidate.status = "rejected"
+            kind = candidate.object_type
+            old_name = _object_name(db, kind, candidate.old_object_id)
+            new_name = _object_name(db, kind, candidate.new_object_id)
+            record_audit(
+                db,
+                workspace_id=system.workspace_id,
+                actor_id=user.id,
+                entity_type=_ENTITY_TYPES[kind],
+                entity_id=candidate.old_object_id,
+                action="reject",
+                object_name=f"{old_name} → {new_name}",
+                old={"rename": "suggested"},
+                new={"rename": "rejected"},
+                at=self._clock(),
+            )
 
     def merge(
         self,
@@ -171,6 +198,8 @@ class RenameService:
             actor_id=user.id,
             entity_type=entity_type,
             entity_id=survivor.id,
+            action="rename",
+            object_name=_object_name(db, object_type, survivor.id),
             old={"name": previous_name},
             new={"name": survivor.name, "merged_object_id": str(added_id)},
             at=now,

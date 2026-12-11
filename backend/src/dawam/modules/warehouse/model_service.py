@@ -34,6 +34,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from . import audit_names
 from .calendar import date_columns, date_dimension_of, time_columns
 from .ddl import has_indexes
 from .downstream import Downstream, DownstreamPlan, StructuralChange
@@ -660,6 +661,8 @@ class ModelService:
                     actor_id=user.id,
                     entity_type="dw_table",
                     entity_id=table.id,
+                    action="add",
+                    object_name=audit_names.table_name(db, table),
                     old=None,
                     new=_table_snapshot(table),
                     at=now,
@@ -738,6 +741,8 @@ class ModelService:
                 actor_id=user.id,
                 entity_type="dw_table",
                 entity_id=table.id,
+                action="add",
+                object_name=audit_names.table_name(db, table),
                 old=None,
                 new=_table_snapshot(table),
                 at=now,
@@ -930,6 +935,8 @@ class ModelService:
             actor_id=user.id,
             entity_type="dw_table",
             entity_id=table.id,
+            action="delete",
+            object_name=audit_names.table_name(db, table),
             old={"status": table.status},
             new={"status": DELETED},
             at=now,
@@ -1039,6 +1046,8 @@ class ModelService:
                         actor_id=user.id,
                         entity_type="dw_column",
                         entity_id=column.id,
+                        action="rename" if "name" in changed else "edit",
+                        object_name=audit_names.column_name(db, column),
                         old={f: before[f] for f in changed},
                         new={f: after[f] for f in changed},
                         at=now,
@@ -1102,6 +1111,8 @@ class ModelService:
             actor_id=user.id,
             entity_type="dw_column",
             entity_id=column.id,
+            action="delete",
+            object_name=audit_names.column_name(db, column),
             old=_column_snapshot(column),
             new=None,
             at=now,
@@ -1142,7 +1153,7 @@ class ModelService:
             now = self._clock()
             index = add_index(db, table, ids, now)
             view = self._index_view(db, warehouse, table, own, index.id)
-            self._audit_index(db, user, workspace_id, index.id, None, view, now)
+            self._audit_index(db, user, workspace_id, table, index.id, None, view, now)
             return view
 
     def update_index(
@@ -1185,7 +1196,7 @@ class ModelService:
             index.updated_at = now
             db.flush()
             view = self._index_view(db, warehouse, table, own, index.id)
-            self._audit_index(db, user, workspace_id, index.id, before, view, now)
+            self._audit_index(db, user, workspace_id, table, index.id, before, view, now)
             return view
 
     def delete_index(
@@ -1207,7 +1218,7 @@ class ModelService:
             view = self._index_view(db, warehouse, table, own, index.id)
             db.delete(index)
             db.flush()
-            self._audit_index(db, user, workspace_id, index_id, view, None, now)
+            self._audit_index(db, user, workspace_id, table, index_id, view, None, now)
 
     def _index_table(
         self, db: Session, workspace_id: uuid.UUID, table_id: uuid.UUID
@@ -1236,6 +1247,7 @@ class ModelService:
         db: Session,
         user: User,
         workspace_id: uuid.UUID,
+        table: DwTableRecord,
         index_id: uuid.UUID,
         before: ModelIndex | None,
         after: ModelIndex | None,
@@ -1246,12 +1258,16 @@ class ModelService:
                 return None
             return {"name": view.name, "columns": [c.name for c in view.columns]}
 
+        shown = after or before
+        assert shown is not None
         record_audit(
             db,
             workspace_id=workspace_id,
             actor_id=user.id,
             entity_type=INDEX,
             entity_id=index_id,
+            action="add" if before is None else "delete" if after is None else "edit",
+            object_name=audit_names.index_name(db, table, [c.name for c in shown.columns]),
             old=state(before),
             new=state(after),
             at=now,
@@ -1559,6 +1575,8 @@ class ModelService:
             actor_id=user.id,
             entity_type=entity_type,
             entity_id=record.id,
+            action=None,
+            object_name=None,
             old={"kept_flags": []},
             new={"kept_flags": sorted(set(codes))},
             at=now,
@@ -1597,6 +1615,8 @@ class ModelService:
             actor_id=user.id,
             entity_type="dw_table",
             entity_id=table.id,
+            action="rename" if "name" in changed else "edit",
+            object_name=audit_names.table_name(db, table),
             old={f: before[f] for f in changed},
             new={f: after[f] for f in changed},
             at=now,
@@ -1787,6 +1807,8 @@ class ModelService:
             actor_id=user.id,
             entity_type="dw_column",
             entity_id=column.id,
+            action="add",
+            object_name=audit_names.column_name(db, column),
             old=None,
             new=_column_snapshot(column),
             at=now,
@@ -1854,6 +1876,8 @@ class ModelService:
                         actor_id=user.id,
                         entity_type="dw_column",
                         entity_id=column.id,
+                        action="delete",
+                        object_name=audit_names.column_name(db, column),
                         old=_column_snapshot(column),
                         new=None,
                         at=now,

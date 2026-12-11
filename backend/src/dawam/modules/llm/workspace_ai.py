@@ -663,6 +663,8 @@ class WorkspaceAiService:
                     actor_id=user.id,
                     entity_type=AUDIT_ENTITY,
                     entity_id=workspace_id,
+                    action=None,
+                    object_name=None,
                     old={k: old[k] for k in changed},
                     new={k: new[k] for k in changed},
                     at=now,

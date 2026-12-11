@@ -4,6 +4,7 @@ Public interface. Other modules import only what is re-exported here:
 
 - ``AuthService``: create users, the bootstrap admin, self-registration, sessions,
   display names and password changes; look users up by id or email.
+  ``display_name_in(db, user_id)`` reads a user's name in the caller's transaction.
 - ``RegistrationPolicy``: the port sign-up reads its ``RegistrationRules`` from
   (whether registration is open, and to which domains); the composition root sets
   ``app.state.registration_policy``.
@@ -61,6 +62,7 @@ from .service import (
     SignedIn,
     SystemRole,
     User,
+    display_name_in,
 )
 
 __all__ = [
@@ -88,5 +90,6 @@ __all__ = [
     "User",
     "UserAdministration",
     "UserPage",
+    "display_name_in",
     "router",
 ]
