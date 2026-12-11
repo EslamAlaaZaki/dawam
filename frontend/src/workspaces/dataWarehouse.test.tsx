@@ -22,12 +22,6 @@ const ADA: Me = {
   must_change_password: false,
 };
 
-const PROGRESS = {
-  source_analysis: [],
-  kpis: { status: "not_started" },
-  dw_modeling: [],
-};
-
 const NOT_SET_UP: DataWarehouse = {
   set_up: false,
   id: null,
@@ -117,9 +111,6 @@ function open(
         created_at: "2026-01-05T09:00:00Z",
         updated_at: "2026-01-05T09:00:00Z",
       });
-    }
-    if (path === `/api/v1/workspaces/${ID}/progress`) {
-      return json(PROGRESS);
     }
     if (path === `/api/v1/workspaces/${ID}/data-warehouse`) {
       if (request.method === "GET") {

@@ -137,12 +137,6 @@ function backend(
         return json(ADA);
       case `GET ${API}`:
         return json(WORKSPACE);
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [{ layer: "staging", status: "not_started" }],
-        });
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${API}/data-warehouse`:
@@ -207,11 +201,6 @@ describe("the Staging overview", () => {
 
     expect(
       await screen.findByRole("heading", { name: /Staging Layer/ }),
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("heading", { name: /Staging Layer/ })).getByText(
-        "Not started",
-      ),
     ).toBeInTheDocument();
     const mappings = await screen.findByRole("link", {
       name: /^Mappings: 4 Staging Tables, 18 columns/,
@@ -327,11 +316,6 @@ describe("the Staging overview", () => {
 
     expect(
       await screen.findByText("No Staging Tables yet"),
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("heading", { name: /Staging Layer/ })).getByText(
-        "Not started",
-      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Source Systems · /)).not.toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();

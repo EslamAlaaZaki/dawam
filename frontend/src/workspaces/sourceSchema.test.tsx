@@ -133,12 +133,6 @@ function backend(
         return json(workspace(role));
       case `GET ${API}/systems`:
         return json({ items: [CBS], next_cursor: null });
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case `GET ${API}/jobs`:
         return json({ items: state.jobs, next_cursor: null });
       case `GET ${API}/data-warehouse`:

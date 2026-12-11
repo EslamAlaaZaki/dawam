@@ -99,8 +99,6 @@ function backend(seen: ApiRequest[] = []) {
           created_at: "2026-01-05T09:00:00Z",
           updated_at: "2026-01-05T09:00:00Z",
         });
-      case `GET ${API}/progress`:
-        return json({ source_analysis: [], kpis: { status: "not_started" }, dw_modeling: [] });
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${DW}`:

@@ -192,12 +192,6 @@ function backend(
         return json(ws);
       case `GET ${API}/systems`:
         return json({ items: [SALES], next_cursor: null });
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case `GET ${API}/jobs`:
         return json({ items: [], next_cursor: null });
       case `GET ${SYSTEM}/import`:

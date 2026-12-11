@@ -24,10 +24,9 @@ from sqlalchemy.orm import Session
 from dawam.modules.auth import User
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
-from dawam.platform.hooks import ModelingProgress
 
 from .lineage_sql import ColumnRef, Unparsable, parse_branch, parse_expression
-from .mapping_service import SOURCE_LAYER, SYSTEM_ROLES, MappingService, TableMappingView
+from .mapping_service import SOURCE_LAYER, MappingService, TableMappingView
 from .source_changes import waiting_removals
 from .tables import (
     DELETED,
@@ -129,96 +128,6 @@ class ValidationService:
     def coverage(self, user: User, workspace_id: uuid.UUID) -> CoverageReport:
         """Mapping coverage per table, per Layer and for the Data Warehouse (any member)."""
         return self._report(self._views(user, workspace_id))
-
-    def modeling_progress(self, workspace_id: uuid.UUID) -> list[ModelingProgress]:
-        """DW Modeling progress per Layer, for the stage-progress port. Authorizes nothing:
-        the stage-progress endpoint of ``workspaces`` has.
-
-        Staging is generated, so it is complete once it has tables. A mapped Layer is
-        ``complete`` when it has mappable columns, every one is covered and no saved mapping
-        is unparsable or has errors, and ``in_progress`` once it has tables. It runs on every
-        stage-progress read, so it is three plain queries: no SQL is composed or validated."""
-        warehouse_id = (
-            DataWarehouseRecord.workspace_id == workspace_id,
-            DwTableRecord.data_warehouse_id == DataWarehouseRecord.id,
-            DwTableRecord.status != DELETED,
-        )
-        with Session(self._engine) as db:
-            columns = db.execute(
-                sa.select(
-                    DwTableRecord.layer,
-                    DwTableRecord.id,
-                    DwColumnRecord.id,
-                    DwColumnRecord.is_system,
-                    DwColumnRecord.role,
-                    DwTableRecord.kind,
-                )
-                .select_from(DwTableRecord)
-                .join(DataWarehouseRecord, sa.and_(*warehouse_id))
-                .outerjoin(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
-            ).all()
-            branches: dict[uuid.UUID, int] = {
-                table_id: count
-                for table_id, count in db.execute(
-                    sa.select(TableMappingRecord.dw_table_id, sa.func.count(MappingBranchRecord.id))
-                    .join(
-                        MappingBranchRecord,
-                        MappingBranchRecord.table_mapping_id == TableMappingRecord.id,
-                    )
-                    .group_by(TableMappingRecord.dw_table_id)
-                    .join(DwTableRecord, DwTableRecord.id == TableMappingRecord.dw_table_id)
-                    .join(DataWarehouseRecord, sa.and_(*warehouse_id))
-                )
-            }
-            mapped = db.execute(
-                sa.select(
-                    ColumnMappingRecord.dw_column_id,
-                    ColumnMappingRecord.branch_id,
-                    ColumnMappingRecord.validation,
-                    DwTableRecord.layer,
-                )
-                .join(DwColumnRecord, DwColumnRecord.id == ColumnMappingRecord.dw_column_id)
-                .join(DwTableRecord, DwTableRecord.id == DwColumnRecord.table_id)
-                .join(DataWarehouseRecord, sa.and_(*warehouse_id))
-                .where(ColumnMappingRecord.mapping_type != "unmapped")
-            ).all()
-        done: dict[tuple[uuid.UUID, bool], int] = {}
-        errored: set[str] = set()
-        for column_id, branch_id, validation, layer in mapped:
-            key = (column_id, branch_id is None)
-            done[key] = done.get(key, 0) + 1
-            if validation.get("unparsed") or validation.get("errors"):
-                errored.add(layer)
-        layers: dict[str, set[uuid.UUID]] = {}
-        total: dict[str, int] = {}
-        covered: dict[str, int] = {}
-        for layer, table_id, column_id, is_system, role, kind in columns:
-            layers.setdefault(layer, set()).add(table_id)
-            if column_id is None or kind == "generated" or is_system or role in SYSTEM_ROLES:
-                continue
-            total[layer] = total.get(layer, 0) + 1
-            # Branch-aware: every branch maps it (a table-level mapping when it has none).
-            count = branches.get(table_id, 0)
-            if (
-                done.get((column_id, False), 0) >= count
-                if count
-                else done.get((column_id, True), 0) >= 1
-            ):
-                covered[layer] = covered.get(layer, 0) + 1
-        result = [ModelingProgress("staging", "complete" if "staging" in layers else "not_started")]
-        for layer in ("core", "mart"):
-            if layer not in layers:
-                status = "not_started"
-            elif (
-                total.get(layer, 0) > 0
-                and covered.get(layer, 0) == total[layer]
-                and layer not in errored
-            ):
-                status = "complete"
-            else:
-                status = "in_progress"
-            result.append(ModelingProgress(layer, status))
-        return result
 
     # -- internals ----------------------------------------------------------------------
 

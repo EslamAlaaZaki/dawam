@@ -251,12 +251,6 @@ function backend(ws: Workspace, requests: Requests) {
         return json({ items: [{ user_id: EDITOR_ID, display_name: "Grace Hopper" }] });
       case `GET ${API}/systems`:
         return json({ items: [CRM], next_cursor: null });
-      case `GET ${API}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case `GET ${API}/jobs`:
         return json({ items: requests.jobs, next_cursor: null });
       case `GET ${SYSTEM}/schema`:

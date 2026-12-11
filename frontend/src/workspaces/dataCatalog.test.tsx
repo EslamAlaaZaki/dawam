@@ -202,8 +202,6 @@ function backend(options: Options, writes: { path: string; body: unknown }[] = [
         return json(options.ws);
       case `GET ${API}/systems`:
         return json({ items: [CBS], next_cursor: null });
-      case `GET ${API}/progress`:
-        return json({ source_analysis: [], kpis: { status: "not_started" }, dw_modeling: [] });
       case `GET ${API}/members`:
         return json({ items: [{ user_id: ADA.id, display_name: "Ada Lovelace" }] });
       case `GET ${API}/jobs`:

@@ -148,9 +148,7 @@ owners edit a Workspace's details. Anyone who is not a member, admins included, 
 client last saw, and a stale one gets `409 version_conflict`. List endpoints are
 paged with `limit` and an opaque `cursor` (the previous page's `next_cursor`).
 
-- Endpoints: `GET|POST /api/v1/workspaces`, `GET|PATCH /api/v1/workspaces/{workspace_id}`,
-  `GET /api/v1/workspaces/{workspace_id}/progress` (stage progress: Source Analysis per
-  Source System, KPIs, DW Modeling per Layer; every member sees the same).
+- Endpoints: `GET|POST /api/v1/workspaces`, `GET|PATCH /api/v1/workspaces/{workspace_id}`.
 - A Workspace opens as a folder tree: Systems (each Source System with Connection, Source
   schema, ER diagram, Profiling, PII, Documents and KPIs); Data Warehouse (before it
   is set up, Set up Data Warehouse and KPIs; once it is set up, KPIs with its Checks page,

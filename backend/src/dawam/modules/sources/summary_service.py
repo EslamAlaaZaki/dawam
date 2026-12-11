@@ -12,7 +12,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -20,7 +19,6 @@ from sqlalchemy.orm import Session
 from dawam.modules.auth import User
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
-from dawam.platform.hooks import SourceAnalysis
 
 from .tables import (
     ColumnProfileRecord,
@@ -33,8 +31,6 @@ from .tables import (
     SrcColumnRecord,
     SrcTableRecord,
 )
-
-AnalysisStatus = Literal["not_started", "in_progress", "complete"]
 
 
 @dataclass(frozen=True)
@@ -57,24 +53,10 @@ class SourceSummary:
     """Columns of the latest Snapshot with a suggested or accepted finding."""
     pii_accepted: int
     pii_to_review: int
-    status: AnalysisStatus
 
 
 def _pct(part: int, whole: int) -> float:
     return round(100 * part / whole, 1) if whole else 0.0
-
-
-def _status(summary: SourceSummary) -> AnalysisStatus:
-    if not summary.has_snapshot:
-        return "not_started"
-    done = (
-        summary.table_count > 0
-        and summary.documented_tables == summary.table_count
-        and summary.profiled_tables == summary.table_count
-        and summary.pii_to_review == 0
-        and summary.relationships_to_review == 0
-    )
-    return "complete" if done else "in_progress"
 
 
 class SourceSummaryService:
@@ -92,21 +74,6 @@ class SourceSummaryService:
             if system is None or system.status != "present" or system.workspace_id != workspace_id:
                 raise ApiError(404, "not_found", "Source System not found.")
             return self._summaries(db, [system_id])[system_id]
-
-    def source_analysis(self, workspace_id: uuid.UUID) -> list[SourceAnalysis]:
-        """Source Analysis progress of every Source System of the Workspace, by name. Authorizes
-        nothing: the stage-progress endpoint of ``workspaces`` has (it fills the port)."""
-        with Session(self._engine) as db:
-            systems = db.execute(
-                sa.select(SourceSystemRecord.id, SourceSystemRecord.name)
-                .where(
-                    SourceSystemRecord.workspace_id == workspace_id,
-                    SourceSystemRecord.status == "present",
-                )
-                .order_by(SourceSystemRecord.name, SourceSystemRecord.id)
-            ).all()
-            summaries = self._summaries(db, [row.id for row in systems])
-            return [SourceAnalysis(row.id, row.name, summaries[row.id].status) for row in systems]
 
     # -- internals ----------------------------------------------------------------------
 
@@ -194,7 +161,7 @@ class SourceSummaryService:
             total, docs, profs = tables.get(system_id, (0, 0, 0))
             pii_found, pii_accepted, pii_waiting = pii.get(system_id, (0, 0, 0))
             found, accepted, waiting = links.get(system_id, (0, 0, 0))
-            draft = SourceSummary(
+            result[system_id] = SourceSummary(
                 system_id=system_id,
                 has_snapshot=system_id in latest,
                 table_count=total,
@@ -208,7 +175,5 @@ class SourceSummaryService:
                 pii_found=pii_found,
                 pii_accepted=pii_accepted,
                 pii_to_review=pii_waiting,
-                status="not_started",
             )
-            result[system_id] = SourceSummary(**{**draft.__dict__, "status": _status(draft)})
         return result

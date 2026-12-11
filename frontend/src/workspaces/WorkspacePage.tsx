@@ -63,7 +63,6 @@ import { ModelPanel } from "./ModelPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
 import { IndexStatusPanel } from "./IndexStatusPanel";
 import { SystemsPanel } from "./SourceSystemPanels";
-import { StageProgressPanel } from "./StageProgressPanel";
 import { WorkspaceSettingsDialog } from "./WorkspaceSettingsDialog";
 import { WorkspaceNotFound } from "./WorkspaceNotFound";
 
@@ -330,7 +329,6 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             work.
           </p>
         )}
-        <StageProgressPanel workspaceId={workspaceId} />
         <Dialog
           open={
             (folder.id === "dw/setup" || (folder.id === "dw" && editingSetup)) &&

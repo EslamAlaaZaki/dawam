@@ -163,13 +163,6 @@ function fakeBackend(
     if (/^\/api\/v1\/workspaces\/[^/]+\/members$/.test(url.pathname)) {
       return json({ items: [] });
     }
-    if (/^\/api\/v1\/workspaces\/[^/]+\/progress$/.test(url.pathname)) {
-      return json({
-        source_analysis: [],
-        kpis: { status: "not_started" },
-        dw_modeling: [],
-      });
-    }
     const one = /^\/api\/v1\/workspaces\/([^/]+)$/.exec(url.pathname)?.[1];
     if (one !== undefined) {
       const found = store.get(one);

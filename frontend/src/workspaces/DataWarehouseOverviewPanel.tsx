@@ -18,12 +18,7 @@ import { useWorkspaceFiles } from "../api/files";
 import { useKpiList } from "../api/kpis";
 import { useCoverage } from "../api/mappings";
 import { useScore } from "../api/score";
-import {
-  allows,
-  useStageProgress,
-  type StageStatus,
-  type Workspace,
-} from "../api/workspaces";
+import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -55,18 +50,6 @@ const AREAS: { area: Area; name: string; folder: string }[] = [
   { area: "core", name: "Core", folder: "core/checks" },
   { area: "mart", name: "Mart", folder: "mart/checks" },
 ];
-
-const STATUS_LABELS: Record<StageStatus, string> = {
-  not_started: "Not started",
-  in_progress: "In progress",
-  complete: "Complete",
-};
-
-const STATUS_VARIANTS = {
-  not_started: "neutral",
-  in_progress: "accent",
-  complete: "success",
-} as const;
 
 const GRADE_VARIANTS = {
   A: "success",
@@ -141,7 +124,6 @@ export function DataWarehouseOverviewPanel({
   const staging = useDwTables(workspace.id, "staging");
   const core = useDwTables(workspace.id, "core");
   const mart = useDwTables(workspace.id, "mart");
-  const progress = useStageProgress(workspace.id);
   const score = useScore(workspace.id);
   const coverage = useCoverage(workspace.id);
   const kpis = useKpiList(
@@ -397,7 +379,6 @@ export function DataWarehouseOverviewPanel({
               <TableRow>
                 <TableHead>Layer</TableHead>
                 <TableHead>Schema</TableHead>
-                <TableHead>Status</TableHead>
                 <TableHead className="text-end">Tables</TableHead>
                 <TableHead className="text-end">Columns</TableHead>
                 <TableHead className="text-end">Mapped</TableHead>
@@ -410,9 +391,6 @@ export function DataWarehouseOverviewPanel({
             </TableHeader>
             <TableBody>
               {rows.map((r) => {
-                const status = progress.data?.dw_modeling.find(
-                  (l) => l.layer === r.layer,
-                )?.status;
                 const s = scoreOf(r.layer);
                 const mapped = coverage.data?.layers.find(
                   (l) => l.layer === r.layer,
@@ -426,15 +404,6 @@ export function DataWarehouseOverviewPanel({
                     <TableCell>{r.name}</TableCell>
                     <TableCell className={monoClasses}>
                       {schemas?.[r.layer] ?? "-"}
-                    </TableCell>
-                    <TableCell>
-                      {status ? (
-                        <Badge variant={STATUS_VARIANTS[status]} dot>
-                          {STATUS_LABELS[status]}
-                        </Badge>
-                      ) : (
-                        "-"
-                      )}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
                       {r.tables}

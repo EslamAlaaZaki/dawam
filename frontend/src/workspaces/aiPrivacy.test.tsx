@@ -75,12 +75,6 @@ function backend(
         return json(ADA);
       case `GET /api/v1/workspaces/${WORKSPACE_ID}`:
         return json({ ...workspace(role), status });
-      case `GET /api/v1/workspaces/${WORKSPACE_ID}/progress`:
-        return json({
-          source_analysis: [],
-          kpis: { status: "not_started" },
-          dw_modeling: [],
-        });
       case "GET /api/v1/workspaces":
         return json({ items: [], next_cursor: null });
       case `GET /api/v1/workspaces/${WORKSPACE_ID}/members`:
