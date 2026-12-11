@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -6,6 +11,48 @@ import type { components } from "./schema";
 
 export type Me = components["schemas"]["Me"];
 export type SignInRequest = components["schemas"]["SignInRequest"];
+
+export type UpdateInfo = components["schemas"]["UpdateInfo"];
+const updatesQueryKey = ["updates"] as const;
+
+async function fetchUpdates(
+  client: ReturnType<typeof useApiClient>,
+  refresh: boolean,
+): Promise<UpdateInfo> {
+  const { data, error, response } = await client.GET(
+    "/api/v1/version/updates",
+    {
+      params: { query: { refresh } },
+    },
+  );
+  if (error) {
+    throw new ApiError(response.status, error.error);
+  }
+  return data;
+}
+
+/** Whether a newer DAWAM is out: asked once when the app shell loads, not on focus or retry. */
+export function useUpdates(enabled: boolean) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: updatesQueryKey,
+    queryFn: () => fetchUpdates(client, false),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** The user menu's refresh button: asks again with `refresh=true` and replaces the answer. */
+export function useCheckUpdates() {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => fetchUpdates(client, true),
+    onSuccess: (data) => queryClient.setQueryData(updatesQueryKey, data),
+  });
+}
 
 export function useApiVersion() {
   const client = useApiClient();
@@ -49,9 +96,12 @@ export function useSignIn() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (credentials: SignInRequest) => {
-      const { data, error, response } = await client.POST("/api/v1/auth/login", {
-        body: credentials,
-      });
+      const { data, error, response } = await client.POST(
+        "/api/v1/auth/login",
+        {
+          body: credentials,
+        },
+      );
       if (error) {
         throw new ApiError(response.status, error.error);
       }
