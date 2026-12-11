@@ -189,7 +189,9 @@ describe("the KPI Checks page", () => {
     const heading = await screen.findByRole("heading", { name: /KPI checks/ });
     expect(heading).toHaveTextContent("Grade C");
     expect(screen.queryByText(/fixed rules, not by AI/)).toBeNull();
-    expect(screen.getByText(/Scored .*, updates after every change/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Scored .*, updates after every change/),
+    ).toBeInTheDocument();
     const score = screen.getByRole("region", { name: "Checks score" });
     expect(score).toHaveTextContent("72");
     const coverage = screen.getByRole("region", { name: "Coverage" });
@@ -209,7 +211,7 @@ describe("the KPI Checks page", () => {
       ["Core Banking", "1", "0", "0", "0", "0", "1", "2"],
       ["Data Warehouse", "0", "1", "1", "0", "0", "0", "2"],
     ]);
-    expect(screen.getByText("2 of 3 checks fail.")).toBeInTheDocument();
+    expect(screen.getByText("2 of 4 checks fail.")).toBeInTheDocument();
     const links = screen.getByRole("group", {
       name: "Every KPI links to at least one measure",
     });
@@ -222,7 +224,7 @@ describe("the KPI Checks page", () => {
     expect(
       within(links).getAllByRole("button", { name: "Edit links" }),
     ).toHaveLength(2);
-    expect(screen.getByText("1 check passes")).toBeInTheDocument();
+    expect(screen.getByText("2 checks pass")).toBeInTheDocument();
   });
 
   it("opens a KPI in Edit links and the Mappings of the layer holding the column", async () => {
@@ -251,6 +253,6 @@ describe("the KPI Checks page", () => {
   it("says all checks pass when nothing fails", async () => {
     renderApp(backend([]), checks);
 
-    expect(await screen.findByText("All 3 checks pass.")).toBeInTheDocument();
+    expect(await screen.findByText("All 4 checks pass.")).toBeInTheDocument();
   });
 });
