@@ -61,6 +61,9 @@ function open(role: WorkspaceRole, query = "") {
     if (path === `/api/v1/workspaces/${ID}/systems`) {
       return json({ items: [], next_cursor: null });
     }
+    if (path === `/api/v1/workspaces/${ID}/data-warehouse/ddl/files`) {
+      return json({ platform: "postgresql", items: [] });
+    }
     if (path === `/api/v1/workspaces/${ID}/members`) {
       return json({ items: [] });
     }
@@ -299,18 +302,14 @@ describe("the folder tree", () => {
     await tree();
 
     expect(
-      screen.getByRole("heading", { name: "DDL" }),
+      await screen.findByRole("heading", { name: "DDL" }),
     ).toBeInTheDocument();
     const selected = screen
       .getAllByRole("treeitem")
       .filter((n) => n.getAttribute("aria-selected") === "true");
     expect(selected).toHaveLength(1);
     expect(selected[0]).toHaveAttribute("aria-level", "3");
-    expect(
-      screen.getByText(
-        "DDL is generated here once there is a DW Schema.",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("No DDL files yet")).toBeInTheDocument();
   });
 
   it("falls back to the Workspace for an unknown folder", async () => {
@@ -330,10 +329,6 @@ describe("the folder tree", () => {
       screen.getByText(
         "No Source Systems yet. Each Source System you add will get its own folder here.",
       ),
-    ).toBeInTheDocument();
-    fireEvent.click(item("DDL"));
-    expect(
-      screen.getByText("DDL is generated here once there is a DW Schema."),
     ).toBeInTheDocument();
   });
 });

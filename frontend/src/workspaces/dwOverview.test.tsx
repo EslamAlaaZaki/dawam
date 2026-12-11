@@ -190,6 +190,11 @@ function backend(warehouse: object = WAREHOUSE) {
           rejected_rule_suggestions: [],
           next_cursor: null,
         });
+      case `GET ${API}/data-warehouse/ddl/files`:
+        return json({
+          platform: "postgresql",
+          items: [{ path: "run-all.sql" }, { path: "core/dim_a.sql" }],
+        });
       case `GET ${API}/files`:
         return json({
           items: [{ id: "f1", name: "a.sql", mime: "application/sql", index_status: "indexed" }],
@@ -337,9 +342,9 @@ describe("the Data Warehouse overview", () => {
     expect(await screen.findByRole("link", { name: /Documents/ })).toHaveTextContent(
       "1 file",
     );
-    expect(screen.getByRole("link", { name: /DDL/ })).toHaveTextContent(
-      "Generate for PostgreSQL",
-    );
+    expect(
+      await screen.findByRole("link", { name: /DDL.*2 files for PostgreSQL/ }),
+    ).toBeInTheDocument();
   });
 });
 

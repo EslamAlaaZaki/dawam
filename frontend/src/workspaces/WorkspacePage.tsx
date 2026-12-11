@@ -42,6 +42,7 @@ import { AiReviewPanel } from "./AiReviewPanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { type AssistantRequest } from "./assistantRequests";
 import { ConnectionPanel } from "./ConnectionPanel";
+import { DdlPanel } from "./DdlPanel";
 import { DeletedObjectsPanel } from "./DeletedObjectsPanel";
 import { LineagePanel } from "./LineagePanel";
 import { KpiChecksPanel } from "./KpiChecksPanel";
@@ -495,6 +496,8 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               title="Documents"
               ownerName="the Data Warehouse"
             />
+          ) : folder.id === "dw/ddl" ? (
+            <DdlPanel workspace={workspace.data} />
           ) : openSystem ? (
             <SourceSummaryPanel
               workspace={workspace.data}

@@ -172,7 +172,7 @@ export function workspaceFolders(
                   id: "dw/ddl",
                   label: "DDL",
                   children: [],
-                  empty: "DDL is generated here once there is a DW Schema.",
+                  empty: "",
                 },
               ]
             : []),
