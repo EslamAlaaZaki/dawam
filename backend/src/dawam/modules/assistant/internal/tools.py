@@ -52,7 +52,6 @@ from dawam.modules.sources import (
 )
 from dawam.modules.warehouse import (
     AREAS,
-    DdlService,
     EvaluationService,
     GeneratedColumn,
     GeneratedIndex,
@@ -109,7 +108,6 @@ class ToolServices:
     generation: GenerationService
     relationships: RelationshipService
     mapping_drafts: MappingDraftService
-    ddl: DdlService
     mapping_exports: MappingExportService
     dictionaries: DataDictionaryService
     systems: SourceSystemService
@@ -720,21 +718,21 @@ class _ReadFile(BaseModel):
     file_id: uuid.UUID
 
 
-FileKind = Literal["text", "ddl", "mapping_sheet", "data_dictionary"]
+FileKind = Literal["text", "mapping_sheet", "data_dictionary"]
 
 
 class _GenerateFile(BaseModel):
     kind: FileKind = Field(
         default="text",
-        description="`text` saves the `content` you write (Markdown, SQL, CSV...); `ddl` saves "
-        "the Data Warehouse's DDL package, `mapping_sheet` its Core and Mart mapping sheet "
-        "(XLSX) and `data_dictionary` a Source System's data dictionary (XLSX), all produced by "
-        "the exporters.",
+        description="`text` saves the `content` you write (Markdown, SQL, CSV...); "
+        "`mapping_sheet` saves the Data Warehouse's Core and Mart mapping sheet (XLSX) and "
+        "`data_dictionary` a Source System's data dictionary (XLSX), both produced by the "
+        "exporters.",
     )
     system_id: uuid.UUID | None = Field(
         default=None,
         description="The Source System whose file area gets the file; leave out for the Data "
-        "Warehouse's file area (always so for `ddl` and `mapping_sheet`, never for "
+        "Warehouse's file area (always so for `mapping_sheet`, never for "
         "`data_dictionary`).",
     )
     name: str | None = Field(
@@ -747,7 +745,7 @@ class _GenerateFile(BaseModel):
         default="", max_length=200_000, description="The file's text; only for `text`."
     )
     layer: Literal["staging", "core", "mart"] | None = Field(
-        default=None, description="Limit `ddl` or `mapping_sheet` to one Layer."
+        default=None, description="Limit `mapping_sheet` to one Layer."
     )
 
 
@@ -3258,11 +3256,8 @@ def _run_validation(ctx: ToolContext, args: _RunValidation) -> Any:
 
 
 def _export(ctx: ToolContext, args: _GenerateFile) -> tuple[str, bytes]:
-    """The name and bytes of the file: the exporters' for DDL and XLSX, the model's text else."""
+    """The name and bytes of the file: the exporters' for XLSX, the model's text else."""
     services = ctx.services
-    if args.kind == "ddl":
-        package = services.ddl.export(ctx.user, ctx.workspace_id, layer=args.layer)
-        return package.name, package.data
     if args.kind == "mapping_sheet":
         if args.layer == "staging":
             raise ApiError(422, "invalid_layer", "The mapping sheet covers Core and Mart.")
@@ -3284,8 +3279,8 @@ def _export(ctx: ToolContext, args: _GenerateFile) -> tuple[str, bytes]:
 def _generate_file(ctx: ToolContext, args: _GenerateFile) -> Any:
     """The file is not saved: it waits in the file area's Suggested tab for a member to accept."""
     name, data = _export(ctx, args)
-    # DDL and the mapping sheet describe the Data Warehouse, so they go to its file area.
-    system_id = None if args.kind in ("ddl", "mapping_sheet") else args.system_id
+    # The mapping sheet describes the Data Warehouse, so it goes to its file area.
+    system_id = None if args.kind == "mapping_sheet" else args.system_id
     suggestion = ctx.services.files.suggest(
         ctx.user,
         ctx.workspace_id,
@@ -4253,7 +4248,7 @@ TOOLS: tuple[Tool, ...] = (
         "generate_file",
         "Suggest a file for a file area: text you write (Markdown such as a gaps & "
         "enhancements report, KPI documentation or a documentation page; never quote sample "
-        "values), or an export (`ddl`, `mapping_sheet`, `data_dictionary`) produced by the "
+        "values), or an export (`mapping_sheet`, `data_dictionary`) produced by the "
         "exporters. Without a system_id it goes to the Data Warehouse's file area. Nothing is "
         "saved: the file waits in Documents > Suggested for a member to accept, and a file of "
         "that name already there is replaced only on accept. Read an existing file first "

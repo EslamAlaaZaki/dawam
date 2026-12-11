@@ -6,7 +6,7 @@ export interface Folder {
   label: string;
   children: Folder[];
   /** What to show when the folder has nothing to show yet. */
-  empty: string;
+  empty?: string;
 }
 
 /** A Source System in the tree: what the folder needs of it. */
@@ -139,7 +139,6 @@ export function workspaceFolders(
                   id: "dw/setup",
                   label: "Set up Data Warehouse",
                   children: [],
-                  empty: "",
                 },
                 kpisFolder(false),
               ]),
@@ -172,7 +171,7 @@ export function workspaceFolders(
                   id: "dw/ddl",
                   label: "DDL",
                   children: [],
-                  empty: "DDL is generated here once there is a DW Schema.",
+                  empty: "",
                 },
               ]
             : []),

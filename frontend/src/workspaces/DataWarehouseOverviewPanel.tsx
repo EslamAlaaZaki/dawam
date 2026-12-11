@@ -13,6 +13,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 
 import { PLATFORM_LABELS, useDataWarehouse } from "../api/dataWarehouse";
+import { useDdlFiles } from "../api/ddl";
 import { useDwTables, type DwTableSummary } from "../api/dwModel";
 import { useWorkspaceFiles } from "../api/files";
 import { useKpiList } from "../api/kpis";
@@ -132,6 +133,7 @@ export function DataWarehouseOverviewPanel({
     allows(workspace, "kpi.view_review") ? "all" : "catalog",
   );
   const files = useWorkspaceFiles(workspace.id);
+  const ddl = useDdlFiles(workspace.id);
 
   const tablesOf = { staging, core, mart };
 
@@ -206,7 +208,9 @@ export function DataWarehouseOverviewPanel({
       folder: "ddl",
       name: "DDL",
       icon: FileCode,
-      text: platform ? `Generate for ${platform}` : "Generate",
+      text: ddl.data
+        ? `${plural(ddl.data.items.length, "file", "files")} for ${PLATFORM_LABELS[ddl.data.platform]}`
+        : "",
     },
   ];
 

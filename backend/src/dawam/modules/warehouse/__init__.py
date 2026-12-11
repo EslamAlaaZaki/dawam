@@ -9,11 +9,12 @@ Public interface. Other modules import only what is re-exported here:
 - ``platform_profile``, ``max_identifier_length``, ``is_reserved_word`` and
   ``PLATFORM_PROFILES``: each target platform's identifier limit and reserved words,
   for generating valid names.
-- ``DdlService``: any member exports the DW Schema as a SQL package in the target platform's
-  dialect (``DdlPackage``), for one Layer or the whole Data Warehouse, with unknown-member
-  inserts and the seed rows of generated tables; ``files`` saves it, plus ``seed_files``
-  (CSV and ``INSERT`` script per generated table), to the file area. ``GET
-  .../data-warehouse/ddl`` downloads it.
+- ``DdlService``: the DDL files (ADR 0016): one rerunnable file per DW table in the target
+  platform's dialect, kept up to date with the model in the same transaction as every DW write
+  (``ddl_sync``), and ``run-all.sql`` joining them in a safe order. Any member reads them
+  (``GET .../data-warehouse/ddl/files``, ``.../ddl/files/{path}``, ``.../ddl/zip``); owners
+  rebuild them from the current design with the ``DDL_RESET_JOB`` (``POST .../ddl/reset``,
+  ``run_reset`` is its handler).
 - ``MappingExportService``: any member exports the Core and Mart column mappings as a mapping
   sheet (XLSX with a Branches sheet, or CSV); ``files`` saves it to the file area. ``GET
   .../data-warehouse/mapping-sheet`` downloads it.
@@ -138,7 +139,7 @@ Public interface. Other modules import only what is re-exported here:
   ``/workspaces/{workspace_id}/data-warehouse/lineage``.
 
 Owns the ``data_warehouses``, ``dw_tables``, ``dw_columns``, ``table_mappings``,
-``column_mappings``, ``lineage_edges``, ``score_runs``, ``score_check_results``,
+``column_mappings``, ``dw_ddl_files``, ``lineage_edges``, ``score_runs``, ``score_check_results``,
 ``ai_evaluations``, ``disabled_checks``,
 ``dw_suggestions`` and ``mapping_suggestions`` tables.
 """
@@ -150,8 +151,7 @@ from .change_service import (
     staged_systems_check,
 )
 from .ddl import has_indexes, ident
-from .ddl_api import DdlLayer, DdlServiceDep
-from .ddl_service import DdlPackage, DdlService
+from .ddl_service import DDL_RESET_JOB, DdlService
 from .deletion import (
     BrokenBranch,
     DeletedDwTable,
@@ -264,6 +264,7 @@ from .validation_service import ValidationReport, ValidationService
 
 __all__ = [
     "AREAS",
+    "DDL_RESET_JOB",
     "GENERATION_ACTIONS",
     "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_PROFILES",
@@ -278,10 +279,7 @@ __all__ = [
     "DataWarehouse",
     "DataWarehouseService",
     "DateDimension",
-    "DdlLayer",
-    "DdlPackage",
     "DdlService",
-    "DdlServiceDep",
     "DeletedDwTable",
     "DesignAction",
     "DesignKpi",

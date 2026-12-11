@@ -84,6 +84,10 @@ class Action(StrEnum):
     """Create, edit and delete the DW Schema's Core and Mart tables and columns (owners and
     editors; spec §4.3 "Edit KPIs, DW Schema, mappings", stories 89-93a). Reading the model
     needs only ``VIEW_WORKSPACE``."""
+    RESET_DDL = "ddl.reset"
+    """Rebuild every DDL file from the current design, dropping the change lines that upgrade
+    older databases (owners only; spec §6.9). Reading the files needs only
+    ``VIEW_WORKSPACE``."""
     DELETE_OBJECTS = "objects.delete"
     """Soft-delete a Source System, see what goes with it and confirm the permanent delete
     of a system or a DW table (owners only; spec §4.3, §7 "Soft deletes"). Soft-deleting a DW
@@ -224,6 +228,7 @@ _RULES: dict[Action, _SystemRule | _WorkspaceRule] = {
     Action.VIEW_AI_FEEDBACK: _WorkspaceRule(min_role="owner", admin=True, state="any"),
     Action.CHANGE_DW_PLATFORM: _WorkspaceRule(min_role="owner"),
     Action.EDIT_DW_SCHEMA: _WorkspaceRule(min_role="editor"),
+    Action.RESET_DDL: _WorkspaceRule(min_role="owner"),
     Action.DELETE_OBJECTS: _WorkspaceRule(min_role="owner"),
     Action.CREATE_SOURCE_SYSTEM: _WorkspaceRule(min_role="editor"),
     Action.EDIT_SOURCE_SYSTEM: _WorkspaceRule(min_role="editor"),

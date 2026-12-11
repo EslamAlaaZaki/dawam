@@ -1,5 +1,5 @@
 """Files the Assistant writes become Suggested files (spec stories 145, 146): ``generate_file``
-suggests exporter output (DDL, XLSX) or free text for a file area, and nothing is saved until an
+suggests exporter output (XLSX) or free text for a file area, and nothing is saved until an
 owner or editor accepts it. The model is the scripted fake."""
 
 from __future__ import annotations
@@ -11,16 +11,15 @@ from openpyxl import load_workbook
 
 from dawam.modules.llm import Reply
 from tests.assistant import test_chat
-from tests.assistant.test_source_tools import payload, use
+from tests.assistant.test_source_tools import use
 from tests.files.test_files import error_code
 from tests.files.test_markdown_pdf import needs_pdf_engine
 from tests.kpis import test_kpi_links
 from tests.roles import RoleClients
-from tests.warehouse.test_ddl import modelled
 
 model = test_chat.model  # the assistant's model (a fixture)
 warehouse = test_kpi_links.model  # a Data Warehouse with Core and Mart tables (a fixture)
-__all__ = ["model", "modelled", "warehouse"]
+__all__ = ["model", "warehouse"]
 
 
 def base(roles: RoleClients) -> str:
@@ -79,23 +78,6 @@ def reject(roles: RoleClients, suggestion: dict[str, Any], role: str = "editor")
 # -- generate_file suggests ------------------------------------------------------------------
 
 
-def test_ddl_is_suggested_for_the_warehouse_through_the_exporter(roles, model, modelled, fake_llm):
-    status, seen = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
-
-    assert status == "ok"
-    assert payload(seen)["status"] == "suggested"
-    assert area_files(roles) == []  # nothing is saved until a member accepts
-    [pending] = suggestions(roles)
-    assert (pending["name"], pending["action"], pending["origin"]) == (
-        "ddl-data-warehouse.sql",
-        "added",
-        "chat",
-    )
-    assert pending["source"]["kind"] == "data_warehouse"
-    exported = roles.client("viewer").get(f"{base(roles)}/data-warehouse/ddl").text
-    assert suggested_text(roles, pending) == exported
-
-
 def test_the_mapping_sheet_is_suggested_as_the_exporters_xlsx(roles, model, warehouse, fake_llm):
     assert suggest(roles, fake_llm, kind="mapping_sheet") == "ok"
 
@@ -148,8 +130,8 @@ def test_a_path_in_the_name_is_cut_to_the_file_name(roles, model, warehouse, fak
     assert [s["name"] for s in suggestions(roles)] == ["report.md"]
 
 
-def test_a_viewer_cannot_generate_a_file(roles, model, modelled, fake_llm):
-    assert suggest(roles, fake_llm, "viewer", kind="ddl") == "refused"
+def test_a_viewer_cannot_generate_a_file(roles, model, warehouse, fake_llm):
+    assert suggest(roles, fake_llm, "viewer", kind="mapping_sheet") == "refused"
 
     assert suggestions(roles) == []
 
@@ -261,18 +243,21 @@ def test_accepting_an_update_overwrites_and_an_uploaded_file_stays_uploaded(
 
 
 def test_accepting_an_update_of_a_generated_file_makes_it_ai_generated(
-    roles, model, modelled, fake_llm
+    roles, model, warehouse, fake_llm
 ):
-    saved = roles.client("owner").post(f"{base(roles)}/data-warehouse/files/ddl")
+    saved = roles.client("owner").post(
+        f"{base(roles)}/data-warehouse/files/mapping-sheet", params={"format": "csv"}
+    )
     assert saved.status_code == 201, saved.text
-    write(roles, fake_llm, "-- new ddl\n", name="ddl-data-warehouse.sql")
+    name = saved.json()["name"]
+    write(roles, fake_llm, "table,column\n", name=name)
     [pending] = suggestions(roles)
     assert pending["action"] == "updated" and pending["current_kind"] == "generated"
 
     assert accept(roles, pending).status_code == 200
 
-    [ddl] = [f for f in area_files(roles) if f["name"] == "ddl-data-warehouse.sql"]
-    assert ddl["kind"] == "ai_generated"
+    [sheet] = [f for f in area_files(roles) if f["name"] == name]
+    assert sheet["kind"] == "ai_generated"
 
 
 def test_rejecting_deletes_the_row_and_saves_nothing(roles, model, warehouse, fake_llm):
@@ -355,8 +340,8 @@ def test_a_suggested_markdown_file_downloads_as_a_pdf(roles, model, warehouse, f
     assert original.content == b"# KPIs\n"
 
 
-def test_a_suggested_non_markdown_file_is_not_convertible(roles, model, modelled, fake_llm):
-    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
+def test_a_suggested_non_markdown_file_is_not_convertible(roles, model, warehouse, fake_llm):
+    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="mapping_sheet")
     assert status == "ok"
     [pending] = suggestions(roles)
     url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions/{pending['id']}/download"

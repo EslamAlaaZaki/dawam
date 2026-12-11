@@ -1190,12 +1190,34 @@ ROWS: list[Row] = [
         workspace(admin=False, owner=True, editor=True, viewer=False),
         setup=_set_up_data_warehouse,
     ),
-    # DDL export (story 97).
+    # DDL files (story 97, ADR 0016).
     Row(
         "GET",
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl",
-        "Open Workspace content (the DDL package)",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files",
+        "Open Workspace content (the DDL files)",
         workspace(admin=False, owner=True, editor=True, viewer=True),
+        setup=_set_up_data_warehouse,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files/{path}",
+        "Open Workspace content (a DDL file)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+        setup=_set_up_data_warehouse,
+        path_params={"path": lambda roles: "run-all.sql"},
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/zip",
+        "Open Workspace content (the DDL files as a zip)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+        setup=_set_up_data_warehouse,
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/reset",
+        "Reset the DDL files",
+        workspace(admin=False, owner=True, editor=False, viewer=False),
         setup=_set_up_data_warehouse,
     ),
     # Mapping validation and coverage (stories 104-106).
@@ -1211,13 +1233,6 @@ ROWS: list[Row] = [
         "/api/v1/workspaces/{workspace_id}/data-warehouse/coverage",
         "Open Workspace content (mapping coverage)",
         workspace(admin=False, owner=True, editor=True, viewer=True),
-        setup=_set_up_data_warehouse,
-    ),
-    Row(
-        "POST",
-        "/api/v1/workspaces/{workspace_id}/data-warehouse/files/ddl",
-        "Upload, edit, delete Workspace files (save the DDL package)",
-        workspace(admin=False, owner=True, editor=True, viewer=False),
         setup=_set_up_data_warehouse,
     ),
     # DW score (stories 114-118, 121).

@@ -691,8 +691,8 @@ export interface paths {
          * @description Add the built-in date or time dimension (editors and owners): a `generated`, conformed
          *     table that needs no mapping. The date dimension's columns follow the Data Warehouse's
          *     date-dimension settings (Gregorian attributes, optional Hijri and fiscal ones; the
-         *     weekend flag and range apply to the seed rows). Its seed file is delivered with the DDL
-         *     package. 409 `name_taken` when it already exists; 404 `not_set_up`.
+         *     weekend flag and range apply to its rows). Its DDL file inserts the rows. 409
+         *     `name_taken` when it already exists; 404 `not_set_up`.
          */
         post: operations["createGeneratedDwTable"];
         delete?: never;
@@ -1054,7 +1054,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl": {
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files": {
         parameters: {
             query?: never;
             header?: never;
@@ -1062,15 +1062,79 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download Ddl
-         * @description The DW Schema's DDL in the target platform's dialect (any member): each Layer's
-         *     physical schema, its tables, foreign keys and one unknown-member `INSERT` per
-         *     dimension. `layer` limits it to one Layer. 404 before the Data Warehouse is set up.
-         *     To keep a copy, save it to the file area with `POST .../files/ddl`.
+         * List Ddl Files
+         * @description The DDL files in the target platform's dialect (any member): one rerunnable file per
+         *     table, kept up to date with the model, and `run-all.sql`, every file joined in a safe
+         *     order (Staging, then Core and Mart: dimensions, bridges, facts). 404 before the Data
+         *     Warehouse is set up.
          */
-        get: operations["downloadDdl"];
+        get: operations["listDdlFiles"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ddl File
+         * @description One DDL file as `application/sql` (any member): a table's `<layer>/<table>.sql` or
+         *     `run-all.sql`. 404 for a path that is no file.
+         */
+        get: operations["getDdlFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Ddl Zip
+         * @description Every table's file in its Layer's folder, plus `run-all.sql`, as a zip (any member).
+         */
+        get: operations["downloadDdlZip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Ddl Files
+         * @description Rebuild every DDL file from the current design as a background job, shown in Jobs
+         *     (owners only): the files keep only the current `CREATE`, keys, indexes, comments and
+         *     rows, so databases older than now lose their upgrade path. 409 `ddl_reset_running`
+         *     while a reset runs.
+         */
+        post: operations["resetDdlFiles"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3844,30 +3908,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/files/ddl": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Save Ddl
-         * @description Export the DDL package into the Data Warehouse's file area as `ddl-<layer>.sql`
-         *     (or `ddl-data-warehouse.sql` for the whole Data Warehouse), overwriting the previous
-         *     one (owners and editors). Generated date and time dimensions are seeded in the package;
-         *     their seed files (`seed-<table>.csv` and `seed-<table>.sql`) are saved beside it.
-         *     404 before the Data Warehouse is set up.
-         */
-        post: operations["saveDdl"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/files/mapping-sheet": {
         parameters: {
             query?: never;
@@ -5631,7 +5671,7 @@ export interface components {
          * @description What a user wants to do: one row of the spec's permission matrix (§4.3).
          * @enum {string}
          */
-        Action: "workspace.create" | "workspace.view" | "workspace.edit" | "workspace.manage_members" | "workspace.transfer_ownership" | "workspace.archive" | "workspace.unarchive" | "workspace.delete" | "workspace.reassign_ownership" | "workspace.leave" | "data_warehouse.set_up" | "workspace.ai_settings" | "assistant.ask" | "assistant.view_feedback" | "data_warehouse.change_platform" | "dw_schema.edit" | "objects.delete" | "source_system.create" | "source_system.edit" | "source_system.change_code" | "source_system.extract" | "source_schema.enhance" | "source_system.profile" | "source_system.query" | "source_table.top_n" | "pii.review" | "pii.view_review" | "pii.manage_rules" | "job.cancel_own" | "job.cancel_any" | "installation.list_workspaces" | "kpi.edit" | "kpi.view_review" | "score.manage_settings" | "comment.create" | "file.upload" | "connection.view" | "connection.manage" | "installation.manage_settings" | "installation.manage_users" | "installation.view_security_events" | "installation.view_assistant_runs" | "installation.manage_email";
+        Action: "workspace.create" | "workspace.view" | "workspace.edit" | "workspace.manage_members" | "workspace.transfer_ownership" | "workspace.archive" | "workspace.unarchive" | "workspace.delete" | "workspace.reassign_ownership" | "workspace.leave" | "data_warehouse.set_up" | "workspace.ai_settings" | "assistant.ask" | "assistant.view_feedback" | "data_warehouse.change_platform" | "dw_schema.edit" | "ddl.reset" | "objects.delete" | "source_system.create" | "source_system.edit" | "source_system.change_code" | "source_system.extract" | "source_schema.enhance" | "source_system.profile" | "source_system.query" | "source_table.top_n" | "pii.review" | "pii.view_review" | "pii.manage_rules" | "job.cancel_own" | "job.cancel_any" | "installation.list_workspaces" | "kpi.edit" | "kpi.view_review" | "score.manage_settings" | "comment.create" | "file.upload" | "connection.view" | "connection.manage" | "installation.manage_settings" | "installation.manage_users" | "installation.view_security_events" | "installation.view_assistant_runs" | "installation.manage_email";
         /** ActivityActor */
         ActivityActor: {
             /**
@@ -7402,6 +7442,67 @@ export interface components {
             change: "added" | "removed" | "changed";
             /** Fields */
             fields: components["schemas"]["FieldChange"][];
+        };
+        /** DdlFileList */
+        DdlFileList: {
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "postgresql" | "sqlserver" | "oracle" | "snowflake" | "bigquery";
+            /**
+             * Items
+             * @description `run-all.sql` first, then each table's file in run order.
+             */
+            items: components["schemas"]["DdlFileOut"][];
+        };
+        /** DdlFileOut */
+        DdlFileOut: {
+            /**
+             * Path
+             * @description `<layer>/<table>.sql`, or `run-all.sql`.
+             */
+            path: string;
+            /**
+             * Layer
+             * @description Null for `run-all.sql`.
+             */
+            layer: ("staging" | "core" | "mart") | null;
+            /**
+             * Table
+             * @description The table's name; null for `run-all.sql`.
+             */
+            table: string | null;
+            /**
+             * Step
+             * @description Its place in the run order, from 1; null for run-all.
+             */
+            step: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Line Count */
+            line_count: number;
+        };
+        /** DdlResetJob */
+        DdlResetJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** DecidedSuggestions */
         DecidedSuggestions: {
@@ -17408,12 +17509,9 @@ export interface operations {
             };
         };
     };
-    downloadDdl: {
+    listDdlFiles: {
         parameters: {
-            query?: {
-                /** @description One Layer's package; omit for the whole Data Warehouse. */
-                layer?: ("staging" | "core" | "mart") | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 workspace_id: string;
@@ -17422,13 +17520,134 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The DDL package. */
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DdlFileList"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDdlFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/sql": unknown;
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadDdlZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every DDL file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resetDdlFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DdlResetJob"];
                 };
             };
             /** @description Validation error */
@@ -23625,49 +23844,6 @@ export interface operations {
             path: {
                 workspace_id: string;
                 system_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceFile"];
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    saveDdl: {
-        parameters: {
-            query?: {
-                /** @description One Layer's package; omit for the whole Data Warehouse. */
-                layer?: ("staging" | "core" | "mart") | null;
-            };
-            header?: never;
-            path: {
-                workspace_id: string;
             };
             cookie?: never;
         };

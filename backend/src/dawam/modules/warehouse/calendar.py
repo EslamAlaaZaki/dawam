@@ -9,9 +9,7 @@ year starting in July 2024 is fiscal year 2025; starting in January it equals th
 
 from __future__ import annotations
 
-import csv
-import io
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -195,24 +193,3 @@ def time_rows() -> list[dict[str, Any]]:
         for hour in range(24)
         for minute in range(60)
     ]
-
-
-def _cell(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, date):
-        return value.isoformat()
-    return str(value)
-
-
-def seed_csv(columns: Sequence[CalendarColumn | str], rows: Sequence[Mapping[str, Any]]) -> str:
-    """The seed file: a header, then ``rows`` limited to ``columns`` (empty cell = NULL)."""
-    names = [c if isinstance(c, str) else c.name for c in columns]
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(names)
-    for row in rows:
-        writer.writerow([_cell(row[n]) for n in names])
-    return out.getvalue()

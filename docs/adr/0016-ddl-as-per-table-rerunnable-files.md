@@ -1,0 +1,9 @@
+# DDL as per-table rerunnable files
+
+The DDL is one file per DW table (`<layer>/<table>.sql`), in the target platform's dialect, that DAWAM keeps up to date with the model in the same transaction as every change to it, plus `run-all.sql`, the files joined in a safe order. It replaces the single first-install script built on download, which stopped at the first `CREATE TABLE` when run twice and could not upgrade a deployed database after the model changed.
+
+**Why.** Every statement checks the database first (exists / not exists), and every line does nothing on a database that already matches the model. So any environment, at any older version or empty, reruns the current file and ends with the current schema; DAWAM needs no connection to the warehouse and keeps no record of which environment ran what. A change appends its line to its section (renames first, so an old database is renamed before anything is added) and removes or rewrites the earlier lines it would make wrong.
+
+**Generated output, not history.** The stored files and each table's last-known state are output derived from the model, like a rendered export, not a version history of an Asset. [ADR 0001](0001-forward-only-changes-no-revert.md) still holds: no versions, no Baselines, no revert. Owners can reset the files, which rebuilds them from the current design and drops the change lines; older databases then lose their upgrade path.
+
+**Deletions are never dropped.** A deleted table loses its file and a deleted column loses its lines, but no `DROP` is written: a deployed database keeps them until a DBA drops them by hand. Dropping data is the DBA's decision, not a side effect of a model edit. Likewise DAWAM writes only DDL and two kinds of rows (the unknown `-1` row and the date and time rows); a statement the database refuses (narrowing a type, a NOT NULL column on a table with rows, a foreign key with orphans) shows its error to the DBA.

@@ -1,15 +1,10 @@
-"""DDL for the DW Schema in a target platform's dialect (spec §6.9, story 97).
+"""The SQL atoms of the DW Schema's DDL in a target platform's dialect (spec §6.9, story 97):
+identifiers, constraint and index names, column types and literals.
 
-Pure: plain tables in, one SQL script out; nothing here reads the database. Column types
-are stored neutral (ANSI-like type plus length, precision and scale) and are translated to
-the platform only here. A package holds, in this order: the Layers' physical schemas, the
-tables, the foreign keys (``ALTER TABLE``, so table order never matters), the indexes
-(PostgreSQL, SQL Server and Oracle only), and one unknown-member ``INSERT`` per dimension
-(spec: DAWAM loads no data in Release 1).
-
-A foreign key is emitted only when the referenced table is in the same package, so a
-single-Layer package never refers to a table it does not create. Names that are not safe
-unquoted on the platform (a reserved word, an odd character) are quoted.
+Pure: nothing here reads the database. Column types are stored neutral (ANSI-like type plus
+length, precision and scale) and are translated to the platform only here; ``ddl_files``
+builds each table's rerunnable file from these atoms. Names that are not safe unquoted on the
+platform (a reserved word, an odd character) are quoted.
 """
 
 from __future__ import annotations
@@ -28,7 +23,6 @@ from .platforms import (
     max_identifier_length,
 )
 
-LAYER_ORDER = ("staging", "core", "mart")
 UNKNOWN_MEMBER_KEY = -1
 
 
@@ -39,6 +33,15 @@ class DdlColumn:
     is_nullable: bool
     role: str
     references_table_id: Any = None
+    description: str = ""
+    id: Any = None
+
+
+@dataclass(frozen=True)
+class DdlIndex:
+    id: Any
+    column_ids: Sequence[Any]
+    """The index's columns, in order."""
 
 
 @dataclass(frozen=True)
@@ -49,21 +52,14 @@ class DdlTable:
     kind: str
     columns: Sequence[DdlColumn] = field(default_factory=tuple)
     unknown_member: Mapping[str, Any] | None = None
-    """``{"surrogate_key": -1, "defaults": {column: value}}`` for a dimension."""
-    indexes: Sequence[Sequence[str]] = field(default_factory=tuple)
-    """Each index's column names, in order."""
+    """``{"surrogate_key": -1, "defaults": {column: value}}`` for a dimension or a
+    generated table."""
+    indexes: Sequence[DdlIndex] = field(default_factory=tuple)
+    description: str = ""
 
 
-@dataclass(frozen=True)
-class SeedData:
-    """Rows to load into a generated table: the columns to fill, in order, and the rows."""
-
-    columns: Sequence[str]
-    rows: Sequence[Mapping[str, Any]]
-
-
-SEED_BATCH = 500
-"""Rows per ``INSERT``; SQL Server takes at most 1000 in one ``VALUES``."""
+ROW_BATCH = 500
+"""Rows per statement; SQL Server takes at most 1000 in one ``VALUES``."""
 
 
 # --- identifiers ----------------------------------------------------------------------
@@ -85,7 +81,7 @@ def ident(platform: TargetPlatform, name: str) -> str:
     return opening + name.replace(closing, closing * 2) + closing
 
 
-def _constraint_name(platform: TargetPlatform, prefix: str, table: str, column: str = "") -> str:
+def constraint_name(platform: TargetPlatform, prefix: str, table: str, column: str = "") -> str:
     name = "_".join(p for p in (prefix, table, column) if p)
     if len(name) <= max_identifier_length(platform):
         return name
@@ -104,7 +100,7 @@ def has_indexes(platform: str) -> bool:
 def index_name(platform: TargetPlatform, table: str, columns: Sequence[str]) -> str:
     """DAWAM's name for an index: ``ix_<table>_<col1>_<col2>...``, shortened past the
     platform's limit with the same stable hash as a foreign key's name."""
-    return _constraint_name(platform, "ix", table, "_".join(columns))
+    return constraint_name(platform, "ix", table, "_".join(columns))
 
 
 # --- types ----------------------------------------------------------------------------
@@ -272,7 +268,7 @@ _ISO = {
 _ZERO_UUID = "00000000-0000-0000-0000-000000000000"
 
 
-def _quote(platform: TargetPlatform, value: str) -> str:
+def quote(platform: TargetPlatform, value: str) -> str:
     """``value`` as a single-quoted string literal. Snowflake and BigQuery read ``\\`` as an
     escape, so it is doubled first; BigQuery refuses ``''`` and takes ``\\'``."""
     if platform == "bigquery":
@@ -285,8 +281,8 @@ def _quote(platform: TargetPlatform, value: str) -> str:
     return f"'{escaped}'"
 
 
-def _string(platform: TargetPlatform, value: str) -> str:
-    text = _quote(platform, value)
+def string_literal(platform: TargetPlatform, value: str) -> str:
+    text = quote(platform, value)
     return "N" + text if platform == "sqlserver" else text
 
 
@@ -297,16 +293,16 @@ def _boolean(platform: TargetPlatform, value: bool) -> str:
 
 
 def _temporal(platform: TargetPlatform, kind: str, value: str) -> str:
-    plain = _quote(platform, value)
+    plain = quote(platform, value)
     if platform == "sqlserver":
         return plain
     if kind == "time":
         if platform == "oracle":
-            return f"INTERVAL {_quote(platform, '0 ' + value)} DAY TO SECOND"
+            return f"INTERVAL {quote(platform, '0 ' + value)} DAY TO SECOND"
         return f"TIME {plain}"
     if kind == "timestamptz":
         if platform == "oracle":
-            return f"TIMESTAMP {_quote(platform, value.replace('+00:00', ' +00:00'))}"
+            return f"TIMESTAMP {quote(platform, value.replace('+00:00', ' +00:00'))}"
         if platform == "snowflake":
             return f"TO_TIMESTAMP_TZ({plain})"
         return f"TIMESTAMP {plain}" if platform == "bigquery" else f"TIMESTAMPTZ {plain}"
@@ -325,7 +321,7 @@ def _fallback(platform: TargetPlatform, column: DdlColumn) -> str:
         return _boolean(platform, False)
     if kind in ("char", "string", "text"):
         length = column.data_type.get("length")
-        return _string(platform, "Unknown"[:length] if length else "Unknown")
+        return string_literal(platform, "Unknown"[:length] if length else "Unknown")
     if kind in _ISO:
         return _temporal(platform, kind, _ISO[kind])
     if kind == "uuid":
@@ -365,18 +361,18 @@ def _literal(platform: TargetPlatform, column: DdlColumn, value: Any) -> str:
         return value.strip()
     if kind in _ISO:
         return _temporal(platform, kind, value)
-    return _string(platform, value)
+    return string_literal(platform, value)
 
 
 _SCD_VALUES: dict[str, Callable[[TargetPlatform, DdlColumn], str]] = {
     "scd_valid_from": lambda p, c: _temporal(p, "timestamp", "1900-01-01 00:00:00"),
     "scd_valid_to": lambda p, c: _temporal(p, "timestamp", "9999-12-31 00:00:00"),
     "scd_current_flag": lambda p, c: _boolean(p, True),
-    "row_hash": lambda p, c: _string(p, "unknown"),
+    "row_hash": lambda p, c: string_literal(p, "unknown"),
 }
 
 
-def _unknown_value(platform: TargetPlatform, table: DdlTable, column: DdlColumn) -> str:
+def unknown_value(platform: TargetPlatform, table: DdlTable, column: DdlColumn) -> str:
     member = table.unknown_member or {}
     defaults = member.get("defaults", {})
     if column.role == "sk":
@@ -393,11 +389,7 @@ def _unknown_value(platform: TargetPlatform, table: DdlTable, column: DdlColumn)
 # --- statements -----------------------------------------------------------------------
 
 
-def _qualified(platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable) -> str:
-    return f"{ident(platform, schemas[table.layer])}.{ident(platform, table.name)}"
-
-
-def _create_schema(platform: TargetPlatform, name: str) -> str:
+def create_schema(platform: TargetPlatform, name: str) -> str:
     quoted = ident(platform, name)
     if platform == "sqlserver":
         literal = name.replace("'", "''")
@@ -413,69 +405,21 @@ def _create_schema(platform: TargetPlatform, name: str) -> str:
     return f"CREATE SCHEMA IF NOT EXISTS {quoted};"
 
 
-def _create_table(platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable) -> str:
-    lines = []
-    for column in table.columns:
-        null = "" if column.is_nullable else " NOT NULL"
-        type_sql = translate_type(platform, column.data_type)
-        lines.append(f"    {ident(platform, column.name)} {type_sql}{null}")
-    keys = [c for c in table.columns if c.role == "sk"]
-    if keys:
-        cols = ", ".join(ident(platform, c.name) for c in keys)
-        enforcement = " NOT ENFORCED" if platform == "bigquery" else ""
-        lines.append(f"    PRIMARY KEY ({cols}){enforcement}")
-    body = ",\n".join(lines)
-    return f"CREATE TABLE {_qualified(platform, schemas, table)} (\n{body}\n);"
+def identity_clause(platform: TargetPlatform, kind: str) -> str:
+    """The auto-number clause of a dimension's surrogate key; the generated date and time
+    dimensions carry their own keys, and BigQuery has no identity."""
+    if kind != "dimension":
+        return ""
+    return {
+        "postgresql": " GENERATED BY DEFAULT AS IDENTITY",
+        "oracle": " GENERATED BY DEFAULT AS IDENTITY",
+        "sqlserver": " IDENTITY(1,1)",
+        "snowflake": " IDENTITY(1,1)",
+    }.get(platform, "")
 
 
-def _foreign_keys(
-    platform: TargetPlatform,
-    schemas: Mapping[str, str],
-    table: DdlTable,
-    by_id: Mapping[Any, DdlTable],
-) -> list[str]:
-    out = []
-    for column in table.columns:
-        target = by_id.get(column.references_table_id)
-        if target is None:
-            continue
-        key = next((c for c in target.columns if c.role == "sk"), None)
-        if key is None:
-            continue
-        name = ident(platform, _constraint_name(platform, "fk", table.name, column.name))
-        enforcement = " NOT ENFORCED" if platform == "bigquery" else ""
-        out.append(
-            f"ALTER TABLE {_qualified(platform, schemas, table)} ADD CONSTRAINT {name} "
-            f"FOREIGN KEY ({ident(platform, column.name)}) "
-            f"REFERENCES {_qualified(platform, schemas, target)} "
-            f"({ident(platform, key.name)}){enforcement};"
-        )
-    return out
-
-
-def _indexes(platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable) -> list[str]:
-    if not has_indexes(platform):
-        return []
-    return [
-        f"CREATE INDEX {ident(platform, index_name(platform, table.name, columns))} "
-        f"ON {_qualified(platform, schemas, table)} "
-        f"({', '.join(ident(platform, c) for c in columns)});"
-        for columns in table.indexes
-        if columns
-    ]
-
-
-def _unknown_insert(platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable) -> str:
-    names = ", ".join(ident(platform, c.name) for c in table.columns)
-    values = ", ".join(_unknown_value(platform, table, c) for c in table.columns)
-    target = f"INSERT INTO {_qualified(platform, schemas, table)} ({names})"
-    # Snowflake refuses functions such as PARSE_JSON inside VALUES.
-    if platform == "snowflake":
-        return f"{target}\nSELECT {values};"
-    return f"{target}\nVALUES ({values});"
-
-
-def _seed_value(platform: TargetPlatform, column: DdlColumn, value: Any) -> str:
+def row_value(platform: TargetPlatform, value: Any) -> str:
+    """A generated row's value (an int, text, a date, a boolean or ``None``) as a literal."""
     if value is None:
         return "NULL"
     if isinstance(value, bool):
@@ -484,77 +428,4 @@ def _seed_value(platform: TargetPlatform, column: DdlColumn, value: Any) -> str:
         return _temporal(platform, "date", value.isoformat())
     if isinstance(value, int | float):
         return repr(value)
-    return _string(platform, str(value))
-
-
-def seed_statements(
-    platform: TargetPlatform, schemas: Mapping[str, str], table: DdlTable, seed: SeedData
-) -> list[str]:
-    """``INSERT`` statements of ``seed``, in batches (Oracle: ``INSERT ALL``)."""
-    by_name = {c.name: c for c in table.columns}
-    columns = [by_name[name] for name in seed.columns]
-    target = _qualified(platform, schemas, table)
-    names = ", ".join(ident(platform, c.name) for c in columns)
-    out = []
-    for start in range(0, len(seed.rows), SEED_BATCH):
-        tuples = [
-            "(" + ", ".join(_seed_value(platform, c, row[c.name]) for c in columns) + ")"
-            for row in seed.rows[start : start + SEED_BATCH]
-        ]
-        if platform == "oracle":
-            body = "\n".join(f"    INTO {target} ({names}) VALUES {t}" for t in tuples)
-            out.append(f"INSERT ALL\n{body}\nSELECT 1 FROM DUAL;")
-        else:
-            rows = ",\n    ".join(tuples)
-            out.append(f"INSERT INTO {target} ({names})\nVALUES\n    {rows};")
-    return out
-
-
-def _section(title: str, statements: Sequence[str]) -> str:
-    return "\n\n".join([f"-- {title}", *statements]) if statements else ""
-
-
-def generate_ddl(
-    platform: TargetPlatform,
-    schemas: Mapping[str, str],
-    tables: Sequence[DdlTable],
-    *,
-    layers: Sequence[str] | None = None,
-    seeds: Mapping[Any, SeedData] | None = None,
-) -> str:
-    """The DDL package of ``layers`` (default: every Layer that has tables). ``seeds`` maps a
-    generated table's id to its rows, loaded after the unknown members.
-
-    ``schemas`` maps each Layer to its physical schema (dataset) name. Output is
-    deterministic: Layers in pipeline order, tables by name.
-    """
-    wanted = [layer for layer in LAYER_ORDER if layers is None or layer in layers]
-    package = sorted(
-        (t for t in tables if t.layer in wanted),
-        key=lambda t: (LAYER_ORDER.index(t.layer), t.name.lower(), str(t.id)),
-    )
-    used = [layer for layer in wanted if any(t.layer == layer for t in package)]
-    by_id = {t.id: t for t in package}
-    foreign_keys = [fk for t in package for fk in _foreign_keys(platform, schemas, t, by_id)]
-    indexes = [ix for t in package for ix in _indexes(platform, schemas, t)]
-    inserts = [
-        _unknown_insert(platform, schemas, t)
-        for t in package
-        if t.kind == "dimension" and t.unknown_member is not None
-    ]
-    seed_sql = [
-        stmt
-        for t in package
-        if t.id in (seeds or {})
-        for stmt in seed_statements(platform, schemas, t, (seeds or {})[t.id])
-    ]
-    sections = [
-        _section("Schemas", [_create_schema(platform, schemas[layer]) for layer in used]),
-        _section("Tables", [_create_table(platform, schemas, t) for t in package]),
-        _section("Foreign keys", foreign_keys),
-        _section("Indexes", indexes),
-        _section("Unknown members", inserts),
-        _section("Seed data", seed_sql),
-    ]
-    header = f"-- DAWAM DDL for {platform}; layers: {', '.join(used) or 'none'}"
-    return "\n\n".join([header, *[s for s in sections if s]]) + "\n"
+    return string_literal(platform, str(value))
