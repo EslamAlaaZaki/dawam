@@ -12,7 +12,7 @@ For each ticket:
 2. **Implement** with a fresh `ticket-implementer` subagent (`.claude/agents/ticket-implementer.md`). Choose its model for the ticket: `sonnet` for routine or well-specified work, `opus` only for design-heavy, security-sensitive or tricky tickets, `haiku` for one-line docs or config changes.
 3. **Review** with one fresh subagent that checks both Standards and Spec: `haiku` for small diffs (under about 150 lines), `sonnet` otherwise. Never `opus`.
 4. Send fixes back to the same implementer (SendMessage keeps its context). Run a second review only if the first found a real bug or a hard spec violation, and never more than two rounds.
-5. Open a PR ("Closes #N"), wait for CI, fix it if red, merge with a merge commit, delete the branch, pull main.
+5. Open a PR ("Closes #N") with a prefixed title and the version bump (`.claude/rules/versioning.md`), wait for CI, fix it if red, merge with a merge commit, delete the branch, pull main.
 6. Post a 2–3 line summary, then move to the next ticket.
 
 Save tokens:

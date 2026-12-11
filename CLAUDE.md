@@ -16,6 +16,10 @@ python tools/generate_erd.py    # migrates a throwaway PostgreSQL (Docker), rewr
 
 Commit `erd.html` with the schema change. `tests/test_erd_is_current.py` fails CI when the ERD is stale. Details: `.claude/rules/database-erd.md`.
 
+## Versioning (permanent rule)
+
+Every PR title starts with `feat:`, `fix:`, `ui:`, `perf:`, `docs:`, `test:` or `ci:` (add `!` for a breaking change), and that prefix decides the version bump and the `CHANGELOG.md` entry. CI checks it. Read `.claude/rules/versioning.md` before opening a PR.
+
 ## Agent skills
 
 ### Issue tracker
