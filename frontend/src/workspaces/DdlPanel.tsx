@@ -71,8 +71,8 @@ function fileName(file: DdlFile): string {
 
 function meta(file: DdlFile, platform: string, count: number): string {
   const joined =
-    file.layer === null ? ` � all ${count} files joined in run order` : "";
-  return `${platform} · Updated ${dateTime.format(new Date(file.updated_at)).replace(" at ", ", ")} · ${file.line_count} lines`;
+    file.layer === null ? ` · all ${count} files joined in run order` : "";
+  return `${platform}${joined} · Updated ${dateTime.format(new Date(file.updated_at)).replace(" at ", ", ")} · ${file.line_count} lines`;
 }
 
 function lineKind(text: string): "head" | "note" | "code" {
