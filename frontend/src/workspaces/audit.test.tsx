@@ -264,6 +264,22 @@ describe("the Audit page", () => {
     });
   });
 
+  it("ends the To day just before the next midnight", async () => {
+    const requests = renderApp(backend("owner"), FOLDER);
+    await screen.findByRole("row", { name: "Edited KPI: Net revenue" });
+
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "2026-12-10" },
+    });
+
+    await waitFor(() => {
+      const last = requests.filter((r) => r.path === BASE).at(-1)!;
+      expect(last.query.until).toBe(
+        new Date(new Date(2026, 11, 11).getTime() - 1).toISOString(),
+      );
+    });
+  });
+
   it("loads more with the cursor", async () => {
     const requests = renderApp(backend("owner"), FOLDER);
 

@@ -203,6 +203,11 @@ function startOfDay(day: string, days = 0): string {
   return new Date(year!, month! - 1, date! + days).toISOString();
 }
 
+/** The last millisecond of a `YYYY-MM-DD` day in the member's time zone. */
+function endOfDay(day: string): string {
+  return new Date(new Date(startOfDay(day, 1)).getTime() - 1).toISOString();
+}
+
 /**
  * The Workspace's Audit page (owners only): every change to the design and every job
  * started or cancelled, newest first: who, when, how and what changed. Read-only.
@@ -216,7 +221,8 @@ export function AuditPanel({ workspace }: { workspace: Workspace }) {
     ...(kind && { action: kind as AuditAction }),
     ...(who && { actor: who }),
     ...(from && { since: startOfDay(from) }),
-    ...(to && { until: startOfDay(to, 1) }), // the whole of the "To" day
+    // The whole of the "To" day: `until` is inclusive, so stop just before the next midnight.
+    ...(to && { until: endOfDay(to) }),
   };
   const entries = useAudit(workspace.id, filters);
   const actors = useAuditActors(workspace.id);
@@ -341,7 +347,7 @@ export function AuditPanel({ workspace }: { workspace: Workspace }) {
               </TableBody>
             </Table>
           </TableCard>
-          {entries.hasNextPage && (
+          {entries.hasNextPage && !entries.isPlaceholderData && (
             <Button
               type="button"
               className="self-center"

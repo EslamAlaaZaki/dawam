@@ -51,11 +51,17 @@ export function useAudit(workspaceId: string, filters: AuditFilters) {
   });
 }
 
-/** Who the entries name, for the Who filter: members, former members, then System. */
+/**
+ * Who the entries name, for the Who filter: members, former members, then System. It
+ * shares the audit's key prefix, so invalidating the audit refreshes it too, and it is
+ * fetched again each time the page opens so new actors appear.
+ */
 export function useAuditActors(workspaceId: string) {
   const client = useApiClient();
   return useQuery({
     queryKey: [...auditKey(workspaceId), "actors"],
+    staleTime: 0,
+    refetchOnMount: "always",
     queryFn: async () => {
       const { data, error, response } = await client.GET(
         "/api/v1/workspaces/{workspace_id}/audit/actors",
