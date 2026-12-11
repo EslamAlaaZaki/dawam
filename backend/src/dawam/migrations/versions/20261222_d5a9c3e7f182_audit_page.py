@@ -6,7 +6,7 @@ the names as they were, so the foreign keys to ``users`` and ``workspaces`` go: 
 a Workspace deletes its entries in code.
 
 Revision ID: d5a9c3e7f182
-Revises: c2e8f4a6b593
+Revises: d3f9a5b7c604
 Create Date: 2026-12-22 10:00:00.000000
 """
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d5a9c3e7f182"
-down_revision: str | Sequence[str] | None = "c2e8f4a6b593"
+down_revision: str | Sequence[str] | None = "d3f9a5b7c604"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

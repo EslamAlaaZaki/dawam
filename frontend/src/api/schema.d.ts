@@ -3216,12 +3216,34 @@ export interface paths {
         };
         /**
          * List Audit
-         * @description The audit trail of the Workspace's critical entities, newest first, with old and
-         *     new values (any member, viewers included; 404 for anyone else). Entries are
-         *     read-only: old values are re-entered by hand as a new change, never restored.
-         *     Connection entries never hold secrets, and show host and username to owners only.
+         * @description The Workspace's Audit page: every design change and every job started or
+         *     cancelled, newest first, with who, how and the old and new values (owners only; 404
+         *     for anyone else). Entries are read-only: old values are re-entered by hand as a new
+         *     change, never restored. Connection entries never hold secrets.
          */
         get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/audit/actors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Actors
+         * @description Who the Workspace's Audit page names, for its Who filter: each actor with their
+         *     latest name and whether they have left, then the system if anything was done by
+         *     nobody (owners only; 404 for anyone else).
+         */
+        get: operations["listAuditActors"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5671,7 +5693,7 @@ export interface components {
          * @description What a user wants to do: one row of the spec's permission matrix (§4.3).
          * @enum {string}
          */
-        Action: "workspace.create" | "workspace.view" | "workspace.edit" | "workspace.manage_members" | "workspace.transfer_ownership" | "workspace.archive" | "workspace.unarchive" | "workspace.delete" | "workspace.reassign_ownership" | "workspace.leave" | "data_warehouse.set_up" | "workspace.ai_settings" | "assistant.ask" | "assistant.view_feedback" | "data_warehouse.change_platform" | "dw_schema.edit" | "ddl.reset" | "objects.delete" | "source_system.create" | "source_system.edit" | "source_system.change_code" | "source_system.extract" | "source_schema.enhance" | "source_system.profile" | "source_system.query" | "source_table.top_n" | "pii.review" | "pii.view_review" | "pii.manage_rules" | "job.cancel_own" | "job.cancel_any" | "installation.list_workspaces" | "kpi.edit" | "kpi.view_review" | "score.manage_settings" | "comment.create" | "file.upload" | "connection.view" | "connection.manage" | "installation.manage_settings" | "installation.manage_users" | "installation.view_security_events" | "installation.view_assistant_runs" | "installation.manage_email";
+        Action: "workspace.create" | "workspace.view" | "workspace.edit" | "workspace.manage_members" | "workspace.transfer_ownership" | "workspace.archive" | "workspace.unarchive" | "workspace.delete" | "workspace.reassign_ownership" | "workspace.leave" | "data_warehouse.set_up" | "workspace.ai_settings" | "assistant.ask" | "assistant.view_feedback" | "data_warehouse.change_platform" | "dw_schema.edit" | "ddl.reset" | "objects.delete" | "source_system.create" | "source_system.edit" | "source_system.change_code" | "source_system.extract" | "source_schema.enhance" | "source_system.profile" | "source_system.query" | "source_table.top_n" | "pii.review" | "pii.view_review" | "pii.manage_rules" | "job.cancel_own" | "job.cancel_any" | "installation.list_workspaces" | "kpi.edit" | "kpi.view_review" | "score.manage_settings" | "comment.create" | "file.upload" | "audit.view" | "connection.view" | "connection.manage" | "installation.manage_settings" | "installation.manage_users" | "installation.view_security_events" | "installation.view_assistant_runs" | "installation.manage_email";
         /** ActivityActor */
         ActivityActor: {
             /**
@@ -6115,6 +6137,21 @@ export interface components {
              */
             has_agent_model: boolean;
         };
+        /** AuditActor */
+        AuditActor: {
+            /**
+             * Actor Id
+             * @description Null for the system.
+             */
+            actor_id: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Former
+             * @description No longer a member of the Workspace.
+             */
+            former: boolean;
+        };
         /** AuditEntry */
         AuditEntry: {
             /**
@@ -6122,21 +6159,45 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** @description Who did it; null if that user is gone. */
-            actor: components["schemas"]["ActivityActor"] | null;
             /**
-             * Via
-             * @description How: by hand, the AI, a sync, an import, ...
+             * Action
+             * @description The kind of change.
              * @enum {string}
              */
-            via: "user" | "ai" | "regeneration" | "sync" | "propagation" | "import" | "platform_change" | "system_code_change";
+            action: "add" | "rename" | "edit" | "delete" | "upload" | "accept" | "reject" | "start" | "cancel";
+            /**
+             * Actor Id
+             * @description Who made it; null for the system.
+             */
+            actor_id: string | null;
+            /**
+             * Actor Name
+             * @description Their name at the time; null for the system.
+             */
+            actor_name: string | null;
+            /**
+             * Actor Former
+             * @description The actor is no longer a member.
+             */
+            actor_former: boolean;
+            /**
+             * Via
+             * @description How: by hand, the AI, propagation downstream, the system, ...
+             * @enum {string}
+             */
+            via: "user" | "ai" | "regeneration" | "sync" | "propagation" | "import" | "platform_change" | "system_code_change" | "system";
             /**
              * Entity Type
-             * @description What kind of entity changed: `kpi`, `member`, ...
+             * @description What kind of object changed: `dw_column`, `job`, ...
              */
             entity_type: string;
             /** Entity Id */
             entity_id: string;
+            /**
+             * Object Name
+             * @description The object's name at the time.
+             */
+            object_name: string | null;
             /**
              * Old
              * @description The changed fields before the change, so they can be re-entered by hand; null for a create.
@@ -22300,11 +22361,9 @@ export interface operations {
     listAudit: {
         parameters: {
             query?: {
-                entity_type?: string | null;
-                /** @description One object. */
-                entity_id?: string | null;
-                actor_id?: string | null;
-                via?: ("user" | "ai" | "regeneration" | "sync" | "propagation" | "import" | "platform_change" | "system_code_change") | null;
+                action?: ("add" | "rename" | "edit" | "delete" | "upload" | "accept" | "reject" | "start" | "cancel") | null;
+                /** @description One actor's user id, or `system` for entries nobody made. */
+                actor?: string | "system" | null;
                 /** @description From this moment, inclusive. */
                 since?: string | null;
                 /** @description Until this moment, inclusive. */
@@ -22329,6 +22388,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAuditActors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditActor"][];
                 };
             };
             /** @description Validation error */
