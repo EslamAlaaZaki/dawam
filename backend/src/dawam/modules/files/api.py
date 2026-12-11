@@ -33,7 +33,7 @@ from dawam.platform.errors import ApiError
 from dawam.platform.pagination import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 
 from .search import DocumentSearchService, Passage, PassageFilters, StageEntry
-from .service import FileService, FileSuggestion
+from .service import FileContent, FileService, FileSuggestion
 from .service import SourcedFile as SourcedFileView
 from .service import WorkspaceFile as WorkspaceFileView
 
@@ -463,7 +463,7 @@ def save_pii_inventory(
     )
 
 
-def _download_response(content) -> Response:
+def _download_response(content: FileContent) -> Response:
     return Response(
         content.data,
         media_type=content.mime,

@@ -10,15 +10,19 @@ fetched.
 from __future__ import annotations
 
 import html
+import logging
 import re
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
+from markdown_it.rules_core import StateCore
 
 from dawam.platform.errors import ApiError
 
+_log = logging.getLogger(__name__)
 _ASSETS = Path(__file__).parent / "markdown_pdf_assets"
 _ASSETS_URI = _ASSETS.as_uri()
 
@@ -87,30 +91,57 @@ th, td { border: 1px solid #E6E6E9; padding: 4pt 6pt; vertical-align: top; }
 th[dir=ltr], td[dir=ltr] { text-align: left; }
 """
 
-_BLOCK = re.compile(r"<(p|li|h[1-6]|th|td)>(.*?)</\1>", re.DOTALL)
-_MARKUP = re.compile(r"<code>.*?</code>|<[^>]+>", re.DOTALL)
-_LETTER = re.compile(r"[A-Za-z֐-ࣿ]")
-_RTL_TABLE = re.compile(r'<table>(\s*<thead>\s*<tr>\s*<th dir="rtl")')
+_LETTER = re.compile(r"[A-Za-z\u0590-\u08FF]")
+_DIRECTED = {"paragraph_open", "heading_open", "list_item_open", "th_open", "td_open"}
+
+
+def _direction(inline: Token | None) -> str:
+    """``rtl`` when the first strong letter of the inline's text (code spans skipped) is
+    Arabic or Hebrew, else ``ltr``."""
+    text = "".join(c.content for c in (inline.children or []) if c.type != "code_inline")
+    first = _LETTER.search(text) if inline is not None else None
+    return "rtl" if first is not None and first.group(0) >= "\u0590" else "ltr"
+
+
+def _next_inline(tokens: list[Token], start: int) -> Token | None:
+    return next((t for t in tokens[start:] if t.type == "inline"), None)
+
+
+def _set_directions(state: StateCore) -> None:
+    """Core rule: ``dir`` on each block from its own text (WeasyPrint ignores ``dir="auto"``);
+    a table whose first header cell is right to left flips its columns."""
+    tokens = state.tokens
+    for index, token in enumerate(tokens):
+        if token.type in _DIRECTED:
+            token.attrSet("dir", _direction(_next_inline(tokens, index + 1)))
+        elif token.type == "table_open":
+            first = next(
+                (k for k in range(index, len(tokens)) if tokens[k].type == "th_open"), None
+            )
+            if first is not None and _direction(_next_inline(tokens, first + 1)) == "rtl":
+                token.attrSet("dir", "rtl")
 
 
 def markdown_html(text: str) -> str:
     """The Markdown as an HTML body. Raw HTML in it is shown as text; a single line break
-    is kept (``<br>``); each block gets ``dir`` from its first strong letter (WeasyPrint
-    ignores ``dir="auto"``), and a table whose first header cell is right to left flips."""
+    is kept (``<br>``); blocks carry ``dir`` (see ``_set_directions``)."""
     parser = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable("table")
-    body = parser.render(text)
-
-    def direction(match: re.Match[str]) -> str:
-        tag, inner = match.group(1), match.group(2)
-        first = _LETTER.search(_MARKUP.sub("", inner))
-        rtl = first is not None and first.group(0) >= "֐"
-        return f'<{tag} dir="{"rtl" if rtl else "ltr"}">{inner}</{tag}>'
-
-    return _RTL_TABLE.sub(r'<table dir="rtl">\1', _BLOCK.sub(direction, body))
+    parser.core.ruler.push("direction", _set_directions)
+    return parser.render(text)
 
 
 def _css_string(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "\\A ")
+    """``value`` as the inside of a CSS string; ``<``, ``>`` and ``&`` are escaped so a name
+    cannot end the ``<style>`` element."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("<", "\\3C ")
+        .replace(">", "\\3E ")
+        .replace("&", "\\26 ")
+        .replace("\r", "")
+        .replace("\n", "\\A ")
+    )
 
 
 _BUNDLED = {path.as_uri(): path for path in _ASSETS.iterdir()}
@@ -155,4 +186,8 @@ def render_markdown_pdf(text: str, file_name: str, workspace_name: str, today: d
         f"<title>{html.escape(file_name)}</title><style>{css}</style></head>"
         f"<body>{markdown_html(text)}</body></html>"
     )
-    return HTML(string=document, url_fetcher=_bundled_only_fetcher()).write_pdf()
+    try:
+        return HTML(string=document, url_fetcher=_bundled_only_fetcher()).write_pdf()
+    except Exception as error:
+        _log.exception("Rendering %s as a PDF failed", file_name)
+        raise ApiError(500, "pdf_failed", "The PDF could not be created from this file.") from error

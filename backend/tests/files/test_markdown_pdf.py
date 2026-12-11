@@ -14,8 +14,10 @@ from dawam.modules.files.internal.markdown_pdf import markdown_html, render_mark
 from dawam.modules.llm import Reply
 from tests.assistant import test_chat
 from tests.assistant.test_file_generation import model, suggestions, warehouse  # noqa: F401
+from tests.assistant.test_source_tools import use
 from tests.files.test_files import error_code, system, upload
 from tests.roles import RoleClients
+from tests.warehouse.test_ddl import modelled  # noqa: F401
 
 
 def _weasyprint_loads() -> bool:
@@ -59,6 +61,61 @@ def test_a_table_whose_first_header_cell_is_arabic_flips_its_columns():
     assert '<table dir="rtl">' in arabic
     assert '<table dir="rtl">' not in english
     assert '<td dir="ltr">id</td>' in english
+
+
+def test_an_aligned_arabic_table_still_flips_and_keeps_its_alignment():
+    html = markdown_html("| الاسم | Type |\n|:---|---:|\n| عميل | text |")
+
+    assert '<table dir="rtl">' in html
+    assert '<th style="text-align:left" dir="rtl">' in html
+    assert '<td style="text-align:right" dir="ltr">text</td>' in html
+
+
+def test_a_nested_arabic_list_item_gets_its_own_direction():
+    html = markdown_html("- item\n  - بند\n- two")
+
+    assert '<li dir="rtl">بند' in html
+    assert html.count('<li dir="ltr">') == 2
+
+
+@needs_pdf_engine
+def test_a_name_cannot_close_the_style_element_and_inject_html():
+    from weasyprint import HTML
+
+    captured = []
+    original = HTML.__init__
+
+    def spy(self, *args, **kwargs):
+        captured.append(kwargs.get("string", ""))
+        original(self, *args, **kwargs)
+
+    HTML.__init__ = spy
+    try:
+        render_markdown_pdf("# a", "x</style><h1>spoof</h1>.md", "W</style>", date(2026, 12, 11))
+    finally:
+        HTML.__init__ = original
+
+    assert "<h1>spoof" not in captured[0]
+    assert captured[0].count("</style>") == 1
+
+
+def test_a_missing_pdf_engine_answers_503_pdf_unavailable(roles: RoleClients, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fail(name, *args, **kwargs):
+        if name == "weasyprint":
+            raise OSError("no pango")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail)
+    file = md_file(roles)
+
+    response = download(roles, file, format="pdf")
+
+    assert response.status_code == 503
+    assert error_code(response) == "pdf_unavailable"
 
 
 class _Recorder(BaseHTTPRequestHandler):
@@ -149,3 +206,15 @@ def test_a_suggested_markdown_file_downloads_as_a_pdf(roles, model, warehouse, f
     assert as_pdf.content.startswith(b"%PDF")
     assert "filename*=UTF-8''kpi-docs.pdf" in as_pdf.headers["content-disposition"]
     assert original.content == b"# KPIs\n"
+
+
+def test_a_suggested_non_markdown_file_is_not_convertible(roles, model, modelled, fake_llm):  # noqa: F811
+    status, _ = use(roles, fake_llm, "generate_file", "editor", kind="ddl")
+    assert status == "ok"
+    [pending] = suggestions(roles)
+    url = f"/api/v1/workspaces/{roles.workspace_id}/files/suggestions/{pending['id']}/download"
+
+    response = roles.client("viewer").get(url, params={"format": "pdf"})
+
+    assert response.status_code == 422
+    assert error_code(response) == "not_convertible"

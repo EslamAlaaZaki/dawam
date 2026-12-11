@@ -392,8 +392,8 @@ function FileRow({
 /**
  * The file area of a Source System (its Documents folder) or of the Data Warehouse: every
  * file with its type, size, author and last update; any member downloads a file or the
- * whole area as a zip (a Markdown file as PDF or Markdown); owners and editors edit text files in the browser, replace
- * binary ones, delete files, and upload.
+ * whole area as a zip (a Markdown file as PDF or Markdown); owners and editors edit
+ * text files in the browser, replace binary ones, delete files, and upload.
  */
 export function DocumentsPanel({
   workspace,
