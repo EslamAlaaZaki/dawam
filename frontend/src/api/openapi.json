@@ -13607,7 +13607,7 @@
           "files"
         ],
         "summary": "Download Suggested File",
-        "description": "A suggested file's content (any member), always as an attachment: the way to check\nit before accepting.",
+        "description": "A suggested file's content (any member), always as an attachment: the way to check\nit before accepting. ``format=pdf`` renders a Markdown file as a PDF.",
         "operationId": "downloadSuggestedFile",
         "parameters": [
           {
@@ -13629,13 +13629,33 @@
               "format": "uuid",
               "title": "Suggestion Id"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "pdf",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`pdf` renders a Markdown file as a PDF; absent is the original file.",
+              "title": "Format"
+            },
+            "description": "`pdf` renders a Markdown file as a PDF; absent is the original file."
           }
         ],
         "responses": {
           "200": {
             "description": "The file.",
             "content": {
-              "application/octet-stream": {}
+              "application/octet-stream": {},
+              "application/pdf": {}
             }
           },
           "422": {
@@ -14331,7 +14351,7 @@
           "files"
         ],
         "summary": "Download File",
-        "description": "A file's content (any member), always as an attachment, never shown inline.",
+        "description": "A file's content (any member), always as an attachment, never shown inline.\n``format=pdf`` renders a Markdown file as a PDF (422 ``not_convertible`` for others).",
         "operationId": "downloadFile",
         "parameters": [
           {
@@ -14353,13 +14373,33 @@
               "format": "uuid",
               "title": "File Id"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "pdf",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`pdf` renders a Markdown file as a PDF; absent is the original file.",
+              "title": "Format"
+            },
+            "description": "`pdf` renders a Markdown file as a PDF; absent is the original file."
           }
         ],
         "responses": {
           "200": {
             "description": "The file.",
             "content": {
-              "application/octet-stream": {}
+              "application/octet-stream": {},
+              "application/pdf": {}
             }
           },
           "422": {

@@ -75,9 +75,25 @@ export function isEditable(file: WorkspaceFile): boolean {
   return TEXT_MIMES.has(file.mime);
 }
 
-/** Where a member downloads a file: the API serves it as an attachment. */
-export function fileDownloadUrl(workspaceId: string, fileId: string): string {
-  return `/api/v1/workspaces/${workspaceId}/files/${fileId}/download`;
+/** A Markdown file downloads as a PDF by default (and as Markdown from the `⋯` menu). */
+export function isMarkdown(file: { mime: string }): boolean {
+  return file.mime === "text/markdown";
+}
+
+/** Where a member downloads a file: the API serves it as an attachment, or a Markdown
+ * file rendered as a PDF with `format: "pdf"`. */
+export function fileDownloadUrl(
+  workspaceId: string,
+  fileId: string,
+  format?: "pdf",
+): string {
+  const url = `/api/v1/workspaces/${workspaceId}/files/${fileId}/download`;
+  return format ? `${url}?format=${format}` : url;
+}
+
+/** The name a Markdown file's PDF downloads as: `.pdf` in place of `.md`. */
+export function pdfName(name: string): string {
+  return `${name.replace(/\.[^./]+$/, "")}.pdf`;
 }
 
 /** Whether a file's indexing job is still to finish (it ends as `indexed` or `failed`). */
@@ -213,8 +229,10 @@ export function useSuggestedFiles(
 export function suggestedFileDownloadUrl(
   workspaceId: string,
   suggestionId: string,
+  format?: "pdf",
 ): string {
-  return `/api/v1/workspaces/${workspaceId}/files/suggestions/${suggestionId}/download`;
+  const url = `/api/v1/workspaces/${workspaceId}/files/suggestions/${suggestionId}/download`;
+  return format ? `${url}?format=${format}` : url;
 }
 
 /** What follows a decision on a suggested file: every list of suggestions and of files. */

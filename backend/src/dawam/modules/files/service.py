@@ -7,6 +7,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import BinaryIO
 
 import sqlalchemy as sa
@@ -28,7 +29,8 @@ from dawam.platform.pagination import (
 )
 from dawam.platform.storage import FileStorage, new_key
 
-from .internal.content import TEXT_TYPES, Unsupported, detect
+from .internal.content import MARKDOWN, TEXT_TYPES, Unsupported, detect
+from .internal.markdown_pdf import render_markdown_pdf
 from .search import DocumentSearchService
 from .tables import PATH_MAX_LENGTH, FileSuggestionRecord, WorkspaceFileRecord, is_text_only
 
@@ -1013,6 +1015,32 @@ class FileService:
         except KeyError:
             raise _not_found() from None
         return FileContent(name=name, mime=mime, data=data)
+
+    def download_pdf(self, user: User, workspace_id: uuid.UUID, file_id: uuid.UUID) -> FileContent:
+        """A Markdown file rendered as a PDF, any member. 422 ``not_convertible`` for any other
+        type; 503 ``pdf_unavailable`` where the PDF engine cannot load."""
+        return self._pdf(workspace_id, self.download(user, workspace_id, file_id))
+
+    def suggested_file_pdf(
+        self, user: User, workspace_id: uuid.UUID, suggestion_id: uuid.UUID
+    ) -> FileContent:
+        """A suggested Markdown file rendered as a PDF, any member (same errors as above)."""
+        return self._pdf(workspace_id, self.suggested_file(user, workspace_id, suggestion_id))
+
+    def _pdf(self, workspace_id: uuid.UUID, content: FileContent) -> FileContent:
+        if content.mime != MARKDOWN.mime:
+            raise ApiError(
+                422, "not_convertible", "Only Markdown files can be downloaded as a PDF."
+            )
+        workspace = self._workspaces.names_by_id([workspace_id]).get(workspace_id, "")
+        data = render_markdown_pdf(
+            content.data.decode("utf-8", errors="replace"),
+            content.name,
+            workspace,
+            self._clock().date(),
+        )
+        name = f"{PurePosixPath(content.name).stem}.pdf"
+        return FileContent(name=name, mime="application/pdf", data=data)
 
 
 def _not_found() -> ApiError:
