@@ -789,6 +789,17 @@ def kpi_has_description(kpi: DesignKpi, design: Design) -> Outcome:
     return PASS if kpi.description.strip() else fail(f"{kpi.name} has no description.")
 
 
+@registry.kpi_check(
+    "kpi_has_owner",
+    category="documentation",
+    severity="info",
+    hint="Name the person or team accountable for the KPI.",
+    title="Every KPI has an owner",
+)
+def kpi_has_owner(kpi: DesignKpi, design: Design) -> Outcome:
+    return PASS if kpi.owner.strip() else fail(f"{kpi.name} has no owner.")
+
+
 # --- DW-wide KPI completeness ---------------------------------------------------------
 
 

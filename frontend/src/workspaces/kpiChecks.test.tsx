@@ -190,7 +190,7 @@ describe("the KPI Checks page", () => {
     expect(heading).toHaveTextContent("Grade C");
     expect(screen.queryByText(/fixed rules, not by AI/)).toBeNull();
     expect(screen.getByText(/Scored .*, updates after every change/)).toBeInTheDocument();
-    const score = screen.getByRole("region", { name: "KPIs score" });
+    const score = screen.getByRole("region", { name: "Checks score" });
     expect(score).toHaveTextContent("72");
     const coverage = screen.getByRole("region", { name: "Coverage" });
     expect(coverage).toHaveTextContent("1of 4 KPIs supported by the model");

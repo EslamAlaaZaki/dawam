@@ -64,8 +64,8 @@ def run(*tables: DesignTable, kpis=()) -> ScoreReport:
     return evaluate(design(*tables, kpis=kpis), product_registry)
 
 
-def kpi(name="Revenue", description="Net sales", linked=()) -> DesignKpi:
-    return DesignKpi(uuid.uuid4(), name, description, tuple(c.id for c in linked))
+def kpi(name="Revenue", description="Net sales", linked=(), owner="Finance") -> DesignKpi:
+    return DesignKpi(uuid.uuid4(), name, description, tuple(c.id for c in linked), owner=owner)
 
 
 def result(report: ScoreReport, code: str, *, name: str | None = None):
@@ -900,6 +900,15 @@ def test_every_kpi_has_a_description():
     assert failed.object_type == "kpi" and failed.layer == "dw"
 
 
+def test_every_kpi_has_an_owner():
+    report = run(kpis=(kpi("Revenue"), kpi("Margin", owner="  ")))
+    assert result(report, "kpi_has_owner", name="Revenue").passed
+    failed = result(report, "kpi_has_owner", name="Margin")
+    assert not failed.passed and failed.severity == "info"
+    assert failed.message == "Margin has no owner."
+    assert failed.object_type == "kpi" and failed.layer == "dw"
+
+
 def _sales_with_measure():
     customers = dim()
     amount = col("amount", "measure", additivity="additive")
@@ -939,9 +948,10 @@ def test_the_kpi_checks_count_towards_the_dw_score_only():
 
 def test_kpi_checks_are_weighted_like_any_other():
     assert run().score is None
-    report = run(kpis=(kpi("Orphan"),))  # description passes (info 1), no measure fails (warning 3)
-    assert report.score == 25.0
-    assert [layer.score for layer in report.layers] == [None, None, None, 25.0]
+    # description and owner pass (info 1 each), no measure fails (warning 3)
+    report = run(kpis=(kpi("Orphan"),))
+    assert report.score == 40.0
+    assert [layer.score for layer in report.layers] == [None, None, None, 40.0]
 
 
 def test_kpi_computable_fails_on_needs_data_and_needs_mapping_and_skips_unlinked():
@@ -971,11 +981,13 @@ def test_kpi_computable_fails_on_needs_data_and_needs_mapping_and_skips_unlinked
 
 def test_the_kpis_area_averages_the_kpi_scores_and_the_total_averages_the_areas():
     customers, sales, amount = _sales_with_measure()
-    perfect = DesignKpi(uuid.uuid4(), "Revenue", "Net", (amount.id,), False, "computable")
-    report = run(customers, sales, kpis=(perfect, kpi("Orphan")))  # 100 and 25
+    perfect = DesignKpi(
+        uuid.uuid4(), "Revenue", "Net", (amount.id,), False, "computable", owner="Finance"
+    )
+    report = run(customers, sales, kpis=(perfect, kpi("Orphan")))  # 100 and 40
     area = report.layer("kpis")
-    assert area.score == 62.5 and area.table_count == 2
-    assert report.score == round((report.layer("core").score + 62.5) / 2, 2)
+    assert area.score == 70 and area.table_count == 2
+    assert report.score == round((report.layer("core").score + 70) / 2, 2)
 
 
 def test_an_error_in_any_area_caps_the_grade_at_c():
@@ -1100,6 +1112,7 @@ def test_every_check_in_the_spec_table_is_registered_with_its_layers_and_severit
         "pii_in_mart": ("info", ("mart",)),
         "kpi_links_measure": ("warning", ("dw",)),
         "kpi_has_description": ("info", ("dw",)),
+        "kpi_has_owner": ("info", ("dw",)),
     }
     for code, (severity, layers) in expected.items():
         spec = product_registry.spec(code)

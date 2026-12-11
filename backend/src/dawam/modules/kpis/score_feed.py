@@ -33,6 +33,7 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
                 KpiRecord.not_computable_at.is_not(None),
                 KpiRecord.formula_sql,
                 KpiRecord.not_computable_reason,
+                KpiRecord.owner,
             )
             .where(
                 KpiRecord.workspace_id == workspace_id,
@@ -51,7 +52,7 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
     schema = read_schema(db, workspace_id) if links else None
     mapped = read_mapping_state(db, workspace_id).mapped if schema is not None else set()
     designs = []
-    for i, name, definition, marked, formula_sql, reason in kpis:
+    for i, name, definition, marked, formula_sql, reason, owner in kpis:
         linked = links.get(i, [])
         state = (
             _feasibility(schema, mapped, set(linked), formula_sql)
@@ -68,6 +69,7 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
                 state.feasibility if state else None,
                 tuple(state.unmapped) if state else (),
                 reason or "not_in_sources" if marked else None,
+                owner,
             )
         )
     return designs
