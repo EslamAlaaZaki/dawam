@@ -691,7 +691,8 @@ export interface paths {
          * @description Add the built-in date or time dimension (editors and owners): a `generated`, conformed
          *     table that needs no mapping. The date dimension's columns follow the Data Warehouse's
          *     date-dimension settings (Gregorian attributes, optional Hijri and fiscal ones; the
-         *     weekend flag and range apply to its rows). Its DDL file inserts the rows. 409 `name_taken` when it already exists; 404 `not_set_up`.
+         *     weekend flag and range apply to its rows). Its DDL file inserts the rows. 409
+         *     `name_taken` when it already exists; 404 `not_set_up`.
          */
         post: operations["createGeneratedDwTable"];
         delete?: never;
