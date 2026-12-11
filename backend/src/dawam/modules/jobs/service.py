@@ -406,6 +406,17 @@ class JobService:
             records = db.scalars(sa.select(JobRecord).where(JobRecord.id.in_(list(job_ids))))
             return {r.id: replace(_view(r), params=r.params) for r in records}
 
+    def paused(self, workspace_id: uuid.UUID, job_type: str) -> list[Job]:
+        """The Workspace's jobs of ``job_type`` waiting for a member's answer, with their params
+        (the caller authorizes)."""
+        query = sa.select(JobRecord).where(
+            JobRecord.workspace_id == workspace_id,
+            JobRecord.type == job_type,
+            JobRecord.status == "paused",
+        )
+        with Session(self._engine) as db:
+            return [replace(_view(r), params=r.params) for r in db.scalars(query)]
+
     def of_types(
         self,
         job_types: Collection[str],

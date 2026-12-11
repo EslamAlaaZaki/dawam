@@ -3,19 +3,34 @@
 import {
   ArrowRight,
   ArrowUp,
+  ChartColumn,
   Check,
   ChevronDown,
   ChevronRight,
+  CirclePlay,
+  Database,
+  FileSearch,
+  FileText,
+  Globe,
+  Link,
+  ListChecks,
   Loader2,
+  MessageCircleQuestion,
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  RotateCcw,
+  Sparkles,
   Square,
+  SquareTerminal,
   ThumbsDown,
   Trash2,
   ThumbsUp,
   Users,
+  Workflow,
+  Wrench,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import {
   useEffect,
@@ -32,10 +47,12 @@ import {
   useCreateConversation,
   useDeleteConversation,
   useRateAnswer,
+  useRetryAnswer,
   useSendMessage,
   useShareConversation,
   useSearchWorkspaceFiles,
   useStopResponse,
+  useStreamAnswer,
   type AnswerEvent,
   type FoundFile,
   type ChatMessage,
@@ -109,14 +126,172 @@ function isWide(): boolean {
   );
 }
 
-/** What is being answered right now. */
-interface Draft {
-  question: string;
-  askedAt: string;
+/** A step of a running answer, as its live step line shows it. */
+interface Step {
+  label: string;
+  icon: LucideIcon;
+  /** What the step works on (a query, a page, a file), in mono. */
+  detail?: string;
+}
+
+const THINKING: Step = { label: "Thinking", icon: Sparkles };
+
+/** Each kind of step: the tools that make it, and the arguments its detail comes from. */
+const STEP_KINDS: readonly {
+  label: string;
+  icon: LucideIcon;
+  tools: readonly string[];
+  detail?: readonly string[];
+}[] = [
+  { label: "Searching the web", icon: Globe, tools: ["web_search"], detail: ["query"] },
+  { label: "Reading a web page", icon: Link, tools: ["web_fetch"], detail: ["url"] },
+  {
+    label: "Reading a file",
+    icon: FileText,
+    tools: ["read_file", "query_file", "list_files", "describe_image"],
+    detail: ["path", "name"],
+  },
+  {
+    label: "Searching documents",
+    icon: FileSearch,
+    tools: ["search_documents", "search_workspace"],
+    detail: ["query"],
+  },
+  {
+    label: "Reading the source schema",
+    icon: Database,
+    tools: [
+      "get_schema",
+      "find_columns",
+      "get_relationships",
+      "find_relationships",
+      "get_snapshot_diff",
+    ],
+    detail: ["table", "query"],
+  },
+  {
+    label: "Running a source query",
+    icon: SquareTerminal,
+    tools: ["run_source_query"],
+    detail: ["sql"],
+  },
+  {
+    label: "Looking at profiling",
+    icon: ChartColumn,
+    tools: ["get_profile", "get_pii_findings"],
+    detail: ["table"],
+  },
+  {
+    label: "Checking the Model",
+    icon: Workflow,
+    tools: [
+      "get_object",
+      "explore_graph",
+      "compare_objects",
+      "list_kpis",
+      "workspace_overview",
+      "get_activity",
+      "get_jobs",
+    ],
+  },
+  {
+    label: "Running checks",
+    icon: ListChecks,
+    tools: ["run_validation", "explain_check", "evaluate_dw", "get_score"],
+  },
+  {
+    label: "Starting a job",
+    icon: CirclePlay,
+    tools: [
+      "start_job",
+      "generate_dw_schema",
+      "start_kpi_auto_link",
+      "reindex_documents",
+    ],
+    detail: ["title"],
+  },
+  {
+    label: "Waiting for your reply",
+    icon: MessageCircleQuestion,
+    tools: ["ask_member"],
+  },
+];
+
+/** The step a tool call makes, from its name alone; any other tool is "Working". */
+function stepOf(name: string, args: Record<string, unknown>): Step {
+  const kind = STEP_KINDS.find((k) => k.tools.includes(name));
+  if (!kind) {
+    return { label: "Working", icon: Wrench };
+  }
+  const detail = kind.detail
+    ?.map((key) => args[key])
+    .find((value): value is string => typeof value === "string" && value !== "");
+  return { label: kind.label, icon: kind.icon, detail: detail?.split("\n")[0] };
+}
+
+/** The answer running in the open conversation, as its stream tells it. */
+interface Live {
+  messageId: string | null;
   text: string;
-  /** The model's reasoning, streamed only when its model is set to show it. */
+  /** The current step; none while the answer's text comes. */
+  step: Step | null;
+  /** The model's reasoning for the current step only, when its model shows it. */
   reasoning: string;
   tools: ToolCall[];
+}
+
+/** How long to wait before following an answer again once its stream dropped; it doubles
+ * with each drop in a row that brought no event, up to `MAX_RECONNECT_MS`. */
+const RECONNECT_MS = 1000;
+const MAX_RECONNECT_MS = 15000;
+/** After this many drops in a row with no event, stop following; the saved state shows. */
+const MAX_DROPS = 5;
+
+const LIVE_START: Live = {
+  messageId: null,
+  text: "",
+  step: THINKING,
+  reasoning: "",
+  tools: [],
+};
+
+/** `live` after one more event: each step replaces the last. */
+function followed(live: Live, event: AnswerEvent): Live {
+  switch (event.type) {
+    case "started":
+      return { ...LIVE_START, messageId: event.messageId };
+    case "text":
+      return { ...live, text: live.text + event.text, step: null, reasoning: "" };
+    case "reasoning":
+      return live.step
+        ? { ...live, reasoning: live.reasoning + event.text }
+        : { ...live, step: THINKING, reasoning: event.text };
+    case "step":
+      return {
+        ...live,
+        step: stepOf(event.name, event.arguments),
+        reasoning: "",
+      };
+    case "tool":
+      return {
+        ...live,
+        tools: [...live.tools, event.call],
+        step: THINKING,
+        reasoning: "",
+      };
+    case "done":
+      return { ...live, step: null, reasoning: "" };
+  }
+}
+
+/** A message the member just sent (or retried): its question until the thread has it. */
+interface Sent {
+  conversationId: string;
+  question: string;
+  askedAt: string;
+  /** Known once the server took it. */
+  runId: string | null;
+  messageId: string | null;
 }
 
 const PLAN_MARKS = {
@@ -362,10 +537,7 @@ const SEARCH_PROVIDERS: Record<string, string> = {
 /** What a reply sent to the web: each search query (as sent, values removed) and each page read. */
 interface WebStep {
   kind: "search" | "page";
-  /** Past tense, for the finished list. */
   label: string;
-  /** Present tense, for the live step. */
-  doing: string;
   detail: string;
 }
 
@@ -377,7 +549,6 @@ function webOf(tools: readonly ToolCall[]): WebStep[] {
         {
           kind: "search",
           label: `Searched the web (${SEARCH_PROVIDERS[provider] ?? provider})`,
-          doing: "Searching the web",
           detail: tool.result.query,
         },
       ];
@@ -393,7 +564,6 @@ function webOf(tools: readonly ToolCall[]): WebStep[] {
         {
           kind: "page",
           label,
-          doing: "Reading a web page",
           detail: tool.result.url,
         },
       ];
@@ -416,22 +586,64 @@ function webSummary(web: readonly WebStep[]) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** While a reply is written, its latest web step only: each one replaces the last. */
-function CurrentStep({ tools }: { tools: readonly ToolCall[] }) {
-  const step = webOf(tools).at(-1);
-  if (!step) {
-    return (
-      <p className="ai-shimmer w-fit text-sm font-medium">Thinking…</p>
-    );
-  }
+/**
+ * The one live step line of a running answer: an icon chip, the shimmering step and what it
+ * works on. The model's reasoning for this step, when its model shows it, opens under it.
+ */
+function StepLine({ step, reasoning }: { step: Step; reasoning: string }) {
+  const Icon = step.icon;
   return (
-    <p
-      aria-live="polite"
-      className="flex min-w-0 gap-1 text-sm text-muted-foreground"
-    >
-      <span className="ai-shimmer shrink-0 font-medium">{step.doing}…</span>
-      <span className="truncate text-foreground">{step.detail}</span>
-    </p>
+    <div className="flex flex-col gap-1.5">
+      <p aria-live="polite" className="flex min-w-0 items-center gap-2 text-sm">
+        <span
+          aria-hidden
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded-md [&_svg]:size-3",
+            step === THINKING
+              ? "bg-ai-gradient text-white"
+              : "bg-muted text-muted-foreground",
+          )}
+        >
+          <Icon />
+        </span>
+        <span className="ai-shimmer shrink-0 font-medium">{step.label}…</span>
+        {step.detail && (
+          <span
+            className={cn("truncate text-xs text-muted-foreground", monoClasses)}
+          >
+            {step.detail}
+          </span>
+        )}
+      </p>
+      {reasoning && (
+        <p
+          aria-label="Reasoning"
+          className="ms-2.5 max-h-48 overflow-y-auto border-s-2 border-border ps-3 text-sm whitespace-pre-wrap text-muted-foreground"
+        >
+          {reasoning}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The reply being written, from its stream (or still connecting: thinking). */
+function LiveReply({
+  live,
+  at,
+  workspaceId,
+}: {
+  live: Live | null;
+  at: string;
+  workspaceId: string;
+}) {
+  const { text, step, reasoning, tools } = live ?? LIVE_START;
+  return (
+    <Bubble email={null} at={at} busy>
+      {text && <Markdown>{text}</Markdown>}
+      {step && <StepLine step={step} reasoning={reasoning} />}
+      <ToolNotes tools={tools} workspaceId={workspaceId} live />
+    </Bubble>
   );
 }
 
@@ -444,8 +656,8 @@ function flaggedOf(tools: readonly ToolCall[]) {
  * What a reply's tools left for the member to see: the jobs it started, what it sent to the
  * web, a warning when a Connection's user can write and the documents flagged as possible
  * injections. The tool
- * calls themselves are not shown. While the reply is `live`, its web steps are left to
- * `CurrentStep`; once it is done they fold into one closed line that opens on the full list.
+ * calls themselves are not shown. While the reply is `live`, its web steps are left to the
+ * step line; once it is done they fold into one closed line that opens on the full list.
  */
 function ToolNotes({
   tools,
@@ -581,10 +793,13 @@ function Bubble({
   fellBack = false,
   busy = false,
   actions = null,
+  aside = null,
   mine = false,
   children,
 }: {
   email: string | null;
+  /** On a member's message: a control shown beside it (Retry). */
+  aside?: ReactNode;
   /** On a member's message: the viewer sent it, so it is labelled "You". */
   mine?: boolean;
   at: string;
@@ -611,8 +826,11 @@ function Bubble({
             </span>
             <MessageTime at={at} />
           </p>
-          <div className="max-w-full rounded-xl rounded-se-sm bg-muted px-3.5 py-2 break-words whitespace-pre-wrap">
-            {children}
+          <div className="flex max-w-full items-center gap-1">
+            {aside}
+            <div className="min-w-0 rounded-xl rounded-se-sm bg-muted px-3.5 py-2 break-words whitespace-pre-wrap">
+              {children}
+            </div>
           </div>
         </div>
       </li>
@@ -752,7 +970,10 @@ function AnswerFeedback({
   );
 }
 
-/** A member's message and the assistant's reply to it. */
+/**
+ * A member's message and the assistant's reply to it: the saved reply, or the `live` one
+ * while it is written. `onRetry` offers a small Retry beside the message (its answer failed).
+ */
 function Turn({
   message,
   answer,
@@ -760,6 +981,8 @@ function Turn({
   conversationId,
   canRate,
   meEmail,
+  live = null,
+  onRetry,
 }: {
   message: ChatMessage;
   /** The signed-in user's email, so their own messages read "You". */
@@ -768,6 +991,8 @@ function Turn({
   workspaceId: string;
   conversationId: string;
   canRate: boolean;
+  live?: ReactNode;
+  onRetry?: () => void;
 }) {
   const run = message.run;
   return (
@@ -776,6 +1001,20 @@ function Turn({
         email={message.sender?.email ?? "former member"}
         mine={meEmail !== undefined && message.sender?.email === meEmail}
         at={message.created_at}
+        aside={
+          onRetry && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Retry"
+              title="Ask again"
+              className="size-7 shrink-0 text-subtle-foreground [&_svg]:size-3.5"
+              onClick={onRetry}
+            >
+              <RotateCcw aria-hidden />
+            </Button>
+          )
+        }
       >
         <MessageText
           content={message.content}
@@ -783,7 +1022,8 @@ function Turn({
           workspaceId={workspaceId}
         />
       </Bubble>
-      {(answer || hasNotes(run)) && (
+      {live}
+      {!live && (answer || hasNotes(run)) && (
         <Bubble
           email={null}
           at={answer?.created_at ?? message.created_at}
@@ -948,7 +1188,15 @@ export function AssistantPanel({
   const [chosen, setChosen] = useState<string | null>(null);
   const selected = chosen ?? conversations.data?.[0]?.id ?? null;
   const detail = useConversation(workspace.id, selected);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [sent, setSent] = useState<Sent | null>(null);
+  // The followed stream's state, under the conversation and run it belongs to.
+  const [following, setFollowing] = useState<{ key: string; live: Live } | null>(
+    null,
+  );
+  // Bumped to follow the answer again after its stream dropped before `done`.
+  const [reconnects, setReconnects] = useState(0);
+  // The drops in a row that brought no event, for the stream they belong to.
+  const drops = useRef({ key: "", count: 0 });
   const [question, setQuestion] = useState("");
   // The files picked with `@` for the message being written (their `@path` is in the text),
   // where the caret is, the list's active row, and the `@` whose list was closed with Escape.
@@ -958,19 +1206,22 @@ export function AssistantPanel({
   const [closedAt, setClosedAt] = useState<number | null>(null);
   const caretAfterPick = useRef<number | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [failed, setFailed] = useState<Run | null>(null);
   const [listOpen, setListOpen] = useState(isWide);
   const [picked, setPicked] = useState<string | null>(null);
   const [pickedEffort, setPickedEffort] = useState<Effort | null>(null);
   const ai = useWorkspaceAiSettings(workspace.id);
   const send = useSendMessage(workspace.id);
+  const retry = useRetryAnswer(workspace.id);
+  const streamAnswer = useStreamAnswer(workspace.id);
   const stop = useStopResponse(workspace.id);
   const share = useShareConversation(workspace.id, selected ?? "");
   const remove = useDeleteConversation(workspace.id);
   // The conversation the member asked to delete, while they confirm.
-  const [deleting, setDeleting] = useState<{ id: string; title: string } | null>(
-    null,
-  );
+  const [deleting, setDeleting] = useState<{
+    id: string;
+    title: string;
+    answering: boolean;
+  } | null>(null);
   const canAsk = allows(workspace, "assistant.ask");
   const archived = workspace.status === "archived";
   const current = conversations.data?.find((c) => c.id === selected);
@@ -978,7 +1229,18 @@ export function AssistantPanel({
   const mine = current?.mine ?? true;
   // The server decides: the starter, or an Owner or Editor in a shared conversation.
   const canPost = current?.can_post ?? true;
-  const running = draft !== null;
+  const messages = detail.data?.messages ?? [];
+  // The open conversation's running answer: just sent, or found running when it was opened
+  // (a reload, a switch, a second tab). Its stream is followed while it is open.
+  const runningRun = [...messages]
+    .reverse()
+    .find((m) => m.role === "user" && m.run?.status === "running")?.run?.id;
+  const mySent = sent !== null && sent.conversationId === selected ? sent : null;
+  const streaming = mySent ? mySent.runId : (runningRun ?? null);
+  const running = mySent !== null || streaming !== null;
+  const streamKey =
+    selected !== null && streaming !== null ? `${selected}:${streaming}` : null;
+  const live = following?.key === streamKey ? following.live : null;
   // The picker offers the Workspace's agent models and starts on the conversation's last
   // pick, else the Workspace's default agent model.
   const models = ai.data?.agent_models ?? [];
@@ -992,6 +1254,66 @@ export function AssistantPanel({
   const input = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
 
+  // Follow the running answer while its conversation is open; leaving it closes the stream
+  // only, never the answer.
+  useEffect(() => {
+    if (selected === null || streaming === null) {
+      return;
+    }
+    const key = `${selected}:${streaming}`;
+    if (drops.current.key !== key) {
+      drops.current = { key, count: 0 };
+    }
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // A stream replays the answer from its start, so its first event starts afresh.
+    let fresh = true;
+    const dropped = () => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      const count = ++drops.current.count;
+      if (count >= MAX_DROPS) {
+        // Give up: the conversation was fetched again, so it shows what was saved.
+        setSent((s) => (s?.runId === streaming ? null : s));
+        return;
+      }
+      const wait = Math.min(RECONNECT_MS * 2 ** (count - 1), MAX_RECONNECT_MS);
+      retry = setTimeout(() => setReconnects((n) => n + 1), wait);
+    };
+    streamAnswer(
+      selected,
+      (event) => {
+        const restart = fresh;
+        fresh = false;
+        drops.current.count = 0;
+        setFollowing((f) => ({
+          key,
+          live: followed(!restart && f?.key === key ? f.live : LIVE_START, event),
+        }));
+        // A fallback took over the agent pick: the picker follows it, and the member may
+        // switch back. A light model's fallback is never one to pick.
+        if (event.type === "done" && event.pickMoved && event.modelId) {
+          setPicked(event.modelId);
+        }
+      },
+      controller.signal,
+    ).then(
+      (over) => {
+        if (!over) {
+          dropped(); // the connection dropped mid-answer: the answer goes on, follow it again
+        } else if (!controller.signal.aborted) {
+          setSent((s) => (s?.runId === streaming ? null : s));
+        }
+      },
+      dropped, // closed (aborted), or the network failed
+    );
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, [selected, streaming, streamAnswer, reconnects]);
+
   async function ask(
     conversationId: string,
     content: string,
@@ -999,50 +1321,51 @@ export function AssistantPanel({
     fileIds: string[] = [],
   ) {
     setRefusal(null);
-    setFailed(null);
-    setDraft({
-      question: content,
-      askedAt: new Date().toISOString(),
-      text: "",
-      reasoning: "",
-      tools: [],
-    });
+    const askedAt = new Date().toISOString();
+    setSent({ conversationId, question: content, askedAt, runId: null, messageId: null });
     try {
-      await send.mutateAsync({
+      const started = await send.mutateAsync({
         conversationId,
         content,
         context: asking ?? undefined,
         fileIds,
         modelId: picked ?? undefined,
         effort: reasons ? effort : undefined,
-        onEvent: (event: AnswerEvent) => {
-          if (event.type === "text") {
-            setDraft((d) => d && { ...d, text: d.text + event.text });
-          } else if (event.type === "reasoning") {
-            setDraft((d) => d && { ...d, reasoning: d.reasoning + event.text });
-          } else if (event.type === "tool") {
-            setDraft((d) => d && { ...d, tools: [...d.tools, event.call] });
-          } else if (event.type === "done") {
-            if (event.run.status === "failed") {
-              setFailed(event.run);
-            }
-            // A fallback took over the agent pick: the picker follows it, and the member may
-            // switch back. A light model's fallback is never one to pick.
-            if (event.pickMoved && event.modelId) {
-              setPicked(event.modelId);
-            }
-          }
-        },
+      });
+      setSent({
+        conversationId,
+        question: content,
+        askedAt,
+        runId: started.run_id,
+        messageId: started.message_id,
       });
     } catch (error) {
+      setSent(null);
       setRefusal(
         error instanceof ApiError
           ? error.message
           : "The assistant did not answer.",
       );
-    } finally {
-      setDraft(null);
     }
+  }
+
+  /** Ask the member's last message again: its answer failed or was interrupted. */
+  function retryLast(conversationId: string, message: ChatMessage) {
+    setRefusal(null);
+    retry.mutate(conversationId, {
+      onSuccess: (started) =>
+        setSent({
+          conversationId,
+          question: message.content,
+          askedAt: message.created_at,
+          runId: started.run_id,
+          messageId: started.message_id,
+        }),
+      onError: (error) =>
+        setRefusal(
+          error instanceof ApiError ? error.message : "The assistant did not answer.",
+        ),
+    });
   }
 
   // As a drawer (narrow screens), the list takes focus when it opens and gives it back to
@@ -1143,7 +1466,6 @@ export function AssistantPanel({
     setChosen(id);
     setPicked(null);
     setPickedEffort(null);
-    setFailed(null);
     setRefusal(null);
     if (!isWide()) {
       closeList();
@@ -1189,7 +1511,6 @@ export function AssistantPanel({
     }
   }, [question]);
 
-  const messages = detail.data?.messages ?? [];
   const turns = messages
     .map((message, index) => ({ message, answer: messages[index + 1] }))
     .filter(({ message }) => message.role === "user");
@@ -1200,7 +1521,7 @@ export function AssistantPanel({
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages.length, draft?.text]);
+  }, [messages.length, live?.text]);
 
   return (
     <section className="relative flex h-full" aria-labelledby="assistant-title">
@@ -1286,7 +1607,7 @@ export function AssistantPanel({
               This Workspace is archived: conversations are read-only.
             </Hint>
           )}
-          {turns.length === 0 && !draft && canAsk && !archived && (
+          {turns.length === 0 && !mySent && canAsk && !archived && (
             <div className="m-auto flex flex-col items-center gap-3 py-8 text-center">
               <span
                 aria-hidden
@@ -1301,56 +1622,64 @@ export function AssistantPanel({
             </div>
           )}
           <ol className="flex flex-col gap-6" aria-label="Conversation">
-            {turns.map(({ message, answer }) => (
-              <Turn
-                key={message.id}
-                message={message}
-                meEmail={me.data?.email}
-                workspaceId={workspace.id}
-                conversationId={selected ?? ""}
-                canRate={!archived}
-                answer={answer?.role === "assistant" ? answer : undefined}
-              />
-            ))}
-            {draft && (
-              <>
-                <Bubble email={me.data?.email ?? "you"} mine at={draft.askedAt}>
-                  {draft.question}
-                </Bubble>
-                <Bubble email={null} at={draft.askedAt} busy>
-                  {draft.reasoning && (
-                    <details open={!draft.text} className="group/reasoning">
-                      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-md text-xs font-medium text-muted-foreground transition-colors duration-120 hover:text-foreground [&::-webkit-details-marker]:hidden">
-                        <ChevronRight
-                          aria-hidden
-                          className="size-3.5 transition-transform duration-120 group-open/reasoning:rotate-90"
-                        />
-                        Reasoning
-                      </summary>
-                      <p className="mt-1.5 ms-1.5 max-h-48 overflow-y-auto border-s-2 border-border ps-3 text-sm whitespace-pre-wrap text-muted-foreground">
-                        {draft.reasoning}
-                      </p>
-                    </details>
-                  )}
-                  {draft.text ? (
-                    <Markdown>{draft.text}</Markdown>
-                  ) : (
-                    <CurrentStep tools={draft.tools} />
-                  )}
-                  <ToolNotes
-                    tools={draft.tools}
+            {turns.map(({ message, answer }, index) => {
+              // The reply being written: this message's run is running, or it was just
+              // sent or retried.
+              const answering =
+                message.run?.status === "running" ||
+                (streaming !== null &&
+                  (live?.messageId ?? mySent?.messageId) === message.id);
+              const last = index === turns.length - 1;
+              return (
+                <Turn
+                  key={message.id}
+                  message={message}
+                  meEmail={me.data?.email}
+                  workspaceId={workspace.id}
+                  conversationId={selected ?? ""}
+                  canRate={!archived}
+                  answer={answer?.role === "assistant" ? answer : undefined}
+                  live={
+                    answering && (
+                      <LiveReply
+                        live={live}
+                        at={message.created_at}
+                        workspaceId={workspace.id}
+                      />
+                    )
+                  }
+                  onRetry={
+                    last &&
+                    !answering &&
+                    !running &&
+                    canPost &&
+                    !archived &&
+                    message.run?.status === "failed" &&
+                    selected !== null
+                      ? () => retryLast(selected, message)
+                      : undefined
+                  }
+                />
+              );
+            })}
+            {mySent &&
+              !messages.some((m) => m.id === mySent.messageId) && (
+                <>
+                  <Bubble
+                    email={me.data?.email ?? "you"}
+                    mine
+                    at={mySent.askedAt}
+                  >
+                    {mySent.question}
+                  </Bubble>
+                  <LiveReply
+                    live={live}
+                    at={mySent.askedAt}
                     workspaceId={workspace.id}
-                    live
                   />
-                </Bubble>
-              </>
-            )}
+                </>
+              )}
           </ol>
-          {failed &&
-            !draft &&
-            turns.every(({ message }) => message.run?.id !== failed.id) && (
-              <FailureNote run={failed} />
-            )}
           {refusal && <ErrorText>{refusal}</ErrorText>}
           </div>
         </div>
@@ -1525,7 +1854,7 @@ export function AssistantPanel({
                 <Button
                   type="button"
                   className="w-full"
-                  disabled={running || create.isPending}
+                  disabled={create.isPending}
                   onClick={async () => {
                     const created = await create.mutateAsync();
                     choose(created.id);
@@ -1544,7 +1873,6 @@ export function AssistantPanel({
               <ConversationSearchResults
                 workspaceId={workspace.id}
                 term={search.term}
-                disabled={running}
                 onOpen={choose}
               />
             )}
@@ -1561,41 +1889,70 @@ export function AssistantPanel({
             {/* Room around the items so their focus ring is not cut off by the scroll box. */}
             {search.term === "" && (
               <ul className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 pt-1 pb-3">
-                {conversations.data?.map((c) => (
-                  <li key={c.id} className="group/row relative">
-                    <button
-                      type="button"
-                      className={cn(
-                        conversationClasses,
-                        c.mine && canAsk && !archived && "pe-8",
-                      )}
-                      aria-current={c.id === selected ? "true" : undefined}
-                      disabled={running}
-                      onClick={() => choose(c.id)}
-                    >
-                      <span className="min-w-0 truncate">{c.title}</span>
-                      {!c.mine && (
-                        <span className="shrink-0 text-xs text-subtle-foreground">
-                          (shared)
-                        </span>
-                      )}
-                    </button>
-                    {/* Only who started a conversation may delete it. */}
-                    {c.mine && canAsk && !archived && (
-                      <Button
+                {conversations.data?.map((c) => {
+                  const answering =
+                    c.activity === "answering" || (c.id === selected && running);
+                  return (
+                    <li key={c.id} className="group/row relative">
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Delete ${c.title}`}
-                        disabled={running}
-                        className="absolute inset-y-0 end-1 my-auto size-6 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:text-danger-strong [&_svg]:size-3.5"
-                        onClick={() => setDeleting({ id: c.id, title: c.title })}
+                        className={cn(
+                          conversationClasses,
+                          c.mine && canAsk && !archived && "pe-8",
+                        )}
+                        aria-current={c.id === selected ? "true" : undefined}
+                        onClick={() => choose(c.id)}
                       >
-                        <Trash2 aria-hidden />
-                      </Button>
-                    )}
-                  </li>
-                ))}
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            {answering && (
+                              <span
+                                aria-hidden
+                                className="size-1.5 shrink-0 rounded-full bg-ai-gradient"
+                              />
+                            )}
+                            <span className="min-w-0 truncate">{c.title}</span>
+                            {!c.mine && (
+                              <span className="shrink-0 text-xs text-subtle-foreground">
+                                (shared)
+                              </span>
+                            )}
+                          </span>
+                          {answering ? (
+                            <span className="ai-shimmer w-fit text-xs font-normal">
+                              answering…
+                            </span>
+                          ) : (
+                            c.activity === "needs_reply" && (
+                              <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                                <MessageCircleQuestion
+                                  aria-hidden
+                                  className="size-3 shrink-0"
+                                />
+                                needs your reply
+                              </span>
+                            )
+                          )}
+                        </span>
+                      </button>
+                      {/* Only who started a conversation may delete it. */}
+                      {c.mine && canAsk && !archived && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Delete ${c.title}`}
+                          className="absolute inset-y-0 end-1 my-auto size-6 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:text-danger-strong [&_svg]:size-3.5"
+                          onClick={() =>
+                            setDeleting({ id: c.id, title: c.title, answering })
+                          }
+                        >
+                          <Trash2 aria-hidden />
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </nav>
@@ -1614,6 +1971,7 @@ export function AssistantPanel({
           <>
             Delete <strong className="font-medium">{deleting?.title}</strong>?
             It is removed for you and for every member it is shared with.
+            {deleting?.answering && " It's still answering; deleting stops it."}
           </>
         }
         confirmLabel="Delete conversation"
@@ -1626,6 +1984,7 @@ export function AssistantPanel({
           const id = deleting.id;
           remove.mutate(id, {
             onSuccess: () => {
+              setSent((s) => (s?.conversationId === id ? null : s));
               if (id === selected) {
                 setChosen(null);
                 setPicked(null);

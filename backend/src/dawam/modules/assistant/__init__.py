@@ -4,8 +4,11 @@ Public interface. Other modules import only what is re-exported here:
 
 - ``AssistantService``: a member's conversations in a Workspace (private to them unless
   shared with the Workspace's members; read-only in an archived Workspace) and
-  ``send_message``, which runs the tool-use loop and returns the stream of its events
-  (``Started``, ``Text``, ``ToolFinished``, ``Completed``). The loop depends only on the
+  ``send_message`` (and ``retry``), which stores the message and starts the tool-use loop in
+  the app's ``AnswerRunner``; ``stream`` replays and follows its events from ``LiveEvents``
+  (Redis Streams, ADR 0015), the database staying the record. ``close_lost_runs`` closes a
+  run whose process died as ``interrupted`` (at startup and on each read). The loop depends
+  only on the
   ``llm`` module's gateway interface: every model call goes through
   ``RoleService.gateway_for_role``, so budgets and the internal-only restriction apply.
 - The tool registry (``ToolRegistry``): every tool call is authorized through the
@@ -30,7 +33,8 @@ Public interface. Other modules import only what is re-exported here:
   /workspaces/{workspace_id}/data-warehouse/evaluations``.
 - ``router``: ``GET|POST /workspaces/{workspace_id}/assistant/conversations``,
   ``GET|PATCH .../conversations/{conversation_id}``, ``POST .../conversations/{id}/messages``
-  (answers over Server-Sent Events), ``POST .../conversations/{id}/stop``,
+  and ``.../retry`` (start an answer), ``GET .../conversations/{id}/stream`` (its events over
+  Server-Sent Events), ``POST .../conversations/{id}/stop``,
   ``PUT .../conversations/{id}/runs/{run_id}/feedback`` (a member's up/down rating and
   comment on an answer) and, for Owners and admins, ``GET .../feedback`` and
   ``GET .../feedback/eval-candidates``; ``POST|GET
@@ -62,6 +66,7 @@ from .kpi_job_api import auto_link_router
 from .kpi_job_api import dw_router as dw_kpi_job_router
 from .kpi_job_api import router as kpi_job_router
 from .kpi_suggestions import KPI_SUGGEST_JOB, KpiSuggestionJobs
+from .live import AnswerRunner, LiveEvents
 from .mapping_draft_api import router as mapping_draft_router
 from .mapping_drafts import MAPPING_DRAFT_JOB, MappingDraftJobs
 from .service import (
@@ -77,6 +82,7 @@ from .service import (
     Sender,
     Started,
     ToolCallView,
+    close_lost_runs,
 )
 
 router = APIRouter()
@@ -99,6 +105,7 @@ __all__ = [
     "KPI_SUGGEST_JOB",
     "MAPPING_DRAFT_JOB",
     "AiReviewJobs",
+    "AnswerRunner",
     "AssistantService",
     "ChatMessage",
     "Completed",
@@ -109,6 +116,7 @@ __all__ = [
     "FeedbackView",
     "KpiAutoLinkJobs",
     "KpiSuggestionJobs",
+    "LiveEvents",
     "MappingDraftJobs",
     "PageContext",
     "RunView",
@@ -118,5 +126,6 @@ __all__ = [
     "ToolRegistry",
     "ToolServices",
     "build_assistant_service",
+    "close_lost_runs",
     "router",
 ]

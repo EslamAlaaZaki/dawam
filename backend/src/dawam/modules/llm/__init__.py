@@ -26,7 +26,7 @@ Public interface. Other modules import only what is re-exported here:
   ``MeteredGateway`` checks the budgets before every call (429 ``token_budget_exhausted``) and
   records tokens per call, with what the call was made for (``feature`` and ``job_id``, from
   the ambient ``ai_call_context``: a job handler's, the assistant's or a search's, set with
-  ``ai_call_context``, ``in_ai_call_context`` and ``default_ai_feature``), its duration and
+  ``ai_call_context`` and ``default_ai_feature``), its duration and
   whether it failed.
 - ``WorkspaceAiService``: a Workspace's AI settings (its Workspace Models, internal-only,
   data-sharing level; owners only, audited). ``policy(workspace_id)`` is the one
@@ -71,7 +71,6 @@ from .call_context import (
     UNKNOWN_FEATURE,
     ai_call_context,
     default_ai_feature,
-    in_ai_call_context,
 )
 from .document_ai import DocumentAiConfig, document_ai_config
 from .document_ai_api import admin_router as document_ai_admin_router
@@ -190,7 +189,6 @@ __all__ = [
     "default_ai_feature",
     "document_ai_config",
     "fake_adapter_factory",
-    "in_ai_call_context",
     "on_workspace_created",
     "router",
     "workspace_document_sharing",

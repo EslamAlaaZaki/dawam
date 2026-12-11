@@ -3,22 +3,26 @@
 Every method authorizes through the workspaces module's policy first. A conversation is
 private to the member who started it unless they share it with the Workspace's members,
 who may then read it (never post to it). In an archived Workspace the chat is read-only.
-``send_message`` checks everything and stores the member's message *before* it returns, so
-a refusal is an ordinary HTTP error; what it returns is the stream of events of the run.
+``send_message`` checks everything, stores the member's message and starts the run in the
+app's ``AnswerRunner`` before it returns, so a refusal is an ordinary HTTP error and the answer
+never depends on an open page; ``stream`` replays and follows its events (``live``).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Literal
 
+import redis
 import sqlalchemy as sa
+from anyio import CancelScope, to_thread
 from sqlalchemy.orm import Session, aliased
 
 from dawam.modules.auth import User
@@ -34,7 +38,7 @@ from dawam.modules.llm import (
     TextDelta,
     ToolCall,
     WorkspaceAiService,
-    in_ai_call_context,
+    ai_call_context,
 )
 from dawam.modules.warehouse import (
     DwSuggestionService,
@@ -60,6 +64,7 @@ from .internal.agent import (
     Text,
     ToolCallRecord,
     ToolFinished,
+    ToolStarted,
     Verify,
     run_agent,
 )
@@ -91,9 +96,10 @@ from .internal.prompt import (
 from .internal.routing import is_simple_question
 from .internal.structured import strip_cards
 from .internal.supervisor import DELEGATE, SUPERVISOR_PROMPT, SpecialistAsked, Supervisor
-from .internal.tools import ToolRegistry
+from .internal.tools import ASSISTANT_JOB, ToolRegistry
 from .kpi_auto_link import KpiAutoLinkJobs
 from .kpi_suggestions import KpiSuggestionJobs
+from .live import AnswerRunner, Event, LiveEvents
 from .mapping_drafts import MappingDraftJobs
 from .tables import (
     ERROR_MAX_LENGTH,
@@ -155,9 +161,10 @@ STOP_POLL_SECONDS = 1.0
 """How often the stop flag is read while text streams."""
 MAX_SAVED_ARGUMENT = 500
 """Characters of a text argument kept on the saved run."""
-STALE_RUN = timedelta(minutes=15)
-"""A run that has shown no end for this long (e.g. the server restarted) no longer blocks
-the conversation."""
+FOLLOW_BLOCK_MS = 2000
+"""How long a stream waits for the next event before it looks at the run's row again."""
+INTERRUPTED = "interrupted"
+INTERRUPTED_MESSAGE = "The answer was interrupted; ask again."
 
 
 @dataclass(frozen=True)
@@ -179,6 +186,8 @@ class Conversation:
     effort: str | None = None
     """The reasoning effort (``low``, ``medium``, ``high``) picked for the last message; none is
     medium."""
+    activity: Literal["answering", "needs_reply"] | None = None
+    """In a list: the assistant is answering in it, or one of its jobs waits for the member."""
 
 
 @dataclass(frozen=True)
@@ -323,7 +332,7 @@ class Completed:
     """The conversation's pick is now that model (an agent answer, not the light model's)."""
 
 
-StreamEvent = Started | Text | Reasoning | ToolFinished | Completed
+StreamEvent = Started | Text | Reasoning | ToolStarted | ToolFinished | Completed
 
 
 @dataclass(frozen=True)
@@ -335,6 +344,20 @@ class _Answerer:
     """A fallback model took over from the one the run was given."""
     moves_pick: bool
     """The conversation's pick becomes that model (an agent model, not the light one)."""
+
+
+@dataclass(frozen=True)
+class _NewRun:
+    """A run just stored, with what answering it needs."""
+
+    started: Started
+    user: User
+    workspace_id: uuid.UUID
+    conversation_id: uuid.UUID
+    history: _History
+    model_id: uuid.UUID | None
+    effort: str
+    light: Any
 
 
 def _not_found() -> ApiError:
@@ -400,6 +423,103 @@ def _log_fall_back(what: str, run_id: uuid.UUID) -> Callable[[str, LlmError, str
     return listener
 
 
+def _run_data(view: RunView) -> dict[str, Any]:
+    return json.loads(json.dumps(dataclasses.asdict(view), default=str))
+
+
+def encoded(event: StreamEvent, run_id: uuid.UUID) -> Event:
+    """An answer's event as the stream sends it: its name and data, with the run's id."""
+    run = {"run_id": str(run_id)}
+    if isinstance(event, Started):
+        return "started", {**run, "message_id": str(event.message_id)}
+    if isinstance(event, Text):
+        return "text", {**run, "text": event.text}
+    if isinstance(event, Reasoning):
+        return "reasoning", {**run, "text": event.text}
+    if isinstance(event, ToolStarted):
+        arguments = redact_json(_shortened(event.arguments))
+        return "step", {**run, "name": event.name, "arguments": arguments}
+    if isinstance(event, ToolFinished):
+        call = event.call
+        return "tool", {
+            **run,
+            "name": call.name,
+            "arguments": redact_json(call.arguments),
+            "status": call.status,
+            "duration_ms": call.duration_ms,
+            "result": call.result,
+            "flagged": list(call.flagged),
+        }
+    return "done", {
+        **run,
+        "run": _run_data(event.run),
+        "message_id": str(event.message_id) if event.message_id else None,
+        "model": event.model,
+        "model_id": str(event.model_id) if event.model_id else None,
+        "fell_back": event.fell_back,
+        "pick_moved": event.pick_moved,
+    }
+
+
+def close_lost_runs(
+    engine: sa.Engine,
+    live: LiveEvents,
+    clock: Clock,
+    conversation_ids: Collection[uuid.UUID] | None = None,
+) -> None:
+    """Close each ``running`` run (of ``conversation_ids``, else every one) whose heartbeat is
+    gone, its process having died: ``failed`` with ``interrupted`` (``cancelled`` when Stop was
+    asked for), keeping the text it had streamed. Safe to run from several processes at once:
+    a run is closed once."""
+    query = sa.select(RunRecord.id, RunRecord.conversation_id).where(RunRecord.status == "running")
+    if conversation_ids is not None:
+        if not conversation_ids:
+            return
+        query = query.where(RunRecord.conversation_id.in_(list(conversation_ids)))
+    with Session(engine) as db:
+        running = list(db.execute(query))
+    if not running:
+        return
+    alive = live.alive([run_id for run_id, _ in running])
+    for run_id, conversation_id in running:
+        if run_id in alive:
+            continue
+        text = live.text_so_far(conversation_id, run_id)
+        now = clock()
+        with Session(engine) as db, db.begin():
+            conversation = db.scalars(
+                sa.select(ConversationRecord)
+                .where(ConversationRecord.id == conversation_id)
+                .with_for_update()
+            ).one()
+            run = db.scalars(
+                sa.select(RunRecord).where(RunRecord.id == run_id).with_for_update()
+            ).one()
+            if run.status != "running":  # another process closed it first
+                continue
+            if text.strip():
+                answer = MessageRecord(
+                    id=uuid.uuid4(),
+                    conversation_id=conversation_id,
+                    position=AssistantService._next_position(db, conversation_id),
+                    role="assistant",
+                    content=redact_text(text),
+                    created_at=now,
+                )
+                db.add(answer)
+                db.flush()
+                run.answer_message_id = answer.id
+                conversation.updated_at = now
+            run.finished_at = now
+            if run.cancel_requested:  # it was being stopped: no failure to retry
+                run.status = "cancelled"
+                continue
+            run.status = "failed"
+            run.error_code = INTERRUPTED
+            run.error_message = INTERRUPTED_MESSAGE
+        logger.warning("assistant run interrupted", extra={"run_id": str(run_id)})
+
+
 class AssistantService:
     def __init__(
         self,
@@ -415,8 +535,14 @@ class AssistantService:
         job_supervisor: bool = False,
         users: Callable[[uuid.UUID], User | None] = lambda _: None,
         timer: Callable[[], float] = time.monotonic,
+        live: LiveEvents | None = None,
+        runner: AnswerRunner | None = None,
     ) -> None:
+        """``live`` and ``runner`` are the app's: without them (the worker) nothing can be
+        asked in a chat."""
         self._job_supervisor = job_supervisor
+        self._live = live
+        self._runner = runner
         self._engine = engine
         self._workspaces = workspaces
         self._roles = roles
@@ -527,7 +653,7 @@ class AssistantService:
 
     def list_conversations(self, user: User, workspace_id: uuid.UUID) -> list[Conversation]:
         """The member's own conversations and those shared with the Workspace, newest
-        first (any member; archived Workspaces too)."""
+        first, each with its ``activity`` (any member; archived Workspaces too)."""
         scope = self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         query = (
             sa.select(ConversationRecord)
@@ -543,7 +669,32 @@ class AssistantService:
             .limit(LIST_LIMIT)
         )
         with Session(self._engine) as db:
-            return [self._view(user, scope, r) for r in db.scalars(query)]
+            records = list(db.scalars(query))
+        ids = [r.id for r in records]
+        self._close_lost(ids)
+        with Session(self._engine) as db:
+            answering = set(
+                db.scalars(
+                    sa.select(RunRecord.conversation_id).where(
+                        RunRecord.conversation_id.in_(ids), RunRecord.status == "running"
+                    )
+                )
+            )
+        waiting = {
+            str(job.params.get("conversation_id"))
+            for job in self._tools.services.jobs.paused(workspace_id, ASSISTANT_JOB)
+        }
+        return [
+            replace(
+                self._view(user, scope, r),
+                activity="answering"
+                if r.id in answering
+                else "needs_reply"
+                if str(r.id) in waiting
+                else None,
+            )
+            for r in records
+        ]
 
     def search_conversations(
         self, user: User, workspace_id: uuid.UUID, query: str
@@ -643,6 +794,7 @@ class AssistantService:
         """A conversation with its messages and the runs that answered them: the member's
         own, or one shared with the Workspace. 404 for somebody else's private one."""
         scope = self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        self._close_lost([conversation_id])
         with Session(self._engine) as db:
             record = self._load(db, user, workspace_id, conversation_id)
             messages = list(
@@ -718,12 +870,21 @@ class AssistantService:
     ) -> None:
         """Delete a conversation, by the member who started it: it is kept, marked deleted,
         and nobody reaches it any more. 403 ``not_your_conversation`` for a shared one
-        somebody else started, 409 ``workspace_archived``. The runs' stored tool results (row
-        values) are removed for good."""
+        somebody else started, 409 ``workspace_archived``. A running answer is stopped first (its
+        runner then ends quietly). The runs' stored tool results (row values) are removed for
+        good."""
         self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
+        now = self._clock()
         with Session(self._engine) as db, db.begin():
-            record = self._load(db, user, workspace_id, conversation_id, access="starter")
-            record.deleted_at = self._clock()
+            record = self._load(
+                db, user, workspace_id, conversation_id, access="starter", lock=True
+            )
+            record.deleted_at = now
+            db.execute(
+                sa.update(RunRecord)
+                .where(RunRecord.conversation_id == conversation_id, RunRecord.status == "running")
+                .values(status="cancelled", cancel_requested=True, finished_at=now)
+            )
             db.execute(
                 sa.delete(RunToolResultRecord).where(
                     RunToolResultRecord.run_id.in_(
@@ -731,6 +892,8 @@ class AssistantService:
                     )
                 )
             )
+        if self._live is not None:
+            self._live.forget(conversation_id)
 
     # -- asking ----------------------------------------------------------------------
 
@@ -744,17 +907,18 @@ class AssistantService:
         model_id: uuid.UUID | None = None,
         effort: str | None = None,
         file_ids: Sequence[uuid.UUID] = (),
-    ) -> Iterator[StreamEvent]:
-        """Store the member's message and return the events of the run answering it.
-        ``model_id`` picks the model for this message (one of the Workspace's agent models, else
-        422 ``model_not_allowed``); without it the conversation's last
-        pick is used, else the Workspace's agent model. ``effort`` (``low``, ``medium``,
-        ``high``; else 422 ``invalid_effort``) is the reasoning effort of the run, kept as the
-        conversation's last pick; a model that does not reason ignores it. ``file_ids`` are
-        Workspace files the member @mentions (duplicates count once): they go with this
-        message, in full or as references (``internal.mentions``). 404 for a file not in the
-        Workspace, 422 ``file_has_no_text``, 422 ``too_many_files`` over ``MAX_MENTIONS``.
-        409 ``workspace_archived``, 409 ``run_in_progress``, 422 ``invalid_message``."""
+    ) -> Started:
+        """Store the member's message and start the run answering it in the background; its
+        events are read with ``stream``. ``model_id`` picks the model for this message (one of
+        the Workspace's agent models, else 422 ``model_not_allowed``); without it the
+        conversation's last pick is used, else the Workspace's agent model. ``effort`` (``low``,
+        ``medium``, ``high``; else 422 ``invalid_effort``) is the reasoning effort of the run,
+        kept as the conversation's last pick; a model that does not reason ignores it.
+        ``file_ids`` are Workspace files the member @mentions (duplicates count once): they go
+        with this message, in full or as references (``internal.mentions``). 404 for a file not
+        in the Workspace, 422 ``file_has_no_text``, 422 ``too_many_files`` over
+        ``MAX_MENTIONS``. 409 ``workspace_archived``, 409 ``run_in_progress``, 422
+        ``invalid_message``."""
         scope = self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
         content = content.strip()
         if not content or len(content) > MESSAGE_MAX_LENGTH:
@@ -775,34 +939,21 @@ class AssistantService:
             self._ai.check_chat_model(workspace_id, model_id)
         mentioned = self._mentioned(user, workspace_id, file_ids)
         self._roles.ensure_within_rate_limit(workspace_id, user.id)
+        self._close_lost([conversation_id])
         now = self._clock()
         with Session(self._engine) as db, db.begin():
             record = self._load(
                 db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
             )
-            busy = db.scalar(
-                sa.select(sa.func.count())
-                .select_from(RunRecord)
-                .where(
-                    RunRecord.conversation_id == conversation_id,
-                    RunRecord.status == "running",
-                    RunRecord.started_at > now - STALE_RUN,
-                )
-            )
-            if busy:
-                raise ApiError(
-                    409,
-                    "run_in_progress",
-                    "The assistant is still answering the last message. Stop it or wait.",
-                )
-            position = self._next_position(db, conversation_id)
+            self._ensure_idle(db, conversation_id)
             message = MessageRecord(
                 id=uuid.uuid4(),
                 conversation_id=conversation_id,
-                position=position,
+                position=self._next_position(db, conversation_id),
                 role="user",
                 sender_user_id=user.id,
                 content=content,
+                page_context=dataclasses.asdict(context) if context else None,
                 created_at=now,
             )
             db.add(message)
@@ -818,56 +969,235 @@ class AssistantService:
                 )
                 for f in mentioned
             )
-            run = RunRecord(
-                id=uuid.uuid4(),
-                conversation_id=conversation_id,
-                user_message_id=message.id,
-                status="running",
-                cancel_requested=False,
-                tool_calls=[],
-                input_tokens=0,
-                output_tokens=0,
-                duration_ms=0,
-                started_at=now,
-            )
-            db.add(run)
             if record.title == DEFAULT_TITLE:
                 record.title = _title_from(content)
-            record.updated_at = now
             if model_id is not None:
                 record.last_model_id = model_id
-            elif record.last_model_id is not None and self._ai.usable_model_id(
-                workspace_id, record.last_model_id
-            ):
-                model_id = record.last_model_id  # else the pick is gone: the default answers
             if effort is not None:
                 record.last_effort = effort
-            else:
-                effort = record.last_effort or DEFAULT_EFFORT
-            light = self._roles.light_gateway(workspace_id=workspace_id, user_id=user.id)
-            db.flush()
-            history = self._history(
-                db,
-                record,
-                compaction=light is not None,
-                current=message.id,
+            run = self._new_run(db, user, workspace_id, record, message, now)
+        self._runner_for().start(run.started.run_id, lambda: self._answer(run, context, mentioned))
+        return run.started
+
+    def retry(self, user: User, workspace_id: uuid.UUID, conversation_id: uuid.UUID) -> Started:
+        """Ask the member's last message again, with its files, page, model and effort, when
+        its answer failed (``interrupted`` included): the failed reply and its run make way
+        for the new run, so the question stays once. 409 ``nothing_to_retry`` otherwise (a
+        stopped or finished answer), 409 ``run_in_progress``, 409 ``workspace_archived``."""
+        scope = self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
+        self._roles.ensure_within_rate_limit(workspace_id, user.id)
+        self._close_lost([conversation_id])
+        # Everything that can fail is read first, so a refusal leaves the failed answer as it is.
+        with Session(self._engine) as db:
+            self._load(db, user, workspace_id, conversation_id, access="post", scope=scope)
+            failed = self._failed_run(db, conversation_id)
+            files = list(
+                db.scalars(
+                    sa.select(MessageFileRecord.file_id).where(
+                        MessageFileRecord.message_id == failed.user_message_id
+                    )
+                )
             )
-            started = Started(run.id, message.id)
-        return in_ai_call_context(
-            "assistant",
-            self._stream(
-                user,
-                workspace_id,
-                conversation_id,
-                started,
-                history,
-                context,
-                model_id,
-                light,
-                effort,
-                mentioned,
-            ),
+        mentioned = (
+            self._files.mentioned(user, workspace_id, files, skip_unavailable=True) if files else []
         )
+        now = self._clock()
+        with Session(self._engine) as db, db.begin():
+            record = self._load(
+                db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
+            )
+            self._ensure_idle(db, conversation_id)
+            last = self._failed_run(db, conversation_id)
+            if last.id != failed.id:  # another tab retried it meanwhile
+                raise ApiError(409, "run_in_progress", "This answer is already being asked again.")
+            message = db.get(MessageRecord, last.user_message_id)
+            assert message is not None
+            answer_id = last.answer_message_id
+            db.delete(last)  # its stored results and ratings go with it
+            db.flush()
+            if answer_id is not None:
+                db.execute(sa.delete(MessageRecord).where(MessageRecord.id == answer_id))
+            context = PageContext(**message.page_context) if message.page_context else None
+            run = self._new_run(db, user, workspace_id, record, message, now)
+        self._runner_for().start(run.started.run_id, lambda: self._answer(run, context, mentioned))
+        return run.started
+
+    def stream(
+        self, user: User, workspace_id: uuid.UUID, conversation_id: uuid.UUID
+    ) -> AsyncIterator[Event]:
+        """The events of the conversation's current (or last) run: every one so far, then each
+        as it comes, up to ``done``. Once its events have expired, only its ``done``, from what
+        was saved. Any member who can read the conversation; 404 otherwise. The events are
+        read asynchronously: an open stream waiting for the next one holds no thread."""
+        self._workspaces.authorize(user, Action.VIEW_WORKSPACE, workspace_id)
+        with Session(self._engine) as db:
+            self._load(db, user, workspace_id, conversation_id)
+        self._close_lost([conversation_id])
+        with Session(self._engine) as db:
+            run = self._latest_run(db, conversation_id)
+            latest = (run.id, run.status) if run is not None else None
+        return self._follow(conversation_id, latest)
+
+    async def _follow(
+        self, conversation_id: uuid.UUID, latest: tuple[uuid.UUID, str] | None
+    ) -> AsyncIterator[Event]:
+        if latest is None:
+            return
+        run_uuid, status = latest
+        run_id = str(run_uuid)
+        reader = self._live_events().reader()
+        try:
+            events, last = await reader.replay(conversation_id)
+            if status != "running" and not any(d.get("run_id") == run_id for _, d in events):
+                yield await to_thread.run_sync(self._saved_done, run_uuid)  # events expired
+                return
+            while True:
+                for name, data in events:
+                    if data.get("run_id") != run_id:
+                        continue
+                    yield name, data
+                    if name == "done":
+                        return
+                events, last = await reader.follow(conversation_id, last, FOLLOW_BLOCK_MS)
+                if not events:  # quiet: the run may have ended without a `done` (lost, deleted)
+                    status = await to_thread.run_sync(self._status_after_sweep, run_uuid)
+                    if status != "running":
+                        if status is not None:
+                            yield await to_thread.run_sync(self._saved_done, run_uuid)
+                        return
+        finally:
+            with CancelScope(shield=True):  # a client that left cannot cut the close short
+                await reader.close()
+
+    def _status_after_sweep(self, run_id: uuid.UUID) -> str | None:
+        """The run's status once lost runs of its conversation are closed; ``None`` when it is
+        gone."""
+        with Session(self._engine) as db:
+            conversation_id = db.scalar(
+                sa.select(RunRecord.conversation_id).where(RunRecord.id == run_id)
+            )
+        if conversation_id is None:
+            return None
+        self._close_lost([conversation_id])
+        with Session(self._engine) as db:
+            return db.scalar(sa.select(RunRecord.status).where(RunRecord.id == run_id))
+
+    def _saved_done(self, run_id: uuid.UUID) -> Event:
+        """A finished run's ``done``, from what was saved."""
+        with Session(self._engine) as db:
+            run = db.get(RunRecord, run_id)
+            assert run is not None
+            answer = db.get(MessageRecord, run.answer_message_id) if run.answer_message_id else None
+            view = _run_view(run)
+        model_id = answer.model_id if answer else None
+        name = self._ai.model_names({model_id}).get(model_id) if model_id else None
+        completed = Completed(
+            view,
+            answer.id if answer else None,
+            name,
+            model_id,
+            answer.fell_back if answer else False,
+        )
+        return encoded(completed, run_id)
+
+    def _new_run(
+        self,
+        db: Session,
+        user: User,
+        workspace_id: uuid.UUID,
+        record: ConversationRecord,
+        message: MessageRecord,
+        now: datetime,
+    ) -> _NewRun:
+        """Store a ``running`` run answering ``message``, its heartbeat started first, with the
+        conversation's model and effort picks."""
+        run = RunRecord(
+            id=uuid.uuid4(),
+            conversation_id=record.id,
+            user_message_id=message.id,
+            status="running",
+            cancel_requested=False,
+            tool_calls=[],
+            input_tokens=0,
+            output_tokens=0,
+            duration_ms=0,
+            started_at=now,
+        )
+        self._live_events().begin(record.id, run.id)
+        db.add(run)
+        record.updated_at = now
+        model_id = None
+        if record.last_model_id is not None and self._ai.usable_model_id(
+            workspace_id, record.last_model_id
+        ):
+            model_id = record.last_model_id  # else the pick is gone: the default answers
+        light = self._roles.light_gateway(workspace_id=workspace_id, user_id=user.id)
+        db.flush()
+        history = self._history(db, record, compaction=light is not None, current=message.id)
+        return _NewRun(
+            Started(run.id, message.id),
+            user,
+            workspace_id,
+            record.id,
+            history,
+            model_id,
+            record.last_effort or DEFAULT_EFFORT,
+            light,
+        )
+
+    @staticmethod
+    def _latest_run(db: Session, conversation_id: uuid.UUID) -> RunRecord | None:
+        """The run answering the conversation's latest member message that has one."""
+        return db.scalars(
+            sa.select(RunRecord)
+            .join(MessageRecord, MessageRecord.id == RunRecord.user_message_id)
+            .where(RunRecord.conversation_id == conversation_id)
+            .order_by(MessageRecord.position.desc())
+            .limit(1)
+        ).first()
+
+    @classmethod
+    def _failed_run(cls, db: Session, conversation_id: uuid.UUID) -> RunRecord:
+        """The conversation's latest run when it failed; 409 ``nothing_to_retry`` otherwise."""
+        last = cls._latest_run(db, conversation_id)
+        if last is None or last.status != "failed":
+            raise ApiError(
+                409, "nothing_to_retry", "Only an answer that failed can be asked again."
+            )
+        return last
+
+    @staticmethod
+    def _ensure_idle(db: Session, conversation_id: uuid.UUID) -> None:
+        busy = db.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunRecord)
+            .where(RunRecord.conversation_id == conversation_id, RunRecord.status == "running")
+        )
+        if busy:
+            raise ApiError(
+                409,
+                "run_in_progress",
+                "The assistant is still answering the last message. Stop it or wait.",
+            )
+
+    def _live_events(self) -> LiveEvents:
+        if self._live is None:  # pragma: no cover - only the worker builds one without
+            raise RuntimeError("The assistant's live events are not set up in this process.")
+        return self._live
+
+    def _runner_for(self) -> AnswerRunner:
+        if self._runner is None:  # pragma: no cover - only the worker builds one without
+            raise RuntimeError("The assistant's answer runner is not set up in this process.")
+        return self._runner
+
+    def _close_lost(self, conversation_ids: Collection[uuid.UUID]) -> None:
+        """Close the conversations' lost runs; with Redis down, skip it (reads keep working)."""
+        if self._live is None:
+            return
+        try:
+            close_lost_runs(self._engine, self._live, self._clock, conversation_ids)
+        except redis.RedisError:
+            logger.warning("assistant lost-run check skipped: Redis is unreachable", exc_info=True)
 
     def _mentioned(
         self, user: User, workspace_id: uuid.UUID, file_ids: Sequence[uuid.UUID]
@@ -1299,24 +1629,34 @@ class AssistantService:
 
     # -- the run ---------------------------------------------------------------------
 
-    def _stream(
-        self,
-        user: User,
-        workspace_id: uuid.UUID,
-        conversation_id: uuid.UUID,
-        started: Started,
-        history: _History,
-        context: PageContext | None,
-        model_id: uuid.UUID | None = None,
-        light: Any = None,
-        effort: str | None = None,
-        mentioned: Sequence[MentionedFile] = (),
-    ) -> Iterator[StreamEvent]:
+    def _answer(
+        self, new: _NewRun, context: PageContext | None, mentioned: Sequence[MentionedFile]
+    ) -> None:
+        """Run the agent loop for a stored run, in the app's ``AnswerRunner``, publishing each
+        event; the answer is saved before ``done`` is published. A run closed meanwhile (its
+        conversation deleted, or taken for lost) ends quietly."""
+        live = self._live_events()
+        user, workspace_id, conversation_id = new.user, new.workspace_id, new.conversation_id
+        started, history, light, model_id, effort = (
+            new.started,
+            new.history,
+            new.light,
+            new.model_id,
+            new.effort,
+        )
+
+        def emit(event: StreamEvent) -> None:
+            try:
+                live.publish(conversation_id, *encoded(event, started.run_id))
+            except redis.RedisError:  # the answer is still saved; only the live view misses it
+                logger.warning(
+                    "assistant event not published", extra={"run_id": str(started.run_id)}
+                )
+
         began = self._timer()
         text: list[str] = []
         calls: list[ToolCallRecord] = []
         retrieved: list[ToolCallRecord] = []
-        saved = False
         gateway: Any = None
         on_light = False
 
@@ -1328,8 +1668,8 @@ class AssistantService:
             fell_back = bool(gateway.fell_back)
             return _Answerer(gateway.model_id, fell_back, fell_back and not on_light)
 
-        try:
-            yield started
+        emit(started)
+        with ai_call_context("assistant"):
             try:
                 if model_id is None and _routes_to_light(light, history):
                     gateway, on_light = light, True
@@ -1367,7 +1707,7 @@ class AssistantService:
                     messages, found = _with_passages(messages, tools, inspect)
                     if found is not None:
                         retrieved.append(found)
-                        yield ToolFinished(found)
+                        emit(ToolFinished(found))
                 if mentioned or history.mentions:
                     messages = self._attach_mentions(
                         user,
@@ -1407,7 +1747,8 @@ class AssistantService:
                         text.append(event.text)
                     elif isinstance(event, ToolFinished):
                         calls.append(event.call)
-                    yield event
+                    if isinstance(event, Text | Reasoning | ToolStarted | ToolFinished):
+                        emit(event)
                 else:  # pragma: no cover - run_agent always ends with Finished
                     finished = Finished("completed", "".join(text), calls, 0, 0)
             except ApiError as exc:  # no model assigned, internal-only refusal
@@ -1426,7 +1767,9 @@ class AssistantService:
             completed = self._finish(
                 user, workspace_id, started, finished, self._timer() - began, answered_by()
             )
-            saved = True
+            if completed is None:  # closed meanwhile: nothing more to say
+                live.finish(conversation_id, started.run_id)
+                return
             if light is not None and finished.status == "completed" and finished.text:
                 first = history.messages[0] if len(history.messages) == 1 else None
                 if first is not None and history.summary is None:
@@ -1434,13 +1777,8 @@ class AssistantService:
                         self._retitle(conversation_id, first.content or "", finished.text, light)
                     except Exception:  # the answer is saved: a title is never worth the stream
                         logger.exception("conversation title failed")
-            yield completed
-        finally:
-            if not saved:  # the browser went away mid-answer
-                gone = Finished("cancelled", "".join(text), calls, 0, 0)
-                self._finish(
-                    user, workspace_id, started, gone, self._timer() - began, answered_by()
-                )
+        emit(completed)
+        live.finish(conversation_id, started.run_id)
 
     def _retitle(self, conversation_id: uuid.UUID, question: str, answer: str, light: Any) -> None:
         """Replace the title taken from the first message with one the light model writes,
@@ -1478,7 +1816,9 @@ class AssistantService:
         finished: Finished,
         seconds: float,
         answerer: _Answerer | None = None,
-    ) -> Completed:
+    ) -> Completed | None:
+        """Save the run's outcome and answer; ``None`` when the run was closed meanwhile (its
+        conversation deleted, or taken for lost), which keeps that outcome."""
         if finished.status == "completed" and not finished.text.strip():
             # Never a silent success: a completed run always has an answer message.
             finished = replace(
@@ -1492,15 +1832,20 @@ class AssistantService:
         now = self._clock()
         duration_ms = round(seconds * 1000)
         with Session(self._engine) as db, db.begin():
-            run = db.get(RunRecord, started.run_id)
-            assert run is not None
+            # The conversation first, then the run: the order delete_conversation locks them in.
+            conversation = db.scalars(
+                sa.select(ConversationRecord)
+                .join(RunRecord, RunRecord.conversation_id == ConversationRecord.id)
+                .where(RunRecord.id == started.run_id)
+                .with_for_update(of=ConversationRecord)
+            ).one()
+            run = db.scalars(
+                sa.select(RunRecord).where(RunRecord.id == started.run_id).with_for_update()
+            ).one()
+            if run.status != "running":
+                return None
             answer_id = None
             if finished.text:
-                conversation = db.scalars(
-                    sa.select(ConversationRecord)
-                    .where(ConversationRecord.id == run.conversation_id)
-                    .with_for_update()
-                ).one()
                 answer_id = uuid.uuid4()
                 db.add(
                     MessageRecord(

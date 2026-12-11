@@ -31,6 +31,7 @@ from tests.authz.matrix import (
     dw_column_id,
     dw_table_id,
     ensure_data_warehouse,
+    failed_conversation_id,
     file_suggestion_id,
     kpi_id,
     linked_file_id,
@@ -863,6 +864,20 @@ ROWS: list[Row] = [
         "shared conversation)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         json=lambda roles: {"content": "Which tables hold customer data?"},
+    ),
+    Row(
+        "POST",
+        "/api/v1/workspaces/{workspace_id}/assistant/conversations/{conversation_id}/retry",
+        "Ask the assistant questions (ask a failed answer again where you may post: the "
+        "starter, or an Owner or Editor in a shared conversation)",
+        workspace(admin=False, owner=True, editor=True, viewer=False),
+        path_params={"conversation_id": failed_conversation_id},
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/assistant/conversations/{conversation_id}/stream",
+        "See conversations other members shared with the Workspace (follow its answer)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
     ),
     Row(
         "POST",

@@ -430,6 +430,14 @@ TOO_SMALL_MESSAGE = (
 
 
 @dataclass(frozen=True)
+class ToolStarted:
+    """A tool call is about to run: what the member's live step line shows."""
+
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class ToolFinished:
     call: ToolCallRecord
 
@@ -461,7 +469,7 @@ class Compacted:
     turns: int
 
 
-AgentEvent = Text | Reasoning | ToolFinished | Asked | Compacted | Finished
+AgentEvent = Text | Reasoning | ToolStarted | ToolFinished | Asked | Compacted | Finished
 
 
 CHECKPOINT_VERSION = 1
@@ -995,6 +1003,8 @@ def run_agent(
                                 break
                             batch.append(c)
                     if len(batch) > 1:
+                        for read in batch:
+                            yield ToolStarted(read.name, read.arguments)
                         done = _run_reads(tools, batch, timer)
                         executed += len(batch)
                         for read, (outcome, duration) in zip(batch, done, strict=True):
@@ -1038,6 +1048,7 @@ def run_agent(
                         member_answer = None
                     else:
                         member_answer = None  # an approved call: the answer is used up
+                        yield ToolStarted(call.name, call.arguments)
                         started = timer()
                         with tracing().tool_call(call.name, call.arguments) as span:
                             if searching and call.name == FIND_TOOLS.name:

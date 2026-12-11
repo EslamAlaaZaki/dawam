@@ -914,6 +914,32 @@ def conversation_id(roles: RoleClients) -> uuid.UUID:
     return uuid.UUID(created.json()["id"])
 
 
+def failed_conversation_id(roles: RoleClients) -> uuid.UUID:
+    """A conversation like ``conversation_id`` whose last answer failed, so it may be retried,
+    written straight into the tables (no model is called)."""
+    cid = conversation_id(roles)
+    question = uuid.uuid4()
+    now = datetime.now(UTC)
+    with roles.app.state.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO assistant_messages (id, conversation_id, position, role, "
+                "sender_user_id, content, created_at) VALUES (:id, :c, 1, 'user', :u, 'x', :now)"
+            ),
+            {"id": question, "c": cid, "u": roles.user("owner").id, "now": now},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO assistant_runs (id, conversation_id, user_message_id, status, "
+                "cancel_requested, tool_calls, input_tokens, output_tokens, duration_ms, "
+                "error_code, started_at, finished_at) VALUES (:id, :c, :q, 'failed', false, "
+                "'[]', 0, 0, 0, 'internal_error', :now, :now)"
+            ),
+            {"id": uuid.uuid4(), "c": cid, "q": question, "now": now},
+        )
+    return cid
+
+
 def run_id(roles: RoleClients) -> uuid.UUID:
     """A finished run with an answer in the conversation ``conversation_id`` just made (it
     resolves first, being earlier in the path), written straight into the tables (no

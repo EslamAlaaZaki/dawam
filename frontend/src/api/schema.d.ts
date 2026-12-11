@@ -5094,7 +5094,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Conversation
-         * @description Delete a conversation you started; it is gone for every member (soft delete). 403
+         * @description Delete a conversation you started; it is gone for every member (soft delete), and an
+         *     answer it is running is stopped. 403
          *     `not_your_conversation` for a shared conversation somebody else started, 409
          *     `workspace_archived`.
          */
@@ -5120,15 +5121,57 @@ export interface paths {
         put?: never;
         /**
          * Send Message
-         * @description Ask the assistant and stream its answer. Refusals before the stream starts are
-         *     ordinary errors (409 `workspace_archived`, 409 `run_in_progress`, 403
-         *     `read_only_conversation` for a Viewer in a shared conversation, 404 for somebody
-         *     else's private one, 422 `invalid_message`; for `file_ids`, 404 for a file not in the
-         *     Workspace, 422 `file_has_no_text` or `too_many_files`). The run uses the sender's permissions;
-         *     a model that cannot answer (provider
-         *     down, budget spent, no model assigned) ends the stream with `done` carrying the reason.
+         * @description Ask the assistant. The message is saved and the answer starts in the background, so
+         *     closing the page never stops it; read it with `streamAssistantAnswer`. Refusals: 409
+         *     `workspace_archived`, 409 `run_in_progress`, 403 `read_only_conversation` for a Viewer in
+         *     a shared conversation, 404 for somebody else's private one, 422 `invalid_message`; for
+         *     `file_ids`, 404 for a file not in the Workspace, 422 `file_has_no_text` or
+         *     `too_many_files`. The run uses the sender's permissions.
          */
         post: operations["sendAssistantMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/assistant/conversations/{conversation_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Answer
+         * @description Ask the last message again, with the same files, page, model and effort, when its
+         *     answer failed or was interrupted; the failed reply is replaced. 409 `nothing_to_retry`
+         *     otherwise (after Stop, or a finished answer), 409 `run_in_progress`.
+         */
+        post: operations["retryAssistantAnswer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/assistant/conversations/{conversation_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Answer
+         * @description Follow the conversation's answer live; closing it leaves the answer running (any
+         *     member who can read the conversation; 404 otherwise).
+         */
+        get: operations["streamAssistantAnswer"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5146,7 +5189,8 @@ export interface paths {
         put?: never;
         /**
          * Stop Response
-         * @description Stop the conversation's running response; what was written so far is kept.
+         * @description Stop the conversation's running answer, from any page or tab; what was written so far
+         *     is kept and the run ends `cancelled`.
          */
         post: operations["stopAssistantResponse"];
         delete?: never;
@@ -6926,6 +6970,11 @@ export interface components {
              * @description The reasoning effort picked for the last message, used again until another is picked; none is medium. Only a reasoning model uses it.
              */
             effort: ("low" | "medium" | "high") | null;
+            /**
+             * Activity
+             * @description In the list only: `answering` (the assistant is answering in it), `needs_reply` (one of its assistant jobs waits for an answer) or none.
+             */
+            activity?: ("answering" | "needs_reply") | null;
         };
         /** ConversationSearchHit */
         ConversationSearchHit: {
@@ -11760,7 +11809,7 @@ export interface components {
             id: string;
             /**
              * Status
-             * @description `running`, `completed`, `tool_limit` (the cap was reached), `cancelled` or `failed`.
+             * @description `running`, `completed`, `tool_limit` (the cap was reached), `cancelled` (stopped, or its conversation deleted) or `failed` (`error_code` `interrupted`: lost with its server process).
              */
             status: string;
             /** Tool Calls */
@@ -12131,6 +12180,21 @@ export interface components {
              * @enum {string}
              */
             delivery: "sent" | "link_for_admin" | "not_sent";
+        };
+        /** SentOut */
+        SentOut: {
+            /**
+             * Run Id
+             * Format: uuid
+             * @description The run answering the message.
+             */
+            run_id: string;
+            /**
+             * Message Id
+             * Format: uuid
+             * @description The member's message.
+             */
+            message_id: string;
         };
         /** SetKpiLinksRequest */
         SetKpiLinksRequest: {
@@ -26861,7 +26925,89 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A Server-Sent Events stream: `started` (run and message ids), `text` (an answer fragment), `reasoning` (a piece of the model's thinking, only for a model set to show it; never saved), `tool` (a finished tool call: name, arguments, status, duration), then one `done` with the run (status, tools, tokens, duration and, when the run could not finish, `error_code` and `error_message`), the model that answered (`model`, `model_id`), `fell_back` (a fallback model answered) and `pick_moved` (the conversation's pick is now that model). */
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    retryAssistantAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    streamAssistantAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A Server-Sent Events stream of the conversation's current answer: every event so far, then each as it comes. `started` (run and message ids), `text` (an answer fragment), `reasoning` (a piece of the model's thinking, only for a model set to show it; never saved), `step` (a tool call starting: `name`, `arguments`), `tool` (a finished tool call: name, arguments, status, duration), then one `done` with the run (status, tools, tokens, duration and, when it could not finish, `error_code` and `error_message`), the model that answered (`model`, `model_id`), `fell_back` and `pick_moved` (the conversation's pick is now that model). Every event carries `run_id`. With nothing running, only the last run's `done`, from what was saved; with no run, nothing. */
             200: {
                 headers: {
                     [name: string]: unknown;

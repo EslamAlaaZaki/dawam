@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "c4e8a2f6d913"
+  "c2e8f4a6b593"
  ],
  "modules": [
   {
@@ -1431,6 +1431,21 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "fell_back",
      "app_default": "False",
      "description": "On an answer: ``model_id`` is a fallback model that took over because the model the run\nwas given failed.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "page_context",
+     "type": "jsonb",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "page_context",
+     "app_default": null,
+     "description": "On a member's message: the page it was sent from (``type``, ``id``, ``label``), so a\nretry asks again from the same page.",
      "pk": false,
      "fk": []
     }

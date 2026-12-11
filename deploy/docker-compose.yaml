@@ -1,5 +1,5 @@
 # DAWAM with every component in one file, over plain HTTP (HTTPS disabled):
-#   edge, web, app, worker, db        DAWAM itself
+#   edge, web, app, worker, db, redis DAWAM itself
 #   ollama + ollama-pull              local LLM server, with its models pulled on first start
 #   mailpit                           SMTP server that catches every email (web UI :8025)
 #   searxng                           web search for the assistant (http://searxng:8080)
@@ -30,10 +30,13 @@ x-dawam: &dawam
     DAWAM_FORWARDED_ALLOW_IPS: 172.30.126.10
     # HTTPS disabled: never send Strict-Transport-Security.
     DAWAM_HSTS_MAX_AGE_SECONDS: "0"
+    DAWAM_REDIS_URL: redis://redis:6379/0
   volumes:
     - file-data:/var/lib/dawam/files
   depends_on:
     db:
+      condition: service_healthy
+    redis:
       condition: service_healthy
   restart: unless-stopped
 
@@ -111,6 +114,17 @@ services:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # The Assistant's live answer events and run heartbeats (ADR 0015); answers are saved in db.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 20

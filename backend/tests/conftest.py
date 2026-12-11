@@ -1,7 +1,8 @@
 """S1 test harness.
 
-Tests drive the HTTP API through a test client against a real PostgreSQL 16 started
-with Testcontainers (once per test session). Fixtures:
+Tests drive the HTTP API through a test client against a real PostgreSQL 16 and a real
+Redis (the Assistant's live answer events), started with Testcontainers once per test
+session. Fixtures:
 
 - ``anonymous_client``: a test client with no session.
 - ``signed_in_client``: a test client signed in as ``signed_in_user`` (a regular
@@ -37,6 +38,7 @@ import sqlalchemy as sa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from dawam.app import Services, create_app
 from dawam.modules.auth import AuthService, SystemRole
@@ -60,6 +62,7 @@ from tests.sample_source.sqlserver import (  # noqa: F401  (fixtures; the contai
 )
 
 POSTGRES_IMAGE = "pgvector/pgvector:pg16"
+REDIS_IMAGE = "redis:7-alpine"
 POSTGRES_COMMAND = "postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
 """The test database is thrown away, so it skips flushing to disk: where disk flushes are
 slow (Docker Desktop), the TRUNCATE after every test is then about 15x faster."""
@@ -108,6 +111,13 @@ def database_url(postgres: PostgresContainer) -> str:
     return postgres.get_connection_url()
 
 
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    with RedisContainer(REDIS_IMAGE) as container:
+        host = container.get_container_host_ip()
+        yield f"redis://{host}:{container.get_exposed_port(container.port)}/0"
+
+
 @pytest.fixture
 def fresh_database_url(database_url: str) -> Iterator[str]:
     """An empty database in the test PostgreSQL server, dropped afterwards."""
@@ -124,9 +134,10 @@ def fresh_database_url(database_url: str) -> Iterator[str]:
 
 
 @pytest.fixture
-def settings(database_url: str, tmp_path: Path) -> Settings:
+def settings(database_url: str, redis_url: str, tmp_path: Path) -> Settings:
     return Settings(
         database_url=database_url,
+        redis_url=redis_url,
         storage_path=str(tmp_path / "files"),
         encryption_key=TEST_ENCRYPTION_KEY,  # type: ignore[arg-type]
         document_parser="basic",  # the Docling engine is never loaded in the default run
