@@ -97,11 +97,11 @@ class DdlService:
             db.flush()
             records = list(
                 db.scalars(
-                    sa.select(DdlFileRecord).where(DdlFileRecord.data_warehouse_id == warehouse.id)
+                    sa.select(DdlFileRecord)
+                    .where(DdlFileRecord.data_warehouse_id == warehouse.id)
+                    .execution_options(populate_existing=True)
                 )
             )
-            for record in records:
-                db.refresh(record)
         order = run_order([r.state for r in records], [str(r.table_id) for r in records])
         return warehouse.target_platform, [records[i] for i in order], warehouse
 

@@ -91,13 +91,16 @@ def _before_commit(session: Session) -> None:
     session.info.pop(_TOUCHED, None)
 
 
-def _on_rollback(session: Session) -> None:
-    session.info.pop(_TOUCHED, None)
+def _on_rollback(session: Session, previous: Any) -> None:
+    """Forget the hints only when the whole transaction rolls back: a savepoint's rollback
+    keeps what the session applied before it."""
+    if not previous.nested:
+        session.info.pop(_TOUCHED, None)
 
 
 sa.event.listen(Session, "after_flush", _on_flush)
 sa.event.listen(Session, "before_commit", _before_commit)
-sa.event.listen(Session, "after_soft_rollback", lambda session, _previous: _on_rollback(session))
+sa.event.listen(Session, "after_soft_rollback", _on_rollback)
 
 
 # --- the model, as DDL tables ----------------------------------------------------------

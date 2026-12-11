@@ -9,11 +9,14 @@ import uuid
 import zipfile
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
 
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.warehouse import DDL_RESET_JOB, TARGET_PLATFORMS
 from dawam.modules.warehouse.ddl import DdlColumn, DdlTable, ident, index_name, translate_type
 from dawam.modules.warehouse.model_service import NEUTRAL_TYPES
+from dawam.modules.warehouse.tables import DdlFileRecord, DwColumnRecord
 from tests.roles import RoleClients
 from tests.warehouse.test_core_mart_model import base, column, dimension, fact
 from tests.warehouse.test_ddl_files import DATES, SCHEMAS, Warehouse, section
@@ -309,3 +312,26 @@ def test_one_reset_runs_at_a_time(modelled: RoleClients):
 
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "ddl_reset_running"
+
+
+def test_a_savepoint_rollback_keeps_the_earlier_changes_for_the_ddl_files(
+    modelled: RoleClients,
+):
+    sales = modelled.tables["sales"]  # type: ignore[attr-defined]
+    text_of(modelled, "core/fact_sales.sql")
+    with Session(modelled.app.state.engine) as db, db.begin():
+        column = db.scalars(
+            sa.select(DwColumnRecord).where(
+                DwColumnRecord.table_id == uuid.UUID(sales["id"]),
+                DwColumnRecord.name == "customer_key",
+            )
+        ).one()
+        column.name = "client_key"
+        db.flush()
+        savepoint = db.begin_nested()
+        savepoint.rollback()
+
+    with Session(modelled.app.state.engine) as db:
+        record = db.get(DdlFileRecord, uuid.UUID(sales["id"]))
+        assert record is not None
+        assert "RENAME COLUMN customer_key TO client_key" in record.content

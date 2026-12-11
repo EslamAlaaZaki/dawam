@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 
 from dawam.modules.llm import Reply
 from tests.assistant import test_chat
-from tests.assistant.test_source_tools import payload, use
+from tests.assistant.test_source_tools import use
 from tests.files.test_files import error_code
 from tests.files.test_markdown_pdf import needs_pdf_engine
 from tests.kpis import test_kpi_links
