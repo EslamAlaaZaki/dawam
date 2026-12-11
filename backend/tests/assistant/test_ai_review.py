@@ -557,6 +557,7 @@ def test_the_job_log_shows_what_the_ai_submitted(roles: RoleClients, model, ware
     assert "fields ['KPIs', 'area_scores', 'findings'], findings 1" in line
     assert '"KPIs": {"score": 55' in line and '"core": {"score": 70' in line
     assert "jane.doe@example.com" not in line
+    assert "AI final message: Reviewed." in job["log"]
     [saved] = listed(roles)["items"]
     assert set(saved["area_scores"]) == {"core"}  # saved as sent: nothing is asked again
 

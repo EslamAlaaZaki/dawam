@@ -440,6 +440,8 @@ class AiReviewJobs:
                     ctx.progress(min(95, calls * 100 // cap))
                 elif isinstance(event, Finished):
                     finished = event
+                    if event.text.strip():
+                        ctx.log(_final_line(event.text))
                     break
         except ApiError as exc:  # a spent budget, an external model in an internal Workspace
             finished = Finished("failed", "", [], 0, 0, exc.code, exc.message)
@@ -531,6 +533,11 @@ def _submitted_line(arguments: dict[str, Any]) -> str:
     return f"AI submitted (fields {sorted(arguments)}, findings {count}): {text}"[
         :SUBMITTED_LINE_MAX
     ]
+
+
+def _final_line(text: str) -> str:
+    """The job log's record of the AI's closing message, on one line and redacted."""
+    return f"AI final message: {redact_text(' '.join(text.split()))}"[:SUBMITTED_LINE_MAX]
 
 
 def _closed(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
