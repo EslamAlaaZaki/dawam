@@ -51,6 +51,12 @@ function entry(overrides: Partial<AuditEntry>): AuditEntry {
 
 const ENTRIES: AuditEntry[] = [
   entry({
+    action: "accept",
+    via: "user",
+    entity_type: "catalog_suggestion",
+    object_name: "crm.customers",
+  }),
+  entry({
     action: "start",
     via: "ai",
     entity_type: "job",
@@ -214,6 +220,16 @@ describe("the Audit page", () => {
     expect(
       screen.getByRole("row", { name: "Edited KPI: Net revenue" }),
     ).toHaveTextContent("formula text");
+  });
+
+  it("tags accepting or rejecting an AI suggestion as AI", async () => {
+    renderApp(backend("owner"), FOLDER);
+
+    const accepted = await screen.findByRole("row", {
+      name: "Accepted AI suggestion: crm.customers",
+    });
+    expect(accepted).toHaveTextContent("AI");
+    expect(accepted).not.toHaveTextContent("By hand");
   });
 
   it("filters by change type, person and dates, and clears them", async () => {

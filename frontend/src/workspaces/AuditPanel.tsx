@@ -317,16 +317,16 @@ export function AuditPanel({ workspace }: { workspace: Workspace }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead scope="col" className="w-3/25">
+                  <TableHead scope="col" className="w-1/8">
                     When
                   </TableHead>
-                  <TableHead scope="col" className="w-3/20">
+                  <TableHead scope="col" className="w-1/6">
                     Who
                   </TableHead>
-                  <TableHead scope="col" className="w-21/100">
+                  <TableHead scope="col" className="w-1/5">
                     Action
                   </TableHead>
-                  <TableHead scope="col" className="w-11/50">
+                  <TableHead scope="col" className="w-1/5">
                     Object
                   </TableHead>
                   <TableHead scope="col" className="w-3/10">
@@ -358,7 +358,9 @@ export function AuditPanel({ workspace }: { workspace: Workspace }) {
 }
 
 function AuditRow({ entry }: { entry: AuditEntry }) {
-  const [how, howVariant] = HOW[entry.via];
+  // Accepting or rejecting an AI suggestion is the AI's change, whatever its stored via.
+  const suggestion = entry.action === "accept" || entry.action === "reject";
+  const [how, howVariant] = suggestion ? HOW.ai : HOW[entry.via];
   const notes = whoNotes(entry);
   const changes = fields(entry);
   const whole = entry.action === "add" || entry.action === "delete";
