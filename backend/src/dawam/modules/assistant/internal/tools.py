@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
 from dawam.modules.activity import ActivityService
+from dawam.modules.audit import acting_via
 from dawam.modules.auth import User
 from dawam.modules.collaboration import CommentService
 from dawam.modules.files import DocumentSearchService, FileService, Passage, PassageFilters
@@ -4690,7 +4691,8 @@ class BoundTools:
             )
             return ToolOutcome(f"Invalid arguments for `{name}`: {problems}", "error")
         try:
-            result = tool.run(self._ctx, args)
+            with acting_via("ai"):  # what a tool does, the assistant did for the member
+                result = tool.run(self._ctx, args)
             if isinstance(result, Reported):
                 return ToolOutcome(_json(result.content), "ok", result.saved)
             return ToolOutcome(_json(result), "ok")

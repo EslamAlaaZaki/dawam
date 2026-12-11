@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from dawam.modules.audit import AuditService
 from tests.roles import RoleClients
 from tests.warehouse.test_column_mappings import base
 from tests.warehouse.test_score_api import (
@@ -50,11 +51,10 @@ def test_an_owner_disables_a_check_with_a_reason_and_it_leaves_the_score(warehou
     assert (listed["check_code"], listed["severity"]) == (NO_DIMENSION, "error")
     assert listed["reason"] == "Dimensions come in the next release"
     assert listed["title"]
-    entries = warehouse.client("viewer").get(
-        f"/api/v1/workspaces/{warehouse.workspace_id}/audit",
-        params={"entity_type": "score_check", "limit": 10},
+    entries = AuditService(warehouse.app.state.engine).list(
+        warehouse.workspace_id, entity_type="score_check", entity_id=NO_DIMENSION
     )
-    assert [e["entity_id"] for e in entries.json()["items"]] == [NO_DIMENSION]
+    assert [e.entity_id for e in entries] == [NO_DIMENSION]
 
 
 def test_enabling_a_check_again_restores_the_failure(warehouse: RoleClients):

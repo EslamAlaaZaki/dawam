@@ -45,7 +45,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
-from . import removals
+from . import audit_names, removals
 from .applied import AppliedChanges, AppliedHook, ProposedItem
 from .ddl import index_name
 from .downstream import Downstream
@@ -482,6 +482,11 @@ class DwSuggestionService:
                     actor_id=user.id,
                     entity_type=applied.entity_type,
                     entity_id=applied.entity_id,
+                    action="accept",
+                    object_name=audit_names.object_name(db, applied.entity_type, applied.entity_id)
+                    or audit_names.suggested_name(
+                        warehouse, row.layer, row.table_name, row.column_name
+                    ),
                     old=applied.old,
                     new=applied.new,
                     at=at,
@@ -566,6 +571,23 @@ class DwSuggestionService:
                     DwSuggestionRecord.id.in_([uuid.UUID(g) for g in gone])
                 )
             )
+            now = self._clock()
+            for rejected in (r for r in rows if str(r.id) in gone):
+                record_audit(
+                    db,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    entity_type=rejected.object_type,
+                    entity_id=rejected.object_id or rejected.table_id,
+                    action="reject",
+                    object_name=audit_names.suggested_name(
+                        warehouse, rejected.layer, rejected.table_name, rejected.column_name
+                    ),
+                    old=audit_names.plain_values(rejected.base_values),
+                    new=audit_names.plain_values(rejected.payload),
+                    at=now,
+                    via="ai",
+                )
             return [r.id for r in rows if str(r.id) in gone]
 
     def _row(

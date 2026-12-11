@@ -120,6 +120,8 @@ def release_system_kpis(
             actor_id=actor_id,
             entity_type="kpi",
             entity_id=record.id,
+            action="edit" if new is not None else "delete",
+            object_name=record.name,
             old=old,
             new=new,
             at=at,

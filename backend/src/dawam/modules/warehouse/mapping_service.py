@@ -32,6 +32,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from . import audit_names
 from .downstream import Downstream, StructuralChange
 from .lineage_graph import reachable_edge_ids
 from .lineage_sql import (
@@ -437,6 +438,8 @@ class MappingService:
                     actor_id=user.id,
                     entity_type="column_mapping",
                     entity_id=record.id,
+                    action="edit",
+                    object_name=audit_names.column_name(db, column),
                     old=None if before is None else {f: before[f] for f in changed},
                     new={
                         "dw_column_id": str(column.id),
@@ -512,6 +515,8 @@ class MappingService:
                     actor_id=user.id,
                     entity_type="table_mapping",
                     entity_id=mapping.id,
+                    action="edit",
+                    object_name=audit_names.table_name(db, table),
                     old={f: before[f] for f in changed},
                     new={f: after[f] for f in changed},
                     at=now,
@@ -733,6 +738,8 @@ class MappingService:
             actor_id=user.id,
             entity_type="mapping_branch",
             entity_id=branch.id,
+            action={"created": "add", "deleted": "delete"}.get(verb, "edit"),
+            object_name=f"{audit_names.table_name(db, table)} / {branch.name}",
             old=old,
             new=new,
             at=now,

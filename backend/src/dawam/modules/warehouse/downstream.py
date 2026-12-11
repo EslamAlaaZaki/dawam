@@ -47,6 +47,7 @@ from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.platform.errors import ApiError
 
+from . import audit_names
 from .lineage_sql import BRANCH_PARTS, Renames, branch_reads, rename_in_branch, rename_in_expression
 from .schema_reader import SchemaColumn, describe_columns
 from .tables import (
@@ -1049,6 +1050,8 @@ def _apply_column(
         actor_id=user.id,
         entity_type="dw_column",
         entity_id=column.id,
+        action="edit",
+        object_name=audit_names.column_name(db, column),
         old=old,
         new=new,
         at=at,
@@ -1134,6 +1137,8 @@ def _apply_mapping(
         actor_id=user.id,
         entity_type="column_mapping",
         entity_id=record.id,
+        action="edit",
+        object_name=audit_names.column_name(db, record.dw_column_id),
         old={f: old[f] for f in changed},
         new={f: new[f] for f in changed},
         at=at,
@@ -1168,6 +1173,8 @@ def _apply_branch(
             actor_id=user.id,
             entity_type="mapping_branch",
             entity_id=item.values["branch_id"],
+            action="delete",
+            object_name=f"{audit_names.table_name(db, table)} / {old['name']}",
             old=old,
             new=None,
             at=at,
@@ -1206,6 +1213,8 @@ def _apply_branch(
         actor_id=user.id,
         entity_type="mapping_branch",
         entity_id=branch.id,
+        action="edit",
+        object_name=audit_names.branch_name(db, branch),
         old={p: old[p] for p in changed},
         new={p: fields[p] for p in changed},
         at=at,

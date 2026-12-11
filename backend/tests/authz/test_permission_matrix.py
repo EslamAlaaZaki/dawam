@@ -20,6 +20,7 @@ from dawam.modules.mail import MailService
 from dawam.modules.sources import SourceSystemService
 from dawam.modules.workspaces import WorkspaceService
 from tests.authz.matrix import (
+    NOT_FOUND,
     Row,
     admin_only,
     agent_model,
@@ -307,6 +308,14 @@ def _stand_in_pair(roles: RoleClients) -> dict[str, str]:
     columns = roles.client("owner").get(f"{system}/schema").json()["tables"][0]["columns"]
     ids = {c["name"]: c["id"] for c in columns}
     return {"from_column_id": ids["national_id"], "to_column_id": ids["id"]}
+
+
+OWNERS_ONLY_HIDDEN = {
+    **workspace(admin=False, owner=True, editor=False, viewer=False),
+    "editor": NOT_FOUND,
+    "viewer": NOT_FOUND,
+}
+"""An owners-only page that answers 404 to the other members too (the audit log)."""
 
 
 ROWS: list[Row] = [
@@ -708,9 +717,14 @@ ROWS: list[Row] = [
     Row(
         "GET",
         "/api/v1/workspaces/{workspace_id}/audit",
-        "Open Workspace content (audit trail, story 127; Connection host and user are "
-        "filtered out for non-owners)",
-        workspace(admin=False, owner=True, editor=True, viewer=True),
+        "View the audit log (owners only; others never learn it is there)",
+        OWNERS_ONLY_HIDDEN,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/audit/actors",
+        "View the audit log (owners only; others never learn it is there)",
+        OWNERS_ONLY_HIDDEN,
     ),
     Row(
         "PATCH",

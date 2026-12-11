@@ -63,6 +63,7 @@ from .catalog_ai import (
     validate,
 )
 from .enhancement_service import write_enhancements
+from .internal.audit_names import column_name, table_name
 from .internal.connector import ConnectionParams, Connector
 from .internal.pii import id_chunks, protected_column_ids
 from .pii_ai_service import PiiDocumentSearch
@@ -393,6 +394,11 @@ class CatalogSuggestionService:
                     actor_id=user.id,
                     entity_type="catalog_suggestion",
                     entity_id=record.id,
+                    # An accept is listed by the change it applied (``write_enhancements``).
+                    action="reject" if status == "rejected" else None,
+                    object_name=column_name(db, record.src_column_id)
+                    if record.src_column_id is not None
+                    else table_name(db, record.src_table_id),
                     old={"status": "pending"},
                     new={"status": status}
                     | ({"edited_value": record.edited_value} if record.edited_value else {}),
@@ -450,6 +456,7 @@ class CatalogSuggestionService:
             at=now,
             via="user" if person else "ai",
             keep=suggestion.id,
+            action="accept",
         )
         if changed and not person:
             target.ai_fields = [*(target.ai_fields or []), suggestion.field]

@@ -828,20 +828,21 @@ class DocumentSearchService:
         caller checked the right to change the file). The job is dropped if the file has
         been replaced by then: the newer bytes have their own job."""
         with Session(self._engine) as db:
-            key = db.scalar(
-                sa.select(WorkspaceFileRecord.storage_key).where(
+            found = db.execute(
+                sa.select(WorkspaceFileRecord.storage_key, WorkspaceFileRecord.path).where(
                     WorkspaceFileRecord.id == file_id,
                     WorkspaceFileRecord.workspace_id == workspace_id,
                 )
-            )
-        if key is None:
+            ).first()
+        if found is None:
             return
+        key, path = found
         try:
             self._jobs.submit(
                 workspace_id,
                 INDEX_JOB,
                 {"workspace_id": str(workspace_id), "file_id": str(file_id), "key": key},
-                title="Index document",
+                title=f"Index document: {path}",
                 created_by=None,  # a per-file status shows the outcome; no notification per file
             )
         except Exception as exc:  # the upload stands; the file must not wait for a job

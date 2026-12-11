@@ -600,6 +600,8 @@ class DocumentAiService:
                 actor_id=user.id,
                 entity_type=AUDIT_ENTITY,
                 entity_id=workspace_id,
+                action=None,
+                object_name=None,
                 old={k: old.get(k) for k in changed},
                 new={k: checked.get(k) for k in changed},
                 at=now,

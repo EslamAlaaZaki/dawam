@@ -19,6 +19,7 @@ from dawam.modules.sources.internal.renames import (
     schema_matches,
     table_matches,
 )
+from tests.audit.trail import listed as audit_listed
 from tests.roles import RoleClients
 from tests.sources import test_extraction
 from tests.sources.test_extraction import add_system, connect, extract, latest, snapshots
@@ -116,6 +117,13 @@ def test_rejecting_a_candidate_leaves_the_removal_and_the_addition(
     assert "customer_no" in [c["name"] for c in table_of(roles, system, "orders")["columns"]]
     again = confirm(roles, system, candidate)
     assert again.status_code == 409 and again.json()["error"]["code"] == "rename_conflict"
+    [entry] = audit_listed(roles, action="reject")
+    assert (entry["entity_type"], entry["actor_name"], entry["new"]) == (
+        "source_column",
+        "Editor",
+        {"rename": "rejected"},
+    )
+    assert entry["object_name"].endswith(".orders.cust_no → public.orders.customer_no")
 
 
 def test_a_renamed_table_is_proposed_and_keeps_its_columns(roles: RoleClients, scratch_source):

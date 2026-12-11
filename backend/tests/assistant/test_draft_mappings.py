@@ -29,6 +29,7 @@ from tests.assistant.test_generate_dw import (
 )
 from tests.assistant.test_generate_dw import staged as staged  # a fixture
 from tests.assistant.test_jobs import model as model
+from tests.audit.trail import listed
 
 CUSTOMER = "core.dim_customer"
 
@@ -472,6 +473,10 @@ def test_a_table_rule_needs_its_branches_and_a_reject_cascades(staged, model, fa
 
     assert set(reject(staged, rows[1]["id"])) == {rows[1]["id"], rule["id"]}
     assert [r["branch_name"] for r in suggested(staged)] == ["Shop"]
+    rejected = listed(staged, action="reject")
+    assert len(rejected) == 2  # the branch and the rule that needed it
+    assert {(e["entity_type"], e["via"]) for e in rejected} == {("mapping_suggestion", "ai")}
+    assert any(e["object_name"].endswith(" / Web") for e in rejected)
 
 
 def test_an_accepted_table_rule_applies(staged, model, fake_llm):

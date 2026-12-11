@@ -71,7 +71,7 @@ Every module has `__init__.py` and `service.py`; the rest exist only when needed
    `dawam.modules.activity.record_activity(db, ...)` in its own transaction, and the
    `workspaces` router serves the feed (`GET /workspaces/{id}/activity`), authorizing
    through its policy before calling `ActivityService.list`. `audit` (the audit trail of
-   critical entities, `record_audit(db, ...)`) imports nothing from other modules and is
+   critical entities, `record_audit(db, ...)`) imports only `auth` and is
    used the same way.
    `jobs` imports `auth`, `notifications` and `workspaces`, so `workspaces` cannot call
    it when a Workspace is archived (archiving cancels its jobs): it calls the kernel port

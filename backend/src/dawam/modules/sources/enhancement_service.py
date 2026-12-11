@@ -24,6 +24,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .internal import audit_names
 from .tables import (
     CATALOG_FIELDS,
     CLASSIFICATIONS,
@@ -303,12 +304,14 @@ def write_enhancements(
     at: datetime,
     via: str = "user",
     keep: uuid.UUID | None = None,
+    action: str = "edit",
 ) -> list[str]:
     """Validate and set ``changes`` on the locked ``record``; when a value changes, bump its
     version, audit the change (``via``) and record it in the activity feed. The fields that
     changed. No version check: the caller decides whether the record may change. Pending
     catalog suggestions the change makes moot expire (``expire_pending_suggestions``), but
-    ``keep``, the suggestion being accepted."""
+    ``keep``, the suggestion being accepted. ``action`` is the audit entry's kind of change
+    (``accept`` when it applies a catalog suggestion)."""
     fields = TABLE_FIELDS if entity_type == "source_table" else COLUMN_FIELDS
     before = _snapshot(record, fields)
     set_fields(record, entity_type, changes)
@@ -325,6 +328,8 @@ def write_enhancements(
         actor_id=actor_id,
         entity_type=entity_type,
         entity_id=record.id,
+        action=action,
+        object_name=audit_names.object_name(db, record),
         old={f: before[f] for f in changed},
         new={f: after[f] for f in changed},
         at=at,

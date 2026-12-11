@@ -35,6 +35,7 @@ from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
 from tests.assistant.test_chat import ask, conversation, tool
 from tests.assistant.test_jobs import model as model  # a fixture
+from tests.audit.trail import listed
 from tests.llm.test_roles_budgets import BASE as LLM
 from tests.roles import RoleClients
 from tests.warehouse.test_staging_generation import add_system, seed
@@ -484,6 +485,10 @@ def test_rejecting_a_suggestion_rejects_those_that_need_it(staged, model, fake_l
     assert set(removed) == {dim["id"], fact["id"]}
     assert [r["id"] for r in suggested(staged)] == [date["id"]]
     assert "core.dim_customer" not in tables(staged)  # nothing remembered, nothing applied
+    rejected = listed(staged, action="reject")
+    assert len(rejected) == 2  # one entry per suggestion
+    assert {(e["actor_name"], e["via"]) for e in rejected} == {("Editor", "ai")}
+    assert "core.dim_customer" in {e["object_name"] for e in rejected}
 
 
 def test_a_viewer_cannot_accept_or_reject(staged, model, fake_llm):

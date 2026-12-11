@@ -49,7 +49,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
-from . import score_trigger
+from . import audit_names, score_trigger
 from .downstream import Downstream, DownstreamItem, StructuralChange, type_label
 from .lineage_sql import Renames, rename_in_expression
 from .model_service import column_removed, editing_rules, table_removed
@@ -874,9 +874,23 @@ class SourceChangesService:
             records = self._load(db, warehouse.id, change_ids, lock=True)
             now = self._clock()
             plan = _Plan(db, warehouse, [r for r in records if r.kind == "renamed"], systems)
+            plan.action = None
             plan.fix_load_sql(user, workspace_id, now)
+            staging = warehouse.layer_physical_schemas.get("staging") or "staging"
             for record in records:
                 record.status = "rejected"
+                record_audit(
+                    db,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    entity_type="staging_source_change",
+                    entity_id=record.id,
+                    action="reject",
+                    object_name=f"{staging}.{record.object_label}",
+                    old=None,
+                    new={"change": record.kind.replace("_", " ")},
+                    at=now,
+                )
             score_trigger.touch(db, "warehouse", warehouse.id)
             return len(records)
 
@@ -1212,6 +1226,9 @@ class _Plan:
     ) -> None:
         self.db = db
         self.warehouse = warehouse
+        self.action: str | None = "accept"
+        """The audit entries' kind of change: what accepting rows changes is listed as
+        accepted; the load SQL a reject fixes is not listed."""
         self.platform: TargetPlatform = warehouse.target_platform  # type: ignore[assignment]
         self.records = list(records)
         self.systems = systems
@@ -1488,6 +1505,8 @@ class _Plan:
             actor_id=user.id,
             entity_type="dw_table",
             entity_id=table.id,
+            action=self.action,
+            object_name=audit_names.table_name(self.db, table),
             old=old,
             new=dict(fields),
             at=now,
@@ -1536,6 +1555,8 @@ class _Plan:
             actor_id=user.id,
             entity_type="dw_column",
             entity_id=column.id,
+            action=self.action,
+            object_name=audit_names.column_name(self.db, column),
             old=old,
             new=dict(fields),
             at=now,
@@ -1589,6 +1610,8 @@ class _Plan:
             actor_id=user.id,
             entity_type="column_mapping",
             entity_id=mapping.id,
+            action=self.action,
+            object_name=audit_names.column_name(self.db, mapping.dw_column_id),
             old=old,
             new={"sql_expression": sql},
             at=now,
@@ -1660,6 +1683,8 @@ class _Plan:
             actor_id=user.id,
             entity_type="dw_column",
             entity_id=column_id,
+            action=self.action,
+            object_name=audit_names.column_name(self.db, column_id),
             old=None,
             new={"name": name.name, "data_type": rows.columns[0]["data_type"]},
             at=now,
@@ -1738,6 +1763,8 @@ class _Plan:
                 actor_id=user.id,
                 entity_type="dw_table",
                 entity_id=table["id"],
+                action=self.action,
+                object_name=audit_names.table_name(self.db, table["id"]),
                 old=None,
                 new={"name": table["name"], "layer": "staging"},
                 at=now,

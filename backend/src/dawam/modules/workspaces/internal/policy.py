@@ -145,6 +145,9 @@ class Action(StrEnum):
     """Upload a file or document to a Source System's file area (owners and editors;
     spec §4.3 "Upload, edit, delete Workspace files", story 64). Listing and downloading
     files need only ``VIEW_WORKSPACE``."""
+    VIEW_AUDIT = "audit.view"
+    """Read the Workspace's audit trail: every design change and job started or cancelled
+    (owners only, archived Workspaces too; spec §4.3, §6.10)."""
     VIEW_CONNECTION = "connection.view"
     """See a Source System's Connection, including its host and user but never its
     password (owners only, archived Workspaces too; spec §4.3)."""
@@ -256,6 +259,7 @@ _RULES: dict[Action, _SystemRule | _WorkspaceRule] = {
     Action.MANAGE_SCORE_SETTINGS: _WorkspaceRule(min_role="owner"),
     Action.COMMENT: _WorkspaceRule(min_role="viewer"),
     Action.UPLOAD_FILE: _WorkspaceRule(min_role="editor"),
+    Action.VIEW_AUDIT: _WorkspaceRule(min_role="owner", state="any"),
     Action.VIEW_CONNECTION: _WorkspaceRule(min_role="owner", state="any"),
     Action.MANAGE_CONNECTION: _WorkspaceRule(min_role="owner"),
     Action.MANAGE_SYSTEM_SETTINGS: _SystemRule(admin_only=True),

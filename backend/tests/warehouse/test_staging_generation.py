@@ -452,7 +452,7 @@ def test_two_systems_are_staged_side_by_side(warehouse: RoleClients):
     assert set(staging_tables(warehouse)) == {"stg_crm_dbo_customer", "stg_erp_dbo_customer"}
 
 
-def test_generation_is_audited_once(warehouse: RoleClients):
+def test_generation_writes_one_add_entry_per_staging_table(warehouse: RoleClients):
     system = add_system(warehouse)
     seed(warehouse, system, "dbo", {"a": [("x", "integer")], "b": [("x", "integer")]})
 
@@ -460,10 +460,13 @@ def test_generation_is_audited_once(warehouse: RoleClients):
 
     rows = query(
         warehouse,
-        "select new from audit_entries where entity_type = 'data_warehouse'"
-        " and new::text like '%staging_generated%'",
+        "select action, object_name, actor_name from audit_entries"
+        " where entity_type = 'dw_table' order by object_name",
     )
-    assert len(rows) == 1 and rows[0][0]["staging_generated"]["tables"] == 2
+    assert [tuple(r) for r in rows] == [
+        ("add", "staging.stg_crm_dbo_a", "Editor"),
+        ("add", "staging.stg_crm_dbo_b", "Editor"),
+    ]
 
 
 def test_two_thousand_tables_generate_in_under_thirty_seconds(warehouse: RoleClients):
