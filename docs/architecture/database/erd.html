@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "c2e8f4a6b593"
+  "d3f9a5b7c604"
  ],
  "modules": [
   {
@@ -6150,6 +6150,211 @@ a.tlink:hover { text-decoration: underline; }
    "orm_class": "DwColumnRecord",
    "source": "backend/src/dawam/modules/warehouse/tables.py",
    "description": "A column of a DW Schema table (spec §6.9 ``DwColumn``)."
+  },
+  {
+   "name": "dw_ddl_files",
+   "columns": [
+    {
+     "name": "table_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "table_id",
+     "app_default": null,
+     "description": null,
+     "pk": true,
+     "fk": [
+      {
+       "table": "dw_tables",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "data_warehouse_id",
+     "type": "uuid",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "data_warehouse_id",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": [
+      {
+       "table": "data_warehouses",
+       "column": "id"
+      }
+     ]
+    },
+    {
+     "name": "path",
+     "type": "character varying(300)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "path",
+     "app_default": null,
+     "description": "``\u003clayer>/\u003ctable>.sql``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "lines",
+     "type": "json",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "lines",
+     "app_default": null,
+     "description": "The file's lines, by section, each naming what it is about by id\n(``{\"section\", \"op\", ...}``); rendered with the table's current names.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "state",
+     "type": "json",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "state",
+     "app_default": null,
+     "description": "What DAWAM last knew of the table: names, types, nullability, keys, indexes, comments,\nunknown-row values, date settings, and the names of its deleted columns.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "content",
+     "type": "text",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "content",
+     "app_default": null,
+     "description": "The file's text, rendered from ``lines`` and ``state``.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "updated_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "updated_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "table_id"
+   ],
+   "foreign_keys": [
+    {
+     "name": "fk_dw_ddl_files_data_warehouse_id_data_warehouses",
+     "columns": [
+      "data_warehouse_id"
+     ],
+     "ref_table": "data_warehouses",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    },
+    {
+     "name": "fk_dw_ddl_files_table_id_dw_tables",
+     "columns": [
+      "table_id"
+     ],
+     "ref_table": "dw_tables",
+     "ref_columns": [
+      "id"
+     ],
+     "on_update": "NO ACTION",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "constraints": [
+    {
+     "name": "fk_dw_ddl_files_data_warehouse_id_data_warehouses",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "data_warehouse_id"
+     ],
+     "definition": "FOREIGN KEY (data_warehouse_id) REFERENCES data_warehouses(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "fk_dw_ddl_files_table_id_dw_tables",
+     "kind": "FOREIGN KEY",
+     "columns": [
+      "table_id"
+     ],
+     "definition": "FOREIGN KEY (table_id) REFERENCES dw_tables(id) ON DELETE CASCADE"
+    },
+    {
+     "name": "pk_dw_ddl_files",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "table_id"
+     ],
+     "definition": "PRIMARY KEY (table_id)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "ix_dw_ddl_files_data_warehouse_id",
+     "unique": false,
+     "method": "btree",
+     "columns": [
+      "data_warehouse_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE INDEX ix_dw_ddl_files_data_warehouse_id ON public.dw_ddl_files USING btree (data_warehouse_id)",
+     "backs_constraint": false
+    },
+    {
+     "name": "pk_dw_ddl_files",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "table_id"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_dw_ddl_files ON public.dw_ddl_files USING btree (table_id)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "warehouse",
+   "orm_class": "DdlFileRecord",
+   "source": "backend/src/dawam/modules/warehouse/tables.py",
+   "description": "A DW table's DDL file (spec §6.9, ADR 0016): rerunnable, in the target platform's\ndialect, kept up to date with the model in the same transaction as every change to it.\nGenerated output, not history: a reset rebuilds it from the current design. A table that\nis deleted loses its file."
   },
   {
    "name": "dw_index_columns",
@@ -22772,6 +22977,36 @@ a.tlink:hover { text-decoration: underline; }
     "id"
    ],
    "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_dw_ddl_files_data_warehouse_id_data_warehouses",
+   "from_table": "dw_ddl_files",
+   "from_columns": [
+    "data_warehouse_id"
+   ],
+   "to_table": "data_warehouses",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "N:1",
+   "optional": false,
+   "on_delete": "CASCADE",
+   "on_update": "NO ACTION"
+  },
+  {
+   "name": "fk_dw_ddl_files_table_id_dw_tables",
+   "from_table": "dw_ddl_files",
+   "from_columns": [
+    "table_id"
+   ],
+   "to_table": "dw_tables",
+   "to_columns": [
+    "id"
+   ],
+   "cardinality": "1:1",
    "optional": false,
    "on_delete": "CASCADE",
    "on_update": "NO ACTION"

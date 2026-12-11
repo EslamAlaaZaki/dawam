@@ -2148,7 +2148,7 @@
           "data-warehouse-model"
         ],
         "summary": "Create Generated Table",
-        "description": "Add the built-in date or time dimension (editors and owners): a `generated`, conformed\ntable that needs no mapping. The date dimension's columns follow the Data Warehouse's\ndate-dimension settings (Gregorian attributes, optional Hijri and fiscal ones; the\nweekend flag and range apply to the seed rows). Its seed file is delivered with the DDL\npackage. 409 `name_taken` when it already exists; 404 `not_set_up`.",
+        "description": "Add the built-in date or time dimension (editors and owners): a `generated`, conformed\ntable that needs no mapping. The date dimension's columns follow the Data Warehouse's\ndate-dimension settings (Gregorian attributes, optional Hijri and fiscal ones; the\nweekend flag and range apply to its rows). Its DDL file inserts the rows. 409 `name_taken` when it already exists; 404 `not_set_up`.",
         "operationId": "createGeneratedDwTable",
         "parameters": [
           {
@@ -3775,15 +3775,70 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl": {
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files": {
       "get": {
         "tags": [
           "data-warehouse",
           "data-warehouse"
         ],
-        "summary": "Download Ddl",
-        "description": "The DW Schema's DDL in the target platform's dialect (any member): each Layer's\nphysical schema, its tables, foreign keys and one unknown-member `INSERT` per\ndimension. `layer` limits it to one Layer. 404 before the Data Warehouse is set up.\nTo keep a copy, save it to the file area with `POST .../files/ddl`.",
-        "operationId": "downloadDdl",
+        "summary": "List Ddl Files",
+        "description": "The DDL files in the target platform's dialect (any member): one rerunnable file per\ntable, kept up to date with the model, and `run-all.sql`, every file joined in a safe\norder (Staging, then Core and Mart: dimensions, bridges, facts). 404 before the Data\nWarehouse is set up.",
+        "operationId": "listDdlFiles",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DdlFileList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/files/{path}": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse"
+        ],
+        "summary": "Get Ddl File",
+        "description": "One DDL file as `application/sql` (any member): a table's `<layer>/<table>.sql` or\n`run-all.sql`. 404 for a path that is no file.",
+        "operationId": "getDdlFile",
         "parameters": [
           {
             "name": "workspace_id",
@@ -3796,34 +3851,126 @@
             }
           },
           {
-            "name": "layer",
-            "in": "query",
-            "required": false,
+            "name": "path",
+            "in": "path",
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "staging",
-                    "core",
-                    "mart"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "One Layer's package; omit for the whole Data Warehouse.",
-              "title": "Layer"
-            },
-            "description": "One Layer's package; omit for the whole Data Warehouse."
+              "type": "string",
+              "title": "Path"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "The DDL package.",
+            "description": "The file.",
             "content": {
               "application/sql": {}
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/zip": {
+      "get": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse"
+        ],
+        "summary": "Download Ddl Zip",
+        "description": "Every table's file in its Layer's folder, plus `run-all.sql`, as a zip (any member).",
+        "operationId": "downloadDdlZip",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every DDL file.",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/ddl/reset": {
+      "post": {
+        "tags": [
+          "data-warehouse",
+          "data-warehouse"
+        ],
+        "summary": "Reset Ddl Files",
+        "description": "Rebuild every DDL file from the current design as a background job, shown in Jobs\n(owners only): the files keep only the current `CREATE`, keys, indexes, comments and\nrows, so databases older than now lose their upgrade path. 409 `ddl_reset_running`\nwhile a reset runs.",
+        "operationId": "resetDdlFiles",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DdlResetJob"
+                }
+              }
             }
           },
           "422": {
@@ -13981,83 +14128,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/files/ddl": {
-      "post": {
-        "tags": [
-          "files"
-        ],
-        "summary": "Save Ddl",
-        "description": "Export the DDL package into the Data Warehouse's file area as `ddl-<layer>.sql`\n(or `ddl-data-warehouse.sql` for the whole Data Warehouse), overwriting the previous\none (owners and editors). Generated date and time dimensions are seeded in the package;\ntheir seed files (`seed-<table>.csv` and `seed-<table>.sql`) are saved beside it.\n404 before the Data Warehouse is set up.",
-        "operationId": "saveDdl",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "layer",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "staging",
-                    "core",
-                    "mart"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "One Layer's package; omit for the whole Data Warehouse.",
-              "title": "Layer"
-            },
-            "description": "One Layer's package; omit for the whole Data Warehouse."
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkspaceFile"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/files/mapping-sheet": {
       "post": {
         "tags": [
@@ -20676,6 +20746,7 @@
           "assistant.view_feedback",
           "data_warehouse.change_platform",
           "dw_schema.edit",
+          "ddl.reset",
           "objects.delete",
           "source_system.create",
           "source_system.edit",
@@ -24641,6 +24712,137 @@
           "fields"
         ],
         "title": "DbSchemaChange"
+      },
+      "DdlFileList": {
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "postgresql",
+              "sqlserver",
+              "oracle",
+              "snowflake",
+              "bigquery"
+            ],
+            "title": "Platform"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DdlFileOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "`run-all.sql` first, then each table's file in run order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform",
+          "items"
+        ],
+        "title": "DdlFileList"
+      },
+      "DdlFileOut": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "`<layer>/<table>.sql`, or `run-all.sql`."
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "staging",
+                  "core",
+                  "mart"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer",
+            "description": "Null for `run-all.sql`."
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "description": "The table's name; null for `run-all.sql`."
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step",
+            "description": "Its place in the run order, from 1; null for run-all."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "layer",
+          "table",
+          "step",
+          "updated_at",
+          "line_count"
+        ],
+        "title": "DdlFileOut"
+      },
+      "DdlResetJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at"
+        ],
+        "title": "DdlResetJob"
       },
       "DecidedSuggestions": {
         "properties": {

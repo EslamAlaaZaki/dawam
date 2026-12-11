@@ -254,6 +254,33 @@ class DwIndexColumnRecord(Base):
     )
 
 
+class DdlFileRecord(Base):
+    """A DW table's DDL file (spec §6.9, ADR 0016): rerunnable, in the target platform's
+    dialect, kept up to date with the model in the same transaction as every change to it.
+    Generated output, not history: a reset rebuilds it from the current design. A table that
+    is deleted loses its file."""
+
+    __tablename__ = "dw_ddl_files"
+
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("dw_tables.id", ondelete="CASCADE"), primary_key=True
+    )
+    data_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("data_warehouses.id", ondelete="CASCADE"), index=True
+    )
+    path: Mapped[str] = mapped_column(sa.String(300))
+    """``<layer>/<table>.sql``."""
+    lines: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON)
+    """The file's lines, by section, each naming what it is about by id
+    (``{"section", "op", ...}``); rendered with the table's current names."""
+    state: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
+    """What DAWAM last knew of the table: names, types, nullability, keys, indexes, comments,
+    unknown-row values, date settings, and the names of its deleted columns."""
+    content: Mapped[str] = mapped_column(sa.Text)
+    """The file's text, rendered from ``lines`` and ``state``."""
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
 MAPPING_TYPES = (
     "direct",
     "hashed",

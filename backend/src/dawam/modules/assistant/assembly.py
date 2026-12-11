@@ -30,7 +30,6 @@ from dawam.modules.sources import (
 )
 from dawam.modules.warehouse import (
     DataWarehouseService,
-    DdlService,
     DwSuggestionService,
     EvaluationService,
     GenerationService,
@@ -149,7 +148,6 @@ def build_assistant_service(
                 encryption_key=encryption_key,
                 clock=clock,
             ),
-            ddl=DdlService(warehouses, model),
             mapping_exports=MappingExportService(
                 engine,
                 warehouses,

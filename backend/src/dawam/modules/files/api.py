@@ -20,8 +20,6 @@ from dawam.modules.lineage import InventoryFormatParam, PiiInventoryServiceDep
 from dawam.modules.sources import DataDictionaryServiceDep, SourceSystemService
 from dawam.modules.warehouse import (
     DataWarehouseService,
-    DdlLayer,
-    DdlServiceDep,
     MappingExportServiceDep,
     ScoreExportServiceDep,
     ScoreReportFormatQuery,
@@ -380,28 +378,6 @@ def save_data_dictionary(
     return _out(
         files.save_generated(user, workspace_id, system_id, name=export.name, data=export.data)
     )
-
-
-@router.post("/data-warehouse/files/ddl", operation_id="saveDdl", status_code=201)
-def save_ddl(
-    workspace_id: uuid.UUID,
-    user: CurrentUser,
-    files: FileServiceDep,
-    ddl: DdlServiceDep,
-    layer: DdlLayer = None,
-) -> WorkspaceFile:
-    """Export the DDL package into the Data Warehouse's file area as `ddl-<layer>.sql`
-    (or `ddl-data-warehouse.sql` for the whole Data Warehouse), overwriting the previous
-    one (owners and editors). Generated date and time dimensions are seeded in the package;
-    their seed files (`seed-<table>.csv` and `seed-<table>.sql`) are saved beside it.
-    404 before the Data Warehouse is set up."""
-    package = ddl.export(user, workspace_id, layer=layer)
-    saved = files.save_generated_to_warehouse(
-        user, workspace_id, name=package.name, data=package.data
-    )
-    for seed in ddl.seed_files(user, workspace_id, layer=layer):
-        files.save_generated_to_warehouse(user, workspace_id, name=seed.name, data=seed.data)
-    return _out(saved)
 
 
 @router.post(

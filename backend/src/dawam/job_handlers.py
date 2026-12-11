@@ -65,6 +65,7 @@ from dawam.modules.sources import (
     RelationshipService,
     SnapshotService,
 )
+from dawam.modules.warehouse import DDL_RESET_JOB, DdlService
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
@@ -218,6 +219,9 @@ def _service_handlers(
         ),
         clock=clock,
     )
+    ddl = DdlService(
+        engine, workspaces=WorkspaceService(engine, clock=clock), jobs=runner, clock=clock
+    )
     pii_documents = PiiDocuments(documents, engine, settings, clock)
     pii_ai = PiiAiDetectService(engine, roles=roles, clock=clock, documents=pii_documents)
     relationships = RelationshipService(
@@ -268,6 +272,7 @@ def _service_handlers(
         CATALOG_SUGGEST_JOB: catalog.run,
         INDEX_JOB: documents.run_index,
         REINDEX_JOB: documents.run_reindex,
+        DDL_RESET_JOB: ddl.run_reset,
     }
 
 

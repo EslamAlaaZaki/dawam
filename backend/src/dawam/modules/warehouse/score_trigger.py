@@ -20,6 +20,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from . import ddl_sync
 from .tables import (
     ColumnMappingRecord,
     DataWarehouseRecord,
@@ -130,8 +131,9 @@ def _hint_of(obj: Any) -> Hint | None:
 def touch(session: Session, kind: str, id: uuid.UUID) -> None:
     """Note that the session changed design that belongs to a warehouse (``kind``
     ``warehouse``), a table, a table mapping or a Workspace (``workspace``, its KPIs): for a
-    writer that cannot be seen to flush (a bulk statement)."""
+    writer that cannot be seen to flush (a bulk statement). The DDL files follow it too."""
     session.info.setdefault(_HINTS, set()).add((kind, id))
+    ddl_sync.note(session, kind, id)
 
 
 def _on_flush(session: Session, _context: object) -> None:

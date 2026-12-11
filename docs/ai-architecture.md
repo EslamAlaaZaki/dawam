@@ -305,7 +305,7 @@ Tool(name, description, arguments: type[BaseModel], kind: "read"|"write",
 | `suggest_kpis` | Create suggested KPIs with rationale and `based_on` columns; called without suggestions it returns every KPI of the scope. The data must compute each suggestion (spec §6.13); results in the Suggested tab |
 | `generate_dw_schema` | Chat only: start the DW generation job of a Layer (`DwGenerationJobs.start`); asked for both, it starts Core only |
 | `draft_core_mappings`, `draft_mart_mappings` | Start the mapping draft job of a Layer or a list of its tables (`MappingDraftJobs.start`); `already_running` when a run is going |
-| `generate_file` | Suggest a file (model-written Markdown, or an export: `ddl`, `mapping_sheet`, `data_dictionary`); nothing is saved: it waits in Documents > Suggested (`FileService.suggest`); a newer suggestion for the same name replaces the pending one |
+| `generate_file` | Suggest a file (model-written Markdown, or an export: `mapping_sheet`, `data_dictionary`); nothing is saved: it waits in Documents > Suggested (`FileService.suggest`); a newer suggestion for the same name replaces the pending one |
 | `start_job` | Chat only: hand a large task to a background job |
 
 **Loop and job-only tools:** `find_tools` (chat and jobs when more than 50 tools are allowed, §4.6), `write_plan` / `update_plan` (jobs, §4.5), `ask_member` (jobs: pause and ask, §4.5), `reindex_documents` (jobs; needs the member's approval), `delegate` (supervisor mode only, §9).

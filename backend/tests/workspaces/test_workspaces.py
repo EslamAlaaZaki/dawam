@@ -44,6 +44,7 @@ def test_creating_a_workspace_makes_the_creator_its_owner(signed_in_client: Test
             "connection.view",
             "data_warehouse.change_platform",
             "data_warehouse.set_up",
+            "ddl.reset",
             "dw_schema.edit",
             "file.upload",
             "job.cancel_any",

@@ -22,6 +22,7 @@ parameter (e.g. ``{system_id}``) adds a provider there.
 
 from __future__ import annotations
 
+import re
 import string
 import uuid
 from collections.abc import Callable, Iterable, Mapping
@@ -1100,7 +1101,8 @@ def registered_routes(app: FastAPI) -> set[tuple[str, str]]:
                 "its endpoints; teach registered_routes in tests/authz/matrix.py about it"
             )
         for method in (route.methods or set()) - _IGNORED_METHODS:
-            found.add((method, route.path))
+            # A converter (``{path:path}``) is filled like any other parameter.
+            found.add((method, re.sub(r":\w+}", "}", route.path)))
     return found
 
 

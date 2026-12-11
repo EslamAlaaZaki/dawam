@@ -1,10 +1,8 @@
-"""Generated date and time dimensions (spec §6.9, story 90b): the pure calendar rows, the seed
-files and the endpoints that add the tables and deliver them in the DDL package."""
+"""Generated date and time dimensions (spec §6.9, story 90b): the pure calendar rows and the
+endpoints that add the tables. Their rows in the DDL files are tested in ``test_ddl_files``."""
 
 from __future__ import annotations
 
-import csv
-import io
 from datetime import date
 
 import pytest
@@ -13,13 +11,11 @@ from dawam.modules.warehouse import DateDimension
 from dawam.modules.warehouse.calendar import (
     date_columns,
     date_rows,
-    seed_csv,
     time_columns,
     time_rows,
 )
-from dawam.modules.warehouse.ddl import DdlColumn, DdlTable, SeedData, generate_ddl
 from tests.roles import RoleClients
-from tests.warehouse.test_core_mart_model import base, column, fact, table
+from tests.warehouse.test_core_mart_model import base, column, fact
 
 
 def rows_by_key(settings: DateDimension) -> dict[int, dict]:
@@ -128,68 +124,6 @@ def test_time_dimension_has_one_row_per_minute():
     assert next(c.name for c in time_columns()) == "time_key"
 
 
-# --- seed files -----------------------------------------------------------------------
-
-
-def test_seed_csv_has_a_header_and_iso_values():
-    columns = date_columns(small())
-    text = seed_csv(columns, date_rows(small())[:2])
-    parsed = list(csv.DictReader(io.StringIO(text)))
-    assert parsed[0]["date_key"] == "20240101" and parsed[0]["full_date"] == "2024-01-01"
-    assert parsed[0]["is_weekend"] == "false" and list(parsed[0]) == [c.name for c in columns]
-
-
-def table_with_seed(settings: DateDimension) -> tuple[DdlTable, SeedData]:
-    columns = date_columns(settings)
-    table = DdlTable(
-        id=1,
-        layer="core",
-        name="dim_date",
-        kind="generated",
-        columns=[DdlColumn(c.name, c.data_type, c.is_nullable, c.role, None) for c in columns],
-    )
-    return table, SeedData([c.name for c in columns], date_rows(settings)[:3])
-
-
-@pytest.mark.parametrize(
-    "platform,expected",
-    [
-        ("postgresql", "DATE '2024-01-01'"),
-        ("sqlserver", "'2024-01-01'"),
-        ("oracle", "DATE '2024-01-01'"),
-        ("snowflake", "DATE '2024-01-01'"),
-        ("bigquery", "DATE '2024-01-01'"),
-    ],
-)
-def test_the_package_seeds_generated_tables_per_platform(platform, expected):
-    table, seed = table_with_seed(small())
-    sql = generate_ddl(
-        platform, {"staging": "s", "core": "core", "mart": "m"}, [table], seeds={table.id: seed}
-    )
-    assert "-- Seed data" in sql
-    assert expected in sql
-    assert "20240102" in sql
-    assert sql.index("CREATE TABLE") < sql.index("-- Seed data")
-
-
-def test_oracle_seeds_use_insert_all_and_sqlserver_batches_stay_under_1000_rows():
-    table, _ = table_with_seed(small())
-    seed = SeedData([c.name for c in table.columns], date_rows(small()))
-    schemas = {"staging": "s", "core": "core", "mart": "m"}
-    oracle = generate_ddl("oracle", schemas, [table], seeds={table.id: seed})
-    assert "INSERT ALL" in oracle and "FROM DUAL;" in oracle
-    mssql = generate_ddl("sqlserver", schemas, [table], seeds={table.id: seed})
-    assert mssql.count("INSERT INTO") == 2  # 731 rows in batches of at most 500
-    assert "CAST(" not in mssql
-
-
-def test_booleans_render_per_platform():
-    table, seed = table_with_seed(small(weekend_days=("friday",)))
-    schemas = {"staging": "s", "core": "core", "mart": "m"}
-    assert "FALSE" in generate_ddl("postgresql", schemas, [table], seeds={1: seed})
-    assert "FALSE" not in generate_ddl("sqlserver", schemas, [table], seeds={1: seed})
-
-
 # --- endpoints ------------------------------------------------------------------------
 
 
@@ -203,18 +137,6 @@ def set_up(roles: RoleClients, **date_dimension) -> None:
 
 def add_generated(roles: RoleClients, kind: str, role="editor"):
     return roles.client(role).post(f"{base(roles)}/tables/generated", json={"kind": kind})
-
-
-def files_of(roles: RoleClients) -> dict[str, dict]:
-    listing = roles.client("viewer").get(f"{base(roles)}/files").json()
-    return {f["name"]: f for f in listing["items"]}
-
-
-def download(roles: RoleClients, file: dict) -> str:
-    url = f"/api/v1/workspaces/{roles.workspace_id}/files/{file['id']}/download"
-    response = roles.client("viewer").get(url)
-    assert response.status_code == 200
-    return response.text
 
 
 def test_an_editor_adds_the_date_dimension_from_the_warehouse_settings(roles: RoleClients):
@@ -279,48 +201,3 @@ def test_a_fact_links_to_the_generated_date_dimension(roles: RoleClients):
         references_table_id=dates["id"],
     )
     assert linked["references_table_id"] == dates["id"]
-
-
-def test_the_ddl_package_seeds_the_generated_tables(roles: RoleClients):
-    set_up(roles, start_year=2024, end_year=2024, include_hijri=True)
-    add_generated(roles, "date")
-    add_generated(roles, "time")
-
-    sql = roles.client("viewer").get(f"{base(roles)}/ddl").text
-
-    assert "CREATE TABLE core.dim_date" in sql and "PRIMARY KEY (date_key)" in sql
-    assert "-- Seed data" in sql
-    assert (
-        sql.count("INSERT INTO core.dim_date") == 2
-    )  # the unknown row, then 366 rows in one batch
-    assert "20240229" in sql and "'Ramadan'" in sql
-    assert (
-        sql.count("INSERT INTO core.dim_time") == 4
-    )  # the unknown row, then 1440 rows in batches of 500
-
-
-def test_saving_the_package_also_saves_the_seed_files(roles: RoleClients):
-    set_up(roles, start_year=2024, end_year=2024)
-    add_generated(roles, "date")
-
-    saved = roles.client("editor").post(f"{base(roles)}/files/ddl")
-
-    assert saved.status_code == 201, saved.text
-    files = files_of(roles)
-    assert {"ddl-data-warehouse.sql", "seed-dim_date.csv", "seed-dim_date.sql"} <= set(files)
-    parsed = list(csv.DictReader(io.StringIO(download(roles, files["seed-dim_date.csv"]))))
-    assert len(parsed) == 366 and parsed[0]["date_key"] == "20240101"
-    assert "hijri_year" not in parsed[0]
-    script = download(roles, files["seed-dim_date.sql"])
-    assert script.startswith("-- DAWAM seed data") and "INSERT INTO core.dim_date" in script
-    assert "CREATE TABLE" not in script
-
-
-def test_a_layer_package_seeds_only_that_layers_generated_tables(roles: RoleClients):
-    set_up(roles, start_year=2024, end_year=2024)
-    add_generated(roles, "date")
-    table(roles, layer="mart", name="dim_region", kind="dimension")
-
-    mart = roles.client("viewer").get(f"{base(roles)}/ddl", params={"layer": "mart"}).text
-
-    assert "Seed data" not in mart
