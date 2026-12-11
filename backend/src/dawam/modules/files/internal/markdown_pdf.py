@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from markdown_it import MarkdownIt
-from markdown_it.token import Token
 from markdown_it.rules_core import StateCore
+from markdown_it.token import Token
 
 from dawam.platform.errors import ApiError
 
@@ -92,19 +92,28 @@ th[dir=ltr], td[dir=ltr] { text-align: left; }
 """
 
 _LETTER = re.compile(r"[A-Za-z\u0590-\u08FF]")
+_CLOSING = {"list_item_close", "th_close", "td_close"}
 _DIRECTED = {"paragraph_open", "heading_open", "list_item_open", "th_open", "td_open"}
 
 
 def _direction(inline: Token | None) -> str:
     """``rtl`` when the first strong letter of the inline's text (code spans skipped) is
-    Arabic or Hebrew, else ``ltr``."""
+    Arabic or Hebrew, else ``ltr`` (also for a block with no text)."""
+    if inline is None:
+        return "ltr"
     text = "".join(c.content for c in (inline.children or []) if c.type != "code_inline")
-    first = _LETTER.search(text) if inline is not None else None
+    first = _LETTER.search(text)
     return "rtl" if first is not None and first.group(0) >= "\u0590" else "ltr"
 
 
 def _next_inline(tokens: list[Token], start: int) -> Token | None:
-    return next((t for t in tokens[start:] if t.type == "inline"), None)
+    """The next inline token, not looking past the end of an empty list item or cell."""
+    for token in tokens[start:]:
+        if token.type == "inline":
+            return token
+        if token.type in _CLOSING:
+            return None
+    return None
 
 
 def _set_directions(state: StateCore) -> None:

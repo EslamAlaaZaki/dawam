@@ -66,6 +66,13 @@ def test_an_aligned_arabic_table_still_flips_and_keeps_its_alignment():
     assert '<td style="text-align:right" dir="ltr">text</td>' in html
 
 
+def test_an_empty_list_item_does_not_crash_or_borrow_the_next_items_direction():
+    assert markdown_html("- a\n-").count("<li dir=") == 2
+    html = markdown_html("-\n- بند")
+
+    assert html.index('<li dir="ltr">') < html.index('<li dir="rtl">')
+
+
 def test_a_nested_arabic_list_item_gets_its_own_direction():
     html = markdown_html("- item\n  - بند\n- two")
 
