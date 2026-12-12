@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -72,6 +72,9 @@ class AiEvaluation:
     created_at: datetime
     scoring_version: int | None = None
     """The ``SCORING`` version the scores were computed with; ``None``: the AI chose them."""
+    findings_scored: int = 0
+    """Right after ``store``: the valid findings scored, the stored ones and any past
+    ``MAX_FINDINGS`` (not kept: 0 on a review read back)."""
 
 
 def _not_set_up() -> ApiError:
@@ -343,7 +346,7 @@ class EvaluationService:
             )
             db.add(record)
             db.flush()
-            return _view(record)
+            return replace(_view(record), findings_scored=len(kept))
 
     def list(self, user: User, workspace_id: uuid.UUID, *, limit: int = 10) -> list[AiEvaluation]:
         """The reviews, newest first (any member); 404 before set up."""

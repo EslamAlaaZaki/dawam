@@ -580,10 +580,10 @@ class AiReviewJobs:
             f"Reviewed {reviewed['tables']} of {totals['tables']} tables, "
             f"{reviewed['kpis']} of {totals['kpis']} KPIs."
         )
-        if len(findings) > len(stored.findings):
+        if stored.findings_scored > len(stored.findings):
             ctx.log(
-                f"Stored the first {len(stored.findings)} of {len(findings)} findings, high "
-                "severity first; the score counts them all."
+                f"Stored the first {len(stored.findings)} of {stored.findings_scored} findings, "
+                "high severity first; the score counts them all."
             )
         self._finish(ctx, stored)
 
@@ -661,8 +661,15 @@ class AiReviewJobs:
         review = self._evaluations.review(user, workspace_id)
         platform = review["platform"]
         # Every KPI in the catalog: a Source System's KPIs are computed on the warehouse too.
-        page = self._kpis.list(user, workspace_id, limit=MAX_PAGE_SIZE)
-        links = self._kpis.links_of(user, workspace_id, [k.id for k in page.items])
+        catalog = []
+        cursor: str | None = None
+        while True:  # every page: no KPI is left out
+            page = self._kpis.list(user, workspace_id, limit=MAX_PAGE_SIZE, cursor=cursor)
+            catalog.extend(page.items)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        links = self._kpis.links_of(user, workspace_id, [k.id for k in catalog])
         failed = self._scores.current(user, workspace_id).failed_checks
         previous = self._evaluations.get(user, workspace_id)
         layers: dict[str, list[dict[str, Any]]] = review["layers"]
@@ -688,7 +695,7 @@ class AiReviewJobs:
                     )
             return picked
 
-        truncated = bool(page.next_cursor)
+        truncated = False
         passes: list[Pass] = []
         for layer in LAYERS:
             batches = _chunks(layers[layer], TABLE_BATCH)
@@ -730,7 +737,7 @@ class AiReviewJobs:
                 "not_computable": k.not_computable_reason if k.not_computable else None,
                 **({"cross_system": True} if k.source_system_id is None else {}),
             }
-            for k in page.items
+            for k in catalog
         ]
         batches = _chunks(kpis, KPI_BATCH)
         for i, batch in enumerate(batches, 1):

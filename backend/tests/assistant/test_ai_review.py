@@ -176,6 +176,31 @@ def test_every_table_and_every_kpi_lands_in_exactly_one_batch(
     ]
 
 
+def test_kpis_past_one_page_each_land_in_exactly_one_batch(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(ai_review, "MAX_PAGE_SIZE", 2)
+    monkeypatch.setattr(ai_review, "KPI_BATCH", 2)
+    names = ["K1", "K2", "K3", "K4", "K5"]
+    for name in names:
+        created(roles, name=name)
+    fake_llm.script(*[CLEAN] * 8)  # Core, Mart, KPIs 1/3 to 3/3, the three areas
+
+    job = job_of(roles, run(roles))
+
+    seen = passes(fake_llm)
+    batched = [
+        k["name"]
+        for t, d in seen.items()
+        if t.startswith("KPIs ") and "area" not in t
+        for k in d["kpis"]
+    ]
+    assert sorted(batched) == names
+    assert "Reviewed 2 of 2 tables, 5 of 5 KPIs." in job["log"]
+    [review] = listed(roles)["items"]
+    assert (review["kpis_read"], review["truncated"]) == (5, False)
+
+
 def test_a_pass_that_fails_once_is_tried_again(roles: RoleClients, model, warehouse, fake_llm):
     fake_llm.script(Reply(text="Looks fine."), submitted(finding()), CLEAN, CLEAN, CLEAN)
 
@@ -421,12 +446,16 @@ def test_the_score_counts_findings_past_the_storage_cap(
 ):
     monkeypatch.setattr(evaluation_service, "MAX_FINDINGS", 1)
     fake_llm.script(
-        submitted(finding(title="High", severity="high"), finding(title="Low", severity="low")),
+        submitted(
+            finding(title="High", severity="high"),
+            finding(title="Low", severity="low"),
+            finding(title="Invalid", severity="critical"),
+        ),
         CLEAN,
         CLEAN,
         CLEAN,
         NO_DUPLICATES,
-        filed("Grain and additivity", "Coverage"),
+        filed("Grain and additivity", "Coverage", "Other"),
     )
 
     job = job_of(roles, run(roles))
@@ -461,13 +490,14 @@ def test_a_pass_at_the_tool_cap_can_still_submit(
 
 
 def test_previous_findings_are_re_checked_still_open_kept_the_rest_dropped(
-    roles: RoleClients, model, warehouse, fake_llm
+    roles: RoleClients, model, warehouse, fake_llm, clock
 ):
     first = [finding(title=t, severity="high") for t in ("Kept one", "Fixed one", "Wrong one")]
     fake_llm.script(CLEAN, CLEAN, submitted(*first), CLEAN, NO_DUPLICATES)
     assert run(roles).status_code == 202
     [before] = listed(roles)["items"]
     assert before["score"] < 100
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
     fake_llm.calls.clear()
     verdicts = [
         {"index": 0, "status": "still_open", "evidence": "The grain is still unclear."},
@@ -497,10 +527,11 @@ def test_previous_findings_are_re_checked_still_open_kept_the_rest_dropped(
 
 
 def test_a_previous_finding_without_a_verdict_is_kept_and_logged(
-    roles: RoleClients, model, warehouse, fake_llm
+    roles: RoleClients, model, warehouse, fake_llm, clock
 ):
     fake_llm.script(CLEAN, CLEAN, submitted(finding(title="Old one")), CLEAN)
     assert run(roles).status_code == 202
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
     fake_llm.script(*FOUR_CLEAN)
 
     job = job_of(roles, run(roles))
