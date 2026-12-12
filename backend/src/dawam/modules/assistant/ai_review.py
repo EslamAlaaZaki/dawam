@@ -670,7 +670,7 @@ class AiReviewJobs:
         write("done")
         carried = len(stored.findings) - _counted(stored)
         if carried:
-            ctx.log(f"Kept {carried} dismissed findings dismissed.")
+            ctx.log(f"Kept {carried} dismissed finding{'' if carried == 1 else 's'} dismissed.")
         reviewed = {
             kind: sum(
                 len(p.names)

@@ -904,7 +904,7 @@ def test_the_next_review_keeps_dismissed_findings_and_tells_the_ai_not_to_file_t
     merge = next(c for c in fake_llm.calls if "Group the duplicates" in c.messages[-1].content)
     assert '"dismissed": true' in merge.messages[-1].content
     assert "Dropped 1 findings that repeat a dismissed one." in job["log"]
-    assert "Kept 1 dismissed findings dismissed." in job["log"]
+    assert "Kept 1 dismissed finding dismissed." in job["log"]
     [after, _] = listed(roles)["items"]
     [carried] = after["findings"]
     assert (carried["id"], carried["title"]) == (wrong["id"], "Wrong one")

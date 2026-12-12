@@ -214,7 +214,7 @@ describe("the AI review page: the latest review", () => {
     expect(screen.queryByText(/Advice only/)).not.toBeInTheDocument();
 
     expect(within(tile("KPIs")).getByText("58")).toBeInTheDocument();
-    expect(within(tile("KPIs")).getByText("2 of 9 KPIs can't be computed.")).toBeInTheDocument();
+    expect(within(tile("KPIs")).queryByText("2 of 9 KPIs can't be computed.")).toBeNull();
     const bar = (name: string) => tile(name).querySelector("[data-bar]");
     expect(bar("KPIs")).toHaveClass("bg-danger");
     expect(bar("KPIs")).toHaveStyle({ width: "58%" });
