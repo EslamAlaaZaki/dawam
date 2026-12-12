@@ -4,6 +4,7 @@
 - **AI review** findings can be dismissed, with an optional reason, and restored. Dismissed findings sit in their own tab, don't count in the score, stay dismissed in later reviews, and the next review is told not to raise them again.
 - **AI review** keeps a finding from the previous review open only when it can quote what it sees now; otherwise the finding is dropped. The score is gentler on each finding, so the same findings now give a fairer score.
 - **Draft mappings** has a menu to draft only the tables that still have unmapped columns.
+- Accepting a **Generate Core / Mart** suggestion that renames a table, or renames, retypes or changes whether a column may be empty, first shows what it also changes downstream, the same popup a manual edit shows.
 - **Generate Core / Mart** no longer loses changes the AI sends without their details: it is told exactly what each change needs and shown an example when one is incomplete.
 - The Data Warehouse overview has a **Download** menu: the score report, a new AI review report (with the dismissed findings), the PII inventory and the documentation pack. Reports download as PDF, Markdown or Excel.
 
