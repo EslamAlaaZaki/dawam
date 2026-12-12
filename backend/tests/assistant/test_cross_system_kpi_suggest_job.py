@@ -281,6 +281,7 @@ def test_a_profile_call_reads_the_named_systems_profile(roles, model, fake_llm: 
 def test_get_object_reads_core_and_mart_tables_but_never_a_kpi(roles, model, fake_llm: FakeAdapter):
     dw_model(roles)
     core = table(roles, "dim_branch", "core")
+    column(roles, core["id"], "branch_rate")
     kpi = created(roles, name="Revenue")
     fake_llm.script(
         Reply(tool_calls=(tool("get_object", id=core["id"]), tool("get_object", id=kpi["id"]))),
@@ -290,7 +291,8 @@ def test_get_object_reads_core_and_mart_tables_but_never_a_kpi(roles, model, fak
     run(roles)
 
     results = " ".join(m.content or "" for m in fake_llm.calls[1].messages[-2:])
-    assert "dim_branch" in results
+    assert "dim_branch" in results and "branch_rate" in results
+    assert "decimal" in results and "mapping_type" in results and '"mapping"' in results
     assert "Only source objects are read here." not in results
     assert "The KPIs of this scope are listed in the task." in results
     assert "Revenue" not in results
