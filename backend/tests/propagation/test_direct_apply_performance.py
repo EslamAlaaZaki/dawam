@@ -166,6 +166,17 @@ def big(roles: RoleClients, quiet_score: None) -> dict[tuple[str, int, int], uui
         ):
             for start in range(0, len(rows), 5_000):
                 connection.execute(sa.insert(record), rows[start : start + 5_000])
+        # Fresh statistics: without them PostgreSQL may plan these queries on the empty tables'
+        # estimates, a slow CI runner makes that visible as minutes instead of milliseconds.
+        for record in (
+            DwTableRecord,
+            DwColumnRecord,
+            TableMappingRecord,
+            ColumnMappingRecord,
+            LineageEdgeRecord,
+            KpiRecord,
+        ):
+            connection.execute(sa.text(f'ANALYZE "{record.__tablename__}"'))
     return ids
 
 
