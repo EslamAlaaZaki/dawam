@@ -674,8 +674,8 @@ def test_the_score_counts_findings_past_the_storage_cap(
     [review] = listed(roles)["items"]
     assert [f["title"] for f in review["findings"]] == ["High"]
     assert review["area_scores"]["core"] == {
-        "score": 83,  # 100 - 15 - 2.25, rounded
-        "reason": "Lost 15 on Grain and additivity (1 high), 2.25 on Coverage (1 low).",
+        "score": 95,  # 100 - 4.5 - 0.5625, rounded
+        "reason": "Lost 4.5 on Grain and additivity (1 high), 0.5625 on Coverage (1 low).",
     }
     assert (
         "Stored the first 1 of 2 findings, high severity first; the score counts them all."
@@ -848,10 +848,10 @@ def test_the_score_is_computed_by_rule_from_the_findings(
     page = listed(roles)
     [review] = page["items"]
     assert review["area_scores"] == {
-        "core": {"score": 85, "reason": "Lost 15 on KPI formulas (1 high)."},
+        "core": {"score": 96, "reason": "Lost 4.5 on KPI formulas (1 high)."},
         "mart": {"score": 100, "reason": "No findings."},
     }
-    assert (review["score"], review["grade"]) == (92, "A")  # floor(185 / 2)
+    assert (review["score"], review["grade"]) == (98, "A")  # floor(196 / 2)
     assert review["findings"][0]["table"] == "core.fact_loan"
     assert (review["tables_read"], review["kpis_read"], review["truncated"]) == (2, 0, False)
     assert review["created_by"]["user_id"] == str(roles.user("editor").id)
@@ -1168,10 +1168,10 @@ def test_get_ai_review_reads_the_latest_review(roles: RoleClients, model, wareho
 
     assert status == "ok"
     review = payload(seen)
-    assert (review["score"], review["grade"]) == (92, "A")  # floor((85 + 100) / 2)
+    assert (review["score"], review["grade"]) == (98, "A")  # floor((96 + 100) / 2)
     assert review["area_scores"]["core"] == {
-        "score": 85,
-        "reason": "Lost 15 on Grain and additivity (1 high).",
+        "score": 96,
+        "reason": "Lost 4.5 on Grain and additivity (1 high).",
     }
     assert review["not_scored"] == ["kpis", "staging"]
     [read] = review["findings"]
