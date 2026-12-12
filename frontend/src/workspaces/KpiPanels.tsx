@@ -604,12 +604,13 @@ export function KpiCatalog({
       : all.filter((k) => inTab(k, t)).length;
   const catalog = all.filter((k) => inTab(k, "kpis"));
   const inShownTab = all.filter((k) => inTab(k, shownTab));
-  const rows = inShownTab.filter(
-    (k) =>
-      matchesOrigin(k, origin) &&
-      matchesSystem(k, systemFilter) &&
-      matchesSearch(k, query),
+  const searched = inShownTab.filter(
+    (k) => matchesSystem(k, systemFilter) && matchesSearch(k, query),
   );
+  const rows = searched.filter((k) => matchesOrigin(k, origin));
+  // Each origin filter's count: the rows it would show in this tab, system and search.
+  const originCount = (o: OriginFilter) =>
+    searched.filter((k) => matchesOrigin(k, o)).length;
   const current = TABS.find((t) => t.tab === shownTab)!;
   const opened = all.find((k) => k.id === openId) ?? null;
   // Looked up in the list, so a reload after a version conflict shows the latest version.
@@ -840,6 +841,14 @@ export function KpiCatalog({
                 onClick={() => setOrigin(f.origin)}
               >
                 {f.label}
+                {kpis.isSuccess && (
+                  <span
+                    aria-hidden
+                    className="rounded-md bg-muted px-1.5 text-xs font-normal text-subtle-foreground tabular-nums"
+                  >
+                    {originCount(f.origin)}
+                  </span>
+                )}
               </Button>
             ))}
           </div>
