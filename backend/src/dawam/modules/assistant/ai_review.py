@@ -17,6 +17,11 @@ every part of the design is reviewed on every run (``_passes``):
   now), ``fixed``, ``was_wrong`` or ``not_confirmed`` (no evidence; these three are
   dropped), and the job log says which and why.
 
+Every pass of an area also gets the findings of that area a member dismissed in the latest
+review (``dismissed_findings``, with the reason), not to file again; they are never
+re-checked. The code copies them into the new review as dismissed, and the merge drops a new
+finding that repeats one.
+
 A table or KPI pass is filled up to ``PASS_BUDGET_BYTES`` of data, at most
 ``MAX_PASS_ITEMS`` items. Every pass names the DW's target platform. The table and KPI passes
 run ``PARALLEL_PASSES`` at a time, then the area passes (they need the others' findings).
@@ -63,6 +68,7 @@ from dawam.modules.warehouse import (
     AiEvaluation,
     EvaluationService,
     ScoreService,
+    is_dismissed,
     statement_columns,
 )
 from dawam.modules.workspaces import Action, WorkspaceService
@@ -188,6 +194,8 @@ grain statement still needs a grain its source can produce.
 limits use or adds risk; `low` for hygiene.
 - Before you claim something is missing (a system column, a Formula SQL, a mapping), check \
 it with a tool. You have {cap} tool calls for reading; submit_ai_review does not count.
+- `dismissed_findings` are findings a user dismissed as wrong, with their reason when \
+given. Don't file them again, nor the same problem in other words.
 - `filed_findings`, in an area pass, are what this area's table and KPI passes already \
 filed (title, and table when there is one). Report only issues that cross tables and are \
 not in that list.
@@ -211,7 +219,8 @@ MERGE_PROMPT = """\
 
 Background job, the last step of an AI review of a data warehouse. The findings come from \
 separate passes, so some may report the same problem: the same issue on the same table or \
-KPI, worded differently. Group those. Answer with JSON only: \
+KPI, worded differently. Group those. A finding with `"dismissed": true` was dismissed by \
+the user: group a finding with it when they report the same problem. Answer with JSON only: \
 {"duplicates": [[index, index, ...], ...]}, each group two or more findings, an empty list \
 when there are none.\
 """
@@ -467,8 +476,27 @@ class AiReviewJobs:
         """The stored reviews, newest first (any member); 404 before set up."""
         return self._evaluations.list(user, workspace_id, limit=limit)
 
+    def dismiss(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        review_id: uuid.UUID,
+        finding_id: uuid.UUID,
+        reason: str | None,
+    ) -> AiEvaluation:
+        """Dismiss a finding of the latest review (owners and editors): it leaves the
+        score, and later reviews copy it as dismissed and tell the AI not to file it."""
+        return self._evaluations.dismiss(user, workspace_id, review_id, finding_id, reason)
+
+    def restore(
+        self, user: User, workspace_id: uuid.UUID, review_id: uuid.UUID, finding_id: uuid.UUID
+    ) -> AiEvaluation:
+        """Count a dismissed finding of the latest review again (owners and editors)."""
+        return self._evaluations.restore(user, workspace_id, review_id, finding_id)
+
     def names(self, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
-        """The display names of the members who ran reviews, by id (gone accounts left out)."""
+        """The display names of the members who ran reviews or dismissed findings, by id
+        (gone accounts left out)."""
         found = {i: self._users(i) for i in user_ids}
         return {i: u.display_name for i, u in found.items() if u is not None}
 
@@ -620,7 +648,8 @@ class AiReviewJobs:
             last = gateway()
         except ApiError as exc:
             raise AiReviewError(exc.message) from exc
-        findings = _merge(last, findings, ctx.log)
+        carried = self._dismissed(user, workspace_id)
+        findings = _merge(last, findings, ctx.log, carried)
         write("classify")
         findings = _classify(last, findings, ctx.log)
         unreviewed: dict[str, list[str]] = {}
@@ -629,12 +658,20 @@ class AiReviewJobs:
                 unreviewed.setdefault(p.area, []).extend(p.names)
         try:
             stored = self._evaluations.store(
-                user, workspace_id, findings, job_id=ctx.job_id, unreviewed=unreviewed, **counts
+                user,
+                workspace_id,
+                findings,
+                job_id=ctx.job_id,
+                unreviewed=unreviewed,
+                dismissed=carried,
+                **counts,
             )
         except Exception:
             logger.exception("the AI review could not be saved")
             raise AiReviewError("The review could not be saved.") from None
         write("done")
+        if carried:
+            ctx.log(f"Kept {len(carried)} dismissed findings dismissed.")
         reviewed = {
             kind: sum(
                 len(p.names)
@@ -647,9 +684,10 @@ class AiReviewJobs:
             f"Reviewed {reviewed['tables']} of {totals['tables']} tables, "
             f"{reviewed['kpis']} of {totals['kpis']} KPIs."
         )
-        if stored.findings_scored > len(stored.findings):
+        counted = _counted(stored)
+        if stored.findings_scored > counted:
             ctx.log(
-                f"Stored the first {len(stored.findings)} of {stored.findings_scored} findings, "
+                f"Stored the first {counted} of {stored.findings_scored} findings, "
                 "high severity first; the score counts them all."
             )
         self._finish(ctx, stored)
@@ -721,12 +759,21 @@ class AiReviewJobs:
             ctx.log(f"{review_pass.title}: {redact_text(why)}")
         return answer
 
+    def _dismissed(self, user: User, workspace_id: uuid.UUID) -> list[dict[str, Any]]:
+        """The latest review's dismissed findings, read when the run stores its review, so
+        one dismissed or restored meanwhile counts too."""
+        try:
+            latest = self._evaluations.get(user, workspace_id)
+        except ApiError as exc:
+            raise AiReviewError(exc.message) from exc
+        return [f for f in latest.findings if is_dismissed(f)] if latest else []
+
     def _finish(self, ctx: JobContext, stored: AiEvaluation) -> None:
         ctx.log(
             f"Done: AI score {stored.score if stored.score is not None else 'not scored'}, "
-            f"{len(stored.findings)} findings."
+            f"{_counted(stored)} findings."
         )
-        ctx.set_result({"review_id": str(stored.id), "findings": len(stored.findings)})
+        ctx.set_result({"review_id": str(stored.id), "findings": _counted(stored)})
 
     def _passes(
         self, user: User, workspace_id: uuid.UUID, log: Callable[[str], None]
@@ -747,6 +794,7 @@ class AiReviewJobs:
         links = self._kpis.links_of(user, workspace_id, [k.id for k in catalog])
         failed = self._scores.current(user, workspace_id).failed_checks
         previous = self._evaluations.get(user, workspace_id)
+        earlier = previous.findings if previous else []
         layers: dict[str, list[dict[str, Any]]] = review["layers"]
         by_name: dict[str, dict[str, Any]] = {}
         for layer in ("staging", "mart", "core"):  # Core wins a name both Layers have
@@ -770,6 +818,24 @@ class AiReviewJobs:
                     )
             return picked
 
+        def dismissed(area: str) -> dict[str, Any]:
+            """The area's findings a member dismissed, for its passes not to file again."""
+            shown = [
+                {
+                    k: redact_text(str(v))
+                    for k, v in (
+                        ("title", f.get("title")),
+                        ("table", f.get("table")),
+                        ("detail", f.get("detail")),
+                        ("reason", f["dismissed"].get("reason")),
+                    )
+                    if v
+                }
+                for f in earlier
+                if is_dismissed(f) and f.get("area") == area
+            ]
+            return {"dismissed_findings": shown} if shown else {}
+
         truncated = False
         passes: list[Pass] = []
         for layer in LAYERS:
@@ -784,6 +850,7 @@ class AiReviewJobs:
                     "failed_checks": checks(
                         lambda c, ids=ids, layer=layer: c.layer == layer and str(c.table_id) in ids
                     ),
+                    **dismissed(layer),
                 }
                 truncated |= _fit(payload, lambda line, title=title: log(f"{title}: {line}"))
                 passes.append(
@@ -826,6 +893,7 @@ class AiReviewJobs:
                 "failed_checks": checks(
                     lambda c, ids=ids: c.object_type == "kpi" and str(c.object_id) in ids
                 ),
+                **dismissed("kpis"),
             }
             title = f"KPIs {i}/{len(batches)}"
             truncated |= _fit(payload, lambda line, title=title: log(f"{title}: {line}"))
@@ -848,9 +916,10 @@ class AiReviewJobs:
                 "table": f.get("table"),
                 "detail": f.get("detail", ""),
             }
-            for i, f in enumerate(previous.findings if previous else [])
+            for i, f in enumerate(earlier)
+            if not is_dismissed(f)  # dismissed: copied by code, never re-checked
         ]
-        kept = dict(enumerate(previous.findings if previous else []))
+        kept = dict(enumerate(earlier))
         areas = [a for a in AREAS if (a == "kpis" and kpis) or (a != "kpis" and layers[a])]
         gone = [o for o in old if o["area"] not in areas]
         for o in gone:
@@ -864,6 +933,7 @@ class AiReviewJobs:
             payload["failed_checks"] = checks(
                 lambda c, area=area: c.layer == ("dw" if area == "kpis" else area)
             )
+            payload.update(dismissed(area))
             if mine:
                 payload["previous_findings"] = [
                     {k: v for k, v in o.items() if k != "kept" and v is not None} for o in mine
@@ -888,6 +958,11 @@ class AiReviewJobs:
             "truncated": truncated,
         }
         return passes, counts, {"tables": review["tables_read"], "kpis": len(kpis)}
+
+
+def _counted(review: AiEvaluation) -> int:
+    """How many of the review's findings count: the ones not dismissed."""
+    return sum(1 for f in review.findings if not is_dismissed(f))
 
 
 GROUPS = ("Staging tables", "Core tables", "Mart tables", "KPIs", "Areas")
@@ -1138,18 +1213,23 @@ def _rank(finding: Mapping[str, Any]) -> int:
 
 
 def _merge(
-    gateway: Any, findings: list[dict[str, Any]], log: Callable[[str], None]
+    gateway: Any,
+    findings: list[dict[str, Any]],
+    log: Callable[[str], None],
+    dismissed: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """The findings with duplicates across passes merged: of each group the model names, the
-    most severe (then the first) is kept. When the call fails, every finding is kept."""
-    if len(findings) < 2:
+    most severe (then the first) is kept. A finding grouped with a ``dismissed`` one (listed
+    after the findings, marked) is dropped. When the call fails, every finding is kept."""
+    if not findings or len(findings) + len(dismissed) < 2:
         return findings
+    listed = [*findings, *({**d, "dismissed": True} for d in dismissed)]
     try:
         answer = _ask(
             gateway,
             MERGE_PROMPT,
             "Group the duplicates among these findings:\n"
-            + _listed(findings, "title", "area", "table_id", "detail"),
+            + _listed(listed, "title", "area", "table_id", "detail", "dismissed"),
             MERGE_SCHEMA,
         )
         groups = answer["duplicates"]
@@ -1159,17 +1239,22 @@ def _merge(
         log(f"Merging duplicate findings failed ({type(exc).__name__}): every finding is kept.")
         return findings
     dropped: set[int] = set()
+    repeats: set[int] = set()
     for group in groups:
         members = sorted(
             {i for i in (group if isinstance(group, list) else []) if isinstance(i, int)}
-            & set(range(len(findings))) - dropped
+            & set(range(len(listed))) - dropped - repeats
         )
-        if len(members) > 1:
+        if any(i >= len(findings) for i in members):  # repeats a dismissed finding
+            repeats |= {i for i in members if i < len(findings)}
+        elif len(members) > 1:
             keep = min(members, key=lambda i: (_rank(findings[i]), i))
             dropped |= set(members) - {keep}
     if dropped:
         log(f"Merged {len(dropped)} duplicate findings.")
-    return [f for i, f in enumerate(findings) if i not in dropped]
+    if repeats:
+        log(f"Dropped {len(repeats)} findings that repeat a dismissed one.")
+    return [f for i, f in enumerate(findings) if i not in dropped | repeats]
 
 
 def _classify(

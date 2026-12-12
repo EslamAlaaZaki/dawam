@@ -758,8 +758,8 @@ def test_a_previous_finding_the_pass_shows_no_evidence_for_is_not_confirmed_and_
 
     job = job_of(roles, run(roles))
 
-    assert 'Previous finding "Unseen one": not confirmed. The SQL is not in this pass.' in (
-        job["log"]
+    assert (
+        'Previous finding "Unseen one": not confirmed. The SQL is not in this pass.' in (job["log"])
     )
     assert 'Previous finding "Bare one": not confirmed.' in job["log"]
     [after, _] = listed(roles)["items"]
@@ -781,6 +781,135 @@ def test_a_previous_finding_without_a_verdict_is_kept_and_logged(
         in (job["log"])
     )
     assert [f["title"] for f in listed(roles)["items"][0]["findings"]] == ["Old one"]
+
+
+# -- dismissing ----------------------------------------------------------------------------
+
+REASON = "Oracle stores booleans as NUMBER(1), so = 1 is right."
+
+
+def dismiss(roles: RoleClients, review: dict, finding_id: str, role="editor", **body):
+    return roles.client(role).post(
+        f"{dw(roles)}/evaluations/{review['id']}/findings/{finding_id}/dismiss", json=body
+    )
+
+
+def restore(roles: RoleClients, review: dict, finding_id: str, role="editor"):
+    return roles.client(role).post(
+        f"{dw(roles)}/evaluations/{review['id']}/findings/{finding_id}/restore"
+    )
+
+
+def one_high_finding(roles: RoleClients, fake_llm, title="Wrong one") -> dict:
+    """A review whose one finding (high, Grain and additivity, Core) costs Core 4.5."""
+    fake_llm.script(
+        submitted(finding(title=title, severity="high")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        filed("Grain and additivity"),
+    )
+    assert run(roles).status_code == 202
+    return listed(roles)["items"][0]
+
+
+def test_dismiss_and_restore_recalculate_the_area_scores_and_the_total(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    review = one_high_finding(roles, fake_llm)
+    assert (review["score"], review["score_with_dismissed"]) == (98, None)
+    [wrong] = review["findings"]
+    assert wrong["dismissed"] is None
+
+    response = dismiss(roles, review, wrong["id"], reason=f"  {REASON} ")
+
+    assert response.status_code == 200, response.text
+    after = response.json()
+    assert after["area_scores"]["core"] == {"score": 100, "reason": "No findings."}
+    assert (after["score"], after["grade"], after["score_with_dismissed"]) == (100, "A", 98)
+    gone = after["findings"][0]["dismissed"]
+    assert gone["by"] == {
+        "user_id": str(roles.user("editor").id),
+        "display_name": roles.user("editor").display_name,
+    }
+    assert (gone["reason"], gone["earlier"]) == (REASON, False)
+    assert listed(roles)["items"][0] == after
+    again = dismiss(roles, review, wrong["id"], reason="Another reason")
+    assert again.json()["findings"][0]["dismissed"] == gone  # dismissed already: unchanged
+
+    response = restore(roles, review, wrong["id"])
+
+    assert response.status_code == 200, response.text
+    back = response.json()
+    assert back["area_scores"] == review["area_scores"]
+    assert (back["score"], back["score_with_dismissed"]) == (98, None)
+    assert back["findings"][0]["dismissed"] is None
+
+
+def test_a_dismissal_without_a_reason_keeps_none(roles: RoleClients, model, warehouse, fake_llm):
+    review = one_high_finding(roles, fake_llm)
+
+    response = dismiss(roles, review, review["findings"][0]["id"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["findings"][0]["dismissed"]["reason"] is None
+
+
+def test_only_editors_change_findings_and_only_on_the_latest_review(
+    roles: RoleClients, model, warehouse, fake_llm, clock
+):
+    first = one_high_finding(roles, fake_llm, "Old one")
+    old_id = first["findings"][0]["id"]
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    fake_llm.script(*FOUR_CLEAN)
+    assert run(roles).status_code == 202
+    latest = listed(roles)["items"][0]
+    kept_id = latest["findings"][0]["id"]  # "Old one", not re-checked: kept
+
+    assert dismiss(roles, latest, kept_id, role="viewer").status_code == 403
+    assert restore(roles, latest, kept_id, role="viewer").status_code == 403
+    assert code(dismiss(roles, first, old_id)) == "not_latest_review"
+    assert code(restore(roles, first, old_id)) == "not_latest_review"
+    assert dismiss(roles, latest, str(uuid.uuid4())).status_code == 404
+    assert dismiss(roles, {"id": str(uuid.uuid4())}, kept_id).status_code == 404
+    assert archive(roles).status_code == 204
+    assert code(dismiss(roles, latest, kept_id)) == "workspace_archived"
+
+
+def test_the_next_review_keeps_dismissed_findings_and_tells_the_ai_not_to_file_them(
+    roles: RoleClients, model, warehouse, fake_llm, clock
+):
+    review = one_high_finding(roles, fake_llm)
+    wrong = review["findings"][0]
+    assert dismiss(roles, review, wrong["id"], reason=REASON).status_code == 200
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    fake_llm.calls.clear()
+    fake_llm.script(
+        submitted(finding(title="Wrong one, again", severity="high")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        answered({"duplicates": [[0, 1]]}),  # the new finding repeats the dismissed one
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    shown = passes(fake_llm)
+    told = {"title": "Wrong one", "detail": wrong["detail"], "reason": REASON}
+    assert shown["Core tables 1/1"]["dismissed_findings"] == [told]
+    assert shown["Core area 1/2"]["dismissed_findings"] == [told]
+    assert "previous_findings" not in shown["Core area 1/2"]  # never re-checked
+    assert "dismissed_findings" not in shown["Mart tables 1/1"]
+    merge = next(c for c in fake_llm.calls if "Group the duplicates" in c.messages[-1].content)
+    assert '"dismissed": true' in merge.messages[-1].content
+    assert "Dropped 1 findings that repeat a dismissed one." in job["log"]
+    assert "Kept 1 dismissed findings dismissed." in job["log"]
+    [after, _] = listed(roles)["items"]
+    [carried] = after["findings"]
+    assert (carried["id"], carried["title"]) == (wrong["id"], "Wrong one")
+    assert carried["dismissed"]["reason"] == REASON and carried["dismissed"]["earlier"] is True
+    assert (after["score"], after["score_with_dismissed"]) == (100, 98)
 
 
 # -- merging and classification -------------------------------------------------------------

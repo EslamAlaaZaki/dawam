@@ -175,7 +175,7 @@ from .downstream import (
     plan_each_downstream,
 )
 from .dw_suggestions import DwGenerationReadiness, DwSuggestion, DwSuggestionService
-from .evaluation_service import AREAS, AiEvaluation, EvaluationService
+from .evaluation_service import AREAS, AiEvaluation, EvaluationService, is_dismissed
 from .generation import (
     DwColumnHandler,
     DwTableHandler,
@@ -367,6 +367,7 @@ __all__ = [
     "ident",
     "install_regeneration_clock",
     "install_score_recalculation",
+    "is_dismissed",
     "is_reserved_word",
     "lineage_edges",
     "lineage_nodes",

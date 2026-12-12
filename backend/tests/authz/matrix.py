@@ -1027,7 +1027,52 @@ def ai_job_key(roles: RoleClients) -> str:
     return f"search:{roles.workspace_id}:{now.date()}"
 
 
+AI_REVIEW_FINDING_ID = uuid.UUID("7f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b")
+
+
+def ai_review_id(roles: RoleClients) -> uuid.UUID:
+    """A fresh latest AI review of the set-up Data Warehouse, with one finding
+    (``AI_REVIEW_FINDING_ID``) to dismiss or restore."""
+    from dawam.modules.warehouse.tables import AiEvaluationRecord, DataWarehouseRecord
+
+    ensure_data_warehouse(roles)
+    with Session(roles.app.state.engine) as db, db.begin():
+        warehouse = db.scalars(
+            sa.select(DataWarehouseRecord.id).where(
+                DataWarehouseRecord.workspace_id == roles.workspace_id
+            )
+        ).one()
+        record = AiEvaluationRecord(
+            id=uuid.uuid4(),
+            data_warehouse_id=warehouse,
+            area_scores={"core": {"score": 96, "reason": "Lost 4.5 on Coverage (1 high)."}},
+            findings=[
+                {
+                    "id": str(AI_REVIEW_FINDING_ID),
+                    "title": "Grain is ambiguous",
+                    "detail": "fact_loan's grain is unclear.",
+                    "category": "Coverage",
+                    "topic": "",
+                    "severity": "high",
+                    "area": "core",
+                    "table_id": None,
+                    "table": None,
+                    "suggestion": "",
+                }
+            ],
+            scoring_version=3,
+            tables_read=1,
+            kpis_read=0,
+            truncated=False,
+            created_at=datetime.now(UTC),
+        )
+        db.add(record)
+        return record.id
+
+
 PATH_PARAMS: dict[str, Callable[[RoleClients], object]] = {
+    "review_id": ai_review_id,
+    "finding_id": lambda roles: AI_REVIEW_FINDING_ID,
     "conversation_id": conversation_id,
     "run_id": run_id,
     "key": ai_job_key,

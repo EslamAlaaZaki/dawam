@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "e7b2c4d8f915"
+  "f2c8d4a6b913"
  ],
  "modules": [
   {
@@ -581,7 +581,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "findings",
      "app_default": null,
-     "description": "``{title, detail, category, topic, severity, area, table_id, suggestion}`` each, high\nseverity first; ``category`` is one of the fixed categories, ``topic`` the AI's own label.",
+     "description": "``{id, title, detail, category, topic, severity, area, table_id, suggestion}`` each,\nhigh severity first; ``category`` is one of the fixed categories, ``topic`` the AI's own\nlabel. A finding a member dismissed also has ``dismissed``: ``{by, at, reason,\nreview_id}`` (the review it was dismissed in; later reviews copy it). Dismissed findings\ndon't count in ``area_scores``.",
      "pk": false,
      "fk": []
     },

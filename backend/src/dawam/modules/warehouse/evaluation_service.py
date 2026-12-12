@@ -5,7 +5,12 @@ Workspace's agent model review it pass by pass, and saves the findings with ``st
 ``store`` validates them: unknown areas and severities are dropped, a ``category`` outside the
 fixed ones becomes ``Other``, a ``table_id`` that is not a table of this Data Warehouse
 becomes null, and every text is redacted and length-capped. A finding keeps the AI's own
-label as its ``topic``.
+label as its ``topic`` and gets an ``id`` of its own.
+
+A member who may edit the design dismisses a finding of the latest review the AI got wrong
+(``dismiss``, with an optional reason) and restores it (``restore``); the review's scores are
+recalculated by code from the findings not dismissed. The next review copies the dismissed
+findings, with who dismissed them, when and why (``store``'s ``dismissed``).
 
 The score is computed by code from the findings (``review_scoring``): a score out of 100
 with a one-line reason for each area (KPIs, Staging, Core, Mart) that has something to
@@ -17,7 +22,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -45,7 +50,9 @@ TITLE_MAX_LENGTH = 200
 TOPIC_MAX_LENGTH = 40
 REASON_MAX_LENGTH = 300
 TEXT_MAX_LENGTH = 2000
+DISMISS_REASON_MAX_LENGTH = 500
 _SPACES = re.compile(r"\s+")
+_UNREVIEWED = re.compile(r" Not reviewed: (.+)\.$")
 
 
 @dataclass(frozen=True)
@@ -63,7 +70,8 @@ class AiEvaluation:
     """``ai_score`` of the areas; ``None`` when none was scored."""
     grade: str | None
     findings: list[dict[str, Any]]
-    """High severity first."""
+    """High severity first; a dismissed one has ``dismissed`` (``by``, ``at``, ``reason``
+    and the ``review_id`` it was dismissed in)."""
     tables_read: int
     kpis_read: int
     truncated: bool
@@ -75,6 +83,13 @@ class AiEvaluation:
     findings_scored: int = 0
     """Right after ``store``: the valid findings scored, the stored ones and any past
     ``MAX_FINDINGS`` (not kept: 0 on a review read back)."""
+    score_with_dismissed: int | None = None
+    """What the AI score would be with the dismissed findings counted; ``None`` when none
+    is dismissed."""
+
+
+def is_dismissed(finding: Mapping[str, Any]) -> bool:
+    return bool(finding.get("dismissed"))
 
 
 def _not_set_up() -> ApiError:
@@ -96,12 +111,17 @@ def _view(record: AiEvaluationRecord) -> AiEvaluation:
         if area in record.area_scores
     }
     score, grade = ai_score([a.score for a in areas.values()])
+    findings = list(record.findings)
+    with_dismissed = None
+    if any(is_dismissed(f) for f in findings):
+        rescored = score_areas(findings, set(areas))
+        with_dismissed, _ = ai_score([a["score"] for a in rescored.values()])
     return AiEvaluation(
         record.id,
         areas,
         score,
         grade,
-        list(record.findings),
+        findings,
         record.tables_read,
         record.kpis_read,
         record.truncated,
@@ -109,7 +129,18 @@ def _view(record: AiEvaluationRecord) -> AiEvaluation:
         record.created_by,
         record.created_at,
         record.scoring_version,
+        score_with_dismissed=with_dismissed,
     )
+
+
+def _unreviewed(area_scores: Mapping[str, Any]) -> dict[str, list[str]]:
+    """What each area's reason names as not reviewed, to name it again once rescored."""
+    found = {}
+    for area, scored in area_scores.items():
+        named = _UNREVIEWED.search(str(scored.get("reason", "")))
+        if named:
+            found[area] = named.group(1).split(", ")
+    return found
 
 
 def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]:
@@ -133,6 +164,7 @@ def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]
             table_id = None
         kept.append(
             {
+                "id": str(uuid.uuid4()),
                 "title": title,
                 "detail": detail,
                 "category": item.get("category") if item.get("category") in CATEGORIES else OTHER,
@@ -315,11 +347,13 @@ class EvaluationService:
         truncated: bool,
         job_id: uuid.UUID | None = None,
         unreviewed: Mapping[str, Sequence[str]] | None = None,
+        dismissed: Sequence[Mapping[str, Any]] = (),
     ) -> AiEvaluation:
         """Validate the ``findings`` and save them as a review, scored by ``SCORING``
         (owners and editors; refused in an archived Workspace). An area is scored only when
         it has tables (KPIs: when ``kpis_read``); ``unreviewed`` names what each area's
-        failed batches left out, in its reason."""
+        failed batches left out, in its reason. ``dismissed``: the previous review's
+        dismissed findings, copied as they are (still dismissed, never scored)."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         summaries = self._model.list_tables(user, workspace_id)
         scorable = {s.layer for s in summaries} & set(LAYERS)
@@ -327,6 +361,8 @@ class EvaluationService:
             scorable.add("kpis")
         tables = {s.id: f"{s.layer}.{s.name}" for s in summaries}
         kept = _findings(list(findings), tables)
+        copied = [dict(f) for f in dismissed if is_dismissed(f)]
+        stored = sorted(kept[:MAX_FINDINGS] + copied, key=lambda f: SEVERITIES.index(f["severity"]))
         with Session(self._engine) as db, db.begin():
             warehouse_id = self._warehouse_id(db, workspace_id)
             if warehouse_id is None:
@@ -335,7 +371,7 @@ class EvaluationService:
                 id=uuid.uuid4(),
                 data_warehouse_id=warehouse_id,
                 area_scores=score_areas(kept, scorable, unreviewed=unreviewed),
-                findings=kept[:MAX_FINDINGS],
+                findings=stored,
                 scoring_version=SCORING.version,
                 tables_read=tables_read,
                 kpis_read=kpis_read,
@@ -347,6 +383,88 @@ class EvaluationService:
             db.add(record)
             db.flush()
             return replace(_view(record), findings_scored=len(kept))
+
+    def dismiss(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        review_id: uuid.UUID,
+        finding_id: uuid.UUID,
+        reason: str | None = None,
+    ) -> AiEvaluation:
+        """Dismiss a finding of the latest review, with who, when and the optional
+        ``reason`` (owners and editors); the review is rescored without it. Dismissing a
+        dismissed finding changes nothing. 404 ``not_found``; 409 ``not_latest_review``."""
+        note = _text(reason, DISMISS_REASON_MAX_LENGTH) or None
+        dismissal = {
+            "by": str(user.id),
+            "at": self._clock().isoformat(),
+            "reason": note,
+            "review_id": str(review_id),
+        }
+        return self._edit(
+            user,
+            workspace_id,
+            review_id,
+            finding_id,
+            lambda f: f if is_dismissed(f) else f | {"dismissed": dismissal},
+        )
+
+    def restore(
+        self, user: User, workspace_id: uuid.UUID, review_id: uuid.UUID, finding_id: uuid.UUID
+    ) -> AiEvaluation:
+        """Count a dismissed finding of the latest review again (owners and editors); the
+        review is rescored with it. 404 ``not_found``; 409 ``not_latest_review``."""
+        return self._edit(
+            user,
+            workspace_id,
+            review_id,
+            finding_id,
+            lambda f: {k: v for k, v in f.items() if k != "dismissed"},
+        )
+
+    def _edit(
+        self,
+        user: User,
+        workspace_id: uuid.UUID,
+        review_id: uuid.UUID,
+        finding_id: uuid.UUID,
+        change: Callable[[dict[str, Any]], dict[str, Any]],
+    ) -> AiEvaluation:
+        """``change`` one finding of the latest review and rescore it by ``SCORING`` from
+        the findings not dismissed (the scored areas, and what each did not review, stay)."""
+        self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
+        with Session(self._engine) as db, db.begin():
+            warehouse_id = self._warehouse_id(db, workspace_id)
+            if warehouse_id is None:
+                raise _not_set_up()
+            record = db.get(AiEvaluationRecord, review_id, with_for_update=True)
+            if record is None or record.data_warehouse_id != warehouse_id:
+                raise ApiError(404, "not_found", "AI review not found.")
+            latest = db.scalars(
+                sa.select(AiEvaluationRecord.id)
+                .where(AiEvaluationRecord.data_warehouse_id == warehouse_id)
+                .order_by(AiEvaluationRecord.created_at.desc(), AiEvaluationRecord.id.desc())
+                .limit(1)
+            ).first()
+            if latest != review_id:
+                raise ApiError(
+                    409, "not_latest_review", "Only the latest AI review's findings can change."
+                )
+            if not any(f.get("id") == str(finding_id) for f in record.findings):
+                raise ApiError(404, "not_found", "Finding not found.")
+            findings = [
+                change(dict(f)) if f.get("id") == str(finding_id) else f for f in record.findings
+            ]
+            record.area_scores = score_areas(
+                [f for f in findings if not is_dismissed(f)],
+                set(record.area_scores),
+                unreviewed=_unreviewed(record.area_scores),
+            )
+            record.findings = findings
+            record.scoring_version = SCORING.version
+            db.flush()
+            return _view(record)
 
     def list(self, user: User, workspace_id: uuid.UUID, *, limit: int = 10) -> list[AiEvaluation]:
         """The reviews, newest first (any member); 404 before set up."""

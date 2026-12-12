@@ -1,7 +1,9 @@
 """``/api/v1/workspaces/{id}/data-warehouse/evaluations``: the AI review page (spec §6.11).
 
 ``POST`` starts an ``ai_review`` job (owners and editors); ``GET`` lists the stored reviews,
-newest first, with the job running now and the latest one's failure. Handlers only translate
+newest first, with the job running now and the latest one's failure; ``.../dismiss`` and
+``.../restore`` take a finding of the latest review out of its score and back (owners and
+editors). Handlers only translate
 HTTP to ``AiReviewJobs`` and ``EvaluationService`` calls; the services authorize.
 """
 
@@ -9,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
@@ -26,7 +28,20 @@ router = APIRouter(
 Area = Literal["kpis", "staging", "core", "mart"]
 
 
+class AiReviewAuthor(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+
+
+class AiReviewDismissal(BaseModel):
+    by: AiReviewAuthor | None = Field(description="Null once the account is gone.")
+    at: datetime
+    reason: str | None
+    earlier: bool = Field(description="Dismissed in an earlier review and carried over.")
+
+
 class AiReviewFinding(BaseModel):
+    id: uuid.UUID
     title: str
     detail: str
     category: str = Field(
@@ -37,6 +52,9 @@ class AiReviewFinding(BaseModel):
     table_id: uuid.UUID | None
     table: str | None = Field(description="The table's `layer.name` at review time.")
     suggestion: str
+    dismissed: AiReviewDismissal | None = Field(
+        description="Set when a member dismissed it: it does not count in the score."
+    )
 
 
 class AiReviewAreaScore(BaseModel):
@@ -44,11 +62,6 @@ class AiReviewAreaScore(BaseModel):
     reason: str = Field(
         description="One line built by code: the categories that lost points, most first."
     )
-
-
-class AiReviewAuthor(BaseModel):
-    user_id: uuid.UUID
-    display_name: str
 
 
 class AiReview(BaseModel):
@@ -62,7 +75,12 @@ class AiReview(BaseModel):
         "scored. Advice only, separate from the Checks score."
     )
     grade: Literal["A", "B", "C", "D", "F"] | None
-    findings: list[AiReviewFinding] = Field(description="High severity first.")
+    score_with_dismissed: int | None = Field(
+        description="The AI score with the dismissed findings counted; null when none is."
+    )
+    findings: list[AiReviewFinding] = Field(
+        description="High severity first, the dismissed ones too."
+    )
     tables_read: int
     kpis_read: int
     truncated: bool = Field(description="The AI read only part of a larger Data Warehouse.")
@@ -82,14 +100,54 @@ class AiReviewList(BaseModel):
     has_agent_model: bool = Field(description="Whether an AI review can run in this Workspace.")
 
 
+class DismissFinding(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
 class AiReviewJob(BaseModel):
     job_id: uuid.UUID
     title: str
     status: Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"]
 
 
+def _author(user_id: Any, names: dict[uuid.UUID, str]) -> AiReviewAuthor | None:
+    found = uuid.UUID(str(user_id)) if user_id else None
+    if found is None or found not in names:
+        return None
+    return AiReviewAuthor(user_id=found, display_name=names[found])
+
+
+def _finding(
+    finding: dict[str, Any], review_id: uuid.UUID, names: dict[uuid.UUID, str]
+) -> AiReviewFinding:
+    dismissed = finding.get("dismissed")
+    return AiReviewFinding.model_validate(
+        finding
+        | {
+            "dismissed": AiReviewDismissal(
+                by=_author(dismissed.get("by"), names),
+                at=dismissed["at"],
+                reason=dismissed.get("reason"),
+                earlier=dismissed.get("review_id") != str(review_id),
+            )
+            if dismissed
+            else None
+        }
+    )
+
+
+def _people(reviews: list[AiEvaluation]) -> set[uuid.UUID]:
+    """Who ran the reviews and who dismissed their findings."""
+    found = {r.created_by for r in reviews if r.created_by is not None}
+    for review in reviews:
+        for finding in review.findings:
+            by = (finding.get("dismissed") or {}).get("by")
+            if by:
+                found.add(uuid.UUID(str(by)))
+    return found
+
+
 def _out(review: AiEvaluation, names: dict[uuid.UUID, str]) -> AiReview:
-    author = review.created_by
     return AiReview(
         id=review.id,
         area_scores={
@@ -98,13 +156,12 @@ def _out(review: AiEvaluation, names: dict[uuid.UUID, str]) -> AiReview:
         },
         score=review.score,
         grade=review.grade,  # type: ignore[arg-type]  # grade_of's letters
-        findings=[AiReviewFinding.model_validate(f) for f in review.findings],
+        score_with_dismissed=review.score_with_dismissed,
+        findings=[_finding(f, review.id, names) for f in review.findings],
         tables_read=review.tables_read,
         kpis_read=review.kpis_read,
         truncated=review.truncated,
-        created_by=AiReviewAuthor(user_id=author, display_name=names[author])
-        if author is not None and author in names
-        else None,
+        created_by=_author(review.created_by, names),
         created_at=review.created_at,
     )
 
@@ -121,7 +178,7 @@ def list_evaluations(
     jobs = assistant.ai_review()
     reviews = jobs.reviews(user, workspace_id, limit=limit)
     state = jobs.state(user, workspace_id, reviews[0] if reviews else None)
-    names = jobs.names({r.created_by for r in reviews if r.created_by is not None})
+    names = jobs.names(_people(reviews))
     return AiReviewList(
         items=[_out(r, names) for r in reviews],
         running_job_id=state.running_job_id,
@@ -144,3 +201,44 @@ def start_ai_review(
         title=job.title,
         status=job.status,  # type: ignore[arg-type]  # the jobs table's CHECK values
     )
+
+
+@router.post(
+    "/{review_id}/findings/{finding_id}/dismiss",
+    operation_id="dismissAiReviewFinding",
+    response_model=AiReview,
+)
+def dismiss_finding(
+    workspace_id: uuid.UUID,
+    review_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    body: DismissFinding,
+    user: CurrentUser,
+    assistant: AssistantServiceDep,
+) -> AiReview:
+    """Dismiss a finding of the latest review, with an optional reason (owners and editors):
+    it leaves the score, which is recalculated, and stays dismissed in later reviews. 409
+    `not_latest_review` or `workspace_archived`; 404 for an unknown review or finding."""
+    jobs = assistant.ai_review()
+    review = jobs.dismiss(user, workspace_id, review_id, finding_id, body.reason)
+    return _out(review, jobs.names(_people([review])))
+
+
+@router.post(
+    "/{review_id}/findings/{finding_id}/restore",
+    operation_id="restoreAiReviewFinding",
+    response_model=AiReview,
+)
+def restore_finding(
+    workspace_id: uuid.UUID,
+    review_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    user: CurrentUser,
+    assistant: AssistantServiceDep,
+) -> AiReview:
+    """Count a dismissed finding of the latest review again (owners and editors); the score
+    is recalculated. 409 `not_latest_review` or `workspace_archived`; 404 for an unknown
+    review or finding."""
+    jobs = assistant.ai_review()
+    review = jobs.restore(user, workspace_id, review_id, finding_id)
+    return _out(review, jobs.names(_people([review])))
