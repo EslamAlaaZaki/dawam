@@ -648,8 +648,7 @@ class AiReviewJobs:
             last = gateway()
         except ApiError as exc:
             raise AiReviewError(exc.message) from exc
-        carried = self._dismissed(user, workspace_id)
-        findings = _merge(last, findings, ctx.log, carried)
+        findings = _merge(last, findings, ctx.log, self._dismissed(user, workspace_id))
         write("classify")
         findings = _classify(last, findings, ctx.log)
         unreviewed: dict[str, list[str]] = {}
@@ -663,15 +662,15 @@ class AiReviewJobs:
                 findings,
                 job_id=ctx.job_id,
                 unreviewed=unreviewed,
-                dismissed=carried,
                 **counts,
             )
         except Exception:
             logger.exception("the AI review could not be saved")
             raise AiReviewError("The review could not be saved.") from None
         write("done")
+        carried = len(stored.findings) - _counted(stored)
         if carried:
-            ctx.log(f"Kept {len(carried)} dismissed findings dismissed.")
+            ctx.log(f"Kept {carried} dismissed findings dismissed.")
         reviewed = {
             kind: sum(
                 len(p.names)
@@ -760,8 +759,9 @@ class AiReviewJobs:
         return answer
 
     def _dismissed(self, user: User, workspace_id: uuid.UUID) -> list[dict[str, Any]]:
-        """The latest review's dismissed findings, read when the run stores its review, so
-        one dismissed or restored meanwhile counts too."""
+        """The latest review's dismissed findings, read just before the merge step, which
+        drops a new finding that repeats one. ``store`` reads them again, under a lock, for
+        what the new review copies."""
         try:
             latest = self._evaluations.get(user, workspace_id)
         except ApiError as exc:
@@ -779,7 +779,8 @@ class AiReviewJobs:
         self, user: User, workspace_id: uuid.UUID, log: Callable[[str], None]
     ) -> tuple[list[Pass], dict[str, Any], dict[str, int]]:
         """The passes of this run, in order; what was read (``tables_read``, ``kpis_read``,
-        ``truncated``, for ``store``); and the totals (``tables``, ``kpis``) for the log."""
+        ``truncated``) and the findings dismissed now (``dismissed_at_start``), for
+        ``store``; and the totals (``tables``, ``kpis``) for the log."""
         review = self._evaluations.review(user, workspace_id)
         platform = review["platform"]
         # Every KPI in the catalog: a Source System's KPIs are computed on the warehouse too.
@@ -953,6 +954,7 @@ class AiReviewJobs:
                 )
             )
         counts = {
+            "dismissed_at_start": [f for f in earlier if is_dismissed(f)],
             "tables_read": review["tables_read"],
             "kpis_read": len(kpis),
             "truncated": truncated,
@@ -1145,7 +1147,8 @@ def _carried(old: Mapping[str, Any]) -> dict[str, Any]:
     stored = old["kept"]
     fields = ("title", "detail", "severity", "area", "table_id", "suggestion")
     return {k: stored.get(k) for k in fields} | {
-        "topic": stored.get("topic") or stored.get("category") or ""
+        "topic": stored.get("topic") or stored.get("category") or "",
+        "carried_from": stored.get("id"),  # left out if it is dismissed by the time it is stored
     }
 
 

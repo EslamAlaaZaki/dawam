@@ -72,11 +72,13 @@ function Strip({
   tone = "neutral",
   action,
   role,
+  className,
   children,
 }: {
   tone?: "neutral" | "info" | "danger";
   action?: ReactNode;
   role?: "status" | "alert";
+  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -87,6 +89,7 @@ function Strip({
         tone === "info" && "bg-info-subtle text-info-strong",
         tone === "danger" && "bg-danger-subtle text-danger-strong",
         tone === "neutral" && "bg-surface text-muted-foreground",
+        className,
       )}
     >
       <span className="min-w-0 flex-1">{children}</span>
@@ -95,20 +98,12 @@ function Strip({
   );
 }
 
-function LinkButton({
-  onClick,
-  className,
-  children,
-}: {
-  onClick: () => void;
-  className?: string;
-  children: ReactNode;
-}) {
+function LinkButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={cn("cursor-pointer text-sm text-primary hover:underline", className)}
+      className="cursor-pointer text-sm text-primary hover:underline"
     >
       {children}
     </button>
@@ -428,14 +423,12 @@ function ScoreCard({
             : `The average of the ${plural(scored.length, "scored area", "scored areas")}, each worked out from its findings.`}
         </p>
         {dismissed > 0 && review.score_with_dismissed != null && (
-          <p className="flex flex-wrap items-center gap-1.5 rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-1.5 rounded-md bg-muted px-2.5 py-2 text-sm text-muted-foreground">
             <span>
               Includes your edits: {plural(dismissed, "dismissed finding", "dismissed findings")}{" "}
               left out. With them the score would be {review.score_with_dismissed}.
             </span>
-            <LinkButton onClick={onSeeDismissed} className="text-xs">
-              See dismissed
-            </LinkButton>
+            <LinkButton onClick={onSeeDismissed}>See dismissed</LinkButton>
           </p>
         )}
       </div>
@@ -578,7 +571,7 @@ function Findings({
     ) : (
       <div className="flex flex-col gap-3">
         {inDismissed && (
-          <Strip>
+          <Strip className="text-base">
             Dismissed findings don&apos;t count in the score and stay dismissed in later
             reviews. The next AI review is told not to raise them again. Restore one to count it
             again.
@@ -797,7 +790,7 @@ function FindingRow({
           </p>
         )}
         {inDismissed && dismissal && (
-          <div className="mt-0.5 flex flex-col gap-0.5 rounded-md border border-border bg-surface px-2.5 py-2 text-xs">
+          <div className="mt-0.5 flex flex-col gap-0.5 rounded-md border border-border bg-surface px-2.5 py-2 text-sm">
             <span className="text-subtle-foreground">
               Dismissed by {by}
               {dismissal.earlier && " in an earlier review"} · {dateTime(dismissal.at)}

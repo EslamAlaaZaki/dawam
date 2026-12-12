@@ -144,8 +144,9 @@ def _unreviewed(area_scores: Mapping[str, Any]) -> dict[str, list[str]]:
 
 
 def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]:
-    """The valid findings, high severity first. One with an unknown area or severity, or
-    without a title or detail, is dropped; a ``category`` outside ``CATEGORIES`` becomes
+    """The valid findings, high severity first, each with the ``carried_from`` it came with
+    (for ``store`` to read and drop). One with an unknown area or severity, or without a
+    title or detail, is dropped; a ``category`` outside ``CATEGORIES`` becomes
     ``Other``; a ``table_id`` outside ``tables`` becomes null."""
     kept: list[dict[str, Any]] = []
     for item in raw if isinstance(raw, list) else []:
@@ -174,6 +175,7 @@ def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]
                 "table_id": str(table_id) if table_id else None,
                 "table": tables[table_id] if table_id else None,
                 "suggestion": _text(item.get("suggestion"), TEXT_MAX_LENGTH),
+                "carried_from": item.get("carried_from"),
             }
         )
     kept.sort(key=lambda f: SEVERITIES.index(f["severity"]))
@@ -347,26 +349,54 @@ class EvaluationService:
         truncated: bool,
         job_id: uuid.UUID | None = None,
         unreviewed: Mapping[str, Sequence[str]] | None = None,
-        dismissed: Sequence[Mapping[str, Any]] = (),
+        dismissed_at_start: Sequence[Mapping[str, Any]] = (),
     ) -> AiEvaluation:
         """Validate the ``findings`` and save them as a review, scored by ``SCORING``
         (owners and editors; refused in an archived Workspace). An area is scored only when
         it has tables (KPIs: when ``kpis_read``); ``unreviewed`` names what each area's
-        failed batches left out, in its reason. ``dismissed``: the previous review's
-        dismissed findings, copied as they are (still dismissed, never scored)."""
+        failed batches left out, in its reason.
+
+        The latest review is locked and read here, so a dismiss or restore made during the
+        run counts: its dismissed findings are copied as they are (still dismissed, never
+        scored), and a finding carried open from it (``carried_from``) that is dismissed now
+        is left out. ``dismissed_at_start``: the findings dismissed when the run began (never
+        re-checked); one restored since is carried as an open finding, unless a finding with
+        the same title, area and table is there already."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         summaries = self._model.list_tables(user, workspace_id)
         scorable = {s.layer for s in summaries} & set(LAYERS)
         if kpis_read:
             scorable.add("kpis")
         tables = {s.id: f"{s.layer}.{s.name}" for s in summaries}
-        kept = _findings(list(findings), tables)
-        copied = [dict(f) for f in dismissed if is_dismissed(f)]
-        stored = sorted(kept[:MAX_FINDINGS] + copied, key=lambda f: SEVERITIES.index(f["severity"]))
         with Session(self._engine) as db, db.begin():
             warehouse_id = self._warehouse_id(db, workspace_id)
             if warehouse_id is None:
                 raise _not_set_up()
+            latest = db.scalars(
+                sa.select(AiEvaluationRecord)
+                .where(AiEvaluationRecord.data_warehouse_id == warehouse_id)
+                .order_by(AiEvaluationRecord.created_at.desc(), AiEvaluationRecord.id.desc())
+                .limit(1)
+                .with_for_update()
+            ).first()
+            copied = [dict(f) for f in (latest.findings if latest else []) if is_dismissed(f)]
+            gone = {f.get("id") for f in copied}
+            kept = [
+                f
+                for f in _findings(list(findings), tables)
+                if f.pop("carried_from", None) not in gone
+            ]
+            seen = {(f["title"], f["area"], f["table_id"]) for f in kept}
+            for old in dismissed_at_start:  # restored during the run: open again
+                same = (old.get("title"), old.get("area"), old.get("table_id"))
+                if old.get("id") not in gone and same not in seen:
+                    seen.add(same)
+                    reopened = {k: v for k, v in old.items() if k != "dismissed"}
+                    kept.append(reopened | {"id": str(uuid.uuid4())})
+            kept.sort(key=lambda f: SEVERITIES.index(f["severity"]))
+            stored = sorted(
+                kept[:MAX_FINDINGS] + copied, key=lambda f: SEVERITIES.index(f["severity"])
+            )
             record = AiEvaluationRecord(
                 id=uuid.uuid4(),
                 data_warehouse_id=warehouse_id,

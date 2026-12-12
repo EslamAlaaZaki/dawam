@@ -912,6 +912,58 @@ def test_the_next_review_keeps_dismissed_findings_and_tells_the_ai_not_to_file_t
     assert (after["score"], after["score_with_dismissed"]) == (100, 98)
 
 
+def during_the_merge(monkeypatch, act) -> None:
+    """``act`` runs as the job reaches its merge step: after the passes, before ``store``."""
+    merge = ai_review._merge
+
+    def merged(*args, **kwargs):
+        act()
+        return merge(*args, **kwargs)
+
+    monkeypatch.setattr(ai_review, "_merge", merged)
+
+
+def test_a_finding_dismissed_while_a_review_runs_stays_dismissed_in_the_new_one(
+    roles: RoleClients, model, warehouse, fake_llm, clock, monkeypatch
+):
+    review = one_high_finding(roles, fake_llm)
+    wrong = review["findings"][0]
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    during_the_merge(
+        monkeypatch,
+        lambda: dismiss(roles, review, wrong["id"], reason=REASON).raise_for_status(),
+    )
+    fake_llm.script(*FOUR_CLEAN, filed("Grain and additivity"))  # "Wrong one": no verdict
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    [after, _] = listed(roles)["items"]
+    [kept] = after["findings"]  # dismissed, not also carried open
+    assert (kept["id"], kept["dismissed"]["reason"]) == (wrong["id"], REASON)
+    assert (after["score"], after["score_with_dismissed"]) == (100, 98)
+
+
+def test_a_finding_restored_while_a_review_runs_is_open_in_the_new_one(
+    roles: RoleClients, model, warehouse, fake_llm, clock, monkeypatch
+):
+    review = one_high_finding(roles, fake_llm)
+    wrong = review["findings"][0]
+    assert dismiss(roles, review, wrong["id"]).status_code == 200
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    during_the_merge(monkeypatch, lambda: restore(roles, review, wrong["id"]).raise_for_status())
+    fake_llm.script(*FOUR_CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    [after, _] = listed(roles)["items"]
+    [reopened] = after["findings"]
+    assert (reopened["title"], reopened["dismissed"]) == ("Wrong one", None)
+    assert reopened["id"] != wrong["id"]
+    assert (after["score"], after["score_with_dismissed"]) == (98, None)
+
+
 # -- merging and classification -------------------------------------------------------------
 
 
