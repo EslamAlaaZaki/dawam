@@ -911,6 +911,37 @@ describe("mapping drafts on the Mappings page", () => {
     );
   });
 
+  it("confirms the unmapped choice in the singular while a suggestion waits", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        suggestions: SUGGESTIONS,
+        startDraft: () => json(draftJob({ status: "queued" }), 202),
+      }),
+      core(),
+    );
+    await screen.findByRole("tab", { name: /Suggested.*2/ });
+
+    openMenu(screen.getByRole("button", { name: "Draft options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Tables with unmapped columns/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Draft the Core mappings again?" });
+    expect(dialog).toHaveTextContent("for the 1 table to draft");
+  });
+
+  it("disables the arrow while a run is active", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        draftJob: draftJob({ status: "running", done: 1, finished_at: null }),
+      }),
+      core(),
+    );
+    await screen.findByRole("status");
+
+    expect(screen.getByRole("button", { name: "Draft options" })).toBeDisabled();
+  });
+
   it("drafts the whole Layer from the All tables choice", async () => {
     const requests = renderApp(
       backend({ role: "editor", startDraft: () => json(draftJob({ status: "queued" }), 202) }),

@@ -270,13 +270,13 @@ export function LayerMappingsPanel({
     {
       label: "All tables",
       help: "Drafts every table of the Layer.",
-      count: tables.data?.length ?? 0,
+      count: tables.data?.length ?? null,
       ids: undefined,
     },
     {
       label: "Tables with unmapped columns",
       help: "Drafts only the tables that still have unmapped columns.",
-      count: unmappedIds.length,
+      count: layerCoverage ? unmappedIds.length : null,
       ids: unmappedIds,
     },
   ];
@@ -327,14 +327,16 @@ export function LayerMappingsPanel({
             <DropdownMenuItem
               key={label}
               className="flex-col items-start gap-0.5"
-              disabled={ids !== undefined && count === 0}
+              disabled={ids !== undefined && (count ?? 0) === 0}
               onSelect={() => requestRun(ids)}
             >
               <span className="flex w-full justify-between gap-2">
                 <span className="font-medium">{label}</span>
-                <span className="text-subtle-foreground tabular-nums">
-                  {count}
-                </span>
+                {count !== null && (
+                  <span className="text-subtle-foreground tabular-nums">
+                    {count}
+                  </span>
+                )}
               </span>
               <span className="text-xs text-muted-foreground">{help}</span>
             </DropdownMenuItem>
@@ -716,7 +718,12 @@ export function LayerMappingsPanel({
                   </>
                 )}
                 {!confirming.tableName && confirming.tableIds && (
-                  <> for the {confirming.tableIds.length} tables to draft</>
+                  <>
+                    {" "}
+                    for the {confirming.tableIds.length}{" "}
+                    {confirming.tableIds.length === 1 ? "table" : "tables"} to
+                    draft
+                  </>
                 )}
                 . A new run replaces them with its own. Accepted mappings are
                 not touched unless the run suggests a change.
