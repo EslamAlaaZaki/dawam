@@ -1,24 +1,33 @@
 """The AI review of the whole Data Warehouse (spec §6.11, story 122): Run AI review (and the
 Assistant's ``evaluate_dw``) start an ``ai_review`` job that works through passes the code
-builds (every table and KPI in batches, then one pass per area), re-checks the previous
+builds (every table and KPI in passes sized by their data, run a few at a time, then one
+pass per area), re-checks the previous
 review's findings, merges duplicates, files each finding under a fixed category and stores
 the review scored by rule, as advice that never touches the Checks score. The model is the
 scripted fake provider; jobs run inline.
 
 The ``warehouse`` fixture has one Core and one Mart table, so a run without KPIs has four
-passes, in order: Core tables, Mart tables, Core area, Mart area."""
+passes, in order: Core tables, Mart tables, Core area, Mart area. Passes run one at a time
+here (``in_order``), so the scripted replies meet them in that order; the parallel run has
+its own test."""
 
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
 
 from dawam.modules.assistant import AI_REVIEW_JOB, ai_review
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import LlmError, Reply
+from dawam.modules.llm.gateway import RATE_LIMIT
 from dawam.modules.warehouse import evaluation_service
 from tests.assistant import test_chat
+from tests.assistant.test_ai_call_features import usage
 from tests.assistant.test_chat import ask, conversation, tool, tool_names
 from tests.assistant.test_source_tools import level, payload, use
 from tests.kpis import test_kpi_links
@@ -33,9 +42,16 @@ from tests.warehouse.test_column_mappings import column, mapping_path, table
 from tests.warehouse.test_mapping_branches import two_branches
 from tests.workspaces.test_archive_delete import archive
 
+PARALLEL_PASSES = ai_review.PARALLEL_PASSES  # before ``in_order`` changes it
 model = test_chat.model  # the assistant's model (a fixture)
 warehouse = test_kpi_links.model  # a Data Warehouse with Core and Mart tables (a fixture)
 scratch_source = test_extraction.scratch_source  # a scratch source database (a fixture)
+
+
+@pytest.fixture(autouse=True)
+def in_order(monkeypatch):
+    """One pass at a time, so the scripted replies meet the passes in their order."""
+    monkeypatch.setattr(ai_review, "PARALLEL_PASSES", 1)
 
 
 def dw(roles: RoleClients) -> str:
@@ -131,8 +147,7 @@ def tables_of(data: dict) -> list[dict]:
 def test_every_table_and_every_kpi_lands_in_exactly_one_batch(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
-    monkeypatch.setattr(ai_review, "TABLE_BATCH", 2)
-    monkeypatch.setattr(ai_review, "KPI_BATCH", 2)
+    monkeypatch.setattr(ai_review, "MAX_PASS_ITEMS", 2)
     table(roles, "dim_branch", "core")
     table(roles, "dim_product", "core")
     for name in ("Total loans", "Loan count", "Average rate"):
@@ -180,7 +195,7 @@ def test_kpis_past_one_page_each_land_in_exactly_one_batch(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
     monkeypatch.setattr(ai_review, "MAX_PAGE_SIZE", 2)
-    monkeypatch.setattr(ai_review, "KPI_BATCH", 2)
+    monkeypatch.setattr(ai_review, "MAX_PASS_ITEMS", 2)
     names = ["K1", "K2", "K3", "K4", "K5"]
     for name in names:
         created(roles, name=name)
@@ -199,6 +214,114 @@ def test_kpis_past_one_page_each_land_in_exactly_one_batch(
     assert "Reviewed 2 of 2 tables, 5 of 5 KPIs." in job["log"]
     [review] = listed(roles)["items"]
     assert (review["kpis_read"], review["truncated"]) == (5, False)
+
+
+def test_passes_are_filled_by_data_so_many_small_kpis_need_few_passes(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    names = [f"K{i:02}" for i in range(12)]
+    for name in names:
+        created(roles, name=name)
+    fake_llm.script(*[CLEAN] * 6)  # Core, Mart, KPIs 1/2, KPIs 2/2, the three areas
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    seen = passes(fake_llm)
+    kpi_passes = [t for t in seen if t.startswith("KPIs ") and "area" not in t]
+    assert kpi_passes == ["KPIs 1/2", "KPIs 2/2"]  # at most MAX_PASS_ITEMS each; 3 at 5 each
+    assert [len(seen[t]["kpis"]) for t in kpi_passes] == [ai_review.MAX_PASS_ITEMS, 2]
+
+
+def test_a_pass_holds_what_fits_its_data_budget_and_a_larger_item_goes_alone(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(ai_review, "PASS_BUDGET_BYTES", 10)
+    table(roles, "dim_branch", "core")
+    fake_llm.script(*[CLEAN] * 5)  # Core 1/2, Core 2/2, Mart 1/1, Core area, Mart area
+
+    job = job_of(roles, run(roles))
+
+    seen = passes(fake_llm)
+    assert [len(tables_of(seen[t])) for t in ("Core tables 1/2", "Core tables 2/2")] == [1, 1]
+    assert "Reviewed 3 of 3 tables, 0 of 0 KPIs." in job["log"]
+
+
+def test_passes_run_three_at_a_time_and_a_rate_limited_one_is_tried_again(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    assert PARALLEL_PASSES == 3
+    monkeypatch.setattr(ai_review, "PARALLEL_PASSES", 3)
+    created(roles, name="Total loans")  # Core, Mart and KPIs passes, then three areas
+    together = threading.Barrier(3, timeout=10)
+    started: list[str] = []
+    real = ai_review.run_agent
+
+    def watched(gateway, tools, *, history, **kwargs):
+        title = history[0].content.split(".", 1)[0]
+        first = title not in started
+        started.append(title)
+        if first and "area" not in title:
+            together.wait()  # all three table and KPI passes are running at once
+        if first and title == "Mart tables 1/1":
+            raise LlmError(RATE_LIMIT, "Too many requests.")
+        return real(gateway, tools, history=history, **kwargs)
+
+    monkeypatch.setattr(ai_review, "run_agent", watched)
+    fake_llm.script(*[CLEAN] * 6)
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    assert job["log"].count("did not finish: trying it once more.") == 1
+    assert "Mart tables 1/1 did not finish: trying it once more." in job["log"]
+    assert started.index("Mart tables 1/1") < started.index("Core area 2/3")  # areas last
+    assert {u for u in usage(roles.app)} == {("ai_review", uuid.UUID(job["id"]))}  # every thread
+    assert "Reviewed 2 of 2 tables, 1 of 1 KPIs." in job["log"]
+    assert [(s["text"], s["status"]) for s in job["plan"]] == [
+        ("Core tables 1/1", "done"),
+        ("Mart tables 1/1", "done"),
+        ("KPIs 1/1", "done"),
+        ("Areas 3/3", "done"),
+        ("Merge duplicate findings", "done"),
+        ("File findings by category", "done"),
+    ]
+
+
+def test_a_resumed_job_runs_only_the_passes_not_finished(
+    roles: RoleClients, model, warehouse, fake_llm, app
+):
+    from dawam.modules.assistant.api import assistant_service
+
+    saved: list[dict] = []
+    lines: list[str] = []
+    ctx = SimpleNamespace(
+        job_id=uuid.UUID(queued(roles)),
+        checkpoint={
+            "done": {"core:1": {"findings": [finding(title="Found before")], "verdicts": []}},
+            "running": {"mart:1": {"tries": 2, "run": None}},
+        },
+        cancelled=False,
+        log=lines.append,
+        progress=lambda value: None,
+        save_checkpoint=saved.append,
+        set_result=lambda result: None,
+    )
+    params = {"workspace_id": str(roles.workspace_id), "user_id": str(roles.user("editor").id)}
+    fake_llm.script(Reply(text="Sorry."), CLEAN, CLEAN)  # Mart's last try, the two areas
+
+    assistant_service(SimpleNamespace(app=app)).ai_review().run(params, ctx)
+
+    assert list(passes(fake_llm)) == ["Mart tables 1/1", "Core area 1/2", "Mart area 2/2"]
+    assert "Resumed after 1 of 4 passes." in lines
+    assert "Mart tables 1/1 failed twice: not reviewed: mart.mart_loan." in lines
+    last = saved[-1]
+    assert set(last["done"]) == {"core:1", "mart:1", "area:core", "area:mart"}
+    assert last["done"]["mart:1"] == {"failed": True} and last["running"] == {}
+    area = passes(fake_llm)["Core area 1/2"]
+    assert area["filed_findings"] == [{"title": "Found before"}]
+    [review] = listed(roles)["items"]
+    assert [f["title"] for f in review["findings"]] == ["Found before"]
 
 
 def test_a_pass_that_fails_once_is_tried_again(roles: RoleClients, model, warehouse, fake_llm):
@@ -275,6 +398,48 @@ def test_kpis_come_with_their_formula_sql_linked_measures_and_column_types(
     assert kpis["Total loans"]["cross_system"] is True
     assert kpis["Margin"]["not_computable"] == "not_in_sources"
     assert "cross_system" not in kpis["Margin"]
+
+
+def test_every_pass_names_the_target_platform_and_says_its_items_are_included(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    created(roles, name="Total loans")
+    fake_llm.script(
+        CLEAN,
+        submitted(finding(title="Mart misses a measure", area="mart")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        CLEAN,
+    )
+
+    assert run(roles).status_code == 202
+
+    tasks = {}
+    for call in fake_llm.calls:
+        text = next((m.content for m in call.messages if m.role == "user"), "")
+        if call.kind == "chat" and OPENING in text:
+            tasks.setdefault(text.split(".", 1)[0], text.split(OPENING, 1)[0])
+    assert list(tasks) == [
+        "Core tables 1/1",
+        "Mart tables 1/1",
+        "KPIs 1/1",
+        "KPIs area 1/3",
+        "Core area 2/3",
+        "Mart area 3/3",
+    ]
+    for title, task in tasks.items():
+        assert "Target platform: postgresql" in task, title
+    assert "Its 1 tables are included below in full" in tasks["Core tables 1/1"]
+    assert "Its 1 KPIs are included below in full" in tasks["KPIs 1/1"]
+    assert "included below in outline" in tasks["Core area 2/3"]
+    seen = passes(fake_llm)
+    assert all(data["platform"] == "postgresql" for data in seen.values())
+    # an area pass gets what its area's table passes filed, to report only what crosses tables
+    assert seen["Mart area 3/3"]["filed_findings"] == [{"title": "Mart misses a measure"}]
+    assert "filed_findings" not in seen["Core area 2/3"]
+    system = fake_llm.calls[0].messages[0].content
+    assert "filed_findings" in system and "target platform" in system
 
 
 def test_a_table_pass_shows_columns_keys_and_mappings_with_their_sql_redacted(
@@ -428,7 +593,7 @@ def test_a_pass_too_large_drops_detail_then_shows_outlines(
 def test_every_table_is_read_however_many_there_are(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
-    monkeypatch.setattr(ai_review, "TABLE_BATCH", 1)
+    monkeypatch.setattr(ai_review, "MAX_PASS_ITEMS", 1)
     assert not hasattr(evaluation_service, "MAX_REVIEW_TABLES")  # batching needs no cap
     for i in range(3):
         table(roles, f"dim_extra_{i}", "core")
@@ -751,6 +916,7 @@ FORBIDDEN = {
     "suggest_kpis",
     "write_plan",
     "update_plan",
+    "render_diagram",
 }
 
 
@@ -764,7 +930,6 @@ def test_the_agent_gets_exactly_the_read_only_review_tools(
         "compare_objects",
         "search_workspace",
         "find_columns",
-        "render_diagram",
         "list_kpis",
         "run_validation",
         "get_checks",

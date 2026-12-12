@@ -2,10 +2,11 @@
 
 Each finding is filed under one fixed category (``CATEGORIES``) and has a severity. It costs
 its category's weight times its severity's factor; within one area only a category's worst
-``counted`` findings count, and it loses at most its weight. An area scores 100 minus what it lost, rounded, never below 0; an area with
-nothing to review is not scored (left out, not 0). The total is the floor of the scored
-areas' plain average, graded like the Checks score but with no error cap. The weights and
-factors live in ``SCORING`` alone, with a version each review stores.
+``counted`` findings count, and it loses at most its weight. An area scores 100 minus what
+it lost, rounded, never below 0; an area with nothing to review is not scored (left out, not
+0). The total is the floor of the scored areas' plain average, graded like the Checks score
+but with no error cap. The weights, factors and ``counted`` live in ``SCORING`` alone, with
+a version each review stores.
 """
 
 from __future__ import annotations

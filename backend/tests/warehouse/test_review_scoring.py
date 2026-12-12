@@ -1,7 +1,7 @@
 """The AI review's score, computed by code from its findings (spec §6.11): each finding costs
 its category's weight times its severity's factor, only the worst three of a category count
-in one area, a category loses at most its weight there, an area scores 100 minus what it lost (never below 0), and the total is the floor
-of the scored areas' average."""
+in one area, a category loses at most its weight there, an area scores 100 minus what it
+lost (never below 0), and the total is the floor of the scored areas' average."""
 
 from __future__ import annotations
 
