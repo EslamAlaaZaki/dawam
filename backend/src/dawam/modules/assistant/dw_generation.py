@@ -248,20 +248,20 @@ _TARGET = (
 class _NewColumn(_ColumnSpec):
     """A column of an added table: its name, data_type and role."""
 
-    name: str = Field(max_length=128, description="The column's name.")  # type: ignore[assignment]
-    data_type: dict[str, Any] = Field(  # type: ignore[assignment]
+    name: str = Field(max_length=128, description="The column's name.")
+    data_type: dict[str, Any] = Field(
         description="`{type, length?, precision?, scale?}`; see the note."
     )
-    role: _Role  # type: ignore[assignment]
+    role: _Role
 
 
 class _AddedColumn(_ColumnSpec):
     """The column of an add_column: its data_type and role (and additivity for a measure)."""
 
-    data_type: dict[str, Any] = Field(  # type: ignore[assignment]
+    data_type: dict[str, Any] = Field(
         description="`{type, length?, precision?, scale?}`; see the note."
     )
-    role: _Role  # type: ignore[assignment]
+    role: _Role
 
 
 class _ColumnChange(_ColumnSpec):
@@ -273,7 +273,7 @@ class _ColumnChange(_ColumnSpec):
 class _NewTable(_TableSpec):
     """The table of an add_table: its kind and columns."""
 
-    kind: Literal["fact", "dimension", "bridge"]  # type: ignore[assignment]
+    kind: Literal["fact", "dimension", "bridge"]
     columns: list[_NewColumn] = Field(max_length=300)  # type: ignore[assignment]
 
 
@@ -348,10 +348,13 @@ class _JobGenerateSpec(BaseModel):
 
 
 def _enum_consts(node: Any) -> None:
-    """A one-value ``const`` as a one-value ``enum``, and no ``discriminator`` (an OpenAPI
-    keyword, not JSON Schema): every provider reads that."""
+    """A one-value ``const`` as a one-value ``enum``, a ``oneOf`` as ``anyOf`` and no
+    ``discriminator`` (an OpenAPI keyword): every provider, and the limited-mode checker,
+    reads that."""
     if isinstance(node, dict):
         node.pop("discriminator", None)
+        if "oneOf" in node:
+            node["anyOf"] = node.pop("oneOf")
         if "const" in node:
             node["enum"] = [node.pop("const")]
         for sub in node.values():

@@ -17,11 +17,12 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import DW_GENERATE_JOB
 from dawam.modules.assistant.dw_generation import _spec
+from dawam.modules.assistant.internal.json_schema import validate
 from dawam.modules.assistant.internal.tools import _generated_table, _GenTable
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import LlmError, Reply
 from dawam.modules.llm.internal.e2e import adds
-from dawam.modules.warehouse import GenerationService, KpiHint
+from dawam.modules.warehouse import GENERATION_ACTIONS, GenerationService, KpiHint
 from dawam.modules.warehouse.generation import (
     GENERATOR,
     DwColumnHandler,
@@ -792,7 +793,7 @@ def test_the_tool_schema_requires_each_actions_details():
     defs = schema["$defs"]
 
     def variant(name: str) -> dict[str, Any]:
-        for ref in items["oneOf"]:
+        for ref in items["anyOf"]:
             node = defs[ref["$ref"].rsplit("/", 1)[1]]
             if name in node["properties"]["action"]["enum"]:
                 return node
@@ -813,6 +814,7 @@ def test_the_tool_schema_requires_each_actions_details():
         "add_index": "columns",
         "remove_index": "columns",
     }
+    assert set(needs) == set(GENERATION_ACTIONS)
     for action, field in needs.items():
         assert {"action", "target", field} <= set(variant(action)["required"]), action
     assert {"data_type", "role"} <= set(
@@ -1863,3 +1865,16 @@ def test_kpi_gaps_list_redesign_marks_waiting_suggestions_and_missing_columns():
         ("Failing", "check_failing_needs_data"),
     ]
     assert gaps[1]["staging_tables"] == ["stg_crm_campaigns"]
+
+
+def test_limited_mode_rejects_an_action_without_its_details():
+    schema = _spec().parameters
+
+    def errors(action: dict[str, Any]) -> list[str]:
+        return validate({"actions": [action]}, schema)
+
+    assert errors({"action": "add_column", "target": "core.x.y", "why": "w"})
+    assert errors({"action": "add_index", "target": "core.x"})
+    assert errors({"action": "update_table", "target": "core.x", "table": {}})
+    complete = {"data_type": {"type": "string"}, "role": "attribute"}
+    assert not errors({"action": "add_column", "target": "core.x.y", "column": complete})
