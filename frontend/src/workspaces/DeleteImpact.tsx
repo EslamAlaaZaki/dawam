@@ -161,7 +161,8 @@ export function ImpactList({
 /**
  * The confirm before an edit that reaches downstream (spec §6.10): what saving does at
  * once, in the same list as the delete confirm. Cancel keeps the form as it was; Save change
- * saves the edit and everything listed with it.
+ * saves the edit and everything listed with it. Accepting a suggestion asks the same, with its
+ * own title, line and button.
  */
 export function EditImpactConfirm({
   items,
@@ -169,6 +170,9 @@ export function EditImpactConfirm({
   error,
   onCancel,
   onConfirm,
+  title = "Save this change?",
+  intro = "Saving this change also does this at once:",
+  confirmLabel = "Save change",
 }: {
   /** The preview's items; the confirm is open while there are some. */
   items: DownstreamItem[] | null;
@@ -176,19 +180,20 @@ export function EditImpactConfirm({
   error: string | null;
   onCancel: () => void;
   onConfirm: () => void;
+  title?: string;
+  intro?: string;
+  confirmLabel?: string;
 }) {
   return (
     <Dialog open={items !== null} onOpenChange={(open) => !open && onCancel()}>
       <DialogContent className="w-full max-w-xl">
         <DialogHeader>
-          <DialogTitle>Save this change?</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">
             What saving the edit changes downstream
           </DialogDescription>
         </DialogHeader>
-        <p className="m-0 text-sm text-muted-foreground">
-          Saving this change also does this at once:
-        </p>
+        <p className="m-0 text-sm text-muted-foreground">{intro}</p>
         <ImpactList items={items ?? []} label="What the edit changes" />
         {error && <ErrorText>{error}</ErrorText>}
         <DialogFooter>
@@ -196,7 +201,7 @@ export function EditImpactConfirm({
             <Button type="button">Cancel</Button>
           </DialogClose>
           <Button type="button" variant="primary" disabled={pending} onClick={onConfirm}>
-            Save change
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

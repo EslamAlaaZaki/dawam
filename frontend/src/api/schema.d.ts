@@ -8140,6 +8140,11 @@ export interface components {
             /** Column Name */
             column_name: string | null;
             /**
+             * Column Id
+             * @description The existing column a `change` or `remove` is about.
+             */
+            column_id?: string | null;
+            /**
              * Depends On
              * @description Pending suggestions to accept first; rejecting one rejects this too.
              */
