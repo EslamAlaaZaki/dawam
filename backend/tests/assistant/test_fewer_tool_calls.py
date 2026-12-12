@@ -254,15 +254,11 @@ def test_the_calls_left_footer_counts_executed_calls_only():
     assert [r.splitlines()[-1] for r in results] == ["[tool calls left: 2]", "[tool calls left: 1]"]
 
 
-def test_no_scoped_job_offers_get_schema():
+def test_only_dw_generation_offers_get_schema():
     from dawam.modules.assistant import dw_generation, kpi_suggestions, mapping_drafts
 
-    for lookups in (
-        kpi_suggestions.LOOKUPS,
-        kpi_suggestions.DW_LOOKUPS,
-        dw_generation.LOOKUPS,
-        mapping_drafts.LOOKUPS,
-    ):
+    assert "get_schema" in dw_generation.LOOKUPS
+    for lookups in (kpi_suggestions.LOOKUPS, kpi_suggestions.DW_LOOKUPS, mapping_drafts.LOOKUPS):
         assert "get_schema" not in lookups
 
 
