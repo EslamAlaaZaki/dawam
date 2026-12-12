@@ -1,8 +1,12 @@
 """The AI review of the whole Data Warehouse (spec §6.11, story 122): Run AI review (and the
-Assistant's ``evaluate_dw``) start an ``ai_review`` job: the agent model reads with tools and
-submits a review; the server validates its area scores and findings and stores them as advice
-that never touches the Checks score. The model is the scripted fake provider; jobs run
-inline."""
+Assistant's ``evaluate_dw``) start an ``ai_review`` job that works through passes the code
+builds (every table and KPI in batches, then one pass per area), re-checks the previous
+review's findings, merges duplicates, files each finding under a fixed category and stores
+the review scored by rule, as advice that never touches the Checks score. The model is the
+scripted fake provider; jobs run inline.
+
+The ``warehouse`` fixture has one Core and one Mart table, so a run without KPIs has four
+passes, in order: Core tables, Mart tables, Core area, Mart area."""
 
 from __future__ import annotations
 
@@ -12,9 +16,8 @@ from datetime import timedelta
 
 from dawam.modules.assistant import AI_REVIEW_JOB, ai_review
 from dawam.modules.jobs import JobService, QueuedJobRunner
-from dawam.modules.llm import Reply
+from dawam.modules.llm import LlmError, Reply
 from dawam.modules.warehouse import evaluation_service
-from dawam.modules.warehouse.evaluation_service import ai_score
 from tests.assistant import test_chat
 from tests.assistant.test_chat import ask, conversation, tool, tool_names
 from tests.assistant.test_source_tools import level, payload, use
@@ -39,15 +42,29 @@ def dw(roles: RoleClients) -> str:
     return f"/api/v1/workspaces/{roles.workspace_id}/data-warehouse"
 
 
-def submitted(area_scores: dict, *findings: dict) -> Reply:
-    """The model's ``submit_ai_review`` call."""
-    review = {"area_scores": area_scores, "findings": list(findings)}
-    return Reply(tool_calls=(tool("submit_ai_review", "submit", **review),))
+def submitted(*findings: dict, verdicts: list[dict] | None = None) -> Reply:
+    """A pass's ``submit_ai_review`` call."""
+    answer: dict = {"findings": list(findings)}
+    if verdicts is not None:
+        answer["verdicts"] = verdicts
+    return Reply(tool_calls=(tool("submit_ai_review", "submit", **answer),))
 
 
-def answer(area_scores: dict, *findings: dict) -> tuple[Reply, Reply]:
-    """A whole run: the model submits its review, then says it is done."""
-    return submitted(area_scores, *findings), Reply(text="Reviewed.")
+CLEAN = submitted()
+"""A pass with nothing to report."""
+FOUR_CLEAN = (CLEAN, CLEAN, CLEAN, CLEAN)
+
+
+def answered(value: dict) -> Reply:
+    """The JSON answer of the merge or the classification call."""
+    return Reply(text=json.dumps(value))
+
+
+def filed(*categories: str) -> Reply:
+    return answered({"categories": [{"index": i, "category": c} for i, c in enumerate(categories)]})
+
+
+NO_DUPLICATES = answered({"duplicates": []})
 
 
 def finding(**fields) -> dict:
@@ -82,157 +99,126 @@ def code(response) -> str:
     return response.json()["error"]["code"]
 
 
-def shown(fake_llm) -> dict:
-    """The starting overview the AI was shown (the JSON in the task's data block)."""
-    call = next(c for c in fake_llm.calls if c.kind == "chat")
-    text = next(m.content for m in call.messages if m.role == "user")
-    opening = '<data source="starting overview">\n'
-    return json.loads(text.split(opening, 1)[1].rsplit("\n</data>", 1)[0])
-
-
-# -- the job -----------------------------------------------------------------------------
-
-
-def test_the_job_stores_the_scores_and_findings_the_model_answered(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    created(roles, name="Total loans", formula_text="sum of amount")
-    created(roles, name="Loan count", source_system_id=a_system(roles))
-    fake_llm.script(
-        *answer(
-            {
-                "kpis": {"score": 58, "reason": "Total loans has no Formula SQL."},
-                "core": {"score": 64, "reason": "The fact's grain is unclear."},
-                "mart": {"score": 71, "reason": "Fine."},
-            },
-            finding(severity="low", title="Low one"),
-            finding(severity="high", title="High one", table_id=warehouse["core"]["id"]),
-        )
-    )
-
-    started = run(roles)
-
+def job_of(roles: RoleClients, started) -> dict:
     assert started.status_code == 202, started.text
-    job = roles.client("editor").get(f"/api/v1/jobs/{started.json()['job_id']}").json()
-    assert (job["type"], job["status"], job["title"]) == (
-        AI_REVIEW_JOB,
-        "succeeded",
-        "AI review: Data Warehouse",
-    )
-    seen = shown(fake_llm)
-    assert [t["name"] for t in seen["layers"]["core"]] == ["fact_loan"]
-    assert [t["name"] for t in seen["layers"]["mart"]] == ["mart_loan"]
-    count, total = seen["kpis"]  # a Source System's KPIs are computed on the warehouse too
-    assert (total["name"], total["formula_text"], total["formula_sql"]) == (
-        "Total loans",
-        "sum of amount",
-        None,
-    )
-    assert (total["linked_measures"], total["cross_system"]) == ([], True)
-    assert count["name"] == "Loan count" and "cross_system" not in count
-    page = listed(roles)
-    [review] = page["items"]
-    assert review["area_scores"] == {
-        "kpis": {"score": 58, "reason": "Total loans has no Formula SQL."},
-        "core": {"score": 64, "reason": "The fact's grain is unclear."},
-        "mart": {"score": 71, "reason": "Fine."},
-    }
-    assert (review["score"], review["grade"]) == (64, "D")  # floor(193 / 3)
-    assert [f["title"] for f in review["findings"]] == ["High one", "Low one"]
-    assert review["findings"][0]["table"] == "core.fact_loan"
-    assert (review["tables_read"], review["kpis_read"], review["truncated"]) == (2, 2, False)
-    assert review["created_by"]["user_id"] == str(roles.user("editor").id)
-    assert review["created_by"]["display_name"]
-    assert page["running_job_id"] is None and page["last_failure_at"] is None
+    response = roles.client("editor").get(f"/api/v1/jobs/{started.json()['job_id']}")
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
-def test_the_server_validates_what_the_model_answered(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    long_category = "A very long category label the AI made up here"
-    fake_llm.script(
-        *answer(
-            {
-                "staging": {"score": 90, "reason": "No Staging tables: not scored."},
-                "kpis": {"score": 90, "reason": "No KPIs: not scored."},
-                "core": {"score": 81, "reason": "ok"},
-                "mart": {"score": "high", "reason": "not a number"},
-                "gold": {"score": 10, "reason": "no such area"},
-            },
-            finding(area="gold", title="Unknown area"),
-            finding(severity="critical", title="Unknown severity"),
-            finding(table_id="00000000-0000-0000-0000-000000000001", title="Foreign table"),
-            finding(
-                category=long_category,
-                title="Kept",
-                detail="Ask jane.doe@example.com about it.",
-            ),
-        )
-    )
-
-    assert run(roles).status_code == 202
-
-    [review] = listed(roles)["items"]
-    assert review["area_scores"] == {"core": {"score": 81, "reason": "ok"}}
-    assert (review["score"], review["grade"]) == (81, "B")  # unscored areas are left out
-    assert [f["title"] for f in review["findings"]] == ["Foreign table", "Kept"]
-    foreign, kept = review["findings"]
-    assert foreign["table_id"] is None and foreign["table"] is None
-    assert kept["category"] == long_category[:40]
-    assert "jane.doe@example.com" not in kept["detail"] and "redacted" in kept["detail"]
+OPENING = '<data source="review pass">\n'
 
 
-def test_an_infinite_score_is_dropped():
-    raw = {
-        "core": {"score": float("inf"), "reason": "infinite"},
-        "mart": {"score": float("nan"), "reason": "not a number"},
-    }
+def passes(fake_llm) -> dict[str, dict]:
+    """Each pass's data as the AI was shown it, by the pass's title (its first call)."""
+    seen: dict[str, dict] = {}
+    for call in fake_llm.calls:
+        text = next((m.content for m in call.messages if m.role == "user"), "")
+        if call.kind == "chat" and OPENING in text:
+            title = text.split(".", 1)[0]
+            data = text.split(OPENING, 1)[1].rsplit("\n</data>", 1)[0]
+            seen.setdefault(title, json.loads(data))
+    return seen
 
-    assert evaluation_service._area_scores(raw, {"core", "mart"}) == {}
+
+def tables_of(data: dict) -> list[dict]:
+    return [t for tables in data.get("layers", {}).values() for t in tables]
 
 
-def test_a_larger_data_warehouse_is_read_in_part_and_marked_truncated(
+# -- coverage, by code -------------------------------------------------------------------
+
+
+def test_every_table_and_every_kpi_lands_in_exactly_one_batch(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
-    monkeypatch.setattr(evaluation_service, "MAX_REVIEW_TABLES", 1)
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    monkeypatch.setattr(ai_review, "TABLE_BATCH", 2)
+    monkeypatch.setattr(ai_review, "KPI_BATCH", 2)
+    table(roles, "dim_branch", "core")
+    table(roles, "dim_product", "core")
+    for name in ("Total loans", "Loan count", "Average rate"):
+        created(roles, name=name)
+    # Core 1/2, Core 2/2, Mart 1/1, KPIs 1/2, KPIs 2/2, KPIs area, Core area, Mart area
+    fake_llm.script(*[CLEAN] * 8)
 
-    assert run(roles).status_code == 202
+    job = job_of(roles, run(roles))
 
-    seen = shown(fake_llm)
-    assert seen["truncated"] is True
-    assert sum(len(tables) for tables in seen["layers"].values()) == 1
+    assert job["status"] == "succeeded", job["log"]
+    seen = passes(fake_llm)
+    assert list(seen) == [
+        "Core tables 1/2",
+        "Core tables 2/2",
+        "Mart tables 1/1",
+        "KPIs 1/2",
+        "KPIs 2/2",
+        "KPIs area 1/3",
+        "Core area 2/3",
+        "Mart area 3/3",
+    ]
+    batched = [
+        t["name"] for title, data in seen.items() if "tables" in title for t in tables_of(data)
+    ]
+    assert sorted(batched) == ["dim_branch", "dim_product", "fact_loan", "mart_loan"]
+    kpis = [
+        k["name"]
+        for title, data in seen.items()
+        if title.startswith("KPIs ") and "area" not in title
+        for k in data["kpis"]
+    ]
+    assert sorted(kpis) == ["Average rate", "Loan count", "Total loans"]
+    assert "Reviewed 4 of 4 tables, 3 of 3 KPIs." in job["log"]
+    assert [(s["text"], s["status"]) for s in job["plan"]] == [
+        ("Core tables 2/2", "done"),
+        ("Mart tables 1/1", "done"),
+        ("KPIs 2/2", "done"),
+        ("Areas 3/3", "done"),
+        ("Merge duplicate findings", "done"),
+        ("File findings by category", "done"),
+    ]
+
+
+def test_a_pass_that_fails_once_is_tried_again(roles: RoleClients, model, warehouse, fake_llm):
+    fake_llm.script(Reply(text="Looks fine."), submitted(finding()), CLEAN, CLEAN, CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    assert "Core tables 1/1 did not finish: trying it once more." in job["log"]
     [review] = listed(roles)["items"]
-    assert (review["tables_read"], review["truncated"]) == (1, True)
+    assert [f["title"] for f in review["findings"]] == ["Grain is ambiguous"]
 
 
-def test_the_starting_overview_never_carries_a_value_whatever_the_ai_settings(
-    roles: RoleClients, model, warehouse, fake_llm, scratch_source
+def test_a_batch_that_fails_twice_is_named_in_the_log_and_the_area_reason_and_still_saves(
+    roles: RoleClients, model, warehouse, fake_llm
 ):
-    level(roles, "samples")  # the overview is built by code: it shares no value even so
-    system, tables = seeded_system(roles, scratch_source)
-    profiled = profile_tables(
-        roles, system, list(tables.values()), as_role="owner", keep_top_values=True
-    )
-    assert profiled.status_code == 202, profiled.text
-    staged = roles.client("editor").post(f"{dw(roles)}/staging/generate")
-    assert staged.status_code in (200, 201), staged.text
-    fake_llm.calls.clear()
-    fake_llm.script(*answer({"staging": {"score": 80, "reason": "ok"}}))
+    fake_llm.script(Reply(text="Sorry."), LlmError("bad_request", "down"), CLEAN, CLEAN, CLEAN)
 
-    assert run(roles).status_code == 202
+    job = job_of(roles, run(roles))
 
-    seen = shown(fake_llm)
-    assert seen["layers"]["staging"], "the staging tables over the seeded source are read"
-    [people] = [t for t in seen["layers"]["staging"] if t["source_table"].endswith(".people")]
-    system_columns = {c["name"] for c in people["columns"] if c.get("system")}
-    assert {"load_ts", "source_system"} <= system_columns
-    text = json.dumps(seen)
-    for value in SENTINELS:
-        assert value not in text, value
+    assert job["status"] == "succeeded", job["log"]
+    assert "Core tables 1/1 failed twice: not reviewed: core.fact_loan." in job["log"]
+    assert ("Core tables 1/1", "failed") in [(s["text"], s["status"]) for s in job["plan"]]
+    assert "Reviewed 1 of 2 tables, 0 of 0 KPIs." in job["log"]
+    [review] = listed(roles)["items"]
+    assert review["area_scores"]["core"] == {
+        "score": 100,
+        "reason": "No findings. Not reviewed: core.fact_loan.",
+    }
 
 
-def test_kpis_are_shown_with_their_definition_formula_sql_and_linked_measures(
+def test_a_run_where_no_pass_submits_fails(roles: RoleClients, model, warehouse, fake_llm):
+    fake_llm.script(*[Reply(text="Looks fine to me.")] * 8)
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "failed"
+    assert listed(roles)["items"] == []
+    assert listed(roles)["last_failure_reason"] == "The AI finished without submitting a review."
+
+
+# -- what each pass reads ----------------------------------------------------------------
+
+
+def test_kpis_come_with_their_formula_sql_linked_measures_and_column_types(
     roles: RoleClients, model, warehouse, fake_llm
 ):
     total = created(
@@ -240,29 +226,33 @@ def test_kpis_are_shown_with_their_definition_formula_sql_and_linked_measures(
         name="Total loans",
         definition="Asked for by jane.doe@example.com.",
         formula_text="sum of amount",
-        formula_sql="SELECT SUM(amount) FROM fact_loan WHERE 'jane.doe@example.com' <> ''",
+        formula_sql="SELECT SUM(f.amount) FROM fact_loan f WHERE 'jane.doe@example.com' <> ''",
         unit="SAR per jane.doe@example.com",
     )
     linked = put_links(roles, total, [warehouse["amount"]["id"]])
     assert linked.status_code == 200, linked.text
-    margin = created(roles, name="Margin")
+    margin = created(roles, name="Margin", source_system_id=a_system(roles))
     assert put_mark(roles, margin).status_code == 200
-    fake_llm.script(*answer({"kpis": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*[CLEAN] * 6)  # Core, Mart, KPIs, then the three areas
 
     assert run(roles).status_code == 202
 
-    kpis = {k["name"]: k for k in shown(fake_llm)["kpis"]}
+    data = passes(fake_llm)["KPIs 1/1"]
+    assert data["platform"] == "postgresql"
+    kpis = {k["name"]: k for k in data["kpis"]}
     assert kpis["Total loans"]["definition"] == "Asked for by [redacted: email]."
     assert kpis["Total loans"]["formula_sql"] == (
-        "SELECT SUM(amount) FROM fact_loan WHERE '[redacted: email]' <> ''"
+        "SELECT SUM(f.amount) FROM fact_loan f WHERE '[redacted: email]' <> ''"
     )
     assert kpis["Total loans"]["unit"] == "SAR per [redacted: email]"
     assert kpis["Total loans"]["linked_measures"] == ["core.fact_loan.amount"]
-    assert kpis["Total loans"]["not_computable"] is None
+    assert list(kpis["Total loans"]["column_types"]) == ["fact_loan.amount"]
+    assert kpis["Total loans"]["cross_system"] is True
     assert kpis["Margin"]["not_computable"] == "not_in_sources"
+    assert "cross_system" not in kpis["Margin"]
 
 
-def test_columns_tables_and_mappings_are_shown_without_any_sql(
+def test_a_table_pass_shows_columns_keys_and_mappings_with_their_sql_redacted(
     roles: RoleClients, model, warehouse, fake_llm
 ):
     core, mart = warehouse["core"]["id"], warehouse["mart"]["id"]
@@ -306,12 +296,14 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
         json={"grain": "One row per loan, ask ops@example.com", "version": version(roles, core)},
     )
     assert regrained.status_code == 200, regrained.text
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
 
     assert run(roles).status_code == 202
 
-    seen = shown(fake_llm)
-    tables = {t["name"]: t for layer in seen["layers"].values() for t in layer}
+    seen = passes(fake_llm)
+    tables = {
+        t["name"]: t for title, data in seen.items() if "tables" in title for t in tables_of(data)
+    }
     fact = tables["fact_loan"]
     assert (fact["is_aggregate"], fact["generated"], fact["unknown_member"]) == (
         False,
@@ -320,7 +312,6 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
     )
     columns = {c["name"]: c for c in fact["columns"]}
     assert columns["amount"]["additivity"] == "additive"
-    assert columns["amount"]["nullable"] is True
     key = columns["customer_key"]
     assert (key["nullable"], key["role_name"], key["semantic_type"]) == (
         False,
@@ -329,108 +320,298 @@ def test_columns_tables_and_mappings_are_shown_without_any_sql(
     )
     assert key["description"] == "Owner: [redacted: email]"
     assert key["references"] == "core.crm_customer"
-    assert "system" not in key and "pii" not in key
-    assert tables["mart_loan"]["mapping"]["reads"] == ["fact_loan"]
-    assert tables["mart_loan"]["mapping"]["columns"]["amount_m"] == "direct"
     assert fact["grain"] == "One row per loan, ask [redacted: email]"
-    rule = tables["dim_customer"]["mapping"]["integration_rule"]
-    assert rule == "Ask [redacted: email] which wins"
-    branches = tables["dim_customer"]["mapping"]["branches"]
-    assert [(b["name"], b["reads"]) for b in branches] == [
+    loan = tables["mart_loan"]["mapping"]
+    assert (loan["reads"], loan["columns"]["amount_m"]) == (["fact_loan"], "direct")
+    assert loan["sql"]["amount_m"] == "fact_loan.amount"
+    customer = tables["dim_customer"]["mapping"]
+    assert customer["integration_rule"] == "Ask [redacted: email] which wins"
+    assert [(b["name"], b["reads"]) for b in customer["branches"]] == [
         ("CRM", ["crm_customer"]),
         ("Core Banking", ["cb_customer"]),
     ]
-    assert branches[0]["columns"] == {
-        "customer_id": "direct",
-        "name": "direct",
-        "email": "not_in_branch",
-    }
-    text = json.dumps(seen["layers"])
-    assert "sql" not in text.lower()
-    assert "fact_loan.amount" not in text and "crm_customer.customer_id" not in text
+    assert customer["branches"][0]["columns"]["email"] == "not_in_branch"
+    assert customer["branches"][0]["from"]
+    # the area pass sees the Mart beside Core, in outline
+    area = seen["Mart area 2/2"]["layers"]
+    assert {t["name"] for t in area["core"]} >= {"fact_loan", "crm_customer"}
+    assert next(t for t in area["mart"] if t["name"] == "mart_loan")["reads"] == ["fact_loan"]
 
 
-def test_the_checks_failing_now_are_shown(roles: RoleClients, model, warehouse, fake_llm):
+def test_no_pass_carries_a_sampled_value_whatever_the_ai_settings(
+    roles: RoleClients, model, warehouse, fake_llm, scratch_source
+):
+    level(roles, "samples")  # the data is built by code: it shares no value even so
+    system, tables = seeded_system(roles, scratch_source)
+    profiled = profile_tables(
+        roles, system, list(tables.values()), as_role="owner", keep_top_values=True
+    )
+    assert profiled.status_code == 202, profiled.text
+    staged = roles.client("editor").post(f"{dw(roles)}/staging/generate")
+    assert staged.status_code in (200, 201), staged.text
+    fake_llm.calls.clear()
+    fake_llm.script(*[CLEAN] * 20)  # more than enough
+
+    assert run(roles).status_code == 202
+
+    seen = passes(fake_llm)
+    staging = [
+        t for title, d in seen.items() if title.startswith("Staging tables") for t in tables_of(d)
+    ]
+    assert staging, "the staging tables over the seeded source are read"
+    [people] = [t for t in staging if t["source_table"].endswith(".people")]
+    assert {"load_ts", "source_system"} <= {c["name"] for c in people["columns"] if c.get("system")}
+    text = json.dumps(seen)
+    for value in SENTINELS:
+        assert value not in text, value
+
+
+def test_every_failing_check_reaches_exactly_one_pass(
+    roles: RoleClients, model, warehouse, fake_llm
+):
     failing = roles.client("viewer").get(f"{dw(roles)}/score").json()["failed_checks"]
     assert failing, "the sample design fails some checks"
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
 
     assert run(roles).status_code == 202
 
-    assert shown(fake_llm)["failed_checks"] == [
-        {"check": f["check_code"], "object": f["object_name"]} for f in failing
+    shown = [
+        (c["check"], c["object"])
+        for data in passes(fake_llm).values()
+        for c in data["failed_checks"]
     ]
+    assert sorted(shown) == sorted((f["check_code"], f["object_name"]) for f in failing)
 
 
-def test_a_payload_too_large_drops_mapping_detail_then_descriptions(
+def test_a_pass_too_large_drops_detail_then_shows_outlines(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
-    described = roles.client("editor").patch(
-        f"{dw(roles)}/tables/{warehouse['core']['id']}",
-        json={"description": "Loans", "version": warehouse["core"]["version"]},
-    )
-    assert described.status_code == 200, described.text
     monkeypatch.setattr(ai_review, "MAX_PAYLOAD_BYTES", 10)
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
 
-    assert run(roles).status_code == 202
+    job = job_of(roles, run(roles))
 
-    seen = shown(fake_llm)
-    assert seen["truncated"] is True
-    for shown_table in [t for layer in seen["layers"].values() for t in layer]:
-        assert "description" not in shown_table
-        assert "columns" not in shown_table.get("mapping", {})
+    data = passes(fake_llm)["Core tables 1/1"]
+    assert data["truncated"] is True
+    [fact] = tables_of(data)
+    assert set(fact) == {"id", "name", "kind", "grain", "column_count"}
+    assert "Core tables 1/1: it shows 1 of the largest tables without their columns." in job["log"]
     [review] = listed(roles)["items"]
     assert review["truncated"] is True
 
 
-def test_a_payload_still_too_large_shows_the_largest_tables_as_outlines(
+def test_a_larger_data_warehouse_is_read_in_part_and_marked_truncated(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
-    monkeypatch.setattr(ai_review, "MAX_PAYLOAD_BYTES", 10)
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    monkeypatch.setattr(evaluation_service, "MAX_REVIEW_TABLES", 1)
+    fake_llm.script(CLEAN, CLEAN)  # Core tables, Core area
 
     job = job_of(roles, run(roles))
 
-    tables = [t for layer in shown(fake_llm)["layers"].values() for t in layer]
-    assert tables and all("columns" not in t for t in tables)
-    fact = next(t for t in tables if t["name"] == "fact_loan")
-    assert set(fact) == {"id", "name", "kind", "grain", "column_count"}
-    assert fact["column_count"] >= 2
-    assert "without their columns" in job["log"] and "over 10" in job["log"]
+    assert "Reviewed 1 of 2 tables" in job["log"]
+    [review] = listed(roles)["items"]
+    assert (review["tables_read"], review["truncated"]) == (1, True)
 
 
-def test_a_run_at_the_tool_cap_can_still_submit(
+def test_a_pass_at_the_tool_cap_can_still_submit(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
     monkeypatch.setattr(ai_review, "MAX_TOOL_CALLS", 2)
     read = Reply(tool_calls=(tool("get_object", "o", id=warehouse["core"]["id"]),))
-    fake_llm.script(read, read, *answer(BOTH | {"core": {"score": 61, "reason": "ok"}}))
+    fake_llm.script(read, read, *FOUR_CLEAN)
 
     job = job_of(roles, run(roles))
 
     assert job["status"] == "succeeded", job["log"]
-    assert job["log"].count("get_object ok") == 2 and "submit_ai_review ok" in job["log"]
-    assert "submit_ai_review" in tool_names(fake_llm, 2)  # offered after the cap
-    assert tool_names(fake_llm, 2) == {"submit_ai_review"}
-    [review] = listed(roles)["items"]
-    assert review["area_scores"]["core"]["score"] == 61
+    assert job["log"].count("get_object ok") == 2
+    assert tool_names(fake_llm, 2) == {"submit_ai_review"}  # offered after the cap
 
 
-def test_an_empty_submit_is_refused_and_may_be_sent_again(
+# -- re-verification ----------------------------------------------------------------------
+
+
+def test_previous_findings_are_re_checked_still_open_kept_the_rest_dropped(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    first = [finding(title=t, severity="high") for t in ("Kept one", "Fixed one", "Wrong one")]
+    fake_llm.script(CLEAN, CLEAN, submitted(*first), CLEAN, NO_DUPLICATES)
+    assert run(roles).status_code == 202
+    [before] = listed(roles)["items"]
+    assert before["score"] < 100
+    fake_llm.calls.clear()
+    verdicts = [
+        {"index": 0, "status": "still_open", "evidence": "The grain is still unclear."},
+        {"index": 1, "status": "fixed", "evidence": "The grain now says one row per loan."},
+        {"index": 2, "status": "was_wrong", "evidence": "The table is a dimension."},
+    ]
+    fake_llm.script(CLEAN, CLEAN, submitted(verdicts=verdicts), CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    shown = passes(fake_llm)["Core area 1/2"]["previous_findings"]
+    assert [(p["index"], p["title"], p["area"]) for p in shown] == [
+        (0, "Kept one", "core"),
+        (1, "Fixed one", "core"),
+        (2, "Wrong one", "core"),
+    ]
+    assert all(set(p) <= {"index", "title", "area", "table", "detail"} for p in shown)
+    sent = json.dumps([m.content for c in fake_llm.calls for m in c.messages])
+    assert "area_scores" not in sent and before["area_scores"]["core"]["reason"] not in sent
+    assert 'Previous finding "Kept one": still open. The grain is still unclear.' in job["log"]
+    assert 'Previous finding "Fixed one": fixed. The grain now says one row per loan.' in job["log"]
+    assert 'Previous finding "Wrong one": was wrong. The table is a dimension.' in job["log"]
+    [after, _] = listed(roles)["items"]
+    assert [f["title"] for f in after["findings"]] == ["Kept one"]
+    assert after["findings"][0]["severity"] == "high"
+
+
+def test_a_previous_finding_without_a_verdict_is_kept_and_logged(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(CLEAN, CLEAN, submitted(finding(title="Old one")), CLEAN)
+    assert run(roles).status_code == 202
+    fake_llm.script(*FOUR_CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert (
+        'Previous finding "Old one": not re-checked (no verdict), kept as still open.'
+        in (job["log"])
+    )
+    assert [f["title"] for f in listed(roles)["items"][0]["findings"]] == ["Old one"]
+
+
+# -- merging and classification -------------------------------------------------------------
+
+
+def test_duplicates_across_passes_are_merged_keeping_the_most_severe(
     roles: RoleClients, model, warehouse, fake_llm
 ):
     fake_llm.script(
-        submitted({"gold": {"score": 70, "reason": "no such area"}}),
-        *answer({"core": {"score": 72, "reason": "ok"}}),
+        submitted(finding(title="Low copy", severity="low")),
+        submitted(finding(title="Other", area="mart")),
+        submitted(finding(title="High copy", severity="high")),
+        CLEAN,
+        answered({"duplicates": [[0, 2]]}),
     )
 
     job = job_of(roles, run(roles))
 
-    assert job["status"] == "succeeded"
-    assert "submit_ai_review error: empty_review" in job["log"]
+    assert "Merged 1 duplicate findings." in job["log"]
+    assert [f["title"] for f in listed(roles)["items"][0]["findings"]] == ["High copy", "Other"]
+
+
+def test_each_finding_is_filed_under_one_fixed_category_and_keeps_its_topic(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(
+        submitted(
+            finding(title="Formula", category="Incorrect Formula SQL", severity="high"),
+            finding(title="Unknown", category="Something"),
+            finding(title="Missing", category="Gap"),
+        ),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        NO_DUPLICATES,
+        answered(
+            {
+                "categories": [
+                    {"index": 0, "category": "KPI formulas"},
+                    {"index": 1, "category": "Made up"},
+                ]
+            }
+        ),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    classify = fake_llm.calls[-1]
+    assert classify.json_schema == ai_review.CLASSIFY_SCHEMA and not classify.tools
     [review] = listed(roles)["items"]
-    assert review["area_scores"] == {"core": {"score": 72, "reason": "ok"}}
+    assert [(f["title"], f["category"]) for f in review["findings"]] == [
+        ("Formula", "KPI formulas"),
+        ("Unknown", "Other"),
+        ("Missing", "Other"),
+    ]
+    assert "topic" not in review["findings"][0]  # stored, not shown
+
+
+def test_a_failed_classification_files_every_finding_as_other(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(
+        submitted(finding(category="KPI formula", title="One")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        LlmError("bad_request", "down"),
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert "Filing findings by category failed (LlmError): they are Other." in job["log"]
+    [review] = listed(roles)["items"]
+    assert [f["category"] for f in review["findings"]] == ["Other"]
+
+
+# -- the stored review ----------------------------------------------------------------------
+
+
+def test_the_score_is_computed_by_rule_from_the_findings(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    fake_llm.script(
+        submitted(finding(title="Formula", severity="high", table_id=warehouse["core"]["id"])),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        filed("KPI formulas"),
+    )
+
+    assert run(roles).status_code == 202
+
+    page = listed(roles)
+    [review] = page["items"]
+    assert review["area_scores"] == {
+        "core": {"score": 85, "reason": "Lost 15 on KPI formulas (1 high)."},
+        "mart": {"score": 100, "reason": "No findings."},
+    }
+    assert (review["score"], review["grade"]) == (92, "A")  # floor(185 / 2)
+    assert review["findings"][0]["table"] == "core.fact_loan"
+    assert (review["tables_read"], review["kpis_read"], review["truncated"]) == (2, 0, False)
+    assert review["created_by"]["user_id"] == str(roles.user("editor").id)
+    assert page["running_job_id"] is None and page["last_failure_at"] is None
+
+
+def test_the_server_validates_the_findings(roles: RoleClients, model, warehouse, fake_llm):
+    long_topic = "A very long category label the AI made up here"
+    fake_llm.script(
+        submitted(
+            finding(area="gold", title="Unknown area"),
+            finding(severity="critical", title="Unknown severity"),
+            finding(table_id="00000000-0000-0000-0000-000000000001", title="Foreign table"),
+            finding(category=long_topic, title="Kept", detail="Ask jane.doe@example.com."),
+        ),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        NO_DUPLICATES,
+        filed("Governance", "Governance", "Coverage", "Not a category"),
+    )
+
+    assert run(roles).status_code == 202
+
+    [review] = listed(roles)["items"]
+    assert [f["title"] for f in review["findings"]] == ["Foreign table", "Kept"]
+    foreign, kept = review["findings"]
+    assert foreign["table_id"] is None and foreign["table"] is None
+    assert (foreign["category"], kept["category"]) == ("Coverage", "Other")
+    assert "jane.doe@example.com" not in kept["detail"] and "redacted" in kept["detail"]
+    record = evaluation_service._findings([finding(category="Privacy", topic=long_topic)], {})
+    assert (record[0]["category"], record[0]["topic"]) == ("Privacy", long_topic[:40])
 
 
 def test_an_unexpected_error_saving_fails_the_job_with_a_short_reason(
@@ -440,7 +621,7 @@ def test_an_unexpected_error_saving_fails_the_job_with_a_short_reason(
         raise RuntimeError("connection reset by peer at 10.0.0.1")
 
     monkeypatch.setattr(evaluation_service.EvaluationService, "store", broken)
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
 
     job = job_of(roles, run(roles))
 
@@ -455,17 +636,16 @@ def test_a_resumed_job_that_already_stored_its_review_never_stores_another(
 
     from dawam.modules.assistant.api import assistant_service
 
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
     started = run(roles)
     job_id = started.json()["job_id"]
     calls = len(fake_llm.calls)
-    log: list[str] = []
     results: list[dict] = []
     ctx = SimpleNamespace(
         job_id=uuid.UUID(job_id),
         checkpoint=None,
         cancelled=False,
-        log=log.append,
+        log=lambda line: None,
         progress=lambda value: None,
         save_checkpoint=lambda state: None,
         set_result=results.append,
@@ -479,17 +659,9 @@ def test_a_resumed_job_that_already_stored_its_review_never_stores_another(
     assert results == [{"review_id": review["id"], "findings": 0}]
 
 
-def test_the_ai_score_is_the_floor_of_the_scored_areas_average():
-    assert ai_score([89, 90]) == (89, "B")
-    assert ai_score([90, 90, 91]) == (90, "A")
-    assert ai_score([70]) == (70, "C")
-    assert ai_score([60, 59]) == (59, "F")
-    assert ai_score([]) == (None, None)
-
-
 def test_a_review_never_changes_the_checks_score(roles: RoleClients, model, warehouse, fake_llm):
     before = roles.client("viewer").get(f"{dw(roles)}/score").json()
-    fake_llm.script(*answer({"core": {"score": 5, "reason": "bad"}}, finding(severity="high")))
+    fake_llm.script(submitted(finding(severity="high")), CLEAN, CLEAN, CLEAN)
 
     assert run(roles).status_code == 202
 
@@ -504,89 +676,6 @@ def test_a_review_never_changes_the_checks_score(roles: RoleClients, model, ware
 # -- the agent ---------------------------------------------------------------------------
 
 
-BOTH = {"core": {"score": 70, "reason": "ok"}, "mart": {"score": 70, "reason": "ok"}}
-"""Every area the ``warehouse`` fixture can score (it has Core and Mart tables)."""
-
-
-def job_of(roles: RoleClients, started) -> dict:
-    assert started.status_code == 202, started.text
-    response = roles.client("editor").get(f"/api/v1/jobs/{started.json()['job_id']}")
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def test_the_agent_plans_reads_with_tools_then_submits(
-    roles: RoleClients, model, warehouse, fake_llm
-):
-    fake_llm.script(
-        Reply(tool_calls=(tool("write_plan", "p", steps=["Read the overview", "Submit"]),)),
-        Reply(tool_calls=(tool("get_object", "o", id=warehouse["core"]["id"]),)),
-        *answer(BOTH | {"core": {"score": 66, "reason": "The grain is unclear."}}),
-    )
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "succeeded", job
-    assert "write_plan ok" in job["log"] and "get_object ok" in job["log"]
-    assert "submit_ai_review ok" in job["log"]
-    # the AI never ticked its steps: submitting closes the plan
-    assert [(step["text"], step["status"]) for step in job["plan"]] == [
-        ("Read the overview", "done"),
-        ("Submit", "done"),
-    ]
-    [review] = listed(roles)["items"]
-    assert review["area_scores"]["core"] == {"score": 66, "reason": "The grain is unclear."}
-
-
-def test_the_job_log_shows_what_the_ai_submitted(roles: RoleClients, model, warehouse, fake_llm):
-    created(roles, name="Total loans")
-    review = {
-        "area_scores": {"core": {"score": 70, "reason": "Ask jane.doe@example.com"}},
-        "KPIs": {"score": 55, "reason": "outside area_scores"},
-        "findings": [finding()],
-    }
-    fake_llm.script(
-        Reply(tool_calls=(tool("submit_ai_review", "submit", **review),)),
-        Reply(text="Reviewed."),
-    )
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "succeeded", job["log"]
-    [line] = [x for x in job["log"].splitlines() if "AI submitted" in x]
-    assert "fields ['KPIs', 'area_scores', 'findings'], findings 1" in line
-    assert '"KPIs": {"score": 55' in line and '"core": {"score": 70' in line
-    assert "jane.doe@example.com" not in line
-    assert "AI final message: Reviewed." in job["log"]
-    [saved] = listed(roles)["items"]
-    assert set(saved["area_scores"]) == {"core"}  # saved as sent: nothing is asked again
-
-
-def test_a_run_that_never_submits_fails(roles: RoleClients, model, warehouse, fake_llm):
-    fake_llm.script(Reply(text="Looks fine to me."))
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "failed"
-    assert listed(roles)["items"] == []
-    assert listed(roles)["last_failure_reason"] == "The AI finished without submitting a review."
-
-
-def test_a_second_submit_is_refused(roles: RoleClients, model, warehouse, fake_llm):
-    fake_llm.script(
-        submitted(BOTH | {"core": {"score": 70, "reason": "first"}}),
-        submitted(BOTH | {"core": {"score": 10, "reason": "second"}}),
-        Reply(text="Reviewed."),
-    )
-
-    job = job_of(roles, run(roles))
-
-    assert job["status"] == "succeeded"
-    assert "submit_ai_review refused" in job["log"]
-    [review] = listed(roles)["items"]
-    assert review["area_scores"]["core"]["reason"] == "first"
-
-
 FORBIDDEN = {
     "run_source_query",
     "query_file",
@@ -599,6 +688,8 @@ FORBIDDEN = {
     "evaluate_dw",
     "generate_dw_schema",
     "suggest_kpis",
+    "write_plan",
+    "update_plan",
 }
 
 
@@ -626,11 +717,9 @@ def test_the_agent_gets_exactly_the_read_only_review_tools(
         "describe_image",
         "web_search",
         "web_fetch",
-        "write_plan",
-        "update_plan",
     } == ai_review.REVIEW_TOOLS
     level(roles, "samples")
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
 
     assert run(roles).status_code == 202
 
@@ -646,7 +735,7 @@ def test_without_shared_profiles_the_agent_may_not_read_profiles(
     level(roles, "metadata")
     fake_llm.script(
         Reply(tool_calls=(tool("get_profile", "g", table_ids=[warehouse["core"]["id"]]),)),
-        *answer({"core": {"score": 70, "reason": "ok"}}),
+        *FOUR_CLEAN,
     )
 
     job = job_of(roles, run(roles))
@@ -713,10 +802,10 @@ def test_a_review_already_going_is_refused_and_listed(roles: RoleClients, model,
 def test_a_failed_run_after_the_newest_review_is_listed(
     roles: RoleClients, model, warehouse, fake_llm, clock
 ):
-    fake_llm.script(*answer({"core": {"score": 80, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
     assert run(roles).status_code == 202
     clock.advance(timedelta(minutes=5))
-    fake_llm.script(Reply(text="Sorry, I can't."))
+    fake_llm.script(*[Reply(text="Sorry, I can't.")] * 8)
 
     assert run(roles).status_code == 202
 
@@ -726,7 +815,7 @@ def test_a_failed_run_after_the_newest_review_is_listed(
     assert page["last_failure_reason"] == "The AI finished without submitting a review."
 
     clock.advance(timedelta(minutes=5))
-    fake_llm.script(*answer({"core": {"score": 82, "reason": "ok"}}))
+    fake_llm.script(*FOUR_CLEAN)
     assert run(roles).status_code == 202
     page = listed(roles)
     assert len(page["items"]) == 2 and page["last_failure_at"] is None
@@ -748,7 +837,7 @@ def test_evaluate_dw_reports_a_review_already_going(roles: RoleClients, model, w
 def test_evaluate_dw_starts_the_job(roles: RoleClients, model, warehouse, fake_llm):
     fake_llm.script(
         Reply(tool_calls=(tool("evaluate_dw"),)),
-        *answer({"core": {"score": 70, "reason": "ok"}}),  # the job, run inline
+        *FOUR_CLEAN,  # the job, run inline
         Reply(text="Started."),
     )
     editor = roles.client("editor")
@@ -758,7 +847,7 @@ def test_evaluate_dw_starts_the_job(roles: RoleClients, model, warehouse, fake_l
     [(_, started)] = [e for e in events if e[0] == "tool"]
     assert started["name"] == "evaluate_dw" and started["status"] == "ok"
     [review] = listed(roles)["items"]
-    assert review["area_scores"]["core"]["score"] == 70
+    assert review["area_scores"]["core"]["score"] == 100
 
 
 def test_a_viewer_is_not_offered_evaluate_dw(roles: RoleClients, model, warehouse, fake_llm):
@@ -798,21 +887,26 @@ def test_get_kpi_coverage_gives_each_kpis_state(
 
 
 def test_get_ai_review_reads_the_latest_review(roles: RoleClients, model, warehouse, fake_llm):
-    fake_llm.script(*answer({"core": {"score": 70, "reason": "ok"}}, finding(severity="high")))
+    fake_llm.script(
+        submitted(finding(severity="high")), CLEAN, CLEAN, CLEAN, filed("Grain and additivity")
+    )
     assert run(roles).status_code == 202
 
     status, seen = use(roles, fake_llm, "get_ai_review")
 
     assert status == "ok"
     review = payload(seen)
-    assert (review["score"], review["grade"]) == (70, "C")
-    assert review["area_scores"] == {"core": {"score": 70, "reason": "ok"}}
-    assert review["not_scored"] == ["kpis", "staging", "mart"]
+    assert (review["score"], review["grade"]) == (92, "A")  # floor((85 + 100) / 2)
+    assert review["area_scores"]["core"] == {
+        "score": 85,
+        "reason": "Lost 15 on Grain and additivity (1 high).",
+    }
+    assert review["not_scored"] == ["kpis", "staging"]
     [read] = review["findings"]
     assert (read["index"], read["title"], read["category"]) == (
         0,
         "Grain is ambiguous",
-        "Ambiguous grain",
+        "Grain and additivity",
     )
 
 

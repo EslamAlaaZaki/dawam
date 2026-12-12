@@ -411,15 +411,9 @@ def _clause(node: exp.Expression) -> str:
     return ""
 
 
-def text_comparisons(
-    sql: str, platform: str
-) -> tuple[tuple[str, ...], list[TextComparison]] | None:
-    """The tables a whole statement reads (lower case) and every place it compares a column
-    with a text literal (``=``, ``<>``, ``<``, ``>``, ``<=``, ``>=`` or ``IN``); ``None``
-    when it does not parse. CTE and subquery names are not tables."""
-    tree = _read_only_parse(sql, platform)
-    if tree is None:
-        return None
+def _aliases(tree: exp.Expression) -> dict[str, str]:
+    """The tables a statement reads, by the alias (or name) it uses for each, lower case;
+    CTE and subquery names are not tables."""
     opaque = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
     opaque |= {s.alias.lower() for s in tree.find_all(exp.Subquery) if s.alias}
     aliases: dict[str, str] = {}
@@ -427,6 +421,38 @@ def text_comparisons(
         name = reference.name.lower()
         if isinstance(reference.this, exp.Identifier) and name not in opaque:
             aliases[(reference.alias or reference.name).lower()] = name
+    return aliases
+
+
+def statement_columns(sql: str, platform: str) -> list[tuple[tuple[str, ...], str]] | None:
+    """Every column a whole statement (a KPI's formula SQL) reads, once each: the table it is
+    qualified with (alias resolved), else every table the statement reads, and its name
+    (lower case); ``None`` when it does not parse."""
+    tree = _read_only_parse(sql, platform)
+    if tree is None:
+        return None
+    aliases = _aliases(tree)
+    tables = tuple(dict.fromkeys(aliases.values()))
+    found: dict[tuple[tuple[str, ...], str], None] = {}
+    for column in tree.find_all(exp.Column):
+        if isinstance(column.this, exp.Star):
+            continue
+        qualifier = (column.table or "").lower()
+        owner = (aliases[qualifier],) if qualifier in aliases else () if qualifier else tables
+        found[(owner, column.name.lower())] = None
+    return list(found)
+
+
+def text_comparisons(
+    sql: str, platform: str
+) -> tuple[tuple[str, ...], list[TextComparison]] | None:
+    """The tables a whole statement reads (lower case) and every place it compares a column
+    with a text literal (``=``, ``<>``, ``<``, ``>``, ``<=``, ``>=`` or ``IN``); ``None``
+    when it does not parse."""
+    tree = _read_only_parse(sql, platform)
+    if tree is None:
+        return None
+    aliases = _aliases(tree)
     tables = tuple(dict.fromkeys(aliases.values()))
     found: list[TextComparison] = []
 
