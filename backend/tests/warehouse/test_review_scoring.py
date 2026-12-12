@@ -1,6 +1,6 @@
 """The AI review's score, computed by code from its findings (spec §6.11): each finding costs
-its category's weight times its severity's factor, a category loses at most its weight in
-one area, an area scores 100 minus what it lost (never below 0), and the total is the floor
+its category's weight times its severity's factor, only the worst three of a category count
+in one area, a category loses at most its weight there, an area scores 100 minus what it lost (never below 0), and the total is the floor
 of the scored areas' average."""
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ def f(category: str, severity: str = "high", area: str = "core") -> dict:
 
 
 def test_the_weights_and_factors_live_in_one_constant():
-    assert SCORING.version == 1
+    assert SCORING.version == 2
+    assert SCORING.counted == 3
     assert SCORING.weights == {
         "Grain and additivity": 15,
         "KPI formulas": 15,
@@ -51,6 +52,18 @@ def test_a_finding_costs_its_weight_times_its_factor_and_the_reason_says_so():
     }
 
 
+def test_only_the_worst_three_findings_of_a_category_count_in_one_area():
+    worst = [f("Grain and additivity", "medium"), *[f("Grain and additivity", "low")] * 5]
+
+    # 7.5 + 3 + 3; the other three lows don't count
+    assert score_areas(worst, {"core"})["core"] == {
+        "score": 87,  # 86.5, rounded half up
+        "reason": "Lost 13.5 on Grain and additivity (1 medium, 5 low).",
+    }
+    # six lows: 9, not 18 capped at 15
+    assert score_areas([f("Grain and additivity", "low")] * 6, {"core"})["core"]["score"] == 91
+
+
 def test_a_category_loses_at_most_its_weight_in_one_area():
     areas = score_areas(
         [f("Privacy"), f("Privacy"), f("Privacy", "medium"), f("Privacy", area="mart")],
@@ -65,7 +78,7 @@ def test_an_area_never_scores_below_0():
     many = [f(c) for c in CATEGORIES] * 3
 
     assert score_areas(many, {"core"})["core"]["score"] == 23  # 100 - 77.25, the most it loses
-    heavy = ScoringRule(version=9, weights={"Other": 150}, factors={"high": 1.0})
+    heavy = ScoringRule(version=9, weights={"Other": 150}, factors={"high": 1.0}, counted=3)
     assert score_areas([f("Other")], {"core"}, rule=heavy)["core"]["score"] == 0
 
 

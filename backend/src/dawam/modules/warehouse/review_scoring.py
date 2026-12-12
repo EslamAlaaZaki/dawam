@@ -1,8 +1,8 @@
 """The AI review's score, computed by code from its findings (spec §6.11).
 
 Each finding is filed under one fixed category (``CATEGORIES``) and has a severity. It costs
-its category's weight times its severity's factor; within one area a category loses at most
-its weight. An area scores 100 minus what it lost, rounded, never below 0; an area with
+its category's weight times its severity's factor; within one area only a category's worst
+``counted`` findings count, and it loses at most its weight. An area scores 100 minus what it lost, rounded, never below 0; an area with
 nothing to review is not scored (left out, not 0). The total is the floor of the scored
 areas' plain average, graded like the Checks score but with no error cap. The weights and
 factors live in ``SCORING`` alone, with a version each review stores.
@@ -29,10 +29,12 @@ class ScoringRule:
     """Each fixed category's weight: the most it can lose in one area."""
     factors: Mapping[str, float]
     """Each severity's share of its category's weight."""
+    counted: int
+    """How many of a category's findings count in one area: the most costly."""
 
 
 SCORING = ScoringRule(
-    version=1,
+    version=2,
     weights={
         "Grain and additivity": 15,
         "KPI formulas": 15,
@@ -45,8 +47,9 @@ SCORING = ScoringRule(
         OTHER: 2.25,
     },
     factors={"high": 1.0, "medium": 0.5, "low": 0.2},
+    counted=3,
 )
-"""How a review is scored. A change of weights or factors bumps ``version``."""
+"""How a review is scored. A change of weights, factors or ``counted`` bumps ``version``."""
 
 CATEGORIES = tuple(SCORING.weights)
 """The fixed categories a finding is filed under, ``Other`` last."""
@@ -59,7 +62,7 @@ def _points(value: float) -> str:
 def _area(
     findings: Sequence[Mapping[str, Any]], rule: ScoringRule, unreviewed: Sequence[str]
 ) -> dict[str, Any]:
-    lost: dict[str, float] = {}
+    costs: dict[str, list[float]] = {}
     counts: dict[str, dict[str, int]] = {}
     for finding in findings:
         category = finding.get("category")
@@ -67,9 +70,10 @@ def _area(
             category = OTHER
         severity = str(finding.get("severity"))
         cost = rule.weights.get(category, 0) * rule.factors.get(severity, 0)
-        lost[category] = lost.get(category, 0) + cost
+        costs.setdefault(category, []).append(cost)
         tally = counts.setdefault(category, {})
         tally[severity] = tally.get(severity, 0) + 1
+    lost = {c: sum(sorted(each, reverse=True)[: rule.counted]) for c, each in costs.items()}
     capped = {c: min(points, rule.weights.get(c, 0)) for c, points in lost.items()}
     order = list(rule.weights)
     ranked = sorted(
