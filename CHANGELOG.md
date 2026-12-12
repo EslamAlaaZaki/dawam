@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0 — 2026-12-12
+- **AI review** findings can be dismissed, with an optional reason, and restored. Dismissed findings sit in their own tab, don't count in the score, stay dismissed in later reviews, and the next review is told not to raise them again.
+- **AI review** keeps a finding from the previous review open only when it can quote what it sees now; otherwise the finding is dropped. The score is gentler on each finding, so the same findings now give a fairer score.
+- **Draft mappings** has a menu to draft only the tables that still have unmapped columns.
+- Accepting a **Generate Core / Mart** suggestion that renames a table, or renames, retypes or changes whether a column may be empty, first shows what it also changes downstream, the same popup a manual edit shows.
+- **Generate Core / Mart** no longer loses changes the AI sends without their details: it is told exactly what each change needs and shown an example when one is incomplete.
+- The Data Warehouse overview has a **Download** menu: the score report, a new AI review report (with the dismissed findings), the PII inventory and the documentation pack. Reports download as PDF, Markdown or Excel.
+
 ## 1.6.0 — 2026-12-12
 - **AI review** gives steadier results. It now reviews every table and every KPI, re-checks the findings of the previous review, files each finding under a fixed category, and the score is calculated from the findings by fixed rules instead of being picked by the AI. Each category's score counts its worst three findings, so a long list of small findings no longer drives it to zero. Three parts of the review run at a time, and every part is told the warehouse's target platform.
 - New KPI check: **Every KPI's Formula SQL compares columns with values of their type**. It catches, for example, a yes/no column compared with the text `'Y'`. Failing KPIs have **Explain** and **Edit KPI**.

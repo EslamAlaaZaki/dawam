@@ -103,6 +103,9 @@ class DwSuggestionOut(BaseModel):
     table_exists: bool = Field(description="The table is in the model already.")
     table_kind: str
     column_name: str | None
+    column_id: uuid.UUID | None = Field(
+        default=None, description="The existing column a `change` or `remove` is about."
+    )
     depends_on: list[uuid.UUID] = Field(
         description="Pending suggestions to accept first; rejecting one rejects this too."
     )

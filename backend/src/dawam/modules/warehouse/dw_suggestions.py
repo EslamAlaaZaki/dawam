@@ -119,6 +119,8 @@ class DwSuggestion:
     overwrites: str | None = None
     """What accepting overwrites: ``You edited the name after the last run`` or ``Made by
     hand``."""
+    column_id: uuid.UUID | None = None
+    """The existing column a change is about (its edit-impact preview is keyed by it)."""
 
 
 @dataclass(frozen=True)
@@ -1133,4 +1135,5 @@ class _Views:
             created_at=row.created_at,
             out_of_date=out_of_date,
             overwrites=None if out_of_date else self._now.overwrites(row),
+            column_id=row.object_id if row.object_type == COLUMN and row.kind != "column" else None,
         )

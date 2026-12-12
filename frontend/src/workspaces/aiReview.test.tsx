@@ -48,6 +48,7 @@ function finding(
   table: string | null = null,
 ) {
   return {
+    id: `f-${title.toLowerCase().replace(/\W+/g, "-")}`,
     title,
     detail: `${title}: the detail.`,
     category,
@@ -56,6 +57,7 @@ function finding(
     table_id: table ? "c0000000-0000-4000-8000-000000000001" : null,
     table,
     suggestion: `Fix ${title}.`,
+    dismissed: null as object | null,
   };
 }
 
@@ -69,6 +71,7 @@ const LATEST = {
   },
   score: 69,
   grade: "D",
+  score_with_dismissed: null as number | null,
   findings: [
     finding("Grain mixes returns", "high", "core", "Ambiguous grain", "core.fact_sales"),
     finding("Churn can't be computed", "high", "kpis", "KPI can't be computed"),
@@ -96,6 +99,31 @@ const EARLIER = {
   findings: [finding("Older finding", "low", "mart", "Table design")],
   created_by: { user_id: ADA.id, display_name: "Sara Ali" },
   created_at: "2026-12-03T09:15:00Z",
+};
+
+const GRAIN_ID = LATEST.findings[0]!.id;
+
+/** LATEST with "Grain mixes returns" dismissed by Ada (the signed-in user): Core and the total
+ * rescored without it. */
+const GRAIN_DISMISSED = {
+  ...LATEST,
+  area_scores: { ...LATEST.area_scores, core: { score: 70, reason: "Lost less." } },
+  score: 72,
+  grade: "C",
+  score_with_dismissed: 69,
+  findings: LATEST.findings.map((f) =>
+    f.id === GRAIN_ID
+      ? {
+          ...f,
+          dismissed: {
+            by: { user_id: ADA.id, display_name: "Ada Lovelace" },
+            at: "2026-12-10T15:00:00Z",
+            reason: "Returns are their own lines.",
+            earlier: false,
+          },
+        }
+      : f,
+  ),
 };
 
 interface State {
@@ -136,6 +164,12 @@ function backend(
       case `POST ${API}/data-warehouse/evaluations`:
         state.running_job_id = "j1";
         return json({ job_id: "j1", title: "AI review: Data Warehouse", status: "queued" }, 202);
+      case `POST ${API}/data-warehouse/evaluations/${LATEST.id}/findings/${GRAIN_ID}/dismiss`:
+        state.items = [GRAIN_DISMISSED, ...state.items.slice(1)];
+        return json(GRAIN_DISMISSED);
+      case `POST ${API}/data-warehouse/evaluations/${LATEST.id}/findings/${GRAIN_ID}/restore`:
+        state.items = [LATEST, ...state.items.slice(1)];
+        return json(LATEST);
     }
     return undefined;
   };
@@ -175,7 +209,7 @@ describe("the AI review page: the latest review", () => {
     expect(
       screen.getByText(/since the review before/),
     ).toHaveTextContent(
-      "+4 since the review before. The average of the four areas, each scored by the AI.",
+      "+4 since the review before. The average of the four areas, each worked out from its findings.",
     );
     expect(screen.queryByText(/Advice only/)).not.toBeInTheDocument();
 
@@ -351,5 +385,127 @@ describe("the AI review page: states", () => {
     expect(runButton()!.parentElement).toHaveAttribute("title", "This Workspace is archived");
     expect(screen.getByText(/This Workspace is archived: earlier reviews stay readable/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+  });
+});
+
+describe("the AI review page: dismissing findings", () => {
+  const tab = (name: string) => screen.getByRole("tab", { name: new RegExp(`^${name}`) });
+
+  it("dismisses a finding with a reason: it leaves the list and the score, and the card says so", async () => {
+    const state: State = { items: [LATEST, EARLIER] };
+    const requests = renderApp(backend(state), PAGE);
+    await heading();
+    expect(tab("Findings")).toHaveTextContent("Findings6");
+    expect(tab("Dismissed")).toHaveTextContent("Dismissed0");
+    expect(screen.queryByText(/Includes your edits/)).toBeNull();
+
+    const grain = screen.getByRole("listitem", { name: "Grain mixes returns" });
+    fireEvent.click(within(grain).getByRole("button", { name: "Dismiss" }));
+    fireEvent.change(within(grain).getByLabelText("Why dismiss it? (optional)"), {
+      target: { value: "Returns are their own lines." },
+    });
+    fireEvent.click(within(grain).getByRole("button", { name: "Dismiss finding" }));
+
+    await waitFor(() => expect(tab("Findings")).toHaveTextContent("Findings5"));
+    const sent = requests.find((r) => r.path.endsWith("/dismiss"));
+    expect(sent?.body).toEqual({ reason: "Returns are their own lines." });
+    expect(rows()).not.toContain("Grain mixes returns");
+    expect(tab("Dismissed")).toHaveTextContent("Dismissed1");
+    expect(screen.getByText("72")).toBeInTheDocument();
+    expect(within(tile("Core")).getByText("70")).toBeInTheDocument();
+    expect(screen.getByText(/Includes your edits/)).toHaveTextContent(
+      "Includes your edits: 1 dismissed finding left out. With them the score would be 69.",
+    );
+    expect(screen.getByText("1 high")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "See dismissed" }));
+
+    expect(tab("Dismissed")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(/Dismissed findings don't count in the score/)).toBeInTheDocument();
+    const gone = within(screen.getByRole("list", { name: "Dismissed findings" })).getByRole(
+      "listitem",
+      { name: "Grain mixes returns" },
+    );
+    expect(within(gone).getByText(/^Dismissed by/)).toHaveTextContent(
+      `Dismissed by you · ${at("2026-12-10T15:00:00Z")}`,
+    );
+    expect(within(gone).getByText("Returns are their own lines.").parentElement).toHaveTextContent(
+      "Reason: Returns are their own lines.",
+    );
+    expect(within(gone).queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.getByText("1 high")).toBeInTheDocument();
+    expect(screen.getByText("0 medium")).toBeInTheDocument();
+
+    fireEvent.click(within(gone).getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(tab("Dismissed")).toHaveTextContent("Dismissed0"));
+    expect(requests.some((r) => r.path.endsWith("/restore"))).toBe(true);
+    expect(screen.getByText("Nothing dismissed")).toBeInTheDocument();
+    expect(screen.queryByText(/Includes your edits/)).toBeNull();
+  });
+
+  it("closes the dismiss box on Cancel without asking the server", async () => {
+    const requests = renderApp(backend({ items: [LATEST] }), PAGE);
+    await heading();
+
+    const grain = screen.getByRole("listitem", { name: "Grain mixes returns" });
+    fireEvent.click(within(grain).getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(within(grain).getByRole("button", { name: "Cancel" }));
+
+    expect(within(grain).queryByLabelText("Why dismiss it? (optional)")).toBeNull();
+    expect(within(grain).getByRole("button", { name: "Explain" })).toBeInTheDocument();
+    expect(requests.some((r) => r.path.endsWith("/dismiss"))).toBe(false);
+  });
+
+  it("names a finding dismissed in an earlier review, and says when no reason was given", async () => {
+    const carried = {
+      ...GRAIN_DISMISSED,
+      findings: GRAIN_DISMISSED.findings.map((f) =>
+        f.id === GRAIN_ID
+          ? {
+              ...f,
+              dismissed: {
+                by: { user_id: "someone-else", display_name: "Sara Ali" },
+                at: "2026-12-09T08:00:00Z",
+                reason: null,
+                earlier: true,
+              },
+            }
+          : f,
+      ),
+    };
+    renderApp(backend({ items: [carried] }), PAGE);
+    await heading();
+
+    fireEvent.mouseDown(tab("Dismissed"));
+
+    const gone = screen.getByRole("listitem", { name: "Grain mixes returns" });
+    expect(within(gone).getByText(/^Dismissed by/)).toHaveTextContent(
+      `Dismissed by Sara Ali in an earlier review · ${at("2026-12-09T08:00:00Z")}`,
+    );
+    expect(within(gone).getByText("No reason given.")).toBeInTheDocument();
+  });
+
+  it("offers neither Dismiss nor Restore to a viewer or on an earlier review", async () => {
+    renderApp(backend({ items: [GRAIN_DISMISSED] }, { permissions: VIEWER }), PAGE);
+    await heading();
+
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    fireEvent.mouseDown(tab("Dismissed"));
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  });
+
+  it("keeps an earlier review read-only", async () => {
+    renderApp(backend({ items: [LATEST, { ...GRAIN_DISMISSED, id: "r3" }] }), PAGE);
+    await heading();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "History" }), {
+      target: { value: "r3" },
+    });
+
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    fireEvent.mouseDown(tab("Dismissed"));
+    expect(screen.getByRole("listitem", { name: "Grain mixes returns" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
   });
 });

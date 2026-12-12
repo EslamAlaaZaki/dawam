@@ -9,7 +9,7 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useState, type ComponentProps, type ReactNode } from "react";
 
 import {
   useAcceptDwSuggestion,
@@ -18,7 +18,14 @@ import {
   type ModelLayer,
   type SuggestedColumn,
 } from "../api/dwGeneration";
-import { ADDITIVITY_LABELS, FACT_TYPE_LABELS } from "../api/dwModel";
+import {
+  ADDITIVITY_LABELS,
+  FACT_TYPE_LABELS,
+  usePreviewDwColumnEdit,
+  usePreviewDwTableEdit,
+  type ColumnEditPreview,
+  type DownstreamItem,
+} from "../api/dwModel";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -39,6 +46,7 @@ import {
 import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import { EditImpactConfirm } from "./DeleteImpact";
 import { LAYER_LABELS } from "./ModelDialogs";
 import { EmptyState, ErrorText, monoClasses } from "./parts";
 import { LayerSkippedSection, Overwrites } from "./SuggestedParts";
@@ -266,6 +274,91 @@ const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /**
+ * Accept on a row. A rename of a table, or a rename, type or nullability change of a column,
+ * reaches downstream like a manual edit, so it previews that first (the same confirm the edit
+ * dialogs use) and accepts at once when the preview lists nothing. Every other row accepts at once.
+ */
+function AcceptButton({
+  workspaceId,
+  s,
+  accept,
+  blocked,
+  onPreviewError,
+  ...props
+}: {
+  workspaceId: string;
+  s: DwSuggestion;
+  accept: ReturnType<typeof useAcceptDwSuggestion>;
+  blocked: boolean;
+  onPreviewError: (message: string | null) => void;
+} & Omit<ComponentProps<typeof Button>, "onClick">) {
+  const previewTable = usePreviewDwTableEdit(workspaceId, s.table_id);
+  const previewColumn = usePreviewDwColumnEdit(workspaceId, s.table_id);
+  const [reached, setReached] = useState<DownstreamItem[] | null>(null);
+
+  const onClick = () => {
+    if (blocked) {
+      return;
+    }
+    onPreviewError(null);
+    const suggested = new Map(s.changes.map((c) => [c.field, c.suggested]));
+    const options = {
+      onSuccess: (items: DownstreamItem[]) =>
+        items.length > 0 ? setReached(items) : accept.mutate(s.id),
+      onError: (error: Error) => onPreviewError(error.message),
+    };
+    if (
+      s.kind === "change" &&
+      s.column_id &&
+      ["name", "data_type", "is_nullable"].some((f) => suggested.has(f))
+    ) {
+      previewColumn.mutate(
+        {
+          columnId: s.column_id,
+          body: {
+            name: suggested.get("name") as string | undefined,
+            data_type: suggested.get(
+              "data_type",
+            ) as ColumnEditPreview["data_type"],
+            is_nullable: suggested.get("is_nullable") as boolean | undefined,
+          },
+        },
+        options,
+      );
+    } else if (s.kind === "change" && !s.column_name && suggested.has("name")) {
+      previewTable.mutate({ name: suggested.get("name") as string }, options);
+    } else {
+      accept.mutate(s.id);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        {...props}
+        disabled={
+          props.disabled || previewTable.isPending || previewColumn.isPending
+        }
+        onClick={onClick}
+      />
+      <EditImpactConfirm
+        items={reached}
+        pending={accept.isPending}
+        error={null}
+        title="Accept this change?"
+        intro="Accepting this change also does this at once:"
+        confirmLabel="Accept change"
+        onCancel={() => setReached(null)}
+        onConfirm={() => {
+          setReached(null);
+          accept.mutate(s.id);
+        }}
+      />
+    </>
+  );
+}
+
+/**
  * Model > Suggested: what the AI's runs of the Layer propose, one row per change, grouped by
  * table, for owners and editors to accept or reject. A row that needs another pending one
  * (a foreign key to a suggested dimension) can't be accepted before it; rejecting a row
@@ -304,6 +397,7 @@ export function DwSuggestedTab({
   const reject = useRejectDwSuggestion(workspaceId);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<DwSuggestion | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const skipped = (
     <LayerSkippedSection
       workspaceId={workspaceId}
@@ -390,8 +484,10 @@ export function DwSuggestedTab({
           Accept or reject each one. A new run replaces the ones still waiting.
         </span>
       </div>
-      {(accept.isError || reject.isError) && (
-        <ErrorText>{accept.error?.message ?? reject.error?.message}</ErrorText>
+      {(accept.isError || reject.isError || previewError) && (
+        <ErrorText>
+          {accept.error?.message ?? reject.error?.message ?? previewError}
+        </ErrorText>
       )}
       <div className="overflow-x-auto rounded-pill">
         <div
@@ -458,7 +554,12 @@ export function DwSuggestedTab({
                     const stale = Boolean(s.out_of_date);
                     const cascade = s.removal?.also_removes.length ?? 0;
                     const acceptButton = (
-                      <Button
+                      <AcceptButton
+                        workspaceId={workspaceId}
+                        s={s}
+                        accept={accept}
+                        blocked={blocked.length > 0}
+                        onPreviewError={setPreviewError}
                         type="button"
                         size="sm"
                         variant="secondary"
@@ -467,15 +568,10 @@ export function DwSuggestedTab({
                           blocked.length > 0 && "cursor-not-allowed opacity-50",
                         )}
                         disabled={!canDecide || accept.isPending}
-                        onClick={() => {
-                          if (blocked.length === 0) {
-                            accept.mutate(s.id);
-                          }
-                        }}
                       >
                         <Check aria-hidden />
                         {cascade > 0 ? `Accept all ${cascade + 1}` : "Accept"}
-                      </Button>
+                      </AcceptButton>
                     );
                     return (
                       <Fragment key={s.id}>

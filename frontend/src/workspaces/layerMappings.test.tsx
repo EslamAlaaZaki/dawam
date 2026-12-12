@@ -229,6 +229,7 @@ interface Options {
   startDraft?: (r: ApiRequest) => Response;
   accept?: (r: ApiRequest) => Response;
   skipped?: unknown[];
+  coverage?: unknown;
 }
 
 const RUN = "d0000000-0000-4000-8000-000000000001";
@@ -329,7 +330,7 @@ function backend(options: Options = {}) {
       case `GET ${API}/systems`:
         return json({ items: [], next_cursor: null });
       case `GET ${DW}/coverage`:
-        return json(COVERAGE);
+        return json(options.coverage ?? COVERAGE);
       case `GET ${DW}/validation`:
         return json(VALIDATION);
       case `GET ${DW}/tables`:
@@ -884,6 +885,91 @@ describe("mapping drafts on the Mappings page", () => {
       ),
     );
     expect(requests.find((r) => r.path.endsWith("/mapping-drafts/core") && r.method === "POST")?.body).toEqual({});
+  });
+
+  it("counts the tables with unmapped columns and drafts only those", async () => {
+    const requests = renderApp(
+      backend({
+        role: "editor",
+        startDraft: () => json(draftJob({ status: "queued", tables: ["core.dim_customer"] }), 202),
+      }),
+      core(),
+    );
+    await screen.findByRole("button", { name: "Draft Core mappings" });
+
+    openMenu(screen.getByRole("button", { name: "Draft options" }));
+    const all = await screen.findByRole("menuitem", { name: /All tables/ });
+    expect(all).toHaveTextContent("3");
+    expect(all).toHaveTextContent("Drafts every table of the Layer.");
+    const unmapped = screen.getByRole("menuitem", { name: /Tables with unmapped columns/ });
+    expect(unmapped).toHaveTextContent("1");
+    expect(unmapped).toHaveTextContent("Drafts only the tables that still have unmapped columns.");
+    fireEvent.click(unmapped);
+
+    await waitFor(() =>
+      expect(requests.find((r) => r.method === "POST")?.body).toEqual({ tables: [CUSTOMER] }),
+    );
+  });
+
+  it("confirms the unmapped choice in the singular while a suggestion waits", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        suggestions: SUGGESTIONS,
+        startDraft: () => json(draftJob({ status: "queued" }), 202),
+      }),
+      core(),
+    );
+    await screen.findByRole("tab", { name: /Suggested.*2/ });
+
+    openMenu(screen.getByRole("button", { name: "Draft options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Tables with unmapped columns/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Draft the Core mappings again?" });
+    expect(dialog).toHaveTextContent("for the 1 table to draft");
+  });
+
+  it("disables the arrow while a run is active", async () => {
+    renderApp(
+      backend({
+        role: "editor",
+        draftJob: draftJob({ status: "running", done: 1, finished_at: null }),
+      }),
+      core(),
+    );
+    await screen.findByRole("status");
+
+    expect(screen.getByRole("button", { name: "Draft options" })).toBeDisabled();
+  });
+
+  it("drafts the whole Layer from the All tables choice", async () => {
+    const requests = renderApp(
+      backend({ role: "editor", startDraft: () => json(draftJob({ status: "queued" }), 202) }),
+      core(),
+    );
+    await screen.findByRole("button", { name: "Draft Core mappings" });
+
+    openMenu(screen.getByRole("button", { name: "Draft options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /All tables/ }));
+
+    await waitFor(() => expect(requests.find((r) => r.method === "POST")?.body).toEqual({}));
+  });
+
+  it("disables the unmapped choice when every column is mapped", async () => {
+    const mapped = {
+      ...COVERAGE,
+      layers: COVERAGE.layers.map((l) => ({
+        ...l,
+        tables: l.tables.map((t) => ({ ...t, coverage: { ...t.coverage, covered: t.coverage.total } })),
+      })),
+    };
+    renderApp(backend({ role: "editor", coverage: mapped }), core());
+    await screen.findByRole("button", { name: "Draft Core mappings" });
+
+    openMenu(screen.getByRole("button", { name: "Draft options" }));
+    const unmapped = await screen.findByRole("menuitem", { name: /Tables with unmapped columns/ });
+    expect(unmapped).toHaveAttribute("aria-disabled", "true");
+    expect(unmapped).toHaveTextContent("0");
   });
 
   it("redrafts one table from its menu", async () => {

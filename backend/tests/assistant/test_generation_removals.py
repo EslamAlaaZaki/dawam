@@ -100,6 +100,7 @@ def test_removing_a_core_column_removes_the_mart_mappings_that_read_it(staged, m
 
     [row] = suggested(staged)
     assert row["kind"] == "remove" and row["column_name"] == "amount"
+    assert row["column_id"] == column_id(model_tables, "core.fact_sales", "amount")
     assert "Mapping of mart.fact_daily_sales.total" in row["removal"]["also_removes"]
 
     accept(staged, row["id"])

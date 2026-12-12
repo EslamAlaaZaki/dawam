@@ -66,6 +66,7 @@ Owns the ``workspace_files``, ``file_suggestions``, ``document_chunks``, ``sourc
 
 from fastapi import APIRouter
 
+from .api import FileServiceDep
 from .api import admin_router as _admin_router
 from .api import router as _files_router
 from .deletion import FileRef, SystemFiles, purge_system_files, system_files
@@ -128,6 +129,7 @@ __all__ = [
     "FileObjectLink",
     "FileRef",
     "FileService",
+    "FileServiceDep",
     "FileSource",
     "FileSuggestion",
     "ImageDescription",

@@ -172,3 +172,25 @@ def test_a_viewer_cannot_save_the_inventory(graph, roles):
     response = roles.client("viewer").post(f"{dw(roles)}/files/pii-inventory")
 
     assert response.status_code == 403
+
+
+def test_the_pdf_inventory_is_the_markdown_inventory_rendered_by_the_shared_renderer(
+    graph, roles, monkeypatch
+):
+    seen: list[tuple[str, str]] = []
+
+    def fake_render(text, file_name, workspace_name, today):
+        seen.append((text, file_name))
+        return b"%PDF-fake"
+
+    monkeypatch.setattr("dawam.modules.files.service.render_markdown_pdf", fake_render)
+    accept(roles, graph["src_amount"])
+
+    response = roles.client("viewer").get(export_url(roles), params={"format": "pdf"})
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf"
+    assert 'filename="pii-inventory.pdf"' in response.headers["content-disposition"]
+    assert response.content == b"%PDF-fake"
+    [(text, file_name)] = seen
+    assert "amount" in text and file_name == "pii-inventory.md"

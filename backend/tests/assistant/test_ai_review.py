@@ -410,6 +410,12 @@ def test_kpis_come_with_their_formula_sql_linked_measures_and_column_types(
     assert kpis["Total loans"]["cross_system"] is True
     assert kpis["Margin"]["not_computable"] == "not_in_sources"
     assert "cross_system" not in kpis["Margin"]
+    # the KPI area pass, which re-checks the previous KPI findings, has what they rest on
+    area = passes(fake_llm)["KPIs area 1/3"]
+    assert area["platform"] == "postgresql"
+    rechecked = {k["name"]: k for k in area["kpis"]}["Total loans"]
+    assert rechecked["formula_sql"] == kpis["Total loans"]["formula_sql"]
+    assert rechecked["column_types"] == kpis["Total loans"]["column_types"]
 
 
 def test_every_pass_names_the_target_platform_and_says_its_items_are_included(
@@ -674,8 +680,8 @@ def test_the_score_counts_findings_past_the_storage_cap(
     [review] = listed(roles)["items"]
     assert [f["title"] for f in review["findings"]] == ["High"]
     assert review["area_scores"]["core"] == {
-        "score": 83,  # 100 - 15 - 2.25, rounded
-        "reason": "Lost 15 on Grain and additivity (1 high), 2.25 on Coverage (1 low).",
+        "score": 95,  # 100 - 4.5 - 0.5625, rounded
+        "reason": "Lost 4.5 on Grain and additivity (1 high), 0.5625 on Coverage (1 low).",
     }
     assert (
         "Stored the first 1 of 2 findings, high severity first; the score counts them all."
@@ -737,6 +743,29 @@ def test_previous_findings_are_re_checked_still_open_kept_the_rest_dropped(
     assert after["findings"][0]["severity"] == "high"
 
 
+def test_a_previous_finding_the_pass_shows_no_evidence_for_is_not_confirmed_and_dropped(
+    roles: RoleClients, model, warehouse, fake_llm, clock
+):
+    first = [finding(title=t, severity="high") for t in ("Unseen one", "Bare one")]
+    fake_llm.script(CLEAN, CLEAN, submitted(*first), CLEAN, NO_DUPLICATES)
+    assert run(roles).status_code == 202
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    verdicts = [
+        {"index": 0, "status": "not_confirmed", "evidence": "The SQL is not in this pass."},
+        {"index": 1, "status": "still_open", "evidence": "  "},  # no evidence: not confirmed
+    ]
+    fake_llm.script(CLEAN, CLEAN, submitted(verdicts=verdicts), CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert (
+        'Previous finding "Unseen one": not confirmed. The SQL is not in this pass.' in (job["log"])
+    )
+    assert 'Previous finding "Bare one": not confirmed.' in job["log"]
+    [after, _] = listed(roles)["items"]
+    assert after["findings"] == [] and after["area_scores"]["core"]["score"] == 100
+
+
 def test_a_previous_finding_without_a_verdict_is_kept_and_logged(
     roles: RoleClients, model, warehouse, fake_llm, clock
 ):
@@ -752,6 +781,187 @@ def test_a_previous_finding_without_a_verdict_is_kept_and_logged(
         in (job["log"])
     )
     assert [f["title"] for f in listed(roles)["items"][0]["findings"]] == ["Old one"]
+
+
+# -- dismissing ----------------------------------------------------------------------------
+
+REASON = "Oracle stores booleans as NUMBER(1), so = 1 is right."
+
+
+def dismiss(roles: RoleClients, review: dict, finding_id: str, role="editor", **body):
+    return roles.client(role).post(
+        f"{dw(roles)}/evaluations/{review['id']}/findings/{finding_id}/dismiss", json=body
+    )
+
+
+def restore(roles: RoleClients, review: dict, finding_id: str, role="editor"):
+    return roles.client(role).post(
+        f"{dw(roles)}/evaluations/{review['id']}/findings/{finding_id}/restore"
+    )
+
+
+def one_high_finding(roles: RoleClients, fake_llm, title="Wrong one") -> dict:
+    """A review whose one finding (high, Grain and additivity, Core) costs Core 4.5."""
+    fake_llm.script(
+        submitted(finding(title=title, severity="high")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        filed("Grain and additivity"),
+    )
+    assert run(roles).status_code == 202
+    return listed(roles)["items"][0]
+
+
+def test_dismiss_and_restore_recalculate_the_area_scores_and_the_total(
+    roles: RoleClients, model, warehouse, fake_llm
+):
+    review = one_high_finding(roles, fake_llm)
+    assert (review["score"], review["score_with_dismissed"]) == (98, None)
+    [wrong] = review["findings"]
+    assert wrong["dismissed"] is None
+
+    response = dismiss(roles, review, wrong["id"], reason=f"  {REASON} ")
+
+    assert response.status_code == 200, response.text
+    after = response.json()
+    assert after["area_scores"]["core"] == {"score": 100, "reason": "No findings."}
+    assert (after["score"], after["grade"], after["score_with_dismissed"]) == (100, "A", 98)
+    gone = after["findings"][0]["dismissed"]
+    assert gone["by"] == {
+        "user_id": str(roles.user("editor").id),
+        "display_name": roles.user("editor").display_name,
+    }
+    assert (gone["reason"], gone["earlier"]) == (REASON, False)
+    assert listed(roles)["items"][0] == after
+    again = dismiss(roles, review, wrong["id"], reason="Another reason")
+    assert again.json()["findings"][0]["dismissed"] == gone  # dismissed already: unchanged
+
+    response = restore(roles, review, wrong["id"])
+
+    assert response.status_code == 200, response.text
+    back = response.json()
+    assert back["area_scores"] == review["area_scores"]
+    assert (back["score"], back["score_with_dismissed"]) == (98, None)
+    assert back["findings"][0]["dismissed"] is None
+
+
+def test_a_dismissal_without_a_reason_keeps_none(roles: RoleClients, model, warehouse, fake_llm):
+    review = one_high_finding(roles, fake_llm)
+
+    response = dismiss(roles, review, review["findings"][0]["id"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["findings"][0]["dismissed"]["reason"] is None
+
+
+def test_only_editors_change_findings_and_only_on_the_latest_review(
+    roles: RoleClients, model, warehouse, fake_llm, clock
+):
+    first = one_high_finding(roles, fake_llm, "Old one")
+    old_id = first["findings"][0]["id"]
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    fake_llm.script(*FOUR_CLEAN)
+    assert run(roles).status_code == 202
+    latest = listed(roles)["items"][0]
+    kept_id = latest["findings"][0]["id"]  # "Old one", not re-checked: kept
+
+    assert dismiss(roles, latest, kept_id, role="viewer").status_code == 403
+    assert restore(roles, latest, kept_id, role="viewer").status_code == 403
+    assert code(dismiss(roles, first, old_id)) == "not_latest_review"
+    assert code(restore(roles, first, old_id)) == "not_latest_review"
+    assert dismiss(roles, latest, str(uuid.uuid4())).status_code == 404
+    assert dismiss(roles, {"id": str(uuid.uuid4())}, kept_id).status_code == 404
+    assert archive(roles).status_code == 204
+    assert code(dismiss(roles, latest, kept_id)) == "workspace_archived"
+
+
+def test_the_next_review_keeps_dismissed_findings_and_tells_the_ai_not_to_file_them(
+    roles: RoleClients, model, warehouse, fake_llm, clock
+):
+    review = one_high_finding(roles, fake_llm)
+    wrong = review["findings"][0]
+    assert dismiss(roles, review, wrong["id"], reason=REASON).status_code == 200
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    fake_llm.calls.clear()
+    fake_llm.script(
+        submitted(finding(title="Wrong one, again", severity="high")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        answered({"duplicates": [[0, 1]]}),  # the new finding repeats the dismissed one
+    )
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    shown = passes(fake_llm)
+    told = {"title": "Wrong one", "detail": wrong["detail"], "reason": REASON}
+    assert shown["Core tables 1/1"]["dismissed_findings"] == [told]
+    assert shown["Core area 1/2"]["dismissed_findings"] == [told]
+    assert "previous_findings" not in shown["Core area 1/2"]  # never re-checked
+    assert "dismissed_findings" not in shown["Mart tables 1/1"]
+    merge = next(c for c in fake_llm.calls if "Group the duplicates" in c.messages[-1].content)
+    assert '"dismissed": true' in merge.messages[-1].content
+    assert "Dropped 1 findings that repeat a dismissed one." in job["log"]
+    assert "Kept 1 dismissed finding dismissed." in job["log"]
+    [after, _] = listed(roles)["items"]
+    [carried] = after["findings"]
+    assert (carried["id"], carried["title"]) == (wrong["id"], "Wrong one")
+    assert carried["dismissed"]["reason"] == REASON and carried["dismissed"]["earlier"] is True
+    assert (after["score"], after["score_with_dismissed"]) == (100, 98)
+
+
+def during_the_merge(monkeypatch, act) -> None:
+    """``act`` runs as the job reaches its merge step: after the passes, before ``store``."""
+    merge = ai_review._merge
+
+    def merged(*args, **kwargs):
+        act()
+        return merge(*args, **kwargs)
+
+    monkeypatch.setattr(ai_review, "_merge", merged)
+
+
+def test_a_finding_dismissed_while_a_review_runs_stays_dismissed_in_the_new_one(
+    roles: RoleClients, model, warehouse, fake_llm, clock, monkeypatch
+):
+    review = one_high_finding(roles, fake_llm)
+    wrong = review["findings"][0]
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    during_the_merge(
+        monkeypatch,
+        lambda: dismiss(roles, review, wrong["id"], reason=REASON).raise_for_status(),
+    )
+    fake_llm.script(*FOUR_CLEAN, filed("Grain and additivity"))  # "Wrong one": no verdict
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    [after, _] = listed(roles)["items"]
+    [kept] = after["findings"]  # dismissed, not also carried open
+    assert (kept["id"], kept["dismissed"]["reason"]) == (wrong["id"], REASON)
+    assert (after["score"], after["score_with_dismissed"]) == (100, 98)
+
+
+def test_a_finding_restored_while_a_review_runs_is_open_in_the_new_one(
+    roles: RoleClients, model, warehouse, fake_llm, clock, monkeypatch
+):
+    review = one_high_finding(roles, fake_llm)
+    wrong = review["findings"][0]
+    assert dismiss(roles, review, wrong["id"]).status_code == 200
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    during_the_merge(monkeypatch, lambda: restore(roles, review, wrong["id"]).raise_for_status())
+    fake_llm.script(*FOUR_CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert job["status"] == "succeeded", job["log"]
+    [after, _] = listed(roles)["items"]
+    [reopened] = after["findings"]
+    assert (reopened["title"], reopened["dismissed"]) == ("Wrong one", None)
+    assert reopened["id"] != wrong["id"]
+    assert (after["score"], after["score_with_dismissed"]) == (98, None)
 
 
 # -- merging and classification -------------------------------------------------------------
@@ -848,10 +1058,10 @@ def test_the_score_is_computed_by_rule_from_the_findings(
     page = listed(roles)
     [review] = page["items"]
     assert review["area_scores"] == {
-        "core": {"score": 85, "reason": "Lost 15 on KPI formulas (1 high)."},
+        "core": {"score": 96, "reason": "Lost 4.5 on KPI formulas (1 high)."},
         "mart": {"score": 100, "reason": "No findings."},
     }
-    assert (review["score"], review["grade"]) == (92, "A")  # floor(185 / 2)
+    assert (review["score"], review["grade"]) == (98, "A")  # floor(196 / 2)
     assert review["findings"][0]["table"] == "core.fact_loan"
     assert (review["tables_read"], review["kpis_read"], review["truncated"]) == (2, 0, False)
     assert review["created_by"]["user_id"] == str(roles.user("editor").id)
@@ -1168,10 +1378,10 @@ def test_get_ai_review_reads_the_latest_review(roles: RoleClients, model, wareho
 
     assert status == "ok"
     review = payload(seen)
-    assert (review["score"], review["grade"]) == (92, "A")  # floor((85 + 100) / 2)
+    assert (review["score"], review["grade"]) == (98, "A")  # floor((96 + 100) / 2)
     assert review["area_scores"]["core"] == {
-        "score": 85,
-        "reason": "Lost 15 on Grain and additivity (1 high).",
+        "score": 96,
+        "reason": "Lost 4.5 on Grain and additivity (1 high).",
     }
     assert review["not_scored"] == ["kpis", "staging"]
     [read] = review["findings"]

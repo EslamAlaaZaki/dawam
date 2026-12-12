@@ -1120,15 +1120,17 @@ class FileService:
             raise ApiError(
                 422, "not_convertible", "Only Markdown files can be downloaded as a PDF."
             )
+        return self.markdown_pdf(workspace_id, content.name, content.data)
+
+    def markdown_pdf(self, workspace_id: uuid.UUID, name: str, data: bytes) -> FileContent:
+        """Markdown ``data`` rendered as a PDF named like ``name`` with a ``.pdf`` extension.
+        Authorizes nothing: for a report the caller already authorized and generated. 503
+        ``pdf_unavailable`` where the PDF engine cannot load."""
         workspace = self._workspaces.names_by_id([workspace_id]).get(workspace_id, "")
-        data = render_markdown_pdf(
-            content.data.decode("utf-8", errors="replace"),
-            content.name,
-            workspace,
-            self._clock().date(),
+        pdf = render_markdown_pdf(
+            data.decode("utf-8", errors="replace"), name, workspace, self._clock().date()
         )
-        name = f"{PurePosixPath(content.name).stem}.pdf"
-        return FileContent(name=name, mime="application/pdf", data=data)
+        return FileContent(name=f"{PurePosixPath(name).stem}.pdf", mime="application/pdf", data=pdf)
 
 
 def _not_found() -> ApiError:
