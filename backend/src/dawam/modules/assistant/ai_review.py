@@ -580,6 +580,11 @@ class AiReviewJobs:
             f"Reviewed {reviewed['tables']} of {totals['tables']} tables, "
             f"{reviewed['kpis']} of {totals['kpis']} KPIs."
         )
+        if len(findings) > len(stored.findings):
+            ctx.log(
+                f"Stored the first {len(stored.findings)} of {len(findings)} findings, high "
+                "severity first; the score counts them all."
+            )
         self._finish(ctx, stored)
 
     def _pass(
@@ -683,7 +688,7 @@ class AiReviewJobs:
                     )
             return picked
 
-        truncated = bool(review["truncated"] or page.next_cursor)
+        truncated = bool(page.next_cursor)
         passes: list[Pass] = []
         for layer in LAYERS:
             batches = _chunks(layers[layer], TABLE_BATCH)
@@ -795,7 +800,7 @@ class AiReviewJobs:
             "kpis_read": len(kpis),
             "truncated": truncated,
         }
-        return passes, counts, {"tables": review["tables_total"], "kpis": len(kpis)}
+        return passes, counts, {"tables": review["tables_read"], "kpis": len(kpis)}
 
 
 GROUPS = ("Staging tables", "Core tables", "Mart tables", "KPIs", "Areas")

@@ -400,17 +400,47 @@ def test_a_pass_too_large_drops_detail_then_shows_outlines(
     assert review["truncated"] is True
 
 
-def test_a_larger_data_warehouse_is_read_in_part_and_marked_truncated(
+def test_every_table_is_read_however_many_there_are(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
-    monkeypatch.setattr(evaluation_service, "MAX_REVIEW_TABLES", 1)
-    fake_llm.script(CLEAN, CLEAN)  # Core tables, Core area
+    monkeypatch.setattr(ai_review, "TABLE_BATCH", 1)
+    assert not hasattr(evaluation_service, "MAX_REVIEW_TABLES")  # batching needs no cap
+    for i in range(3):
+        table(roles, f"dim_extra_{i}", "core")
+    fake_llm.script(*[CLEAN] * 7)  # Core 1/4 to 4/4, Mart 1/1, Core area, Mart area
 
     job = job_of(roles, run(roles))
 
-    assert "Reviewed 1 of 2 tables" in job["log"]
+    assert "Reviewed 5 of 5 tables, 0 of 0 KPIs." in job["log"]
     [review] = listed(roles)["items"]
-    assert (review["tables_read"], review["truncated"]) == (1, True)
+    assert (review["tables_read"], review["truncated"]) == (5, False)
+
+
+def test_the_score_counts_findings_past_the_storage_cap(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(evaluation_service, "MAX_FINDINGS", 1)
+    fake_llm.script(
+        submitted(finding(title="High", severity="high"), finding(title="Low", severity="low")),
+        CLEAN,
+        CLEAN,
+        CLEAN,
+        NO_DUPLICATES,
+        filed("Grain and additivity", "Coverage"),
+    )
+
+    job = job_of(roles, run(roles))
+
+    [review] = listed(roles)["items"]
+    assert [f["title"] for f in review["findings"]] == ["High"]
+    assert review["area_scores"]["core"] == {
+        "score": 83,  # 100 - 15 - 2.25, rounded
+        "reason": "Lost 15 on Grain and additivity (1 high), 2.25 on Coverage (1 low).",
+    }
+    assert (
+        "Stored the first 1 of 2 findings, high severity first; the score counts them all."
+        in (job["log"])
+    )
 
 
 def test_a_pass_at_the_tool_cap_can_still_submit(

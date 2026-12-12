@@ -39,8 +39,8 @@ from .review_scoring import AREAS, CATEGORIES, OTHER, SCORING, SEVERITIES, ai_sc
 from .tables import AiEvaluationRecord, DataWarehouseRecord, DwTableRecord
 
 LAYERS = ("staging", "core", "mart")
-MAX_FINDINGS = 50
-MAX_REVIEW_TABLES = 200
+MAX_FINDINGS = 500
+"""The most findings a review stores (high severity first); it is scored on all of them."""
 TITLE_MAX_LENGTH = 200
 TOPIC_MAX_LENGTH = 40
 REASON_MAX_LENGTH = 300
@@ -142,7 +142,7 @@ def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]
             }
         )
     kept.sort(key=lambda f: SEVERITIES.index(f["severity"]))
-    return kept[:MAX_FINDINGS]
+    return kept
 
 
 FILLED_BY = {"derived": "expression"}
@@ -241,7 +241,7 @@ class EvaluationService:
 
     def review(self, user: User, workspace_id: uuid.UUID) -> dict[str, Any]:
         """What the AI reads: every Layer's tables (Staging, Core, Mart, at most
-        ``MAX_REVIEW_TABLES``) with their fields and columns (system columns flagged), a
+        none left out) with their fields and columns (system columns flagged), a
         Staging Table's source table and, for Core and Mart, the mapping: the tables each
         branch reads, how each column is filled and its SQL (redacted). A field that is not
         set is left out. Metadata only, never a sampled value (any member); 404 before set
@@ -275,7 +275,7 @@ class EvaluationService:
         )
         names = {s.id: f"{s.layer}.{s.name}" for s in summaries}
         layers: dict[str, list[dict[str, Any]]] = {layer: [] for layer in LAYERS}
-        for summary in ordered[:MAX_REVIEW_TABLES]:
+        for summary in ordered:
             table = self._model.get_table(user, workspace_id, summary.id)
             source = sources.get(table.id)
             shown = {
@@ -298,9 +298,7 @@ class EvaluationService:
         return {
             "platform": platform,
             "layers": layers,
-            "tables_total": len(ordered),
-            "tables_read": min(len(ordered), MAX_REVIEW_TABLES),
-            "truncated": len(ordered) > MAX_REVIEW_TABLES,
+            "tables_read": len(ordered),
         }
 
     def store(
@@ -334,7 +332,7 @@ class EvaluationService:
                 id=uuid.uuid4(),
                 data_warehouse_id=warehouse_id,
                 area_scores=score_areas(kept, scorable, unreviewed=unreviewed),
-                findings=kept,
+                findings=kept[:MAX_FINDINGS],
                 scoring_version=SCORING.version,
                 tables_read=tables_read,
                 kpis_read=kpis_read,
