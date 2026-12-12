@@ -1,11 +1,12 @@
 """The AI review's score, computed by code from its findings (spec §6.11).
 
 Each finding is filed under one fixed category (``CATEGORIES``) and has a severity. It costs
-its category's weight times its severity's factor; within one area a category loses at most
-its weight. An area scores 100 minus what it lost, rounded, never below 0; an area with
-nothing to review is not scored (left out, not 0). The total is the floor of the scored
-areas' plain average, graded like the Checks score but with no error cap. The weights and
-factors live in ``SCORING`` alone, with a version each review stores.
+its category's weight times its severity's factor; within one area only a category's worst
+``counted`` findings count, and it loses at most its weight. An area scores 100 minus what
+it lost, rounded, never below 0; an area with nothing to review is not scored (left out, not
+0). The total is the floor of the scored areas' plain average, graded like the Checks score
+but with no error cap. The weights, factors and ``counted`` live in ``SCORING`` alone, with
+a version each review stores.
 """
 
 from __future__ import annotations
@@ -29,10 +30,12 @@ class ScoringRule:
     """Each fixed category's weight: the most it can lose in one area."""
     factors: Mapping[str, float]
     """Each severity's share of its category's weight."""
+    counted: int
+    """How many of a category's findings count in one area: the most costly."""
 
 
 SCORING = ScoringRule(
-    version=1,
+    version=2,
     weights={
         "Grain and additivity": 15,
         "KPI formulas": 15,
@@ -45,8 +48,9 @@ SCORING = ScoringRule(
         OTHER: 2.25,
     },
     factors={"high": 1.0, "medium": 0.5, "low": 0.2},
+    counted=3,
 )
-"""How a review is scored. A change of weights or factors bumps ``version``."""
+"""How a review is scored. A change of weights, factors or ``counted`` bumps ``version``."""
 
 CATEGORIES = tuple(SCORING.weights)
 """The fixed categories a finding is filed under, ``Other`` last."""
@@ -59,18 +63,20 @@ def _points(value: float) -> str:
 def _area(
     findings: Sequence[Mapping[str, Any]], rule: ScoringRule, unreviewed: Sequence[str]
 ) -> dict[str, Any]:
-    lost: dict[str, float] = {}
-    counts: dict[str, dict[str, int]] = {}
+    filed: dict[str, list[tuple[float, str]]] = {}
     for finding in findings:
         category = finding.get("category")
         if category not in rule.weights:
             category = OTHER
         severity = str(finding.get("severity"))
-        cost = rule.weights.get(category, 0) * rule.factors.get(severity, 0)
-        lost[category] = lost.get(category, 0) + cost
-        tally = counts.setdefault(category, {})
-        tally[severity] = tally.get(severity, 0) + 1
-    capped = {c: min(points, rule.weights.get(c, 0)) for c, points in lost.items()}
+        if severity not in rule.factors:
+            continue  # costs nothing
+        cost = rule.weights.get(category, 0) * rule.factors[severity]
+        filed.setdefault(category, []).append((cost, severity))
+    worst = {c: sorted(each, key=lambda e: -e[0])[: rule.counted] for c, each in filed.items()}
+    capped = {
+        c: min(sum(cost for cost, _ in each), rule.weights.get(c, 0)) for c, each in worst.items()
+    }
     order = list(rule.weights)
     ranked = sorted(
         (c for c in capped if capped[c] > 0),
@@ -78,7 +84,10 @@ def _area(
     )
     parts = []
     for category in ranked:
-        tally = ", ".join(f"{counts[category][s]} {s}" for s in SEVERITIES if s in counts[category])
+        severities = [s for _, s in worst[category]]
+        tally = ", ".join(f"{severities.count(s)} {s}" for s in SEVERITIES if s in severities)
+        if len(filed[category]) > len(worst[category]):
+            tally = f"worst {len(worst[category])} of {len(filed[category])}: {tally}"
         parts.append(f"{_points(capped[category])} on {category} ({tally})")
     reason = f"Lost {', '.join(parts)}." if parts else "No findings."
     if unreviewed:

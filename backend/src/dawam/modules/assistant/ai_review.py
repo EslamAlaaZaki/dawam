@@ -6,15 +6,19 @@ Assistant's ``evaluate_dw`` starts the same job, with the same checks. An ``ai_r
 (``run`` is its handler) works as that member through a list of passes the code builds, so
 every part of the design is reviewed on every run (``_passes``):
 
-- **table passes**: every table of each Layer, ``TABLE_BATCH`` at a time, each with its
-  columns and types, keys, grain, SCD type and mappings with their SQL
-  (``EvaluationService.review``);
-- **KPI passes**: every catalog KPI, ``KPI_BATCH`` at a time, with its Formula SQL, linked
-  measures and the DW types of the columns its SQL reads;
+- **table passes**: every table of each Layer, each with its columns and types, keys,
+  grain, SCD type and mappings with their SQL (``EvaluationService.review``);
+- **KPI passes**: every catalog KPI, with its Formula SQL, linked measures and the DW types
+  of the columns its SQL reads;
 - **area passes**: one per area (KPIs, Staging, Core, Mart) with something to review, for
-  the issues that cross tables, with the previous review's findings in that area (never its
+  the issues that cross tables, with the titles of what that area's table and KPI passes
+  filed (not to file again) and the previous review's findings in that area (never its
   scores) to re-check: each is ``still_open`` (kept), ``fixed`` or ``was_wrong`` (dropped),
   and the job log says which and why.
+
+A table or KPI pass is filled up to ``PASS_BUDGET_BYTES`` of data, at most
+``MAX_PASS_ITEMS`` items. Every pass names the DW's target platform. The table and KPI passes
+run ``PARALLEL_PASSES`` at a time, then the area passes (they need the others' findings).
 
 Each pass is an agent run over read-only tools (``REVIEW_TOOLS``, gated like chat by the
 Workspace's AI privacy settings) that ends with ``submit_ai_review``: its findings, each with
@@ -24,20 +28,24 @@ input. A pass that does not submit is tried once more; failing again, its plan s
 merges duplicate findings across passes and one files each finding under a fixed category
 (``Other`` when the answer is unknown or the call fails; the free text stays as ``topic``).
 ``EvaluationService.store`` scores the findings by rule and saves the review. Every call
-uses the Workspace's agent model. The job's plan has one step per kind of pass with its
-progress; the run is checkpointed after each pass and each agent step, so a job whose worker
-died resumes there. One review runs per Workspace at a time.
+uses the Workspace's agent model, a gateway per pass. The job's plan has one step per kind of
+pass with its progress; the run is checkpointed (one write at a time) after each pass and
+each agent step, so a job whose worker died resumes there. One review runs per Workspace at a time.
 """
 
 from __future__ import annotations
 
+import contextvars
+import copy
 import json
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -76,8 +84,12 @@ MAX_PAYLOAD_BYTES = 150_000
 """Past this a pass's data drops the per-column mapping detail, then descriptions."""
 MAX_TOOL_CALLS = 12
 """Reading calls per pass."""
-TABLE_BATCH = 5
-KPI_BATCH = 5
+PASS_BUDGET_BYTES = 120_000
+"""A table or KPI pass is filled up to about this much data (some 30k tokens)."""
+MAX_PASS_ITEMS = 10
+"""The most tables or KPIs one pass reviews, however small they are."""
+PARALLEL_PASSES = 3
+"""How many passes run at once."""
 PASS_TRIES = 2
 STOP_POLL_SECONDS = 1.0
 SUBMIT = "submit_ai_review"
@@ -96,7 +108,6 @@ REVIEW_TOOLS = frozenset(
         "compare_objects",
         "search_workspace",
         "find_columns",
-        "render_diagram",
         "list_kpis",
         # mappings and checks
         "run_validation",
@@ -117,8 +128,9 @@ REVIEW_TOOLS = frozenset(
 )
 """What the reviewer may read, besides ``submit_ai_review``. Never a source query, a file
 query, a write or job-starting tool, ``ask_member`` (the review never pauses), the plan tools
-(the code keeps the plan) or ``get_ai_review`` (the previous findings come with the area
-passes, without their scores)."""
+(the code keeps the plan), ``get_ai_review`` (the previous findings come with the area
+passes, without their scores) or ``render_diagram`` (nobody sees a background review's
+diagram)."""
 NOT_SUBMITTED = "The AI finished without submitting a review."
 
 CATEGORY_SCOPE = {
@@ -143,9 +155,14 @@ Background job, AI review of the whole Data Warehouse, one pass at a time:
 - You review the design as a data warehouse architect. Each pass gives you one part of it \
 as data: a batch of tables, a batch of KPIs, or one area's tables for the issues that cross \
 tables (conformance across Source Systems, redundancy, the Mart against Core, \
-reconciliation). Review that part only: other passes cover the rest. Use your tools to dig \
-deeper (get_object, get_schema, find_columns, list_kpis, get_checks, get_kpi_coverage, \
-run_validation, documents).
+reconciliation). Review that part only: other passes cover the rest. Its tables or KPIs \
+are in the task already: don't read them again. Read only their neighbours (joined \
+tables, referenced dimensions, sources), several at once with one get_object call (`ids`); \
+find_columns, list_kpis, get_checks, get_kpi_coverage, run_validation and the documents \
+help too.
+- `platform` is the Data Warehouse's target platform: judge every type and SQL for that \
+platform, not another (on Oracle, for one, a boolean is NUMBER(1), so comparing it with 1 \
+is right).
 - A table comes with kind, fact type, grain, SCD type, conformed, aggregate, `generated` \
 (a date or time table DAWAM made), unknown member, description, a Staging table's \
 `source_table` and columns (name, type, role, `nullable`, `references`, `additivity`, \
@@ -170,9 +187,13 @@ grain statement still needs a grain its source can produce.
 limits use or adds risk; `low` for hygiene.
 - Before you claim something is missing (a system column, a Formula SQL, a mapping), check \
 it with a tool. You have {cap} tool calls for reading; submit_ai_review does not count.
+- `filed_findings`, in an area pass, are what this area's table and KPI passes already \
+filed (title, and table when there is one). Report only issues that cross tables and are \
+not in that list.
 - `previous_findings`, when given, are the previous review's findings in this area. \
 Re-check each against the current model and give each a verdict in submit_ai_review: \
-`still_open`, `fixed` or `was_wrong`, with your evidence. Don't repeat them in `findings`.
+`still_open`, `fixed` or `was_wrong`, with your evidence. Never file them again in \
+`findings`, whatever the verdict.
 - End the pass by calling submit_ai_review once, with your findings, the most important \
 first. Each finding has a short `title`, a `detail` (what is wrong and why it matters), a \
 `category` (a label of at most 40 characters you choose, such as "Ambiguous grain"), a \
@@ -310,10 +331,17 @@ class Progress:
 
     done: dict[str, Any] = field(default_factory=dict)
     """Each finished pass's answer (``findings``, ``verdicts``), or ``{"failed": true}``."""
-    current: str | None = None
-    tries: int = 1
-    run: dict[str, Any] | None = None
-    """The current pass's agent checkpoint."""
+    running: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Each pass under way, by key: its ``tries`` and its agent checkpoint (``run``)."""
+    models: dict[str, Any] | None = None
+    """Which model serves the run and which failed (``MeteredGateway.run_state``)."""
+
+    @classmethod
+    def from_checkpoint(cls, saved: Mapping[str, Any]) -> Progress:
+        running = {k: dict(v) for k, v in (saved.get("running") or {}).items()}
+        if saved.get("current"):  # a checkpoint from when passes ran one at a time
+            running[saved["current"]] = {"tries": saved.get("tries") or 1, "run": saved.get("run")}
+        return cls(dict(saved.get("done") or {}), running, saved.get("models"))
 
 
 class ReviewTools:
@@ -464,8 +492,9 @@ class AiReviewJobs:
     # -- the job ------------------------------------------------------------------------
 
     def run(self, params: Mapping[str, Any], ctx: JobContext) -> None:
-        """The ``ai_review`` job handler, as the member who started it: every pass in turn,
-        then the merge and the classification, then ``EvaluationService.store``."""
+        """The ``ai_review`` job handler, as the member who started it: the table and KPI
+        passes, a few at a time, then the area passes, then the merge and the
+        classification, then ``EvaluationService.store``."""
         if self._tools is None or self._ai is None:  # pragma: no cover - wiring
             raise RuntimeError("The AI review job needs the assistant's tools.")
         workspace_id = uuid.UUID(str(params["workspace_id"]))
@@ -481,22 +510,11 @@ class AiReviewJobs:
         try:
             self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
             passes, counts, totals = self._passes(user, workspace_id, notes.append)
-            gateway = self._roles.gateway_for_role(
-                MODEL_ROLE, workspace_id=workspace_id, user_id=user.id
-            )
+            self._roles.gateway_for_role(MODEL_ROLE, workspace_id=workspace_id, user_id=user.id)
         except ApiError as exc:
             raise AiReviewError(exc.message) from exc
-        gateway.on_fall_back = lambda failed, error, model: ctx.log(
-            f"{model} took over from {failed}, which failed."
-        )
-        state = Progress(
-            dict(saved.get("done") or {}),
-            saved.get("current"),
-            int(saved.get("tries") or 1),
-            saved.get("run"),
-        )
+        state = Progress.from_checkpoint(saved)
         if saved:
-            gateway.resume_run(saved.get("models"))
             ctx.log(f"Resumed after {len(state.done)} of {len(passes)} passes.")
         else:
             ctx.log(
@@ -505,57 +523,103 @@ class AiReviewJobs:
             )
             for note in notes:
                 ctx.log(note)
-        bound = self._tools.bind(user, workspace_id, self._ai.policy(workspace_id), job=True)
+        lock = threading.RLock()  # the passes' threads share ``state``: one change at a time
+
+        def gateway() -> Any:
+            """A gateway of its own for each pass, carrying on with the run's models."""
+            made = self._roles.gateway_for_role(
+                MODEL_ROLE, workspace_id=workspace_id, user_id=user.id
+            )
+            made.on_fall_back = lambda failed, error, model: ctx.log(
+                f"{model} took over from {failed}, which failed."
+            )
+            with lock:
+                made.resume_run(state.models)
+            return made
+
+        def noted(made: Any) -> None:
+            """Keep which models failed, so the next pass (or a resumed job) skips them."""
+            models = redact_json(made.run_state())
+            with lock:
+                if models.get("failed") or made.fell_back:
+                    state.models = _merged_models(state.models, models)
 
         def write(final: str | None = None) -> None:
             # Stored like the run's other records: redacted (ADR 0002).
-            ctx.save_checkpoint(
-                {
-                    "done": state.done,
-                    "current": state.current,
-                    "tries": state.tries,
-                    "run": state.run,
-                    "plan": _plan_steps(passes, state, final),
-                    "models": redact_json(gateway.run_state()),
-                }
-            )
+            with lock:
+                ctx.save_checkpoint(
+                    {
+                        "done": state.done,
+                        "running": state.running,
+                        "plan": _plan_steps(passes, state, final),
+                        "models": state.models,
+                    }
+                )
 
-        for index, review_pass in enumerate(passes):
-            if review_pass.key in state.done:
-                continue
-            resume = None
-            if state.current == review_pass.key and state.run:
-                resume = Checkpoint.from_json(state.run)
-            else:
-                state.current, state.tries, state.run = review_pass.key, 1, None
+        registry, ai = self._tools, self._ai
+
+        def made() -> tuple[Any, Any]:
+            """A pass's own gateway and tools: nothing is shared between the threads."""
+            return gateway(), registry.bind(user, workspace_id, ai.policy(workspace_id), job=True)
+
+        def attempt(review_pass: Pass) -> None:
+            """``review_pass`` to its end, tried once more when it does not submit."""
+            with lock:
+                run = state.running.setdefault(review_pass.key, {"tries": 1, "run": None})
+            resume = Checkpoint.from_json(run["run"]) if run.get("run") else None
             answer = None
-            while state.tries <= PASS_TRIES:
+            while run["tries"] <= PASS_TRIES:
                 write()
-                answer = self._pass(review_pass, gateway, bound, ctx, resume, state, write)
+                answer = self._pass(review_pass, made, noted, ctx, resume, run, lock, write)
                 if answer is not None:
                     break
-                resume, state.run = None, None
-                state.tries += 1
-                if state.tries <= PASS_TRIES:
+                resume = None
+                with lock:
+                    run["run"] = None
+                    run["tries"] += 1
+                if run["tries"] <= PASS_TRIES:
                     ctx.log(f"{review_pass.title} did not finish: trying it once more.")
             if answer is None:
                 ctx.log(
                     f"{review_pass.title} failed twice: not reviewed: "
                     f"{', '.join(review_pass.names)}."
                 )
-            state.done[review_pass.key] = (
-                redact_json(answer) if answer is not None else {"failed": True}
-            )
-            state.current, state.tries, state.run = None, 1, None
-            write()
-            ctx.progress(min(90, (index + 1) * 90 // len(passes)))
+            with lock:
+                state.done[review_pass.key] = (
+                    redact_json(answer) if answer is not None else {"failed": True}
+                )
+                state.running.pop(review_pass.key, None)
+                write()
+                ctx.progress(min(90, len(state.done) * 90 // len(passes)))
+
+        def wave(todo: Sequence[Pass]) -> None:
+            """``todo``'s passes, ``PARALLEL_PASSES`` at a time; a cancelled job stops them."""
+            todo = [p for p in todo if p.key not in state.done]
+            if not todo:
+                return
+            with ThreadPoolExecutor(min(len(todo), PARALLEL_PASSES)) as pool:
+                futures = [pool.submit(contextvars.copy_context().run, attempt, p) for p in todo]
+                try:
+                    for future in as_completed(futures):
+                        future.result()
+                except BaseException:
+                    for future in futures:
+                        future.cancel()
+                    raise
+
+        wave([p for p in passes if p.kind != "area"])
+        wave([_filed(p, passes, state) for p in passes if p.kind == "area"])
         if passes and all(state.done[p.key].get("failed") for p in passes):
             raise AiReviewError(NOT_SUBMITTED)
         findings = _kept(passes, state, ctx.log)
         write("merge")
-        findings = _merge(gateway, findings, ctx.log)
+        try:
+            last = gateway()
+        except ApiError as exc:
+            raise AiReviewError(exc.message) from exc
+        findings = _merge(last, findings, ctx.log)
         write("classify")
-        findings = _classify(gateway, findings, ctx.log)
+        findings = _classify(last, findings, ctx.log)
         unreviewed: dict[str, list[str]] = {}
         for p in passes:
             if state.done[p.key].get("failed"):
@@ -590,28 +654,33 @@ class AiReviewJobs:
     def _pass(
         self,
         review_pass: Pass,
-        gateway: Any,
-        bound: Any,
+        made: Callable[[], tuple[Any, Any]],
+        noted: Callable[[Any], None],
         ctx: JobContext,
         resume: Checkpoint | None,
-        state: Progress,
+        run: dict[str, Any],
+        lock: threading.RLock,
         write: Callable[[], None],
     ) -> dict[str, Any] | None:
-        """One agent run over ``review_pass``: its answer, or ``None`` when it ended without
-        submitting (the reason is logged)."""
-        tools = ReviewTools(bound)
+        """One agent run over ``review_pass``, with the gateway and tools ``made`` gives it:
+        its answer, or ``None`` when it ended without submitting (the reason is logged). Any
+        failure, a provider's rate limit too, is this pass's alone."""
         cap = self._cap or MAX_TOOL_CALLS
-        task = f"{review_pass.title}. Review this part of the data warehouse:\n" + quote_data(
-            "review pass", _serialized(review_pass.payload)
-        )
+        task = _task(review_pass) + quote_data("review pass", _serialized(review_pass.payload))
+        gateway: Any = None
+        tools: ReviewTools | None = None
 
         def save(checkpoint: Checkpoint) -> None:  # after each step: a lost worker resumes here
-            state.run = redact_json(checkpoint.to_json())
-            write()
+            with lock:
+                run["run"] = redact_json(checkpoint.to_json())
+                noted(gateway)
+                write()
 
         ctx.log(f"{review_pass.title}: started.")
         why = NOT_SUBMITTED
         try:
+            gateway, bound = made()
+            tools = ReviewTools(bound)
             for event in run_agent(
                 gateway,
                 tools,
@@ -626,25 +695,28 @@ class AiReviewJobs:
                 exempt=(SUBMIT,),
             ):
                 if isinstance(event, ToolFinished):
-                    ctx.log(call_line(event.call))
+                    ctx.log(f"{review_pass.title}: {call_line(event.call)}")
                     if tools.answer is not None:
                         break  # submitted: the pass is done
                 elif isinstance(event, Finished):
                     if event.status == "failed":
                         why = event.error_message or why
                     elif event.text.strip():
-                        ctx.log(_final_line(event.text))
+                        ctx.log(f"{review_pass.title}: {_final_line(event.text)}")
                     break
         except ApiError as exc:  # a spent budget, an external model in an internal Workspace
             why = exc.message
-        except Exception:
+        except Exception:  # a rate limit past the gateway's retries, too
             logger.exception("an AI review pass failed")
             why = "The pass failed."
+        if gateway is not None:
+            noted(gateway)
         if ctx.cancelled:
             raise JobCancelledError
-        if tools.answer is None:
+        answer = tools.answer if tools is not None else None
+        if answer is None:
             ctx.log(f"{review_pass.title}: {redact_text(why)}")
-        return tools.answer
+        return answer
 
     def _finish(self, ctx: JobContext, stored: AiEvaluation) -> None:
         ctx.log(
@@ -698,11 +770,13 @@ class AiReviewJobs:
         truncated = False
         passes: list[Pass] = []
         for layer in LAYERS:
-            batches = _chunks(layers[layer], TABLE_BATCH)
+            batches = _packed(layers[layer])
             for i, batch in enumerate(batches, 1):
+                batch = copy.deepcopy(batch)  # ``_fit`` cuts the pass's copy, never the model's
                 ids = {str(t["id"]) for t in batch}
                 title = f"{LAYER_NAMES[layer]} tables {i}/{len(batches)}"
                 payload: dict[str, Any] = {
+                    "platform": platform,
                     "layers": {layer: batch},
                     "failed_checks": checks(
                         lambda c, ids=ids, layer=layer: c.layer == layer and str(c.table_id) in ids
@@ -739,8 +813,9 @@ class AiReviewJobs:
             }
             for k in catalog
         ]
-        batches = _chunks(kpis, KPI_BATCH)
+        batches = _packed(kpis)
         for i, batch in enumerate(batches, 1):
+            batch = copy.deepcopy(batch)
             ids = {k["id"] for k in batch}
             payload = {
                 "platform": platform,
@@ -749,11 +824,13 @@ class AiReviewJobs:
                     lambda c, ids=ids: c.object_type == "kpi" and str(c.object_id) in ids
                 ),
             }
+            title = f"KPIs {i}/{len(batches)}"
+            truncated |= _fit(payload, lambda line, title=title: log(f"{title}: {line}"))
             passes.append(
                 Pass(
                     f"kpis:{i}",
                     "KPIs",
-                    f"KPIs {i}/{len(batches)}",
+                    title,
                     "kpis",
                     tuple(k["name"] for k in batch),
                     payload,
@@ -780,7 +857,7 @@ class AiReviewJobs:
             )
         for i, area in enumerate(areas, 1):
             mine = tuple(o | {"kept": kept[o["index"]]} for o in old if o["area"] == area)
-            payload = _area_payload(area, layers, kpis)
+            payload = {"platform": platform, **_area_payload(area, layers, kpis)}
             payload["failed_checks"] = checks(
                 lambda c, area=area: c.layer == ("dw" if area == "kpis" else area)
             )
@@ -825,7 +902,7 @@ def _plan_steps(passes: Sequence[Pass], state: Progress, final: str | None) -> l
         done = [p for p in mine if p.key in state.done]
         if len(done) == len(mine):
             status = "failed" if any(state.done[p.key].get("failed") for p in done) else "done"
-        elif done or any(p.key == state.current for p in mine):
+        elif done or any(p.key in state.running for p in mine):
             status = "in_progress"
         else:
             status = "pending"
@@ -838,8 +915,78 @@ def _plan_steps(passes: Sequence[Pass], state: Progress, final: str | None) -> l
     return [{"id": i, **step} for i, step in enumerate(steps, 1)]
 
 
-def _chunks(items: Sequence[Any], size: int) -> list[list[Any]]:
-    return [list(items[i : i + size]) for i in range(0, len(items), size)]
+def _merged_models(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> dict[str, Any]:
+    """The run's models state with one pass's added: every model either saw fail stays out,
+    and the pass's serving model serves unless it failed for another pass."""
+    failed = list((old or {}).get("failed") or [])
+    seen = {f.get("model_id") for f in failed}
+    failed += [f for f in new.get("failed") or [] if f.get("model_id") not in seen]
+    out = {f.get("model_id") for f in failed}
+    serving = new.get("serving")
+    if serving in out:
+        serving = (old or {}).get("serving")
+    return {"serving": serving if serving not in out else None, "failed": failed}
+
+
+def _packed(items: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """``items`` in order, in passes filled up to ``PASS_BUDGET_BYTES`` of data and at most
+    ``MAX_PASS_ITEMS`` each; an item larger than the budget has a pass of its own."""
+    batches: list[list[dict[str, Any]]] = []
+    batch: list[dict[str, Any]] = []
+    used = 0
+    for item in items:
+        size = _size(item)
+        if batch and (used + size > PASS_BUDGET_BYTES or len(batch) >= MAX_PASS_ITEMS):
+            batches.append(batch)
+            batch, used = [], 0
+        batch.append(item)
+        used += size
+    if batch:
+        batches.append(batch)
+    return batches
+
+
+def _task(review_pass: Pass) -> str:
+    """What a pass's task says before its data: the target platform, and that its items are
+    in the data already."""
+    count = len(review_pass.names)
+    what = {"tables": f"Its {count} tables", "kpis": f"Its {count} KPIs"}
+    included = what.get(review_pass.kind, "This area's tables or KPIs") + " are included below"
+    if review_pass.payload.get("truncated"):
+        included += (
+            ", shortened to fit (`truncated`): read what was left out with get_object, and "
+            "otherwise only their neighbours"
+        )
+    elif review_pass.kind == "area":
+        included += " in outline: read only their neighbours"
+    else:
+        included += " in full: read only their neighbours"
+    return (
+        f"{review_pass.title}. Target platform: {review_pass.payload.get('platform')}: judge "
+        f"types and SQL for it. {included}. Review this part of the data warehouse:\n"
+    )
+
+
+def _filed(area_pass: Pass, passes: Sequence[Pass], state: Progress) -> Pass:
+    """``area_pass`` with the titles (and tables) of what its area's table and KPI passes
+    filed, so it reports only what crosses tables and is not filed yet."""
+    names = {
+        str(t.get("id")): f"{layer}.{t.get('name')}"
+        for p in passes
+        for layer, tables in p.payload.get("layers", {}).items()
+        for t in tables
+    }
+    filed = []
+    for p in passes:
+        if p.kind == "area":
+            continue
+        for f in state.done.get(p.key, {}).get("findings") or []:
+            if isinstance(f, dict) and f.get("area") == area_pass.area:
+                table = names.get(str(f.get("table_id") or ""))
+                filed.append({"title": f.get("title", ""), **({"table": table} if table else {})})
+    if not filed:
+        return area_pass
+    return replace(area_pass, payload={**area_pass.payload, "filed_findings": filed})
 
 
 def _column_types(
@@ -1064,19 +1211,30 @@ def _tables(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return [t for tables in payload.get("layers", {}).values() for t in tables]
 
 
-def _drop_mapping_columns(payload: dict[str, Any]) -> None:
+def _drop_mapping_columns(payload: dict[str, Any]) -> bool:
+    dropped = False
     for table in _tables(payload):
         mapping = table.get("mapping") or {}
         for part in (mapping, *mapping.get("branches", [])):
-            part.pop("columns", None)
-            part.pop("sql", None)
+            dropped |= part.pop("columns", None) is not None
+            dropped |= part.pop("sql", None) is not None
+    return dropped
 
 
-def _drop_descriptions(payload: dict[str, Any]) -> None:
+def _drop_descriptions(payload: dict[str, Any]) -> bool:
+    dropped = False
     for table in _tables(payload):
-        table.pop("description", None)
+        dropped |= table.pop("description", None) is not None
         for column in table.get("columns", []):
-            column.pop("description", None)
+            dropped |= column.pop("description", None) is not None
+    return dropped
+
+
+def _kpi_dropper(key: str) -> Callable[[dict[str, Any]], bool]:
+    def drop(payload: dict[str, Any]) -> bool:
+        return any([kpi.pop(key, None) is not None for kpi in payload.get("kpis", [])])
+
+    return drop
 
 
 TABLE_OUTLINE = ("id", "name", "kind", "grain")
@@ -1103,19 +1261,22 @@ def _outline_largest(payload: dict[str, Any]) -> bool:
 
 def _fit(payload: dict[str, Any], log: Callable[[str], None]) -> bool:
     """Keep a pass's data under ``MAX_PAYLOAD_BYTES``: drop the per-column mapping detail
-    and SQL, then the descriptions, then cut the largest tables to their outline one by one,
-    while it is larger. Whether anything was dropped (then the payload says ``truncated``)."""
+    and SQL, then the descriptions, then the KPIs' Formula SQL and definitions (names and
+    linked measures stay), then cut the largest tables to their outline one by one, while it
+    is larger. Whether anything was dropped (then the payload says ``truncated``)."""
     steps = (
         (_drop_mapping_columns, "how each column is mapped"),
         (_drop_descriptions, "table and column descriptions"),
+        (_kpi_dropper("formula_sql"), "the KPIs' Formula SQL"),
+        (_kpi_dropper("definition"), "the KPIs' definitions"),
     )
     dropped = False
     for drop, what in steps:
         if _size(payload) <= MAX_PAYLOAD_BYTES:
             break
-        drop(payload)
-        dropped = True
-        log(f"too large: it leaves out {what}.")
+        if drop(payload):
+            dropped = True
+            log(f"too large: it leaves out {what}.")
     outlined = 0
     while _size(payload) > MAX_PAYLOAD_BYTES and _outline_largest(payload):
         outlined += 1
