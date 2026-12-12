@@ -387,8 +387,8 @@ class TextComparison:
     """A column compared with a text literal in a whole statement (a KPI's formula SQL)."""
 
     tables: tuple[str, ...]
-    """The table the column is qualified with (alias resolved), else every table the
-    statement reads (lower case)."""
+    """The table the column is qualified with (alias resolved), else (unqualified, or
+    qualified with a name that is no table) every table the statement reads (lower case)."""
     column: str
     """Lower case."""
     text: str
@@ -411,16 +411,40 @@ def _clause(node: exp.Expression) -> str:
     return ""
 
 
+def _single_table(node: exp.Expression | None) -> str | None:
+    """The one base table a simple ``SELECT ... FROM t`` reads (no join), lower case."""
+    if not isinstance(node, exp.Select) or node.args.get("joins"):
+        return None
+    source = node.args.get("from")
+    table = source.this if source is not None else None
+    if isinstance(table, exp.Table) and isinstance(table.this, exp.Identifier):
+        return table.name.lower()
+    return None
+
+
 def _aliases(tree: exp.Expression) -> dict[str, str]:
-    """The tables a statement reads, by the alias (or name) it uses for each, lower case;
-    CTE and subquery names are not tables."""
-    opaque = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
-    opaque |= {s.alias.lower() for s in tree.find_all(exp.Subquery) if s.alias}
+    """The tables a statement reads, by the alias (or name) it uses for each, lower case. A
+    CTE or derived table that selects from one table stands for that table; any other is
+    not a table."""
+    derived: dict[str, str | None] = {}
+    for cte in tree.find_all(exp.CTE):
+        derived[cte.alias.lower()] = _single_table(cte.this)
+    for subquery in tree.find_all(exp.Subquery):
+        if subquery.alias:
+            derived[subquery.alias.lower()] = _single_table(subquery.this)
     aliases: dict[str, str] = {}
+    for alias, base in derived.items():
+        if base is not None and base not in derived:
+            aliases[alias] = base
     for reference in tree.find_all(exp.Table):
         name = reference.name.lower()
-        if isinstance(reference.this, exp.Identifier) and name not in opaque:
-            aliases[(reference.alias or reference.name).lower()] = name
+        if not isinstance(reference.this, exp.Identifier):
+            continue
+        if name in derived:
+            if aliases.get(name) and reference.alias:
+                aliases[reference.alias.lower()] = aliases[name]
+            continue
+        aliases[(reference.alias or reference.name).lower()] = name
     return aliases
 
 
@@ -438,7 +462,7 @@ def statement_columns(sql: str, platform: str) -> list[tuple[tuple[str, ...], st
         if isinstance(column.this, exp.Star):
             continue
         qualifier = (column.table or "").lower()
-        owner = (aliases[qualifier],) if qualifier in aliases else () if qualifier else tables
+        owner = (aliases[qualifier],) if qualifier in aliases else tables
         found[(owner, column.name.lower())] = None
     return list(found)
 
@@ -462,7 +486,7 @@ def text_comparisons(
         if not isinstance(literal, exp.Literal) or not literal.is_string:
             return
         qualifier = (column.table or "").lower()
-        owner = (aliases[qualifier],) if qualifier in aliases else () if qualifier else tables
+        owner = (aliases[qualifier],) if qualifier in aliases else tables
         written = _clause(node) + node.sql(dialect=DIALECTS.get(platform))
         found.append(TextComparison(owner, column.name.lower(), literal.this, written))
 

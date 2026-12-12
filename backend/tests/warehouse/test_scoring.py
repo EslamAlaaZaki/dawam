@@ -1068,8 +1068,33 @@ def test_kpi_sql_types_skips_what_it_cannot_read():
         "SELECT SUM(amount) FROM fact_transaction WHERE no_such = 'Y'",  # no such column
     )
 
-    assert findings[:3] == [None, None, None]
-    assert findings[3].passed  # the comparison it can't resolve is left out
+    assert findings[:2] == [None, None]
+    assert findings[2].passed and findings[3].passed  # what it can't resolve is left out
+
+
+def test_kpi_sql_types_reads_through_a_cte_or_a_derived_table():
+    cte, derived, wide = _sql_types(
+        "WITH t AS (SELECT * FROM dim_transaction_type) SELECT COUNT(*) FROM t "
+        "WHERE t.is_fee = 'Y'",
+        "SELECT COUNT(*) FROM (SELECT * FROM dim_transaction_type) d WHERE d.is_fee = 'Y'",
+        "WITH j AS (SELECT * FROM fact_transaction f JOIN dim_transaction_type t ON 1 = 1) "
+        "SELECT COUNT(*) FROM j WHERE j.is_fee = 'N'",  # not one table: matched by name
+    )
+
+    assert "`dim_transaction_type.is_fee` (`boolean`)" in cte.message
+    assert "`WHERE t.is_fee = 'Y'`" in cte.message
+    assert not derived.passed and "the text `'Y'`" in derived.message
+    assert not wide.passed and "the text `'N'`" in wide.message
+
+
+def test_kpi_sql_types_still_checks_the_rest_when_a_table_is_not_in_the_model():
+    [fee] = _sql_types(
+        "SELECT SUM(x.amount) FROM fact_unknown x JOIN dim_transaction_type t ON 1 = 1 "
+        "WHERE x.flag = 'Y' AND t.is_fee = 'Y'"
+    )
+
+    assert not fee.passed and "`dim_transaction_type.is_fee`" in fee.message
+    assert "x.flag" not in fee.message
 
 
 def test_the_kpis_area_averages_the_kpi_scores_and_the_total_averages_the_areas():

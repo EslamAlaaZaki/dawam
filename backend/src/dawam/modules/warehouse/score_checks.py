@@ -889,9 +889,7 @@ def kpi_sql_types(kpi: DesignKpi, design: Design) -> Outcome | None:
     if parsed is None:
         return None  # kpi_computable reports SQL that doesn't parse
     tables, comparisons = parsed
-    read = {name: _model_table(name, design) for name in tables}
-    if any(t is None for t in read.values()):
-        return None  # nor a table the model doesn't have
+    read = {name: _model_table(name, design) for name in tables}  # None: not in the model
     wrong: list[str] = []
     for comparison in comparisons:
         hits = [
