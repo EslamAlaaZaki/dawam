@@ -104,6 +104,8 @@ SPECIALISTS: Mapping[str, Specialist] = {
                 "get_profile",
                 "get_relationships",
                 "explore_graph",
+                "compare_objects",
+                "get_checks",
                 "run_validation",
                 "draft_core_mappings",
                 "draft_mart_mappings",

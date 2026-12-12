@@ -73,7 +73,18 @@ NO_NAME = "(no table name)"
 STOP_POLL_SECONDS = 1.0
 DRAFT = "draft_mappings"
 LOOKUPS = frozenset(
-    {"search_workspace", "get_object", "get_relationships", "search_documents", "list_kpis"}
+    {
+        "search_workspace",
+        "get_object",
+        "get_relationships",
+        "search_documents",
+        "list_kpis",
+        "get_profile",
+        "compare_objects",
+        "find_columns",
+        "get_checks",
+        "run_validation",
+    }
 )
 
 MAPPING_DRAFT_NOTE = (
@@ -111,6 +122,11 @@ versions of the skipped branches (and rule) only; the kept ones stay kept. At mo
 table. Leave out what you can't fix: a table sent with `branches: []` then withdraws them.
 - A branch of an existing name that leaves a column unmapped is skipped: map it, or use \
 not_in_branch.
+- Read get_profile (key uniqueness, nulls) to pick joins and lookups, compare_objects to \
+see a source table against its target, and get_checks for the Traceability and mapping \
+failures of a table. DAWAM checks each draft before it keeps it \
+(SQL, columns, lookups, and an aggregate table's GROUP BY); run_validation shows the Data \
+Warehouse's stored mappings.
 - Your drafts are not applied: the member accepts or rejects each change they make.
 - Finish with one short sentence.\
 """
