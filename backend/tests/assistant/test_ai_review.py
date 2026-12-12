@@ -410,6 +410,12 @@ def test_kpis_come_with_their_formula_sql_linked_measures_and_column_types(
     assert kpis["Total loans"]["cross_system"] is True
     assert kpis["Margin"]["not_computable"] == "not_in_sources"
     assert "cross_system" not in kpis["Margin"]
+    # the KPI area pass, which re-checks the previous KPI findings, has what they rest on
+    area = passes(fake_llm)["KPIs area 1/3"]
+    assert area["platform"] == "postgresql"
+    rechecked = {k["name"]: k for k in area["kpis"]}["Total loans"]
+    assert rechecked["formula_sql"] == kpis["Total loans"]["formula_sql"]
+    assert rechecked["column_types"] == kpis["Total loans"]["column_types"]
 
 
 def test_every_pass_names_the_target_platform_and_says_its_items_are_included(
@@ -735,6 +741,29 @@ def test_previous_findings_are_re_checked_still_open_kept_the_rest_dropped(
     [after, _] = listed(roles)["items"]
     assert [f["title"] for f in after["findings"]] == ["Kept one"]
     assert after["findings"][0]["severity"] == "high"
+
+
+def test_a_previous_finding_the_pass_shows_no_evidence_for_is_not_confirmed_and_dropped(
+    roles: RoleClients, model, warehouse, fake_llm, clock
+):
+    first = [finding(title=t, severity="high") for t in ("Unseen one", "Bare one")]
+    fake_llm.script(CLEAN, CLEAN, submitted(*first), CLEAN, NO_DUPLICATES)
+    assert run(roles).status_code == 202
+    clock.advance(timedelta(minutes=5))  # the second review is the newer
+    verdicts = [
+        {"index": 0, "status": "not_confirmed", "evidence": "The SQL is not in this pass."},
+        {"index": 1, "status": "still_open", "evidence": "  "},  # no evidence: not confirmed
+    ]
+    fake_llm.script(CLEAN, CLEAN, submitted(verdicts=verdicts), CLEAN)
+
+    job = job_of(roles, run(roles))
+
+    assert 'Previous finding "Unseen one": not confirmed. The SQL is not in this pass.' in (
+        job["log"]
+    )
+    assert 'Previous finding "Bare one": not confirmed.' in job["log"]
+    [after, _] = listed(roles)["items"]
+    assert after["findings"] == [] and after["area_scores"]["core"]["score"] == 100
 
 
 def test_a_previous_finding_without_a_verdict_is_kept_and_logged(

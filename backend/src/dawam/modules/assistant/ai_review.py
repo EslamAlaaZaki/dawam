@@ -13,8 +13,9 @@ every part of the design is reviewed on every run (``_passes``):
 - **area passes**: one per area (KPIs, Staging, Core, Mart) with something to review, for
   the issues that cross tables, with the titles of what that area's table and KPI passes
   filed (not to file again) and the previous review's findings in that area (never its
-  scores) to re-check: each is ``still_open`` (kept), ``fixed`` or ``was_wrong`` (dropped),
-  and the job log says which and why.
+  scores) to re-check: each is ``still_open`` (kept, only with the evidence the pass sees
+  now), ``fixed``, ``was_wrong`` or ``not_confirmed`` (no evidence; these three are
+  dropped), and the job log says which and why.
 
 A table or KPI pass is filled up to ``PASS_BUDGET_BYTES`` of data, at most
 ``MAX_PASS_ITEMS`` items. Every pass names the DW's target platform. The table and KPI passes
@@ -96,7 +97,7 @@ SUBMIT = "submit_ai_review"
 LAYERS = ("staging", "core", "mart")
 LAYER_NAMES = {"staging": "Staging", "core": "Core", "mart": "Mart"}
 AREA_NAMES = {"kpis": "KPIs", **LAYER_NAMES}
-STATUSES = ("still_open", "fixed", "was_wrong")
+STATUSES = ("still_open", "fixed", "was_wrong", "not_confirmed")
 CROSS_TABLE = "cross-table issues"
 """What an area pass reviews, as a failed one's area reason names it."""
 REVIEW_TOOLS = frozenset(
@@ -192,8 +193,10 @@ filed (title, and table when there is one). Report only issues that cross tables
 not in that list.
 - `previous_findings`, when given, are the previous review's findings in this area. \
 Re-check each against the current model and give each a verdict in submit_ai_review: \
-`still_open`, `fixed` or `was_wrong`, with your evidence. Never file them again in \
-`findings`, whatever the verdict.
+`still_open`, `fixed`, `was_wrong` or `not_confirmed`. `still_open` needs evidence you see \
+in this pass's data or read now (quote the SQL line, the column type or the mapping), never \
+an earlier reading; when you can't see it, the verdict is `not_confirmed`. Never file them \
+again in `findings`, whatever the verdict.
 - End the pass by calling submit_ai_review once, with your findings, the most important \
 first. Each finding has a short `title`, a `detail` (what is wrong and why it matters), a \
 `category` (a label of at most 40 characters you choose, such as "Ambiguous grain"), a \
@@ -1018,7 +1021,14 @@ AREA_TABLE = (
     "source_table",
 )
 AREA_COLUMN = ("name", "type", "role", "references")
-AREA_KPI = ("name", "definition", "formula_sql", "linked_measures", "cross_system")
+AREA_KPI = (
+    "name",
+    "definition",
+    "formula_sql",
+    "linked_measures",
+    "column_types",
+    "cross_system",
+)
 
 
 def _outline(table: dict[str, Any]) -> dict[str, Any]:
@@ -1038,7 +1048,8 @@ def _area_payload(
     area: str, layers: Mapping[str, list[dict[str, Any]]], kpis: Sequence[dict[str, Any]]
 ) -> dict[str, Any]:
     """What an area pass reads: the area's tables in outline (the Mart's beside Core's, to
-    compare them), or every KPI with its formula and links."""
+    compare them), or every KPI with its Formula SQL, links and the DW types of the columns
+    its SQL reads (what a previous KPI finding is re-checked on)."""
     if area == "kpis":
         return {"kpis": [{k: v for k, v in kpi.items() if k in AREA_KPI and v} for kpi in kpis]}
     shown = {area: [_outline(t) for t in layers[area]]}
@@ -1065,7 +1076,8 @@ def _carried(old: Mapping[str, Any]) -> dict[str, Any]:
 
 def _kept(passes: Sequence[Pass], state: Progress, log: Callable[[str], None]) -> list[dict]:
     """Every pass's findings (their free-text category as ``topic``) and the previous
-    findings still open, each verdict logged with its evidence."""
+    findings still open, each verdict logged with its evidence; ``still_open`` without
+    evidence counts as ``not_confirmed``."""
     findings = [
         _topical(f)
         for p in passes
@@ -1089,6 +1101,8 @@ def _kept(passes: Sequence[Pass], state: Progress, log: Callable[[str], None]) -
                 continue
             status = verdict["status"]
             evidence = " ".join(redact_text(str(verdict.get("evidence") or "")).split())
+            if status == "still_open" and not evidence:  # open only on what it sees now
+                status = "not_confirmed"
             log(f'Previous finding "{title}": {status.replace("_", " ")}. {evidence}'.strip())
             if status == "still_open":
                 findings.append(_carried(old))
