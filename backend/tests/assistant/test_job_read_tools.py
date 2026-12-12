@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
 
 from dawam.modules.assistant.internal.supervisor import SPECIALISTS
 from dawam.modules.llm import Reply
-from dawam.modules.warehouse.validation_service import Problem, ValidationReport, ValidationService
+from dawam.modules.warehouse.mapping_service import aggregate_errors
 from tests.assistant import test_draft_mappings as mappings
 from tests.assistant.test_chat import tool
 from tests.assistant.test_cross_system_kpi_suggest_job import run as run_dw_kpi_job
 from tests.assistant.test_draft_mappings import CUSTOMER, customer_draft
 from tests.assistant.test_generate_dw import (
+    CUSTOMERS,
     as_actions,
     customer,
     dw,
@@ -207,71 +210,70 @@ def test_dw_generation_reads_the_ai_review_and_the_checks_before_it_generates(
 # -- mapping drafts: the self-check --------------------------------------------------------------
 
 
-def invalid(monkeypatch, *reports: list[str]) -> list[int]:
-    """Validation answers each call with the next of ``reports`` (the last one repeats): the
-    messages of errors on ``core.dim_customer``. Returns the list of its calls."""
-    calls: list[int] = []
-
-    def run_validation(self, user, workspace_id):
-        messages = reports[min(len(calls), len(reports) - 1)]
-        calls.append(len(messages))
-        problems = [
-            Problem("error", "bad_sql", m, uuid.uuid4(), "dim_customer", "core") for m in messages
-        ]
-        return ValidationReport(problems, len(problems), 0, None)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(ValidationService, "run_validation", run_validation)
-    return calls
+def bad_draft() -> dict[str, Any]:
+    draft = customer_draft()
+    draft["branches"][0]["columns"][2]["sql_expression"] = f"{CUSTOMERS}.no_such_column"
+    return draft
 
 
-def drafts(*times: int) -> list[Reply]:
-    replies = []
-    for n in range(len(times)):
-        replies += [
-            Reply(tool_calls=(tool("draft_mappings", f"d{n}", drafts=[customer_draft()]),)),
-            Reply(text="Drafted."),
-        ]
-    return replies
+def start(roles) -> None:
+    roles.app.state.services.clock.advance(timedelta(seconds=1))
+    response = roles.client("editor").post(
+        f"{dw(roles)}/mapping-drafts/core", json={"tables": [CUSTOMER]}
+    )
+    assert response.status_code == 202, response.text
 
 
-def test_a_draft_that_fails_validation_is_fixed_in_the_next_round_and_the_job_finishes(
-    staged, model, fake_llm, monkeypatch
+def send(n: int, draft: dict[str, Any]) -> Reply:
+    return Reply(tool_calls=(tool("draft_mappings", f"d{n}", drafts=[draft]),))
+
+
+def test_a_draft_that_fails_its_check_is_fixed_in_the_next_round_and_the_job_finishes(
+    staged, model, fake_llm
 ):
     mappings.generate_first(staged, fake_llm)
-    calls = invalid(monkeypatch, ["SQL does not parse."], [])
-    fake_llm.script(*drafts(1, 2))
-    staged.app.state.services.clock.advance(timedelta(seconds=1))
-    body = {"tables": [CUSTOMER]}
+    fake_llm.script(send(0, bad_draft()), send(1, customer_draft()), Reply(text="Drafted."))
 
-    assert (
-        staged.client("editor").post(f"{dw(staged)}/mapping-drafts/core", json=body).status_code
-        == 202
-    )
+    start(staged)
 
     job = mappings.status(staged)["job"]
-    assert job["status"] == "succeeded" and calls == [1, 0]
-    assert "Still failing" not in job["outcome"]
-    asked = [m.content for m in fake_llm.calls[-1].messages if m.role == "user"][
-        -1
-    ]  # the fix round
-    assert "core.dim_customer: SQL does not parse." in asked
+    assert job["status"] == "succeeded" and "skipped" not in job["outcome"]
+    assert mappings.suggested(staged)  # the fixed branch is kept
+    sent = [m.content for m in fake_llm.calls[-1].messages if m.role == "tool"]
+    assert "no_such_column" in sent[0] and "skipped" in sent[0]  # the first answer went back
 
 
 def test_a_draft_still_failing_after_two_fix_rounds_is_reported_in_the_summary(
-    staged, model, fake_llm, monkeypatch
+    staged, model, fake_llm
 ):
     mappings.generate_first(staged, fake_llm)
-    calls = invalid(monkeypatch, ["SQL does not parse."])
-    fake_llm.script(*drafts(1, 2, 3))
-    staged.app.state.services.clock.advance(timedelta(seconds=1))
-    body = {"tables": [CUSTOMER]}
+    fake_llm.script(*(send(n, bad_draft()) for n in range(3)), Reply(text="Drafted."))
 
-    assert (
-        staged.client("editor").post(f"{dw(staged)}/mapping-drafts/core", json=body).status_code
-        == 202
-    )
+    start(staged)
 
     job = mappings.status(staged)["job"]
-    assert job["status"] == "succeeded" and len(calls) == 3  # the draft and two fix rounds
-    assert "Still failing validation: core.dim_customer." in job["outcome"]
-    assert mappings.suggested(staged)  # the drafts are still kept for the member
+    assert job["status"] == "succeeded" and "1 skipped" in job["outcome"]
+    sent = [m.content for m in fake_llm.calls[-1].messages if m.role == "tool"]
+    # The draft and two fix rounds, each sent back with why.
+    assert len(sent) == 3 and all("no_such_column" in m for m in sent[:2])
+
+
+def test_a_draft_is_checked_for_the_group_by_gaps_validation_reports():
+    branch = SimpleNamespace(
+        name="Monthly",
+        driving_input="core.fact_sales",
+        joins="",
+        filters="",
+        group_by="core.fact_sales.region",
+        having=None,
+    )
+    outputs = [
+        (1, "region", "direct", "core.fact_sales.region"),
+        (2, "city", "direct", "core.fact_sales.city"),
+        (3, "total", "derived", "SUM(core.fact_sales.amount)"),
+    ]
+
+    errors = aggregate_errors(True, "postgresql", branch, outputs)
+
+    assert [(e["code"], e["column_name"]) for e in errors] == [("not_in_group_by", "city")]
+    assert aggregate_errors(False, "postgresql", branch, outputs) == []

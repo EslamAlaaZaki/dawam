@@ -108,7 +108,15 @@ def test_the_scope_is_pinned_and_out_of_scope_suggestions_are_dropped_and_counte
     assert kpis(roles, crm) == []
     offered = {t.name: t for t in fake_llm.calls[0].tools}
     # Profiles and documents are offered too when the Workspace shares them with the AI.
-    lookups = {"search_workspace", "get_object", "get_relationships", "suggest_kpis"}
+    lookups = {
+        "search_workspace",
+        "get_object",
+        "get_relationships",
+        "suggest_kpis",
+        "list_kpis",
+        "find_columns",
+        "get_kpi_coverage",
+    }
     assert lookups <= set(offered) <= lookups | {"get_profile", "search_documents"}
     assert all("system_id" not in t.parameters["properties"] for t in offered.values())
 
