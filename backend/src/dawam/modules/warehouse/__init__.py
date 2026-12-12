@@ -76,8 +76,9 @@ Public interface. Other modules import only what is re-exported here:
   adds them as ``generated`` tables.
 - ``EvaluationService`` (``review``, ``store``, ``list``, ``get``): the AI review of the whole
   Data Warehouse that the assistant module's ``ai_review`` job reads and stores, validated
-  here (spec §6.11, story 122): a score and reason per area (``AREAS``) and findings with a
-  free-text category; the AI score is the floor of the scored areas' average.
+  here (spec §6.11, story 122): findings filed under the fixed ``REVIEW_CATEGORIES``, scored
+  by code (``review_scoring``) into a score and reason per area (``AREAS``); the AI score is
+  the floor of the scored areas' average.
 - ``GenerationService`` (``inputs``, ``plan``): the AI generation of the Core and Mart Layers
   behind the DW generation jobs (spec §6.9, story 88): one per Layer (``layer``) or one table
   (``table``). The model names existing objects by short opaque handles; DAWAM issues a
@@ -190,7 +191,7 @@ from .generation_actions import ACTIONS as GENERATION_ACTIONS
 from .generation_actions import ActionPlan, DesignAction
 from .lineage_graph import LineageEdge, LineageNode, lineage_edges, lineage_nodes
 from .lineage_sql import DIALECTS as SQL_DIALECTS
-from .lineage_sql import Renames, rename_in_sql, sql_reads
+from .lineage_sql import Renames, rename_in_sql, sql_reads, statement_columns
 from .mapping_draft import (
     MAX_INPUT_TABLES as MAX_MAPPING_DRAFT_INPUT_TABLES,
 )
@@ -232,6 +233,7 @@ from .platforms import (
 )
 from .regeneration import RegenerationOffers
 from .regeneration import install_clock as install_regeneration_clock
+from .review_scoring import CATEGORIES as REVIEW_CATEGORIES
 from .schema_reader import (
     DwSchema,
     MappingState,
@@ -268,6 +270,7 @@ __all__ = [
     "GENERATION_ACTIONS",
     "MAX_MAPPING_DRAFT_INPUT_TABLES",
     "PLATFORM_PROFILES",
+    "REVIEW_CATEGORIES",
     "SQL_DIALECTS",
     "TARGET_PLATFORMS",
     "ActionPlan",
@@ -389,6 +392,7 @@ __all__ = [
     "staged_system_check",
     "staged_systems_check",
     "staging_deletion",
+    "statement_columns",
     "touch_score",
     "uninstall_score_recalculation",
 ]

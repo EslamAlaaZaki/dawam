@@ -476,9 +476,9 @@ class ScoreCheckResultRecord(Base):
 
 
 class AiEvaluationRecord(Base):
-    """One AI review of the whole Data Warehouse (spec §6.11 ``AiEvaluation``): the AI's score
-    and one-line reason per area, and its findings. Advice only: it never touches the Checks
-    score."""
+    """One AI review of the whole Data Warehouse (spec §6.11 ``AiEvaluation``): its findings,
+    and the score and one-line reason per area that code computed from them. Advice only: it
+    never touches the Checks score."""
 
     __tablename__ = "ai_evaluations"
     __table_args__ = (
@@ -493,8 +493,11 @@ class AiEvaluationRecord(Base):
     """``{area: {score, reason}}`` for each scored area (``kpis``, ``staging``, ``core``,
     ``mart``); an area with nothing to score is left out."""
     findings: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON)
-    """``{title, detail, category, severity, area, table_id, suggestion}`` each, high severity
-    first; ``category`` is a short label the AI chose."""
+    """``{title, detail, category, topic, severity, area, table_id, suggestion}`` each, high
+    severity first; ``category`` is one of the fixed categories, ``topic`` the AI's own label."""
+    scoring_version: Mapped[int | None]
+    """The version of the rule that computed ``area_scores`` from the findings; null for an
+    older review whose scores the AI chose."""
     tables_read: Mapped[int]
     kpis_read: Mapped[int]
     truncated: Mapped[bool]

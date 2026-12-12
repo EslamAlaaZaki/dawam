@@ -1,25 +1,24 @@
 """The AI review of the whole Data Warehouse (spec §6.11, story 122).
 
-The ``ai_review`` job (assistant module) reads the design with ``review``, asks the
-Workspace's agent model once, and saves what it answered with ``store``: a score out of 100
-with a one-line reason for each area (KPIs, Staging, Core, Mart) and findings about what the
-rules cannot judge. ``store`` validates the answer: an area with nothing to score is left
-out (it is "not scored", not 0), unknown areas and severities are dropped, a ``table_id``
-that is not a table of this Data Warehouse becomes null, and every text is redacted and
-length-capped. A finding's ``category`` is a short label the AI chose.
+The ``ai_review`` job (assistant module) reads the design with ``review``, has the
+Workspace's agent model review it pass by pass, and saves the findings with ``store``.
+``store`` validates them: unknown areas and severities are dropped, a ``category`` outside the
+fixed ones becomes ``Other``, a ``table_id`` that is not a table of this Data Warehouse
+becomes null, and every text is redacted and length-capped. A finding keeps the AI's own
+label as its ``topic``.
 
-The **AI score** is the floor of the plain average of the scored areas, graded like the
-Checks score but with no error cap (``ai_score``). It is advice only: it never touches the
-Checks score.
+The score is computed by code from the findings (``review_scoring``): a score out of 100
+with a one-line reason for each area (KPIs, Staging, Core, Mart) that has something to
+review (an area with nothing is "not scored", not 0), and the **AI score**, the floor of the
+scored areas' average. It is advice only: it never touches the Checks score.
 """
 
 from __future__ import annotations
 
-import math
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -36,16 +35,14 @@ from dawam.platform.pii_validators import redact_text
 from .mapping_service import ColumnMappingView, MappingService, TableMappingView
 from .model_service import ModelColumn, ModelService
 from .pii_propagation import PiiPropagation, propagate_pii
-from .scoring import grade_of
+from .review_scoring import AREAS, CATEGORIES, OTHER, SCORING, SEVERITIES, ai_score, score_areas
 from .tables import AiEvaluationRecord, DataWarehouseRecord, DwTableRecord
 
-AREAS = ("kpis", "staging", "core", "mart")
 LAYERS = ("staging", "core", "mart")
-SEVERITIES = ("high", "medium", "low")
-MAX_FINDINGS = 50
-MAX_REVIEW_TABLES = 200
+MAX_FINDINGS = 500
+"""The most findings a review stores (high severity first); it is scored on all of them."""
 TITLE_MAX_LENGTH = 200
-CATEGORY_MAX_LENGTH = 40
+TOPIC_MAX_LENGTH = 40
 REASON_MAX_LENGTH = 300
 TEXT_MAX_LENGTH = 2000
 _SPACES = re.compile(r"\s+")
@@ -73,15 +70,11 @@ class AiEvaluation:
     job_id: uuid.UUID | None
     created_by: uuid.UUID | None
     created_at: datetime
-
-
-def ai_score(scores: Sequence[int]) -> tuple[int | None, str | None]:
-    """The AI score (the floor of the plain average) and its grade; ``(None, None)`` when no
-    area was scored."""
-    if not scores:
-        return None, None
-    score = math.floor(sum(scores) / len(scores))
-    return score, grade_of(score)
+    scoring_version: int | None = None
+    """The ``SCORING`` version the scores were computed with; ``None``: the AI chose them."""
+    findings_scored: int = 0
+    """Right after ``store``: the valid findings scored, the stored ones and any past
+    ``MAX_FINDINGS`` (not kept: 0 on a review read back)."""
 
 
 def _not_set_up() -> ApiError:
@@ -115,33 +108,14 @@ def _view(record: AiEvaluationRecord) -> AiEvaluation:
         record.job_id,
         record.created_by,
         record.created_at,
+        record.scoring_version,
     )
-
-
-def _area_scores(raw: Any, scorable: set[str]) -> dict[str, dict[str, Any]]:
-    """The scores of the areas that have something to score; anything else is dropped."""
-    if not isinstance(raw, Mapping):
-        return {}
-    kept: dict[str, dict[str, Any]] = {}
-    for area in AREAS:
-        entry = raw.get(area)
-        if area not in scorable or not isinstance(entry, Mapping):
-            continue
-        value = entry.get("score")
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            continue
-        if not math.isfinite(value):  # JSON allows Infinity and NaN
-            continue
-        kept[area] = {
-            "score": max(0, min(100, round(value))),
-            "reason": _text(entry.get("reason"), REASON_MAX_LENGTH),
-        }
-    return kept
 
 
 def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]:
     """The valid findings, high severity first. One with an unknown area or severity, or
-    without a title or detail, is dropped; a ``table_id`` outside ``tables`` becomes null."""
+    without a title or detail, is dropped; a ``category`` outside ``CATEGORIES`` becomes
+    ``Other``; a ``table_id`` outside ``tables`` becomes null."""
     kept: list[dict[str, Any]] = []
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, Mapping):
@@ -161,7 +135,8 @@ def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]
             {
                 "title": title,
                 "detail": detail,
-                "category": _text(item.get("category"), CATEGORY_MAX_LENGTH) or "Other",
+                "category": item.get("category") if item.get("category") in CATEGORIES else OTHER,
+                "topic": _text(item.get("topic"), TOPIC_MAX_LENGTH),
                 "severity": severity,
                 "area": area,
                 "table_id": str(table_id) if table_id else None,
@@ -170,7 +145,7 @@ def _findings(raw: Any, tables: Mapping[uuid.UUID, str]) -> list[dict[str, Any]]
             }
         )
     kept.sort(key=lambda f: SEVERITIES.index(f["severity"]))
-    return kept[:MAX_FINDINGS]
+    return kept
 
 
 FILLED_BY = {"derived": "expression"}
@@ -217,20 +192,38 @@ def _reads(columns: Sequence[ColumnMappingView]) -> list[str]:
     return sorted({i.table_name for c in columns for i in (*c.inputs, *c.uses)})
 
 
+def _sql(columns: Sequence[ColumnMappingView]) -> dict[str, str]:
+    return {c.column_name: redact_text(c.sql_expression) for c in columns if c.sql_expression}
+
+
 def _mapping(view: TableMappingView) -> dict[str, Any]:
-    """A table's mapping in brief: the tables it (each branch) reads and how each column is
-    filled. Never an expression: the SQL may quote a value."""
+    """A table's mapping: the tables it (each branch) reads, how each column is filled and
+    its SQL, and a branch's FROM, joins, filters and grouping, redacted like any text."""
     if view.branches:
         return {
             "integration_rule": redact_text(view.integration_rule)
             if view.integration_rule
             else None,
             "branches": [
-                {"name": b.name, "reads": _reads(b.columns), "columns": _filled(b.columns)}
+                _compact(
+                    {
+                        "name": b.name,
+                        "reads": _reads(b.columns),
+                        "columns": _filled(b.columns),
+                        "from": redact_text(b.driving_input),
+                        "joins": redact_text(b.joins),
+                        "filters": redact_text(b.filters),
+                        "group_by": redact_text(b.group_by) if b.group_by else None,
+                        "having": redact_text(b.having) if b.having else None,
+                        "sql": _sql(b.columns) or None,
+                    }
+                )
                 for b in view.branches
             ],
         }
-    return {"reads": _reads(view.columns), "columns": _filled(view.columns)}
+    return _compact(
+        {"reads": _reads(view.columns), "columns": _filled(view.columns), "sql": _sql(view.columns)}
+    )
 
 
 class EvaluationService:
@@ -251,14 +244,19 @@ class EvaluationService:
 
     def review(self, user: User, workspace_id: uuid.UUID) -> dict[str, Any]:
         """What the AI reads: every Layer's tables (Staging, Core, Mart, at most
-        ``MAX_REVIEW_TABLES``) with their fields and columns (system columns flagged), a
-        Staging Table's source table and, for Core and Mart, a summary of the mapping: the
-        tables each branch reads and how each column is filled, never its SQL. A field that
-        is not set is left out. Metadata only, never a value (any member); 404 before set
+        none left out) with their fields and columns (system columns flagged), a
+        Staging Table's source table and, for Core and Mart, the mapping: the tables each
+        branch reads, how each column is filled and its SQL (redacted). A field that is not
+        set is left out. Metadata only, never a sampled value (any member); 404 before set
         up."""
         summaries = self._model.list_tables(user, workspace_id)
         with Session(self._engine) as db:
-            if self._warehouse_id(db, workspace_id) is None:
+            platform = db.scalars(
+                sa.select(DataWarehouseRecord.target_platform).where(
+                    DataWarehouseRecord.workspace_id == workspace_id
+                )
+            ).first()
+            if platform is None:
                 raise _not_set_up()
             sources = dict(
                 db.execute(
@@ -280,7 +278,7 @@ class EvaluationService:
         )
         names = {s.id: f"{s.layer}.{s.name}" for s in summaries}
         layers: dict[str, list[dict[str, Any]]] = {layer: [] for layer in LAYERS}
-        for summary in ordered[:MAX_REVIEW_TABLES]:
+        for summary in ordered:
             table = self._model.get_table(user, workspace_id, summary.id)
             source = sources.get(table.id)
             shown = {
@@ -301,42 +299,34 @@ class EvaluationService:
             }
             layers[summary.layer].append(_compact(shown))
         return {
+            "platform": platform,
             "layers": layers,
-            "tables_read": min(len(ordered), MAX_REVIEW_TABLES),
-            "truncated": len(ordered) > MAX_REVIEW_TABLES,
+            "tables_read": len(ordered),
         }
 
     def store(
         self,
         user: User,
         workspace_id: uuid.UUID,
-        answer: Mapping[str, Any],
+        findings: Sequence[Mapping[str, Any]],
         *,
         tables_read: int,
         kpis_read: int,
         truncated: bool,
         job_id: uuid.UUID | None = None,
+        unreviewed: Mapping[str, Sequence[str]] | None = None,
     ) -> AiEvaluation:
-        """Validate the model's ``answer`` (``area_scores`` and ``findings``) and save it as
-        a review (owners and editors; refused in an archived Workspace). An area is scored
-        only when it has tables (KPIs: when ``kpis_read``)."""
+        """Validate the ``findings`` and save them as a review, scored by ``SCORING``
+        (owners and editors; refused in an archived Workspace). An area is scored only when
+        it has tables (KPIs: when ``kpis_read``); ``unreviewed`` names what each area's
+        failed batches left out, in its reason."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
         summaries = self._model.list_tables(user, workspace_id)
         scorable = {s.layer for s in summaries} & set(LAYERS)
         if kpis_read:
             scorable.add("kpis")
         tables = {s.id: f"{s.layer}.{s.name}" for s in summaries}
-        area_scores = _area_scores(answer.get("area_scores"), scorable)
-        findings = _findings(answer.get("findings"), tables)
-        if scorable and not area_scores and not findings:
-            raise ApiError(
-                422,
-                "empty_review",
-                "The review has no valid area score and no valid finding, so it was not "
-                f"saved. Score each area with tables ({', '.join(sorted(scorable))}) as an "
-                "integer from 0 to 100 with a reason; each finding needs a title, a detail, a "
-                "severity (high, medium or low) and one of those areas.",
-            )
+        kept = _findings(list(findings), tables)
         with Session(self._engine) as db, db.begin():
             warehouse_id = self._warehouse_id(db, workspace_id)
             if warehouse_id is None:
@@ -344,8 +334,9 @@ class EvaluationService:
             record = AiEvaluationRecord(
                 id=uuid.uuid4(),
                 data_warehouse_id=warehouse_id,
-                area_scores=area_scores,
-                findings=findings,
+                area_scores=score_areas(kept, scorable, unreviewed=unreviewed),
+                findings=kept[:MAX_FINDINGS],
+                scoring_version=SCORING.version,
                 tables_read=tables_read,
                 kpis_read=kpis_read,
                 truncated=truncated,
@@ -355,7 +346,7 @@ class EvaluationService:
             )
             db.add(record)
             db.flush()
-            return _view(record)
+            return replace(_view(record), findings_scored=len(kept))
 
     def list(self, user: User, workspace_id: uuid.UUID, *, limit: int = 10) -> list[AiEvaluation]:
         """The reviews, newest first (any member); 404 before set up."""

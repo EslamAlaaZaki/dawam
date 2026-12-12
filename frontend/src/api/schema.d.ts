@@ -6026,7 +6026,7 @@ export interface components {
             id: string;
             /**
              * Area Scores
-             * @description The scored areas only: an area with nothing to score is left out.
+             * @description The scored areas only: an area with nothing to score is left out. Each score is computed by rule from the findings.
              */
             area_scores: {
                 [key: string]: components["schemas"]["AiReviewAreaScore"];
@@ -6066,7 +6066,7 @@ export interface components {
             score: number;
             /**
              * Reason
-             * @description The AI's one-line reason.
+             * @description One line built by code: the categories that lost points, most first.
              */
             reason: string;
         };
@@ -6088,7 +6088,7 @@ export interface components {
             detail: string;
             /**
              * Category
-             * @description A short label the AI chose (at most 40 characters).
+             * @description One of the fixed categories, e.g. `Grain and additivity` or `Other`.
              */
             category: string;
             /**

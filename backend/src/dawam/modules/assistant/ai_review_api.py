@@ -29,7 +29,9 @@ Area = Literal["kpis", "staging", "core", "mart"]
 class AiReviewFinding(BaseModel):
     title: str
     detail: str
-    category: str = Field(description="A short label the AI chose (at most 40 characters).")
+    category: str = Field(
+        description="One of the fixed categories, e.g. `Grain and additivity` or `Other`."
+    )
     severity: Literal["high", "medium", "low"]
     area: Area
     table_id: uuid.UUID | None
@@ -39,7 +41,9 @@ class AiReviewFinding(BaseModel):
 
 class AiReviewAreaScore(BaseModel):
     score: int = Field(ge=0, le=100)
-    reason: str = Field(description="The AI's one-line reason.")
+    reason: str = Field(
+        description="One line built by code: the categories that lost points, most first."
+    )
 
 
 class AiReviewAuthor(BaseModel):
@@ -50,7 +54,8 @@ class AiReviewAuthor(BaseModel):
 class AiReview(BaseModel):
     id: uuid.UUID
     area_scores: dict[Area, AiReviewAreaScore] = Field(
-        description="The scored areas only: an area with nothing to score is left out."
+        description="The scored areas only: an area with nothing to score is left out. Each "
+        "score is computed by rule from the findings."
     )
     score: int | None = Field(
         description="The AI score: the floor of the scored areas' average; null when none was "
