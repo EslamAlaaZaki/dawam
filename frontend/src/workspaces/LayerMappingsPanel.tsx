@@ -2,6 +2,7 @@
 
 import {
   CalendarDays,
+  ChevronDown,
   ExternalLink,
   Folder,
   Loader2,
@@ -190,7 +191,7 @@ export function LayerMappingsPanel({
   const [suggestedSearch, setSuggestedSearch] = useState("");
   const [filter, setFilter] = useState<MappingSuggestedFilter>("all");
   const [confirming, setConfirming] = useState<{
-    tableId?: string;
+    tableIds?: string[];
     tableName?: string;
     waiting: number;
   } | null>(null);
@@ -219,8 +220,8 @@ export function LayerMappingsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endedId]);
 
-  const startRun = (tableId?: string) => {
-    start.mutate(tableId, {
+  const startRun = (tableIds?: string[]) => {
+    start.mutate(tableIds, {
       onSuccess: (started) => setWatched(started.job_id),
       onError: (error) =>
         toast.error(
@@ -244,46 +245,103 @@ export function LayerMappingsPanel({
             ? "This Workspace is archived."
             : null;
 
-  /** Start a run, after a confirmation when suggestions of its scope still wait. */
-  const requestRun = (tableId?: string, tableName?: string) => {
+  /** Start a run (of `tableIds`, or of the whole Layer), after a confirmation when
+   * suggestions of its scope still wait. */
+  const requestRun = (tableIds?: string[], tableName?: string) => {
     if (why !== null) {
       return;
     }
-    const waiting = tableId
-      ? pending.filter((s) => s.table_id === tableId).length
+    const waiting = tableIds
+      ? pending.filter((s) => s.table_id && tableIds.includes(s.table_id)).length
       : pending.length;
     if (waiting > 0) {
-      setConfirming({ tableId, tableName, waiting });
+      setConfirming({ tableIds, tableName, waiting });
     } else {
-      startRun(tableId);
+      startRun(tableIds);
     }
   };
 
+  const layerCoverage = coverage.data?.layers.find((l) => l.layer === layer);
+  const unmappedIds =
+    layerCoverage?.tables
+      .filter((t) => t.coverage.covered < t.coverage.total)
+      .map((t) => t.table_id) ?? [];
+  const choices = [
+    {
+      label: "All tables",
+      help: "Drafts every table of the Layer.",
+      count: tables.data?.length ?? 0,
+      ids: undefined,
+    },
+    {
+      label: "Tables with unmapped columns",
+      help: "Drafts only the tables that still have unmapped columns.",
+      count: unmappedIds.length,
+      ids: unmappedIds,
+    },
+  ];
+
   const draftButton = editable && (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="primary"
-          aria-disabled={why !== null || undefined}
-          className={cn(why !== null && "cursor-not-allowed opacity-50")}
-          disabled={start.isPending}
-          onClick={() => requestRun()}
-        >
-          {running || start.isPending ? (
-            <Loader2 aria-hidden className="motion-safe:animate-spin" />
-          ) : (
-            <Route aria-hidden />
-          )}
-          Draft {copy.name} mappings
-        </Button>
-      </TooltipTrigger>
-      {why && (
-        <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
-          {why}
-        </TooltipContent>
-      )}
-    </Tooltip>
+    <span className="inline-flex">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="primary"
+            aria-disabled={why !== null || undefined}
+            className={cn(
+              "rounded-r-none",
+              why !== null && "cursor-not-allowed opacity-50",
+            )}
+            disabled={start.isPending}
+            onClick={() => requestRun()}
+          >
+            {running || start.isPending ? (
+              <Loader2 aria-hidden className="motion-safe:animate-spin" />
+            ) : (
+              <Route aria-hidden />
+            )}
+            Draft {copy.name} mappings
+          </Button>
+        </TooltipTrigger>
+        {why && (
+          <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
+            {why}
+          </TooltipContent>
+        )}
+      </Tooltip>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="primary"
+            className="rounded-l-none border-l-0 px-2"
+            aria-label="Draft options"
+            disabled={why !== null || start.isPending}
+          >
+            <ChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-80">
+          {choices.map(({ label, help, count, ids }) => (
+            <DropdownMenuItem
+              key={label}
+              className="flex-col items-start gap-0.5"
+              disabled={ids !== undefined && count === 0}
+              onSelect={() => requestRun(ids)}
+            >
+              <span className="flex w-full justify-between gap-2">
+                <span className="font-medium">{label}</span>
+                <span className="text-subtle-foreground tabular-nums">
+                  {count}
+                </span>
+              </span>
+              <span className="text-xs text-muted-foreground">{help}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
   );
   const lastRun =
     job?.status === "succeeded" && job.finished_at ? job.finished_at : null;
@@ -292,7 +350,6 @@ export function LayerMappingsPanel({
       ? bare(job.tables[0])
       : null;
 
-  const layerCoverage = coverage.data?.layers.find((l) => l.layer === layer);
   const total = layerCoverage?.coverage;
   const full =
     total !== undefined && total.total > 0 && total.covered === total.total;
@@ -627,7 +684,7 @@ export function LayerMappingsPanel({
               }
               waiting={pending.filter((s) => s.table_id === selected.id).length}
               canDraft={editable && why === null}
-              onRedraft={() => requestRun(selected.id, selected.name)}
+              onRedraft={() => requestRun([selected.id], selected.name)}
               onSeeSuggested={() => {
                 setTab("suggested");
                 setSuggestedSearch(selected.name);
@@ -658,6 +715,9 @@ export function LayerMappingsPanel({
                     <span className={monoClasses}>{confirming.tableName}</span>
                   </>
                 )}
+                {!confirming.tableName && confirming.tableIds && (
+                  <> for the {confirming.tableIds.length} tables to draft</>
+                )}
                 . A new run replaces them with its own. Accepted mappings are
                 not touched unless the run suggests a change.
               </DialogDescription>
@@ -670,9 +730,9 @@ export function LayerMappingsPanel({
                 type="button"
                 variant="primary"
                 onClick={() => {
-                  const tableId = confirming.tableId;
+                  const tableIds = confirming.tableIds;
                   setConfirming(null);
-                  startRun(tableId);
+                  startRun(tableIds);
                 }}
               >
                 Draft

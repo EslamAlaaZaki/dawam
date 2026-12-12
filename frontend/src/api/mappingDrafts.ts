@@ -58,19 +58,19 @@ export function useMappingDraft(
   });
 }
 
-/** Start a run of the Layer (`tableId`: of that one table); fails with `mapping_draft_running`
+/** Start a run of the Layer (`tableIds`: only those tables; none: the whole Layer); fails with `mapping_draft_running`
  * (409) while the Layer runs, or `mapping_draft_unavailable` (409). */
 export function useStartMappingDraft(workspaceId: string, layer: ModelLayer) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const key = jobKey(workspaceId, layer);
   return useMutation({
-    mutationFn: async (tableId?: string) => {
+    mutationFn: async (tableIds?: readonly string[]) => {
       const { data, error, response } = await client.POST(
         "/api/v1/workspaces/{workspace_id}/data-warehouse/mapping-drafts/{layer}",
         {
           params: { path: { workspace_id: workspaceId, layer } },
-          body: tableId ? { tables: [tableId] } : {},
+          body: tableIds?.length ? { tables: [...tableIds] } : {},
         },
       );
       if (error) {
