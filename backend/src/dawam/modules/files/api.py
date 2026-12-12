@@ -439,6 +439,74 @@ def save_pii_inventory(
     )
 
 
+ScoreReportDownloadFormat = Annotated[
+    Literal["pdf", "md", "xlsx"],
+    Query(description="`pdf`, `md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks)."),
+]
+InventoryDownloadFormat = Annotated[
+    Literal["pdf", "xlsx", "md"],
+    Query(description="`pdf`, `xlsx` (three sheets) or `md` (Markdown tables)."),
+]
+_REPORT_MIMES: dict[str, dict[str, Any]] = {
+    "content": {
+        "text/markdown": {},
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+        "application/pdf": {},
+    }
+}
+
+
+@router.get(
+    "/data-warehouse/score/report",
+    operation_id="downloadScoreReport",
+    tags=["score"],
+    response_class=Response,
+    responses={200: {**_REPORT_MIMES, "description": "The score report."}},
+)
+def download_score_report(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    files: FileServiceDep,
+    exports: ScoreExportServiceDep,
+    format: ScoreReportDownloadFormat = "md",
+) -> Response:
+    """The latest score as a report (any member): the overall, per-Layer and per-table
+    scores, and every failed check with its severity, object and fix hint. `pdf` renders the
+    Markdown as a PDF (`score-report.pdf`). To keep a copy, save it to the file area with
+    `POST .../files/score-report`. 404 before the Data Warehouse is set up."""
+    report = exports.export(user, workspace_id, fmt="md" if format == "pdf" else format)
+    if format == "pdf":
+        return _download_response(files.markdown_pdf(workspace_id, report.name, report.data))
+    return _download_response(FileContent(name=report.name, mime=report.mime, data=report.data))
+
+
+@router.get(
+    "/pii/inventory/export",
+    operation_id="downloadPiiInventory",
+    tags=["lineage"],
+    response_class=Response,
+    responses={200: {**_REPORT_MIMES, "description": "The PII inventory."}},
+)
+def download_pii_inventory(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    files: FileServiceDep,
+    inventories: PiiInventoryServiceDep,
+    format: InventoryDownloadFormat = "xlsx",
+) -> Response:
+    """The PII inventory (any member): the accepted PII source columns and the DW columns
+    they feed, with category, hashing (`pseudonymised` or `not hashed`), handling note and
+    reviewer, never values. PII-influenced tables are listed on their own sheet or section.
+    `pdf` renders the Markdown as a PDF (`pii-inventory.pdf`). To keep a copy, save it to the
+    file area with `POST .../data-warehouse/files/pii-inventory`."""
+    inventory = inventories.export(user, workspace_id, fmt="md" if format == "pdf" else format)
+    if format == "pdf":
+        return _download_response(files.markdown_pdf(workspace_id, inventory.name, inventory.data))
+    return _download_response(
+        FileContent(name=inventory.name, mime=inventory.mime, data=inventory.data)
+    )
+
+
 def _download_response(content: FileContent) -> Response:
     return Response(
         content.data,

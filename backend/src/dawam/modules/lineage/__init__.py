@@ -25,12 +25,10 @@ from fastapi import APIRouter
 from .api import router as _lineage_router
 from .pii_inventory import PiiInventory, PiiInventoryService
 from .pii_inventory_api import InventoryFormatParam, PiiInventoryServiceDep
-from .pii_inventory_api import router as _inventory_router
 from .service import Edge, Graph, LineageService, Node, PiiColumn, PiiView
 
 router = APIRouter()
 router.include_router(_lineage_router)
-router.include_router(_inventory_router)
 
 __all__ = [
     "Edge",

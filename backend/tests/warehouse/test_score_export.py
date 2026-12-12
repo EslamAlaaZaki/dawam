@@ -84,7 +84,7 @@ def test_an_empty_model_reports_not_scored(warehouse: RoleClients):
 
 
 def test_an_unknown_format_is_refused(warehouse: RoleClients):
-    response = warehouse.client("viewer").get(report_url(warehouse), params={"format": "pdf"})
+    response = warehouse.client("viewer").get(report_url(warehouse), params={"format": "docx"})
 
     assert response.status_code == 422
 
@@ -142,3 +142,26 @@ def test_cells_that_look_like_formulas_stay_text_and_pipes_are_escaped():
     assert "capped at C" in markdown
     assert sheets["Tables"][0]["table"] == "=SUM(A1)"
     assert sheets["Failed checks"][0]["fix_hint"] == "+fix"
+
+
+def test_the_pdf_report_is_the_markdown_report_rendered_by_the_shared_renderer(
+    warehouse: RoleClients, monkeypatch
+):
+    seen: list[tuple[str, str, str]] = []
+
+    def fake_render(text, file_name, workspace_name, today):
+        seen.append((text, file_name, workspace_name))
+        return b"%PDF-fake"
+
+    monkeypatch.setattr("dawam.modules.files.service.render_markdown_pdf", fake_render)
+    failing_design(warehouse)
+
+    response = warehouse.client("viewer").get(report_url(warehouse), params={"format": "pdf"})
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf"
+    assert 'filename="score-report.pdf"' in response.headers["content-disposition"]
+    assert response.content == b"%PDF-fake"
+    [(text, file_name, _)] = seen
+    assert text.startswith("# Data Warehouse score report")
+    assert file_name == "score-report.md"
