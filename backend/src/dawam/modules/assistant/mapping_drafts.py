@@ -124,8 +124,8 @@ table. Leave out what you can't fix: a table sent with `branches: []` then withd
 not_in_branch.
 - Read get_profile (key uniqueness, nulls) to pick joins and lookups, compare_objects to \
 see a source table against its target, and get_checks for the Traceability and mapping \
-failures of a table. DAWAM checks each draft as run_validation \
-would (SQL, columns, GROUP BY) before it keeps it, and run_validation shows the Data \
+failures of a table. DAWAM checks each draft before it keeps it \
+(SQL, columns, lookups, and an aggregate table's GROUP BY); run_validation shows the Data \
 Warehouse's stored mappings.
 - Your drafts are not applied: the member accepts or rejects each change they make.
 - Finish with one short sentence.\

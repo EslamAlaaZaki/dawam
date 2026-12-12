@@ -584,6 +584,9 @@ class _GetKpiCoverage(BaseModel):
         ]
         | None
     ) = Field(default=None, description="Only the KPIs in this state.")
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Only this Source System's KPIs (not the cross-system ones)."
+    )
 
 
 class _ExplainCheck(BaseModel):
@@ -2517,6 +2520,8 @@ def _get_kpi_coverage(ctx: ToolContext, args: _GetKpiCoverage) -> Any:
     reason it was marked (when it was) and the count of KPIs in each state."""
     kpis = ctx.services.kpis
     items = kpis.coverage(ctx.user, ctx.workspace_id)
+    if args.system_id is not None:
+        items = [i for i in items if i.source_system_id == args.system_id]
     found: dict[uuid.UUID, Any] = {}
     cursor: str | None = None
     while True:  # every page, so no KPI past the first loses its name

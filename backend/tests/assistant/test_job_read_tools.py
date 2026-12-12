@@ -277,3 +277,27 @@ def test_a_draft_is_checked_for_the_group_by_gaps_validation_reports():
 
     assert [(e["code"], e["column_name"]) for e in errors] == [("not_in_group_by", "city")]
     assert aggregate_errors(False, "postgresql", branch, outputs) == []
+
+
+def test_a_per_system_kpi_job_sees_the_coverage_of_its_own_systems_kpis_only(
+    roles, model, fake_llm
+):
+    system = scoped_system(roles)
+    crm = other_system(roles)
+    owner = roles.client("owner")
+    for name, source in (("Own KPI", system), ("Crm KPI", crm)):
+        response = owner.post(
+            f"/api/v1/workspaces/{roles.workspace_id}/kpis",
+            json={"name": name, "definition": "x", "source_system_id": source},
+        )
+        assert response.status_code == 201, response.text
+    fake_llm.calls.clear()
+    fake_llm.script(
+        Reply(tool_calls=(tool("get_kpi_coverage", system_id=crm),)),
+        Reply(text="Nothing new fits."),
+    )
+
+    run_kpi_job(roles, system)
+
+    seen = fake_llm.calls[1].messages[-1].content or ""
+    assert "Own KPI" in seen and "Crm KPI" not in seen
