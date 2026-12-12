@@ -274,13 +274,6 @@ const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /**
- * Model > Suggested: what the AI's runs of the Layer propose, one row per change, grouped by
- * table, for owners and editors to accept or reject. A row that needs another pending one
- * (a foreign key to a suggested dimension) can't be accepted before it; rejecting a row
- * rejects the rows that need it, after a confirmation.
- */
-
-/**
  * Accept on a row. A rename of a table, or a rename, type or nullability change of a column,
  * reaches downstream like a manual edit, so it previews that first (the same confirm the edit
  * dialogs use) and accepts at once when the preview lists nothing. Every other row accepts at once.
@@ -365,6 +358,12 @@ function AcceptButton({
   );
 }
 
+/**
+ * Model > Suggested: what the AI's runs of the Layer propose, one row per change, grouped by
+ * table, for owners and editors to accept or reject. A row that needs another pending one
+ * (a foreign key to a suggested dimension) can't be accepted before it; rejecting a row
+ * rejects the rows that need it, after a confirmation.
+ */
 export function DwSuggestedTab({
   workspaceId,
   layer,
