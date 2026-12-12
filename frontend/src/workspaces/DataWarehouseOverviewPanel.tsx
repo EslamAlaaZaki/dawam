@@ -32,6 +32,7 @@ import {
 } from "../components/ui/table";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import { DwDownloadMenu } from "./DwDownloadMenu";
 import { Big } from "./overviewParts";
 import { ErrorText, h3Classes, monoClasses } from "./parts";
 
@@ -222,6 +223,7 @@ export function DataWarehouseOverviewPanel({
             Data Warehouse
           </h3>
         </div>
+        <DwDownloadMenu workspaceId={workspace.id} />
         <Button type="button" onClick={onEdit}>
           <Settings aria-hidden />
           Edit setup

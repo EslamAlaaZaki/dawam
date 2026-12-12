@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DwTableSummary } from "../api/dwModel";
 import type { Me } from "../api/queries";
+import { openMenu } from "../test/menus";
 import {
   json,
   renderApp,
@@ -197,7 +198,14 @@ function backend(warehouse: object = WAREHOUSE) {
         });
       case `GET ${API}/files`:
         return json({
-          items: [{ id: "f1", name: "a.sql", mime: "application/sql", index_status: "indexed" }],
+          items: [
+            {
+              id: "f1",
+              name: "a.sql",
+              mime: "application/sql",
+              index_status: "indexed",
+            },
+          ],
           next_cursor: null,
         });
     }
@@ -223,7 +231,9 @@ describe("the Data Warehouse overview", () => {
     expect(
       await screen.findByRole("heading", { name: "Data Warehouse" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/The target model for every Source System/)).toBeNull();
+    expect(
+      screen.queryByText(/The target model for every Source System/),
+    ).toBeNull();
     expect(screen.queryByText(/3 Layers ·/)).toBeNull();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -339,12 +349,57 @@ describe("the Data Warehouse overview", () => {
     expect(screen.getByRole("link", { name: /Lineage/ })).toHaveTextContent(
       "Trace any column to its source",
     );
-    expect(await screen.findByRole("link", { name: /Documents/ })).toHaveTextContent(
-      "1 file",
-    );
+    expect(
+      await screen.findByRole("link", { name: /Documents/ }),
+    ).toHaveTextContent("1 file");
     expect(
       await screen.findByRole("link", { name: /DDL.*2 files for PostgreSQL/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("the Download menu", () => {
+  const menuItems = () =>
+    within(screen.getByRole("menu")).getAllByRole("menuitem");
+
+  it("lists the four groups in order, each item a link to its route", async () => {
+    renderApp(backend(), PATH);
+
+    openMenu(await screen.findByRole("button", { name: "Download" }));
+
+    const menu = await screen.findByRole("menu");
+    const groups = within(menu).getAllByRole("group");
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Score report",
+      "AI review report",
+      "PII inventory",
+      "Documentation pack",
+    ]);
+    const base = `${API}`;
+    const links = (name: string) =>
+      within(screen.getByRole("group", { name }))
+        .getAllByRole("menuitem")
+        .map((i) => [i.textContent, i.getAttribute("href")]);
+    expect(links("Score report")).toEqual([
+      ["Download as PDF", `${base}/data-warehouse/score/report?format=pdf`],
+      ["Download as Markdown", `${base}/data-warehouse/score/report?format=md`],
+      ["Download as Excel", `${base}/data-warehouse/score/report?format=xlsx`],
+    ]);
+    expect(links("AI review report").map(([, href]) => href)).toEqual([
+      `${base}/data-warehouse/evaluations/report?format=pdf`,
+      `${base}/data-warehouse/evaluations/report?format=md`,
+      `${base}/data-warehouse/evaluations/report?format=xlsx`,
+    ]);
+    expect(links("PII inventory").map(([, href]) => href)).toEqual([
+      `${base}/pii/inventory/export?format=pdf`,
+      `${base}/pii/inventory/export?format=md`,
+      `${base}/pii/inventory/export?format=xlsx`,
+    ]);
+    expect(links("Documentation pack")).toEqual([
+      ["Download as zip", `${base}/documentation-pack?format=zip`],
+      ["Download as HTML", `${base}/documentation-pack?format=html`],
+    ]);
+    expect(menuItems()).toHaveLength(11);
   });
 });
 

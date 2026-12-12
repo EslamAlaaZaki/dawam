@@ -13,12 +13,15 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, Field
 
 from dawam.modules.auth import CurrentUser
+from dawam.modules.files import FileServiceDep
 from dawam.modules.warehouse import AiEvaluation
+from dawam.platform.errors import ApiError
 
+from . import ai_review_report
 from .api import AssistantServiceDep
 
 router = APIRouter(
@@ -185,6 +188,64 @@ def list_evaluations(
         last_failure_at=state.last_failure_at,
         last_failure_reason=state.last_failure_reason,
         has_agent_model=state.has_agent_model,
+    )
+
+
+@router.get(
+    "/report",
+    operation_id="downloadAiReviewReport",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {
+                "text/markdown": {},
+                ai_review_report.XLSX_MIME: {},
+                "application/pdf": {},
+            },
+            "description": "The latest AI review report.",
+        }
+    },
+)
+def download_ai_review_report(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    assistant: AssistantServiceDep,
+    files: FileServiceDep,
+    format: Annotated[
+        Literal["pdf", "md", "xlsx"],
+        Query(description="`pdf`, `md` (Markdown) or `xlsx` (Scores, Findings, Dismissed)."),
+    ] = "md",
+) -> Response:
+    """The latest AI review as a report (any member): the AI score, each area's score and
+    reason, the findings by area (high severity first) and, at the end, the dismissed
+    findings with who dismissed them, when and why. Only what the AI review page shows.
+    `pdf` renders the Markdown as a PDF (`ai-review.pdf`). 404 `not_found` before the Data
+    Warehouse is set up or when no review has run."""
+    jobs = assistant.ai_review()
+    reviews = jobs.reviews(user, workspace_id, limit=1)
+    if not reviews:
+        raise ApiError(404, "not_found", "No AI review has run yet.")
+    review = _out(reviews[0], jobs.names(_people(reviews)))
+    if format == "xlsx":
+        return _report_response(
+            "ai-review.xlsx", ai_review_report.XLSX_MIME, ai_review_report.xlsx(review)
+        )
+    data = ai_review_report.markdown(review).encode()
+    if format == "pdf":
+        pdf = files.markdown_pdf(workspace_id, "ai-review.md", data)
+        return _report_response(pdf.name, pdf.mime, pdf.data)
+    return _report_response("ai-review.md", ai_review_report.MARKDOWN_MIME, data)
+
+
+def _report_response(name: str, mime: str, data: bytes) -> Response:
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

@@ -4281,74 +4281,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/report": {
-      "get": {
-        "tags": [
-          "data-warehouse",
-          "score"
-        ],
-        "summary": "Download Score Report",
-        "description": "The latest score as a report (any member): the overall, per-Layer and per-table\nscores, and every failed check with its severity, object and fix hint. To keep a copy,\nsave it to the file area with `POST .../files/score-report`. 404 before the Data\nWarehouse is set up.",
-        "operationId": "downloadScoreReport",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "format",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "md",
-                "xlsx"
-              ],
-              "type": "string",
-              "description": "`md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks).",
-              "default": "md",
-              "title": "Format"
-            },
-            "description": "`md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The score report.",
-            "content": {
-              "text/markdown; charset=utf-8": {},
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/data-warehouse/score/disabled-checks": {
       "get": {
         "tags": [
@@ -13154,73 +13086,6 @@
         }
       }
     },
-    "/api/v1/workspaces/{workspace_id}/pii/inventory/export": {
-      "get": {
-        "tags": [
-          "lineage"
-        ],
-        "summary": "Download Pii Inventory",
-        "description": "The PII inventory (any member): the accepted PII source columns and the DW columns\nthey feed, with category, hashing (`pseudonymised` or `not hashed`), handling note and\nreviewer, never values. PII-influenced tables are listed on their own sheet or section.\nTo keep a copy, save it to the file area with\n`POST .../data-warehouse/files/pii-inventory`.",
-        "operationId": "downloadPiiInventory",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "format",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "xlsx",
-                "md"
-              ],
-              "type": "string",
-              "description": "`xlsx` (three sheets) or `md` (Markdown tables).",
-              "default": "xlsx",
-              "title": "Format"
-            },
-            "description": "`xlsx` (three sheets) or `md` (Markdown tables)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The PII inventory.",
-            "content": {
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
-              "text/markdown; charset=utf-8": {}
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/workspaces/{workspace_id}/comments": {
       "get": {
         "tags": [
@@ -14418,6 +14283,146 @@
                   "$ref": "#/components/schemas/WorkspaceFile"
                 }
               }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/report": {
+      "get": {
+        "tags": [
+          "files",
+          "score"
+        ],
+        "summary": "Download Score Report",
+        "description": "The latest score as a report (any member): the overall, per-Layer and per-table\nscores, and every failed check with its severity, object and fix hint. `pdf` renders the\nMarkdown as a PDF (`score-report.pdf`). To keep a copy, save it to the file area with\n`POST .../files/score-report`. 404 before the Data Warehouse is set up.",
+        "operationId": "downloadScoreReport",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pdf",
+                "md",
+                "xlsx"
+              ],
+              "type": "string",
+              "description": "`pdf`, `md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks).",
+              "default": "md",
+              "title": "Format"
+            },
+            "description": "`pdf`, `md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The score report.",
+            "content": {
+              "text/markdown": {},
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+              "application/pdf": {}
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/pii/inventory/export": {
+      "get": {
+        "tags": [
+          "files",
+          "lineage"
+        ],
+        "summary": "Download Pii Inventory",
+        "description": "The PII inventory (any member): the accepted PII source columns and the DW columns\nthey feed, with category, hashing (`pseudonymised` or `not hashed`), handling note and\nreviewer, never values. PII-influenced tables are listed on their own sheet or section.\n`pdf` renders the Markdown as a PDF (`pii-inventory.pdf`). To keep a copy, save it to the\nfile area with `POST .../data-warehouse/files/pii-inventory`.",
+        "operationId": "downloadPiiInventory",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pdf",
+                "xlsx",
+                "md"
+              ],
+              "type": "string",
+              "description": "`pdf`, `xlsx` (three sheets) or `md` (Markdown tables).",
+              "default": "xlsx",
+              "title": "Format"
+            },
+            "description": "`pdf`, `xlsx` (three sheets) or `md` (Markdown tables)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The PII inventory.",
+            "content": {
+              "text/markdown": {},
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+              "application/pdf": {}
             }
           },
           "422": {
@@ -20262,6 +20267,75 @@
                   "$ref": "#/components/schemas/AiReviewJob"
                 }
               }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/report": {
+      "get": {
+        "tags": [
+          "evaluations"
+        ],
+        "summary": "Download Ai Review Report",
+        "description": "The latest AI review as a report (any member): the AI score, each area's score and\nreason, the findings by area (high severity first) and, at the end, the dismissed\nfindings with who dismissed them, when and why. Only what the AI review page shows.\n`pdf` renders the Markdown as a PDF (`ai-review.pdf`). 404 `not_found` before the Data\nWarehouse is set up or when no review has run.",
+        "operationId": "downloadAiReviewReport",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pdf",
+                "md",
+                "xlsx"
+              ],
+              "type": "string",
+              "description": "`pdf`, `md` (Markdown) or `xlsx` (Scores, Findings, Dismissed).",
+              "default": "md",
+              "title": "Format"
+            },
+            "description": "`pdf`, `md` (Markdown) or `xlsx` (Scores, Findings, Dismissed)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The latest AI review report.",
+            "content": {
+              "text/markdown": {},
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+              "application/pdf": {}
             }
           },
           "422": {

@@ -24,6 +24,7 @@ from tests.authz.matrix import (
     Row,
     admin_only,
     agent_model,
+    ai_review_id,
     catalog_suggestion_id,
     colleague_id,
     credentials_of,
@@ -1305,6 +1306,13 @@ ROWS: list[Row] = [
         "View lineage, scores, AI evaluation findings, exports, audit log (AI reviews)",
         workspace(admin=False, owner=True, editor=True, viewer=True),
         setup=_set_up_data_warehouse,
+    ),
+    Row(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/report",
+        "View lineage, scores, AI evaluation findings, exports, audit log (AI review report)",
+        workspace(admin=False, owner=True, editor=True, viewer=True),
+        setup=ai_review_id,
     ),
     Row(
         "POST",
