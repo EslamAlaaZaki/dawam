@@ -540,7 +540,10 @@ describe("accepting a rename shows what it changes downstream", () => {
         if (r.method === "POST" && r.path.endsWith("/edit-impact")) {
           return json({ items });
         }
-        if (r.method === "POST" && r.path === `${DW}/suggestions/${suggestion.id}/accept`) {
+        if (
+          r.method === "POST" &&
+          r.path === `${DW}/suggestions/${suggestion.id}/accept`
+        ) {
           return new Response(null, { status: 204 });
         }
         return undefined;
@@ -551,7 +554,9 @@ describe("accepting a rename shows what it changes downstream", () => {
   }
 
   async function pressAccept() {
-    const table = await screen.findByRole("table", { name: "Suggested changes" });
+    const table = await screen.findByRole("table", {
+      name: "Suggested changes",
+    });
     const row = within(table).getAllByRole("row", { name: /status/ })[0]!;
     fireEvent.click(within(row).getByRole("button", { name: "Accept" }));
   }
@@ -560,17 +565,27 @@ describe("accepting a rename shows what it changes downstream", () => {
     const requests = acceptRow(RENAME, REACHED);
 
     await pressAccept();
-    const confirm = await screen.findByRole("dialog", { name: "Accept this change?" });
-    expect(confirm).toHaveTextContent("Accepting this change also does this at once:");
-    expect(within(confirm).getByLabelText("What the edit changes")).toHaveTextContent(
-      "mart.dim_customer.status",
+    const confirm = await screen.findByRole("dialog", {
+      name: "Accept this change?",
+    });
+    expect(confirm).toHaveTextContent(
+      "Accepting this change also does this at once:",
     );
-    expect(requests.find((r) => r.path === IMPACT)?.body).toEqual({ name: "account_status" });
+    expect(
+      within(confirm).getByLabelText("What the edit changes"),
+    ).toHaveTextContent("mart.dim_customer.status");
+    expect(requests.find((r) => r.path === IMPACT)?.body).toEqual({
+      name: "account_status",
+    });
     expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
 
-    fireEvent.click(within(confirm).getByRole("button", { name: "Accept change" }));
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Accept change" }),
+    );
     await waitFor(() =>
-      expect(requests.some((r) => r.path === `${DW}/suggestions/s6/accept`)).toBe(true),
+      expect(
+        requests.some((r) => r.path === `${DW}/suggestions/s6/accept`),
+      ).toBe(true),
     );
   });
 
@@ -578,11 +593,15 @@ describe("accepting a rename shows what it changes downstream", () => {
     const requests = acceptRow(RENAME, REACHED);
 
     await pressAccept();
-    const confirm = await screen.findByRole("dialog", { name: "Accept this change?" });
+    const confirm = await screen.findByRole("dialog", {
+      name: "Accept this change?",
+    });
     fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
 
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Accept this change?" })).toBeNull(),
+      expect(
+        screen.queryByRole("dialog", { name: "Accept this change?" }),
+      ).toBeNull(),
     );
     expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
   });
@@ -593,9 +612,13 @@ describe("accepting a rename shows what it changes downstream", () => {
     await pressAccept();
 
     await waitFor(() =>
-      expect(requests.some((r) => r.path === `${DW}/suggestions/s6/accept`)).toBe(true),
+      expect(
+        requests.some((r) => r.path === `${DW}/suggestions/s6/accept`),
+      ).toBe(true),
     );
-    expect(screen.queryByRole("dialog", { name: "Accept this change?" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "Accept this change?" }),
+    ).toBeNull();
   });
 
   it("makes no preview call for a description-only change", async () => {
@@ -610,7 +633,9 @@ describe("accepting a rename shows what it changes downstream", () => {
     await pressAccept();
 
     await waitFor(() =>
-      expect(requests.some((r) => r.path === `${DW}/suggestions/s6/accept`)).toBe(true),
+      expect(
+        requests.some((r) => r.path === `${DW}/suggestions/s6/accept`),
+      ).toBe(true),
     );
     expect(requests.some((r) => r.path.endsWith("/edit-impact"))).toBe(false);
   });

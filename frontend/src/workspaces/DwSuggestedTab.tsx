@@ -324,7 +324,9 @@ function AcceptButton({
           columnId: s.column_id,
           body: {
             name: suggested.get("name") as string | undefined,
-            data_type: suggested.get("data_type") as ColumnEditPreview["data_type"],
+            data_type: suggested.get(
+              "data_type",
+            ) as ColumnEditPreview["data_type"],
             is_nullable: suggested.get("is_nullable") as boolean | undefined,
           },
         },
@@ -341,7 +343,9 @@ function AcceptButton({
     <>
       <Button
         {...props}
-        disabled={props.disabled || previewTable.isPending || previewColumn.isPending}
+        disabled={
+          props.disabled || previewTable.isPending || previewColumn.isPending
+        }
         onClick={onClick}
       />
       <EditImpactConfirm
