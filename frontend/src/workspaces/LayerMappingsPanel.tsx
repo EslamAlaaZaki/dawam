@@ -314,13 +314,13 @@ export function LayerMappingsPanel({
             </Badge>
           )}
         </h3>
-        <ExportSheetMenu
-          url={(format) => layerMappingSheetUrl(workspace.id, layer, format)}
-        />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <LayerStrip
           active={layer === "core" ? ["Staging", "Core"] : ["Core", "Mart"]}
+        />
+        <ExportSheetMenu
+          url={(format) => layerMappingSheetUrl(workspace.id, layer, format)}
         />
         {draftButton}
       </div>
