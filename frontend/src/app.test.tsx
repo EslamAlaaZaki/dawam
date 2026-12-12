@@ -284,7 +284,7 @@ describe("the signed-in shell", () => {
 });
 
 describe("the API status footer", () => {
-  it("shows the API version fetched through the generated client", async () => {
+  it("shows the DAWAM version fetched through the generated client", async () => {
     const backend = fakeBackend();
     renderApp(backend);
 

@@ -1,20 +1,9 @@
-import {
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Me } from "../api/queries";
 import { openMenu } from "../test/menus";
-import {
-  json,
-  renderApp,
-  setCsrfCookie,
-  type ApiRequest,
-} from "../test/renderApp";
+import { json, renderApp, setCsrfCookie, type ApiRequest } from "../test/renderApp";
 
 const ADA: Me = {
   id: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -85,8 +74,7 @@ async function openUserMenu(name: string | RegExp = "Ada Lovelace") {
   return screen.findByRole("menu");
 }
 
-const refresh = () =>
-  screen.getByRole("menuitem", { name: "Check for updates" });
+const refresh = () => screen.getByRole("menuitem", { name: "Check for updates" });
 
 describe("the update check in the user menu", () => {
   it("asks once when the app opens and shows a dot and a link when a newer version is out", async () => {
@@ -95,13 +83,9 @@ describe("the update check in the user menu", () => {
 
     const menu = await openUserMenu("User menu, update available");
 
-    expect(
-      await within(menu).findByText("DAWAM 1.9.0 is available ↗"),
-    ).toBeInTheDocument();
+    expect(await within(menu).findByText("DAWAM 1.9.0 is available ↗")).toBeInTheDocument();
     expect(within(menu).getByText("5 newer versions")).toBeInTheDocument();
-    expect(
-      within(menu).queryByText("Includes a major update"),
-    ).not.toBeInTheDocument();
+    expect(within(menu).queryByText("Includes a major update")).not.toBeInTheDocument();
     const link = within(menu).getByRole("menuitem", {
       name: /DAWAM 1.9.0 is available/,
     });
@@ -117,26 +101,17 @@ describe("the update check in the user menu", () => {
 
     const menu = await openUserMenu("User menu, update available");
 
-    expect(
-      await within(menu).findByText("DAWAM 2.1.0 is available ↗"),
-    ).toBeInTheDocument();
+    expect(await within(menu).findByText("DAWAM 2.1.0 is available ↗")).toBeInTheDocument();
     expect(within(menu).getByText("7 newer versions")).toBeInTheDocument();
-    expect(
-      within(menu).getByText("Includes a major update"),
-    ).toBeInTheDocument();
+    expect(within(menu).getByText("Includes a major update")).toBeInTheDocument();
   });
 
   it("says 1 newer version in the singular", async () => {
-    renderApp(
-      backend({ ...AVAILABLE, newer_count: 1, latest: "1.5.0" }).handler,
-      "/",
-    );
+    renderApp(backend({ ...AVAILABLE, newer_count: 1, latest: "1.5.0" }).handler, "/");
 
     const menu = await openUserMenu("User menu, update available");
 
-    expect(
-      await within(menu).findByText("1 newer version"),
-    ).toBeInTheDocument();
+    expect(await within(menu).findByText("1 newer version")).toBeInTheDocument();
   });
 
   it("shows no dot and says up to date when nothing newer is out", async () => {
@@ -144,15 +119,9 @@ describe("the update check in the user menu", () => {
 
     const menu = await openUserMenu();
 
-    expect(
-      await within(menu).findByText("DAWAM 1.4.0 is up to date"),
-    ).toBeInTheDocument();
-    expect(
-      within(menu).getByText("Checked when you opened DAWAM"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /update available/ }),
-    ).not.toBeInTheDocument();
+    expect(await within(menu).findByText("DAWAM 1.4.0 is up to date")).toBeInTheDocument();
+    expect(within(menu).getByText("Checked when you opened DAWAM")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /update available/ })).not.toBeInTheDocument();
   });
 
   it("shows nothing alarming and no dot when GitHub could not be reached on open", async () => {
@@ -161,12 +130,8 @@ describe("the update check in the user menu", () => {
     const menu = await openUserMenu();
 
     expect(await within(menu).findByText("DAWAM 1.4.0")).toBeInTheDocument();
-    expect(
-      within(menu).getByText("Not checked for updates"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /update available/ }),
-    ).not.toBeInTheDocument();
+    expect(within(menu).getByText("Not checked for updates")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /update available/ })).not.toBeInTheDocument();
   });
 
   it("treats a failing check like an unreachable GitHub", async () => {
@@ -174,9 +139,7 @@ describe("the update check in the user menu", () => {
 
     const menu = await openUserMenu();
 
-    expect(
-      await within(menu).findByText("Not checked for updates"),
-    ).toBeInTheDocument();
+    expect(await within(menu).findByText("Not checked for updates")).toBeInTheDocument();
   });
 
   it("refreshes with refresh=true, shows Checking, and keeps the menu open", async () => {
@@ -187,9 +150,7 @@ describe("the update check in the user menu", () => {
 
     fireEvent.click(refresh());
 
-    expect(
-      await screen.findByText("DAWAM 1.9.0 is available ↗"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("DAWAM 1.9.0 is available ↗")).toBeInTheDocument();
     expect(screen.getByRole("menu")).toBeInTheDocument();
     expect(api.calls.map((c) => c.query.refresh)).toEqual(["false", "true"]);
     expect(
@@ -215,9 +176,7 @@ describe("the update check in the user menu", () => {
 
     fireEvent.click(refresh());
 
-    expect(
-      await screen.findByText("Checking for updates…"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Checking for updates…")).toBeInTheDocument();
     expect(screen.getByText("Asking GitHub")).toBeInTheDocument();
     expect(refresh()).toHaveAttribute("aria-disabled", "true");
     release();
@@ -232,14 +191,56 @@ describe("the update check in the user menu", () => {
     fireEvent.click(refresh());
 
     expect(
-      await within(screen.getByRole("menu")).findByText(
-        "Couldn't reach GitHub. Try again later.",
-      ),
+      await within(screen.getByRole("menu")).findByText("Couldn't reach GitHub. Try again later."),
     ).toBeInTheDocument();
     expect(screen.getByText("DAWAM 1.4.0")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(refresh()).not.toHaveAttribute("aria-disabled", "true"),
-    );
+    await waitFor(() => expect(refresh()).not.toHaveAttribute("aria-disabled", "true"));
+  });
+
+  it("shows Not checked for updates, never Checking, while the first check is still loading", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const api = backend(AVAILABLE);
+    renderApp(async (r) => {
+      if (r.path === "/api/v1/version/updates") {
+        await gate;
+      }
+      return api.handler(r);
+    }, "/");
+
+    const menu = await openUserMenu();
+
+    expect(await within(menu).findByText("Not checked for updates")).toBeInTheDocument();
+    expect(await within(menu).findByText(/^DAWAM \d+\.\d+\.\d+$/)).toBeInTheDocument();
+    expect(within(menu).queryByText("Checking for updates…")).not.toBeInTheDocument();
+    release();
+  });
+
+  it("says it could not reach GitHub after a ↻ that failed, never Checked just now", async () => {
+    renderApp(backend(UP_TO_DATE, 500).handler, "/");
+    const menu = await openUserMenu();
+    await within(menu).findByText("DAWAM 1.4.0 is up to date");
+
+    fireEvent.click(refresh());
+
+    expect(
+      await within(menu).findByText("Couldn't reach GitHub. Try again later."),
+    ).toBeInTheDocument();
+    expect(within(menu).queryByText("Checked just now")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("DAWAM 1.4.0 is up to date")).not.toBeInTheDocument();
+  });
+
+  it("also does so when the earlier status was unreachable, and not after a good ↻", async () => {
+    renderApp(backend(UNREACHABLE, 500).handler, "/");
+    const menu = await openUserMenu();
+    await within(menu).findByText("Not checked for updates");
+
+    fireEvent.click(refresh());
+
+    expect(
+      await within(menu).findByText("Couldn't reach GitHub. Try again later."),
+    ).toBeInTheDocument();
+    expect(within(menu).queryByText("Checked just now")).not.toBeInTheDocument();
   });
 
   it("does not ask again when the menu is closed and opened", async () => {
@@ -247,9 +248,7 @@ describe("the update check in the user menu", () => {
     renderApp(api.handler, "/");
     await openUserMenu("User menu, update available");
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
     await openUserMenu("User menu, update available");
     cleanup();
 

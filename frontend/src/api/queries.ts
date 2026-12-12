@@ -1,9 +1,4 @@
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type QueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -19,12 +14,9 @@ async function fetchUpdates(
   client: ReturnType<typeof useApiClient>,
   refresh: boolean,
 ): Promise<UpdateInfo> {
-  const { data, error, response } = await client.GET(
-    "/api/v1/version/updates",
-    {
-      params: { query: { refresh } },
-    },
-  );
+  const { data, error, response } = await client.GET("/api/v1/version/updates", {
+    params: { query: { refresh } },
+  });
   if (error) {
     throw new ApiError(response.status, error.error);
   }
@@ -96,12 +88,9 @@ export function useSignIn() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (credentials: SignInRequest) => {
-      const { data, error, response } = await client.POST(
-        "/api/v1/auth/login",
-        {
-          body: credentials,
-        },
-      );
+      const { data, error, response } = await client.POST("/api/v1/auth/login", {
+        body: credentials,
+      });
       if (error) {
         throw new ApiError(response.status, error.error);
       }

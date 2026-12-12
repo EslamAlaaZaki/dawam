@@ -1,27 +1,13 @@
 "use client";
 
-import {
-  ArrowUpCircle,
-  ChevronDown,
-  Info,
-  KeyRound,
-  LogOut,
-  RefreshCw,
-  User,
-} from "lucide-react";
+import { ArrowUpCircle, ChevronDown, Info, KeyRound, LogOut, RefreshCw, User } from "lucide-react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 import type { UpdateInfo } from "../api/queries";
-import {
-  useApiVersion,
-  useCheckUpdates,
-  useMe,
-  useSignOut,
-  useUpdates,
-} from "../api/queries";
+import { useApiVersion, useCheckUpdates, useMe, useSignOut, useUpdates } from "../api/queries";
 import { Badge } from "../components/ui/badge";
 import {
   DropdownMenu,
@@ -60,54 +46,42 @@ function initials(name: string): string {
 function UpdateRow({
   update,
   checking,
-  checkedNow,
+  refreshed,
   version,
   onRefresh,
 }: {
   update: UpdateInfo | undefined;
   checking: boolean;
-  checkedNow: boolean;
+  /** The last ↻: not clicked yet, answered, or failed. */
+  refreshed: "idle" | "success" | "error";
   version: string | undefined;
   onRefresh: () => void;
 }) {
   let text: ReactNode;
   if (checking) {
-    text = (
-      <Status
-        icon={Info}
-        label="Checking for updates…"
-        caption="Asking GitHub"
-        muted
-      />
-    );
-  } else if (update?.status === "ok" && (update.newer_count ?? 0) > 0) {
+    text = <Status icon={Info} label="Checking for updates…" caption="Asking GitHub" muted />;
+  } else if (refreshed !== "error" && update?.status === "ok" && (update.newer_count ?? 0) > 0) {
     const count = update.newer_count!;
     text = (
       <DropdownMenuItem asChild className="min-w-0 flex-1 items-start">
         <a href={RELEASES_URL} target="_blank" rel="noopener">
           <ArrowUpCircle aria-hidden className="mt-0.5 text-primary!" />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="font-medium text-primary">
-              DAWAM {update.latest} is available ↗
-            </span>
+            <span className="font-medium text-primary">DAWAM {update.latest} is available ↗</span>
             <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               {count} newer {count === 1 ? "version" : "versions"}
-              {update.includes_major && (
-                <Badge variant="warning">Includes a major update</Badge>
-              )}
+              {update.includes_major && <Badge variant="warning">Includes a major update</Badge>}
             </span>
           </span>
         </a>
       </DropdownMenuItem>
     );
-  } else if (update?.status === "ok") {
+  } else if (refreshed !== "error" && update?.status === "ok") {
     text = (
       <Status
         icon={Info}
         label={`DAWAM ${update.current} is up to date`}
-        caption={
-          checkedNow ? "Checked just now" : "Checked when you opened DAWAM"
-        }
+        caption={refreshed === "success" ? "Checked just now" : "Checked when you opened DAWAM"}
       />
     );
   } else {
@@ -116,7 +90,7 @@ function UpdateRow({
         icon={Info}
         label={version ? `DAWAM ${version}` : "DAWAM"}
         caption={
-          checkedNow
+          refreshed !== "idle"
             ? "Couldn't reach GitHub. Try again later."
             : "Not checked for updates"
         }
@@ -157,10 +131,7 @@ function Status({
     <div
       className={`flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 ${muted ? "text-subtle-foreground" : ""}`}
     >
-      <Icon
-        aria-hidden
-        className="mt-0.5 size-4 shrink-0 text-subtle-foreground"
-      />
+      <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-subtle-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span>{label}</span>
         <span className="text-xs text-subtle-foreground">{caption}</span>
@@ -181,8 +152,7 @@ export function UserMenu() {
     return null;
   }
   const update = updates.data;
-  const updateAvailable =
-    update?.status === "ok" && (update.newer_count ?? 0) > 0;
+  const updateAvailable = update?.status === "ok" && (update.newer_count ?? 0) > 0;
   return (
     <>
       {signOut.isError && (
@@ -192,9 +162,7 @@ export function UserMenu() {
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={
-            updateAvailable ? "User menu, update available" : undefined
-          }
+          aria-label={updateAvailable ? "User menu, update available" : undefined}
           className="ms-1 flex h-8 items-center gap-2 rounded-md ps-1 pe-1.5 text-foreground transition-colors duration-120 outline-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 data-[state=open]:bg-muted"
         >
           <span
@@ -212,10 +180,7 @@ export function UserMenu() {
           <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">
             {me.data.display_name}
           </span>
-          <ChevronDown
-            className="size-3.5 text-subtle-foreground"
-            aria-hidden
-          />
+          <ChevronDown className="size-3.5 text-subtle-foreground" aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">
           <DropdownMenuLabel>{me.data.email}</DropdownMenuLabel>
@@ -233,11 +198,7 @@ export function UserMenu() {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuLabel>Theme</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={theme}
-            onValueChange={setTheme}
-            aria-label="Theme"
-          >
+          <DropdownMenuRadioGroup value={theme} onValueChange={setTheme} aria-label="Theme">
             {THEMES.map(([value, label]) => (
               <DropdownMenuRadioItem key={value} value={value}>
                 {label}
@@ -247,8 +208,8 @@ export function UserMenu() {
           <DropdownMenuSeparator />
           <UpdateRow
             update={update}
-            checking={checkUpdates.isPending || updates.isPending}
-            checkedNow={checkUpdates.isSuccess || checkUpdates.isError}
+            checking={checkUpdates.isPending}
+            refreshed={checkUpdates.isSuccess ? "success" : checkUpdates.isError ? "error" : "idle"}
             version={update?.current ?? apiVersion.data?.version}
             onRefresh={() => checkUpdates.mutate()}
           />
