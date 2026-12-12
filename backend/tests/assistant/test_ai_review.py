@@ -288,6 +288,18 @@ def test_passes_run_three_at_a_time_and_a_rate_limited_one_is_tried_again(
     ]
 
 
+def test_model_failures_from_overlapping_passes_add_up():
+    a = {"model_id": "a", "code": "rate_limit", "message": "busy"}
+    b = {"model_id": "b", "code": "unavailable", "message": "down"}
+
+    first = ai_review._merged_models(None, {"serving": "b", "failed": [a]})
+    both = ai_review._merged_models(first, {"serving": "c", "failed": [b]})
+
+    assert first == {"serving": "b", "failed": [a]}
+    assert both == {"serving": "c", "failed": [a, b]}
+    assert ai_review._merged_models(both, {"serving": "a", "failed": []})["serving"] == "c"
+
+
 def test_a_resumed_job_runs_only_the_passes_not_finished(
     roles: RoleClients, model, warehouse, fake_llm, app
 ):

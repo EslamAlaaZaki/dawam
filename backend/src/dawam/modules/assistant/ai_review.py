@@ -541,7 +541,7 @@ class AiReviewJobs:
             models = redact_json(made.run_state())
             with lock:
                 if models.get("failed") or made.fell_back:
-                    state.models = models
+                    state.models = _merged_models(state.models, models)
 
         def write(final: str | None = None) -> None:
             # Stored like the run's other records: redacted (ADR 0002).
@@ -589,8 +589,7 @@ class AiReviewJobs:
                 )
                 state.running.pop(review_pass.key, None)
                 write()
-                finished = len(state.done)
-            ctx.progress(min(90, finished * 90 // len(passes)))
+                ctx.progress(min(90, len(state.done) * 90 // len(passes)))
 
         def wave(todo: Sequence[Pass]) -> None:
             """``todo``'s passes, ``PARALLEL_PASSES`` at a time; a cancelled job stops them."""
@@ -909,6 +908,19 @@ def _plan_steps(passes: Sequence[Pass], state: Progress, final: str | None) -> l
         status = "pending" if at < i else "in_progress" if at == i else "done"
         steps.append({"text": text, "status": status})
     return [{"id": i, **step} for i, step in enumerate(steps, 1)]
+
+
+def _merged_models(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> dict[str, Any]:
+    """The run's models state with one pass's added: every model either saw fail stays out,
+    and the pass's serving model serves unless it failed for another pass."""
+    failed = list((old or {}).get("failed") or [])
+    seen = {f.get("model_id") for f in failed}
+    failed += [f for f in new.get("failed") or [] if f.get("model_id") not in seen]
+    out = {f.get("model_id") for f in failed}
+    serving = new.get("serving")
+    if serving in out:
+        serving = (old or {}).get("serving")
+    return {"serving": serving if serving not in out else None, "failed": failed}
 
 
 def _packed(items: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
