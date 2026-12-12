@@ -5533,6 +5533,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/{review_id}/findings/{finding_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Finding
+         * @description Dismiss a finding of the latest review, with an optional reason (owners and editors):
+         *     it leaves the score, which is recalculated, and stays dismissed in later reviews. 409
+         *     `not_latest_review` or `workspace_archived`; 404 for an unknown review or finding.
+         */
+        post: operations["dismissAiReviewFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/{review_id}/findings/{finding_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Finding
+         * @description Count a dismissed finding of the latest review again (owners and editors); the score
+         *     is recalculated. 409 `not_latest_review` or `workspace_archived`; 404 for an unknown
+         *     review or finding.
+         */
+        post: operations["restoreAiReviewFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
         parameters: {
             query?: never;
@@ -6039,8 +6083,13 @@ export interface components {
             /** Grade */
             grade: ("A" | "B" | "C" | "D" | "F") | null;
             /**
+             * Score With Dismissed
+             * @description The AI score with the dismissed findings counted; null when none is.
+             */
+            score_with_dismissed: number | null;
+            /**
              * Findings
-             * @description High severity first.
+             * @description High severity first, the dismissed ones too.
              */
             findings: components["schemas"]["AiReviewFinding"][];
             /** Tables Read */
@@ -6080,8 +6129,30 @@ export interface components {
             /** Display Name */
             display_name: string;
         };
+        /** AiReviewDismissal */
+        AiReviewDismissal: {
+            /** @description Null once the account is gone. */
+            by: components["schemas"]["AiReviewAuthor"] | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Earlier
+             * @description Dismissed in an earlier review and carried over.
+             */
+            earlier: boolean;
+        };
         /** AiReviewFinding */
         AiReviewFinding: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /** Title */
             title: string;
             /** Detail */
@@ -6110,6 +6181,8 @@ export interface components {
             table: string | null;
             /** Suggestion */
             suggestion: string;
+            /** @description Set when a member dismissed it: it does not count in the score. */
+            dismissed: components["schemas"]["AiReviewDismissal"] | null;
         };
         /** AiReviewJob */
         AiReviewJob: {
@@ -7691,6 +7764,11 @@ export interface components {
              * @description By check code.
              */
             items: components["schemas"]["DisabledCheck"][];
+        };
+        /** DismissFinding */
+        DismissFinding: {
+            /** Reason */
+            reason?: string | null;
         };
         /** DocumentIndexStatus */
         DocumentIndexStatus: {
@@ -28014,6 +28092,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiReviewJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismissAiReviewFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                review_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissFinding"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReview"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restoreAiReviewFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                review_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReview"];
                 };
             };
             /** @description Validation error */

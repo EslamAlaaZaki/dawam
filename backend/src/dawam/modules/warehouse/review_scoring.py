@@ -35,7 +35,7 @@ class ScoringRule:
 
 
 SCORING = ScoringRule(
-    version=2,
+    version=3,
     weights={
         "Grain and additivity": 15,
         "KPI formulas": 15,
@@ -47,7 +47,7 @@ SCORING = ScoringRule(
         "Governance": 3.75,
         OTHER: 2.25,
     },
-    factors={"high": 1.0, "medium": 0.5, "low": 0.2},
+    factors={"high": 0.3, "medium": 0.15, "low": 0.05},
     counted=3,
 )
 """How a review is scored. A change of weights, factors or ``counted`` bumps ``version``."""

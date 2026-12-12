@@ -19,7 +19,7 @@ def f(category: str, severity: str = "high", area: str = "core") -> dict:
 
 
 def test_the_weights_and_factors_live_in_one_constant():
-    assert SCORING.version == 2
+    assert SCORING.version == 3
     assert SCORING.counted == 3
     assert SCORING.weights == {
         "Grain and additivity": 15,
@@ -32,7 +32,7 @@ def test_the_weights_and_factors_live_in_one_constant():
         "Governance": 3.75,
         "Other": 2.25,
     }
-    assert SCORING.factors == {"high": 1.0, "medium": 0.5, "low": 0.2}
+    assert SCORING.factors == {"high": 0.3, "medium": 0.15, "low": 0.05}
     assert tuple(SCORING.weights) == CATEGORIES
 
 
@@ -42,12 +42,12 @@ def test_a_finding_costs_its_weight_times_its_factor_and_the_reason_says_so():
         {"core"},
     )
 
-    # 100 - 15 - 7.5 - 2.25 = 75.25
+    # 100 - 4.5 - 2.25 - 0.5625 = 92.6875
     assert areas == {
         "core": {
-            "score": 75,
-            "reason": "Lost 15 on Grain and additivity (1 high), 7.5 on KPI formulas "
-            "(1 medium), 2.25 on Coverage (1 low).",
+            "score": 93,
+            "reason": "Lost 4.5 on Grain and additivity (1 high), 2.25 on KPI formulas "
+            "(1 medium), 0.5625 on Coverage (1 low).",
         }
     }
 
@@ -55,29 +55,32 @@ def test_a_finding_costs_its_weight_times_its_factor_and_the_reason_says_so():
 def test_only_the_worst_three_findings_of_a_category_count_in_one_area():
     worst = [f("Grain and additivity", "medium"), *[f("Grain and additivity", "low")] * 5]
 
-    # 7.5 + 3 + 3; the other three lows don't count
+    # 2.25 + 0.75 + 0.75; the other three lows don't count
     assert score_areas(worst, {"core"})["core"] == {
-        "score": 87,  # 86.5, rounded half up
-        "reason": "Lost 13.5 on Grain and additivity (worst 3 of 6: 1 medium, 2 low).",
+        "score": 96,  # 96.25
+        "reason": "Lost 3.75 on Grain and additivity (worst 3 of 6: 1 medium, 2 low).",
     }
-    # six lows: 9, not 18 capped at 15
-    assert score_areas([f("Grain and additivity", "low")] * 6, {"core"})["core"]["score"] == 91
+    # six lows: 2.25, not 4.5
+    assert score_areas([f("Grain and additivity", "low")] * 6, {"core"})["core"]["score"] == 98
 
 
-def test_a_category_loses_at_most_its_weight_in_one_area():
-    areas = score_areas(
-        [f("Privacy"), f("Privacy"), f("Privacy", "medium"), f("Privacy", area="mart")],
-        {"core", "mart"},
+def test_one_high_finding_costs_30_percent_of_its_category_and_a_category_its_weight_at_most():
+    findings = [f("Privacy"), f("Privacy"), f("Privacy", "medium"), f("Privacy", area="mart")]
+    areas = score_areas(findings, {"core", "mart"})
+
+    assert areas["core"] == {"score": 94, "reason": "Lost 5.625 on Privacy (2 high, 1 medium)."}
+    assert areas["mart"]["score"] == 98  # 97.75, rounded half up
+    steep = ScoringRule(
+        version=9, weights={"Privacy": 7.5}, factors={"high": 1.0, "medium": 0.5}, counted=3
     )
-
-    assert areas["core"] == {"score": 93, "reason": "Lost 7.5 on Privacy (2 high, 1 medium)."}
-    assert areas["mart"]["score"] == 93  # 92.5, rounded half up
+    capped = score_areas(findings, {"core"}, rule=steep)["core"]
+    assert capped == {"score": 93, "reason": "Lost 7.5 on Privacy (2 high, 1 medium)."}
 
 
 def test_an_area_never_scores_below_0():
     many = [f(c) for c in CATEGORIES] * 3
 
-    assert score_areas(many, {"core"})["core"]["score"] == 23  # 100 - 77.25, the most it loses
+    assert score_areas(many, {"core"})["core"]["score"] == 30  # 100 - 69.525, the most it loses
     heavy = ScoringRule(version=9, weights={"Other": 150}, factors={"high": 1.0}, counted=3)
     assert score_areas([f("Other")], {"core"}, rule=heavy)["core"]["score"] == 0
 
@@ -91,7 +94,7 @@ def test_an_area_with_nothing_to_review_is_not_scored_and_a_clean_one_scores_100
 def test_an_unknown_category_costs_like_other():
     areas = score_areas([f("Made up")], {"core"})
 
-    assert areas["core"]["reason"] == "Lost 2.25 on Other (1 high)."
+    assert areas["core"]["reason"] == "Lost 0.675 on Other (1 high)."
 
 
 def test_a_batch_not_reviewed_is_named_in_the_area_reason():
@@ -102,7 +105,7 @@ def test_a_batch_not_reviewed_is_named_in_the_area_reason():
     )
 
     assert areas["core"]["reason"] == (
-        "Lost 5.625 on Coverage (1 medium). Not reviewed: core.fact_loan, core.dim_branch."
+        "Lost 1.6875 on Coverage (1 medium). Not reviewed: core.fact_loan, core.dim_branch."
     )
     assert areas["kpis"]["reason"] == "No findings."
 

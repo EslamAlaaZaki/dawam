@@ -20287,6 +20287,164 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/{review_id}/findings/{finding_id}/dismiss": {
+      "post": {
+        "tags": [
+          "evaluations"
+        ],
+        "summary": "Dismiss Finding",
+        "description": "Dismiss a finding of the latest review, with an optional reason (owners and editors):\nit leaves the score, which is recalculated, and stays dismissed in later reviews. 409\n`not_latest_review` or `workspace_archived`; 404 for an unknown review or finding.",
+        "operationId": "dismissAiReviewFinding",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Review Id"
+            }
+          },
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Finding Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissFinding"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/{review_id}/findings/{finding_id}/restore": {
+      "post": {
+        "tags": [
+          "evaluations"
+        ],
+        "summary": "Restore Finding",
+        "description": "Count a dismissed finding of the latest review again (owners and editors); the score\nis recalculated. 409 `not_latest_review` or `workspace_archived`; 404 for an unknown\nreview or finding.",
+        "operationId": "restoreAiReviewFinding",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Review Id"
+            }
+          },
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Finding Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/documentation-pack": {
       "get": {
         "tags": [
@@ -21594,13 +21752,25 @@
             ],
             "title": "Grade"
           },
+          "score_with_dismissed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score With Dismissed",
+            "description": "The AI score with the dismissed findings counted; null when none is."
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/AiReviewFinding"
             },
             "type": "array",
             "title": "Findings",
-            "description": "High severity first."
+            "description": "High severity first, the dismissed ones too."
           },
           "tables_read": {
             "type": "integer",
@@ -21638,6 +21808,7 @@
           "area_scores",
           "score",
           "grade",
+          "score_with_dismissed",
           "findings",
           "tables_read",
           "kpis_read",
@@ -21687,8 +21858,57 @@
         ],
         "title": "AiReviewAuthor"
       },
+      "AiReviewDismissal": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiReviewAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the account is gone."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "earlier": {
+            "type": "boolean",
+            "title": "Earlier",
+            "description": "Dismissed in an earlier review and carried over."
+          }
+        },
+        "type": "object",
+        "required": [
+          "by",
+          "at",
+          "reason",
+          "earlier"
+        ],
+        "title": "AiReviewDismissal"
+      },
       "AiReviewFinding": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -21748,10 +21968,22 @@
           "suggestion": {
             "type": "string",
             "title": "Suggestion"
+          },
+          "dismissed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiReviewDismissal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when a member dismissed it: it does not count in the score."
           }
         },
         "type": "object",
         "required": [
+          "id",
           "title",
           "detail",
           "category",
@@ -21759,7 +21991,8 @@
           "area",
           "table_id",
           "table",
-          "suggestion"
+          "suggestion",
+          "dismissed"
         ],
         "title": "AiReviewFinding"
       },
@@ -25259,6 +25492,24 @@
           "items"
         ],
         "title": "DisabledChecks"
+      },
+      "DismissFinding": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "title": "DismissFinding"
       },
       "DocumentIndexStatus": {
         "properties": {

@@ -493,8 +493,11 @@ class AiEvaluationRecord(Base):
     """``{area: {score, reason}}`` for each scored area (``kpis``, ``staging``, ``core``,
     ``mart``); an area with nothing to score is left out."""
     findings: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON)
-    """``{title, detail, category, topic, severity, area, table_id, suggestion}`` each, high
-    severity first; ``category`` is one of the fixed categories, ``topic`` the AI's own label."""
+    """``{id, title, detail, category, topic, severity, area, table_id, suggestion}`` each,
+    high severity first; ``category`` is one of the fixed categories, ``topic`` the AI's own
+    label. A finding a member dismissed also has ``dismissed``: ``{by, at, reason,
+    review_id}`` (the review it was dismissed in; later reviews copy it). Dismissed findings
+    don't count in ``area_scores``."""
     scoring_version: Mapped[int | None]
     """The version of the rule that computed ``area_scores`` from the findings; null for an
     older review whose scores the AI chose."""
