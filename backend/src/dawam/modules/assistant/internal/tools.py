@@ -161,6 +161,9 @@ class ToolContext:
     web_searches: Iterator[int] = field(default_factory=itertools.count)
     """Numbers this run's ``web_search`` calls (``next`` is atomic, and reads run in
     parallel): past ``MAX_WEB_SEARCHES`` a call is refused before reaching the provider."""
+    web_in_job: bool = False
+    """Set for a job that reaches the web (``bind(web=True)``); the Workspace's web setting
+    still decides whether the tools exist."""
     plan: list[dict[str, Any]] = field(default_factory=list)
     """A job's plan (a todo list): ``{"id", "text", "status"}`` per step, shown in the job's
     UI and kept in its checkpoint."""
@@ -190,6 +193,8 @@ class Tool:
     """Not offered to a job (a job does not start jobs)."""
     job_only: bool = False
     """Offered to a job only (a chat just answers)."""
+    job_opt_in: bool = False
+    """Offered in a chat, and to a job only when the job binds with ``web=True``."""
     compact: bool = False
     """Drop the schema's generated titles: the tool's schema is large and sent on every call."""
     offered: Callable[[ToolContext], bool] | None = None
@@ -4369,7 +4374,7 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.ASK_ASSISTANT,
         _web_search,
-        chat_only=True,
+        job_opt_in=True,
         offered=_web_search_offered,
     ),
     Tool(
@@ -4380,7 +4385,7 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.ASK_ASSISTANT,
         _web_fetch,
-        chat_only=True,
+        job_opt_in=True,
         offered=_web_fetch_offered,
     ),
     Tool(
@@ -4549,9 +4554,11 @@ class ToolRegistry:
         *,
         job: bool = False,
         effort: str | None = None,
+        web: bool = False,
     ) -> BoundTools:
         """The tools of one run. ``job``: a background job's tools (no ``start_job``; the
-        job-only tools such as ``ask_member``)."""
+        job-only tools such as ``ask_member``). ``web``: a job that may use the web tools
+        (a chat always may)."""
         ctx = ToolContext(
             user,
             workspace_id,
@@ -4561,6 +4568,7 @@ class ToolRegistry:
             effort,
             QueryBudget(self._source_query_seconds),
             job,
+            web_in_job=web,
         )
         return BoundTools(self, ctx, policy)
 
@@ -4624,6 +4632,8 @@ class BoundTools:
     def _offered(self, tool: Tool) -> bool:
         in_job = self._ctx.in_job
         if (tool.chat_only and in_job) or (tool.job_only and not in_job):
+            return False
+        if tool.job_opt_in and in_job and not self._ctx.web_in_job:
             return False
         return tool.offered is None or tool.offered(self._ctx)
 

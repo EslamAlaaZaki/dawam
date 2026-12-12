@@ -22,6 +22,7 @@ One run per Layer at a time, a table run included: a second start is refused (40
 from __future__ import annotations
 
 import dataclasses
+import json
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -73,7 +74,18 @@ NO_NAME = "(no table name)"
 STOP_POLL_SECONDS = 1.0
 DRAFT = "draft_mappings"
 LOOKUPS = frozenset(
-    {"search_workspace", "get_object", "get_relationships", "search_documents", "list_kpis"}
+    {
+        "search_workspace",
+        "get_object",
+        "get_relationships",
+        "search_documents",
+        "list_kpis",
+        "get_profile",
+        "compare_objects",
+        "find_columns",
+        "get_checks",
+        "run_validation",
+    }
 )
 
 MAPPING_DRAFT_NOTE = (
@@ -111,6 +123,10 @@ versions of the skipped branches (and rule) only; the kept ones stay kept. At mo
 table. Leave out what you can't fix: a table sent with `branches: []` then withdraws them.
 - A branch of an existing name that leaves a column unmapped is skipped: map it, or use \
 not_in_branch.
+- Read get_profile (key uniqueness, nulls) to pick joins and lookups, compare_objects to \
+see a source table against its target, and get_checks for the Traceability and mapping \
+failures of a table. When you have drafted every table, DAWAM runs run_validation on them \
+and sends back the errors: redraft only those tables, at most twice.
 - Your drafts are not applied: the member accepts or rejects each change they make.
 - Finish with one short sentence.\
 """
@@ -312,6 +328,15 @@ def _unavailable(reason: str, layer: str) -> ApiError:
     return ApiError(409, "mapping_draft_unavailable", messages[reason], {"reason": reason})
 
 
+def fix_task(layer: str, failing: Mapping[str, Sequence[str]]) -> str:
+    """The message of a self-check fix round: the errors validation found in the drafted tables."""
+    found = "; ".join(f"{t}: {' / '.join(m[:3])}"[:400] for t, m in failing.items())
+    return (
+        f"Validation found errors in these {LAYER_LABELS[layer]} tables: {found}. Read their "
+        "inputs again with draft_mappings (`tables`), then send corrected drafts of them."
+    )
+
+
 class ScopedMappingTools:
     """A job's bound tools narrowed to the lookups and this run's ``draft_mappings``, whose
     tables the job pins. Per table, the valid branches (and rule) of every answer are kept
@@ -337,6 +362,8 @@ class ScopedMappingTools:
         self._allowed = {t.lower() for t in tables}
         self._on_drafted = on_drafted
         self._state: dict[str, _TableState] = {}  # by the run's `layer.name`
+        # The state of a table sent back after validation, until its new draft replaces it.
+        self._before: dict[str, _TableState] = {}
         # Drafts DAWAM could not tie to a drafted table: a malformed head (cleared once its
         # table, or for one without a name any table, is drafted), or no table of this run.
         self._stray: dict[str, SkippedAction] = {}
@@ -346,7 +373,8 @@ class ScopedMappingTools:
     def planned(self) -> dict[uuid.UUID, PlannedTable]:
         """The tables answered so far, with what of them is kept; a table whose answer left
         it with gaps (not fully mapped) is not drafted."""
-        return {s.planned.table_id: s.planned for s in self._state.values() if s.planned}
+        both = [*self._before.values(), *self._state.values()]
+        return {s.planned.table_id: s.planned for s in both if s.planned}
 
     @property
     def notes(self) -> list[DraftNote]:
@@ -356,6 +384,27 @@ class ScopedMappingTools:
     def skips(self) -> list[SkippedAction]:
         """What stayed skipped: drafts of no table of the run, then each table's."""
         return [*self._stray.values(), *(k for s in self._state.values() for k in s.skips)]
+
+    def failing(self) -> dict[str, list[str]]:
+        """The validation errors of the run's tables, by table: the Data Warehouse's own
+        check, as stored, for the tables this run drafted."""
+        outcome = self._tools.execute("run_validation", {})
+        if outcome.status != "ok":
+            return {}
+        errors: dict[str, list[str]] = {}
+        for p in json.loads(outcome.content).get("problems", []):
+            table = self._canonical(f"{p['layer']}.{p['table_name']}")
+            if p.get("severity") == "error" and table is not None:
+                errors.setdefault(table, []).append(p["message"])
+        return errors
+
+    def reopen(self, tables: Sequence[str]) -> None:
+        """Let the model draft ``tables`` again from scratch; the old draft stays until a
+        new one replaces it."""
+        for table in tables:
+            state = self._state.pop(table, None)
+            if state is not None:
+                self._before[table] = state
 
     def specs(self) -> Sequence[ToolSpec]:
         return [*(s for s in self._tools.specs() if s.name in LOOKUPS), _spec()]
@@ -745,27 +794,41 @@ class MappingDraftJobs:
         ctx.log(f"Started: {', '.join(names)[:200]}.")
         finished = Finished("completed", "", [], 0, 0)
         calls = 0
+        history = [Message("user", task)]
+        failing: dict[str, list[str]] = {}
+        fixes = 0
         try:
-            for event in run_agent(
-                gateway,
-                tools,
-                system=SYSTEM_PROMPT + JOB_PROMPT + today_line(),
-                history=[Message("user", task)],
-                max_tool_calls=self._cap,
-                is_cancelled=lambda: ctx.cancelled,
-                timer=self._timer,
-                delta_poll_seconds=STOP_POLL_SECONDS,
-            ):
-                if isinstance(event, ToolFinished):
-                    calls += 1
-                    ctx.log(call_line(event.call))
-                    if event.call.name == DRAFT and tools.last_result:
-                        ctx.log(f"{DRAFT}: {tools.last_result}")
-                        tools.last_result = ""
-                    ctx.progress(min(95, calls * 100 // self._cap))
-                elif isinstance(event, Finished):
-                    finished = event
+            while True:
+                for event in run_agent(
+                    gateway,
+                    tools,
+                    system=SYSTEM_PROMPT + JOB_PROMPT + today_line(),
+                    history=history,
+                    max_tool_calls=max(1, self._cap - calls),
+                    is_cancelled=lambda: ctx.cancelled,
+                    timer=self._timer,
+                    delta_poll_seconds=STOP_POLL_SECONDS,
+                ):
+                    if isinstance(event, ToolFinished):
+                        calls += 1
+                        ctx.log(call_line(event.call))
+                        if event.call.name == DRAFT and tools.last_result:
+                            ctx.log(f"{DRAFT}: {tools.last_result}")
+                            tools.last_result = ""
+                        ctx.progress(min(95, calls * 100 // self._cap))
+                    elif isinstance(event, Finished):
+                        finished = event
+                        break
+                if finished.status != "completed" or not tools.planned or calls >= self._cap:
                     break
+                # Self-check: the errors of the drafted tables go back for a bounded fix round.
+                failing = tools.failing()
+                if not failing or fixes >= MAX_FIX_ROUNDS:
+                    break
+                fixes += 1
+                ctx.log(f"Validation found errors in {', '.join(failing)}; fix round {fixes}.")
+                tools.reopen(list(failing))
+                history = [Message("user", fix_task(layer, failing))]
         except ApiError as exc:
             finished = Finished("failed", "", [], 0, 0, exc.code, exc.message)
         if finished.status == "cancelled":
@@ -803,12 +866,15 @@ class MappingDraftJobs:
             else:
                 self._skips.replace(workspace_id, "mapping", layer, skips)  # type: ignore[arg-type]
         outcome = outcome_text(len(ids), len(skips), [])
+        if failing and finished.status == "completed":
+            outcome += f" Still failing validation: {', '.join(failing)}."
         ctx.log(f"Done: {outcome}")
         ctx.set_result(
             {
                 "suggestions": len(ids),
                 "skipped": len(skips),
                 "outcome": outcome,
+                "failing": sorted(failing),
                 "layer": layer,
                 "tables": only or None,
                 "done": len(tools.planned),

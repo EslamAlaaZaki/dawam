@@ -63,18 +63,20 @@ ACTIVE = ("queued", "running", "paused")
 STOP_POLL_SECONDS = 1.0
 
 LOOKUPS = frozenset(
-    {"search_workspace", "get_object", "get_profile", "get_relationships", "search_documents"}
-)
-DW_LOOKUPS = frozenset(
     {
-        "workspace_overview",
         "search_workspace",
         "get_object",
         "get_profile",
         "get_relationships",
         "search_documents",
+        "list_kpis",
+        "find_columns",
+        "get_kpi_coverage",
+        "web_search",
+        "web_fetch",
     }
 )
+DW_LOOKUPS = LOOKUPS | {"workspace_overview"}
 """At Data Warehouse scope: a summary of each Source System and its column profiles, for any
 system (the model names it)."""
 SUGGEST = "suggest_kpis"
@@ -93,6 +95,10 @@ only, and suggest_kpis documents KPIs under it.
 tables you need in one get_profile call, then call \
 suggest_kpis once with your suggestions, each with a short rationale and every column its \
 formula reads. Suggest a KPI only when those columns exist and hold data.
+- Check list_kpis (also its rejected and suggested KPIs) and get_kpi_coverage so you do not \
+suggest a near-duplicate of an existing or rejected KPI. find_columns finds the columns a \
+formula needs by name or type. web_search and web_fetch, when offered, give industry KPI \
+standards and definitions.
 - If some are dropped, send corrected versions of those only (at most twice), or leave \
 them out.
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
@@ -111,6 +117,9 @@ relationships within and between them (get_relationships; shared keys such as a 
 - Read the profiles of all the tables you need in one get_profile call per system, and \
 compare a column only with values its profile shows, spelled and cased as there: \
 never guess a value.
+- Check list_kpis and get_kpi_coverage so you do not suggest a near-duplicate of an existing \
+or rejected KPI; find_columns finds columns by name or type; web_search and web_fetch, when \
+offered, give industry KPI standards.
 - Then call suggest_kpis once with your suggestions, each with a short rationale and every \
 column its formula reads (and formula_sql when the task shows a DW model). Suggest a KPI only \
 when those columns exist and hold data.
@@ -366,7 +375,9 @@ class KpiSuggestionJobs:
             )
         except ApiError as exc:
             raise RuntimeError(exc.message) from exc
-        bound = self._tools.bind(user, workspace_id, self._ai.policy(workspace_id), job=True)
+        bound = self._tools.bind(
+            user, workspace_id, self._ai.policy(workspace_id), job=True, web=True
+        )
         tools = ScopedKpiTools(bound, system_id)
         finished = Finished("completed", "", [], 0, 0)
         calls = 0
