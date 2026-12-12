@@ -504,6 +504,143 @@ const STALE: DwSuggestion = {
     "You changed this column after the run (renamed it to acct_status).",
 };
 
+const RENAME: DwSuggestion = {
+  ...base,
+  id: "s6",
+  kind: "change",
+  position: 5,
+  table_id: CUSTOMER.id,
+  table_name: "dim_customer",
+  table_exists: true,
+  table_kind: "dimension",
+  column_name: "status",
+  column_id: "c-status",
+  depends_on: [],
+  changes: [{ field: "name", current: "status", suggested: "account_status" }],
+};
+
+const REACHED = [
+  {
+    layer: "mart",
+    action: "rename",
+    object_type: "dw_column",
+    object_id: "d0000000-0000-4000-8000-000000000011",
+    label: "mart.dim_customer.status",
+    reason: "direct copy: renamed to account_status",
+  },
+];
+
+describe("accepting a rename shows what it changes downstream", () => {
+  const open = `${PATH}?folder=dw/core/model&tab=suggested`;
+  const IMPACT = `${DW}/tables/${CUSTOMER.id}/columns/c-status/edit-impact`;
+
+  function acceptRow(suggestion: DwSuggestion, items: unknown[]) {
+    const requests = renderApp(
+      backend("editor", { suggestions: [suggestion] }, (r) => {
+        if (r.method === "POST" && r.path.endsWith("/edit-impact")) {
+          return json({ items });
+        }
+        if (
+          r.method === "POST" &&
+          r.path === `${DW}/suggestions/${suggestion.id}/accept`
+        ) {
+          return new Response(null, { status: 204 });
+        }
+        return undefined;
+      }),
+      open,
+    );
+    return requests;
+  }
+
+  async function pressAccept() {
+    const table = await screen.findByRole("table", {
+      name: "Suggested changes",
+    });
+    const row = within(table).getAllByRole("row", { name: /status/ })[0]!;
+    fireEvent.click(within(row).getByRole("button", { name: "Accept" }));
+  }
+
+  it("asks first, with the preview's items, and accepts on confirm", async () => {
+    const requests = acceptRow(RENAME, REACHED);
+
+    await pressAccept();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Accept this change?",
+    });
+    expect(confirm).toHaveTextContent(
+      "Accepting this change also does this at once:",
+    );
+    expect(
+      within(confirm).getByLabelText("What the edit changes"),
+    ).toHaveTextContent("mart.dim_customer.status");
+    expect(requests.find((r) => r.path === IMPACT)?.body).toEqual({
+      name: "account_status",
+    });
+    expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
+
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Accept change" }),
+    );
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.path === `${DW}/suggestions/s6/accept`),
+      ).toBe(true),
+    );
+  });
+
+  it("leaves the suggestion waiting when the confirm is cancelled", async () => {
+    const requests = acceptRow(RENAME, REACHED);
+
+    await pressAccept();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Accept this change?",
+    });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Accept this change?" }),
+      ).toBeNull(),
+    );
+    expect(requests.some((r) => r.path.endsWith("/accept"))).toBe(false);
+  });
+
+  it("accepts at once when the preview lists nothing", async () => {
+    const requests = acceptRow(RENAME, []);
+
+    await pressAccept();
+
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.path === `${DW}/suggestions/s6/accept`),
+      ).toBe(true),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Accept this change?" }),
+    ).toBeNull();
+  });
+
+  it("makes no preview call for a description-only change", async () => {
+    const requests = acceptRow(
+      {
+        ...RENAME,
+        changes: [{ field: "description", current: "Old.", suggested: "New." }],
+      },
+      REACHED,
+    );
+
+    await pressAccept();
+
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.path === `${DW}/suggestions/s6/accept`),
+      ).toBe(true),
+    );
+    expect(requests.some((r) => r.path.endsWith("/edit-impact"))).toBe(false);
+  });
+});
+
 const SKIPS: SkippedAction[] = [
   {
     action: "add_table",

@@ -26355,6 +26355,19 @@
             ],
             "title": "Column Name"
           },
+          "column_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Id",
+            "description": "The existing column a `change` or `remove` is about."
+          },
           "depends_on": {
             "items": {
               "type": "string",
