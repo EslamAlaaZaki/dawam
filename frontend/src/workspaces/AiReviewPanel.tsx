@@ -461,6 +461,9 @@ function ScoreCard({
                   />
                 )}
               </span>
+              <span className="text-xs text-muted-foreground">
+                {area ? area.reason : `Nothing to score in ${a.label} yet.`}
+              </span>
             </div>
           );
         })}
