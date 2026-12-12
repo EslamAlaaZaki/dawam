@@ -167,8 +167,6 @@ function kpi(n: number, review_state: string) {
   };
 }
 
-let reviews: object[] = [{ id: "r1" }];
-
 function backend(warehouse: object = WAREHOUSE) {
   return (r: ApiRequest) => {
     switch (`${r.method} ${r.path}`) {
@@ -198,8 +196,6 @@ function backend(warehouse: object = WAREHOUSE) {
           platform: "postgresql",
           items: [{ path: "run-all.sql" }, { path: "core/dim_a.sql" }],
         });
-      case `GET ${API}/data-warehouse/evaluations`:
-        return json({ items: reviews, running_job_id: null });
       case `GET ${API}/files`:
         return json({
           items: [
@@ -366,10 +362,6 @@ describe("the Download menu", () => {
   const menuItems = () =>
     within(screen.getByRole("menu")).getAllByRole("menuitem");
 
-  beforeEach(() => {
-    reviews = [{ id: "r1" }];
-  });
-
   it("lists the four groups in order, each item a link to its route", async () => {
     renderApp(backend(), PATH);
 
@@ -408,26 +400,6 @@ describe("the Download menu", () => {
       ["Download as HTML", `${base}/documentation-pack?format=html`],
     ]);
     expect(menuItems()).toHaveLength(11);
-  });
-
-  it("disables the AI review items and says why until a review has run", async () => {
-    reviews = [];
-    renderApp(backend(), PATH);
-
-    openMenu(await screen.findByRole("button", { name: "Download" }));
-
-    const group = await screen.findByRole("group", {
-      name: "AI review report",
-    });
-    expect(
-      await within(group).findByText("No AI review yet."),
-    ).toBeInTheDocument();
-    for (const item of within(group).getAllByRole("menuitem")) {
-      expect(item).toHaveAttribute("aria-disabled", "true");
-      expect(item).not.toHaveAttribute("href");
-    }
-    const score = screen.getByRole("group", { name: "Score report" });
-    expect(within(score).getAllByRole("menuitem")[0]).toHaveAttribute("href");
   });
 });
 

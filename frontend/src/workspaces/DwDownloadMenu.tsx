@@ -2,7 +2,6 @@
 
 import { ChevronDown, Download, FileText } from "lucide-react";
 
-import { useAiReviews } from "../api/aiReview";
 import {
   aiReviewReportUrl,
   documentationPackUrl,
@@ -29,16 +28,12 @@ const REPORT_FORMATS: { format: ReportFormat; label: string }[] = [
 
 /**
  * The "Download" menu on the Data Warehouse overview: one group per export, in one column.
- * Each item is a plain link to its GET route. The AI review report's items are disabled, with a
- * line under the group name, until a review has run.
+ * Each item is a plain link to its GET route; the route answers with its own message when the
+ * export cannot be made yet.
  */
 export function DwDownloadMenu({ workspaceId }: { workspaceId: string }) {
-  const reviews = useAiReviews(workspaceId);
-  const noReview = reviews.data?.items.length === 0;
-
   const groups: {
     name: string;
-    help?: string;
     items: { label: string; href: string }[];
   }[] = [
     {
@@ -50,7 +45,6 @@ export function DwDownloadMenu({ workspaceId }: { workspaceId: string }) {
     },
     {
       name: "AI review report",
-      help: noReview ? "No AI review yet." : undefined,
       items: REPORT_FORMATS.map(({ format, label }) => ({
         label,
         href: aiReviewReportUrl(workspaceId, format),
@@ -81,37 +75,30 @@ export function DwDownloadMenu({ workspaceId }: { workspaceId: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="secondary">
+        <Button type="button" variant="secondary" className="gap-2">
           <Download aria-hidden />
           Download
-          <ChevronDown aria-hidden className="text-subtle-foreground" />
+          <ChevronDown
+            aria-hidden
+            className="size-3.5! text-subtle-foreground"
+          />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-70">
         {groups.map((group, index) => (
           <DropdownMenuGroup key={group.name} aria-label={group.name}>
             {index > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuLabel>{group.name}</DropdownMenuLabel>
-            {group.help && (
-              <p className="px-2 pb-1 text-xs text-subtle-foreground">
-                {group.help}
-              </p>
-            )}
-            {group.items.map((item) =>
-              group.help ? (
-                <DropdownMenuItem key={item.label} disabled>
+            <DropdownMenuLabel className="px-2.5 pt-1.5 pb-0.5">
+              {group.name}
+            </DropdownMenuLabel>
+            {group.items.map((item) => (
+              <DropdownMenuItem key={item.label} asChild>
+                <a href={item.href} download>
                   <FileText aria-hidden />
                   {item.label}
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem key={item.label} asChild>
-                  <a href={item.href} download>
-                    <FileText aria-hidden />
-                    {item.label}
-                  </a>
-                </DropdownMenuItem>
-              ),
-            )}
+                </a>
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuGroup>
         ))}
       </DropdownMenuContent>
