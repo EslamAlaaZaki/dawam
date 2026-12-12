@@ -62,6 +62,10 @@ def _read(root: Path, name: str) -> str:
     return (root / name).read_text(encoding="utf-8")
 
 
+# How many places each file holds the version in (the lock file has the package's two).
+EXPECTED_COUNTS = {PYPROJECT: 1, INIT: 1, PACKAGE_JSON: 1, UV_LOCK: 1, PACKAGE_LOCK: 2}
+
+
 def versions_in(root: Path = ROOT) -> dict[str, list[str]]:
     """Every version the files hold, by file: the lock file holds two."""
     found: dict[str, list[str]] = {}

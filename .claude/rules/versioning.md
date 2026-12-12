@@ -20,12 +20,12 @@ Every PR title starts with a prefix, and the prefix decides the version change.
 ## Steps
 
 1. Give the PR a title with a prefix.
-2. Run `python scripts/bump_version.py major|minor|patch`. It writes the new version to `backend/pyproject.toml`, `backend/src/dawam/__init__.py`, `frontend/package.json` the root package's two `version` fields in `frontend/package-lock.json`, DAWAM's own entry in `backend/uv.lock`, and adds `## X.Y.Z — YYYY-MM-DD` at the top of `CHANGELOG.md`.
+2. Run `python scripts/bump_version.py major|minor|patch`. It writes the new version to `backend/pyproject.toml`, `backend/src/dawam/__init__.py`, `frontend/package.json` and the root package's two `version` fields in `frontend/package-lock.json`, DAWAM's own entry in `backend/uv.lock`, and adds `## X.Y.Z — YYYY-MM-DD` at the top of `CHANGELOG.md`.
 3. Write the lines under that heading, for users.
 4. Before merging, rebase on `main`. If another PR took that version, run the bump again (on top of main's version) and move the changelog section on top.
 5. After the merge, the Release workflow tags `vX.Y.Z` and publishes a GitHub Release with that changelog section. Nobody has to do it by hand.
 
-## CI check (`version` job, pull requests only)
+## CI check (`version` job in `.github/workflows/version.yml`, pull requests only)
 
 `scripts/check_version.py` reads the PR title from the event and main's version from `origin/main`. It fails with:
 
@@ -34,6 +34,6 @@ Every PR title starts with a prefix, and the prefix decides the version change.
 - The version files disagree.
 - `CHANGELOG.md` has no section for 1.5.0.
 
-It passes with: `feat:` → minor. Version 1.4.0 → 1.5.0, 3 files agree, changelog section found.
+It passes with: `feat:` → minor. Version 1.4.0 → 1.5.0, 5 files agree, changelog section found.
 
-Fixing the PR title re-runs the check. The scripts' tests are in `backend/tests/versioning/` (run by the backend CI job).
+Fixing the PR title re-runs just this check (its own workflow, so the backend suite does not re-run). The scripts' tests are in `backend/tests/versioning/` (run by the backend CI job).

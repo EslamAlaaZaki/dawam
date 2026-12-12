@@ -44,6 +44,9 @@ def check(title: str, base_version: str, root: Path = versioning.ROOT) -> tuple[
     prefix, bump = parsed
     base = Version.parse(base_version)
     found = versioning.versions_in(root)
+    missing = [n for n, count in versioning.EXPECTED_COUNTS.items() if len(found[n]) != count]
+    if missing:
+        return False, f"No version found in {', '.join(missing)}. Is the file's format changed?"
     values = {v for versions in found.values() for v in versions}
     if len(values) != 1:
         listing = "; ".join(f"{name}: {', '.join(vs)}" for name, vs in found.items())
@@ -65,7 +68,7 @@ def check(title: str, base_version: str, root: Path = versioning.ROOT) -> tuple[
     if not versioning.changelog_has(root, str(current)):
         return False, f"`CHANGELOG.md` has no section for {current}."
     return True, (
-        f"`{prefix}` → {bump}. Version {base} → {current}, 3 files agree, changelog section found."
+        f"`{prefix}` → {bump}. Version {base} → {current}, {len(found)} files agree, changelog section found."
     )
 
 

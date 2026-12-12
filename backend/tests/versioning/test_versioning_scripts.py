@@ -105,7 +105,7 @@ def test_a_matching_prefix_and_version_passes(repo: Path, title: str, version: s
     prefix = title.split(" ")[0]
     assert ok, message
     assert message == (
-        f"`{prefix}` → {bump}. Version 1.4.0 → {version}, 3 files agree, changelog section found."
+        f"`{prefix}` → {bump}. Version 1.4.0 → {version}, 5 files agree, changelog section found."
     )
 
 
@@ -217,3 +217,14 @@ def test_the_script_needs_a_title_or_an_event(monkeypatch):
 
     with pytest.raises(SystemExit):
         check_version.main(["--base-version", "1.4.0"])
+
+
+@pytest.mark.parametrize("name", list(versioning.EXPECTED_COUNTS))
+def test_a_file_where_the_version_cannot_be_found_fails(repo: Path, name: str):
+    at(repo, "1.4.0")
+    (repo / name).write_text("nothing here\n", encoding="utf-8")
+
+    ok, message = check_version.check("docs: a page", "1.4.0", repo)
+
+    assert not ok
+    assert message.startswith(f"No version found in {name}")
