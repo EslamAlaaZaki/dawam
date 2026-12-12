@@ -6,6 +6,7 @@ import {
   FileCode,
   Info,
   RotateCcw,
+  Table2,
   TriangleAlert,
 } from "lucide-react";
 import { useState } from "react";
@@ -126,7 +127,8 @@ function Files({
   const selected =
     list.items.find((f) => f.path === chosen) ?? tables[0] ?? list.items[0];
   const needle = search.trim().toLowerCase();
-  const matches = (f: DdlFile) => !needle || f.path.toLowerCase().includes(needle);
+  const matches = (f: DdlFile) =>
+    !needle || f.path.toLowerCase().includes(needle);
   const text = useDdlFileText(workspace.id, selected?.path ?? null);
 
   const header = (
@@ -197,11 +199,7 @@ function Files({
         key={file.path}
         name={fileName(file)}
         title={file.path}
-        icon={
-          <span className={cn(monoClasses, "inline-block w-5 text-xs tabular-nums")}>
-            {file.step === null ? "" : String(file.step).padStart(2, "0")}
-          </span>
-        }
+        icon={file.layer === null ? <FileCode /> : <Table2 />}
         level={level}
         selected={selected?.path === file.path}
         onOpen={() => setChosen(file.path)}
@@ -262,83 +260,80 @@ function Files({
           </>
         }
       >
-    <section
-      aria-label="File"
-      className="flex min-w-0 flex-col"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-        <div className="flex min-w-0 flex-col">
-          <span className={cn(monoClasses, "font-medium")}>
-            {selected.path}
-          </span>
-          <span className="text-xs text-subtle-foreground">
-            {meta(selected, platform, list.items.length)}
-          </span>
-        </div>
-        <div className="flex gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={copy}
-            disabled={!text.data}
-          >
-            <Copy aria-hidden />
-            Copy
-          </Button>
-          <Button asChild>
-            <a
-              href={ddlFileUrl(workspace.id, selected.path)}
-              download={fileName(selected)}
+        <section aria-label="File" className="flex min-w-0 flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+            <div className="flex min-w-0 flex-col">
+              <span className={cn(monoClasses, "font-medium")}>
+                {selected.path}
+              </span>
+              <span className="text-xs text-subtle-foreground">
+                {meta(selected, platform, list.items.length)}
+              </span>
+            </div>
+            <div className="flex gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={copy}
+                disabled={!text.data}
+              >
+                <Copy aria-hidden />
+                Copy
+              </Button>
+              <Button asChild>
+                <a
+                  href={ddlFileUrl(workspace.id, selected.path)}
+                  download={fileName(selected)}
+                >
+                  <Download aria-hidden />
+                  Download
+                </a>
+              </Button>
+            </div>
+          </div>
+          {text.isError ? (
+            <div className="p-3">
+              <ErrorText>
+                Could not load the file: {text.error.message}
+              </ErrorText>
+            </div>
+          ) : text.isPending ? (
+            <Loading />
+          ) : (
+            <div
+              tabIndex={0}
+              aria-label={`${selected.path} text`}
+              className={cn(
+                monoClasses,
+                "max-h-160 overflow-auto bg-surface py-3 leading-5",
+              )}
             >
-              <Download aria-hidden />
-              Download
-            </a>
-          </Button>
-        </div>
-      </div>
-      {text.isError ? (
-        <div className="p-3">
-          <ErrorText>
-            Could not load the file: {text.error.message}
-          </ErrorText>
-        </div>
-      ) : text.isPending ? (
-        <Loading />
-      ) : (
-        <div
-          tabIndex={0}
-          aria-label={`${selected.path} text`}
-          className={cn(
-            monoClasses,
-            "max-h-160 overflow-auto bg-surface py-3 leading-5",
+              {lines.map((line, i) => {
+                const kind = lineKind(line);
+                return (
+                  <div key={i} className="flex min-h-5 whitespace-pre">
+                    <span
+                      aria-hidden
+                      className="w-11 flex-none pe-4 text-end text-subtle-foreground tabular-nums select-none"
+                    >
+                      {i + 1}
+                    </span>
+                    <span
+                      className={cn(
+                        "pe-4",
+                        kind === "head" && "font-medium text-primary",
+                        kind === "note" && "text-subtle-foreground",
+                        kind === "code" && "text-foreground",
+                      )}
+                    >
+                      {line}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           )}
-        >
-          {lines.map((line, i) => {
-            const kind = lineKind(line);
-            return (
-              <div key={i} className="flex min-h-5 whitespace-pre">
-                <span
-                  aria-hidden
-                  className="w-11 flex-none pe-4 text-end text-subtle-foreground tabular-nums select-none"
-                >
-                  {i + 1}
-                </span>
-                <span
-                  className={cn(
-                    "pe-4",
-                    kind === "head" && "font-medium text-primary",
-                    kind === "note" && "text-subtle-foreground",
-                    kind === "code" && "text-foreground",
-                  )}
-                >
-                  {line}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+        </section>
       </MappingsExplorer>
 
       <Dialog open={resetting} onOpenChange={setResetting}>

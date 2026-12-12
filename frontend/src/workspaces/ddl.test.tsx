@@ -133,11 +133,11 @@ describe("the DDL page", () => {
     expect(buttons.map((b) => b.textContent)).toEqual([
       "run-all.sql",
       "Staging1",
-      "01stg_orders.sql",
+      "stg_orders.sql",
       "Core1",
-      "02dim_customer.sql",
+      "dim_customer.sql",
       "Mart1",
-      "03fct_sales.sql",
+      "fct_sales.sql",
     ]);
     expect(within(nav).getByText("Staging")).toBeInTheDocument();
     expect(within(nav).getByText("Core")).toBeInTheDocument();
@@ -163,9 +163,11 @@ describe("the DDL page", () => {
     });
 
     const nav = screen.getByRole("list", { name: "Files, in run order" });
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(
-      ["Core1", "02dim_customer.sql"],
-    );
+    expect(
+      within(nav)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Core1", "dim_customer.sql"]);
 
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "nothing" },
