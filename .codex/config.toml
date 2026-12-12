@@ -1,0 +1,9 @@
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "workspace-write"
+
+[mcp_servers.shadcn]
+command = "npx"
+args = ["shadcn@4.24.1", "mcp"]
+cwd = "frontend"
+startup_timeout_sec = 60
