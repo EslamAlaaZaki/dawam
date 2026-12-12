@@ -1,0 +1,57 @@
+name: Release
+
+# Every version in CHANGELOG.md gets a tag and a GitHub Release, with its section as the notes
+# (.claude/rules/versioning.md). Versions without a Release are published oldest first, each on
+# the newest first-parent commit of main that held that version (so the first run also
+# publishes v1.4.0, not only the current version). Idempotent: a version that has a Release is
+# skipped, so a run on a merge that did not change the version does nothing.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish the Releases that are missing
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the history of main, to find each version's commit
+      - name: Release every version that has none
+        run: |
+          init=backend/src/dawam/__init__.py
+          for version in $(grep -oE '^## [0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | cut -d' ' -f2 | tac); do
+            if gh release view "v$version" >/dev/null 2>&1; then
+              echo "v$version already has a Release."
+              continue
+            fi
+            sha=""
+            for commit in $(git log --first-parent --format=%H HEAD); do
+              if git show "$commit:$init" 2>/dev/null | grep -qx "__version__ = \"$version\""; then
+                sha="$commit"
+                break
+              fi
+            done
+            if [ -z "$sha" ]; then
+              echo "No commit of main holds $version: skipped."
+              continue
+            fi
+            # This version's section of CHANGELOG.md, without its heading.
+            awk -v v="$version" '
+              /^## / { if (found) exit; found = ($2 == v); next }
+              found { print }
+            ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+            [ -s "$RUNNER_TEMP/notes.md" ] || { echo "CHANGELOG.md has no notes for $version"; exit 1; }
+            gh release create "v$version" --target "$sha" --title "DAWAM $version" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          done

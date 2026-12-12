@@ -326,6 +326,23 @@ The full backend suite can take close to an hour. If a job fails with Docker Hub
    Schema Import helper queries per engine, with download and round-trip tests (#62)
    ```
 
+   Start the pull request title with `feat:`, `fix:`, `ui:`, `perf:`, `docs:`, `test:` or
+   `ci:` (add `!` for a breaking change). The prefix decides how the version changes, and
+   CI checks it:
+
+   | Prefix | Version change |
+   |--------|----------------|
+   | `feat!:`, `fix!:` (any `!`) | major (1.4.0 → 2.0.0) |
+   | `feat:` | minor (1.4.0 → 1.5.0) |
+   | `fix:`, `ui:`, `perf:` | patch (1.4.0 → 1.4.1) |
+   | `docs:`, `test:`, `ci:` | none |
+
+   For a change that bumps the version, run `python scripts/bump_version.py major|minor|patch`
+   and write the lines under the new heading in `CHANGELOG.md`, for users, in plain words.
+   If another pull request takes your version first, rebase and bump again. After the merge
+   a GitHub Release is published automatically. The full rule is in
+   [`.claude/rules/versioning.md`](.claude/rules/versioning.md).
+
 3. **Before opening the pull request**, run locally:
 
    - [ ] `ruff check . && ruff format --check .` and `python tools/check_boundaries.py` in `backend/`

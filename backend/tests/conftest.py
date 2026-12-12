@@ -63,6 +63,7 @@ from tests.sample_source.sqlserver import (  # noqa: F401  (fixtures; the contai
     sample_source_sqlserver,
     sqlserver,
 )
+from tests.web.fakes import FakeNetwork
 
 POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 REDIS_IMAGE = "redis:7-alpine"
@@ -173,7 +174,8 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def services(outbox: InMemoryOutbox, jobs: InlineJobRunner, clock: FakeClock) -> Services:
-    return Services(email=outbox, jobs=jobs, clock=clock)
+    # An internet nobody reaches: the update check (and anything else that asks) finds GitHub down.
+    return Services(email=outbox, jobs=jobs, clock=clock, web_network=FakeNetwork())
 
 
 @pytest.fixture

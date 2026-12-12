@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/version/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Updates */
+        get: operations["getUpdates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -14441,6 +14458,29 @@ export interface components {
              */
             keep_flags?: string[] | null;
         };
+        /** UpdateInfo */
+        UpdateInfo: {
+            /** Current */
+            current: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unreachable";
+            /** Latest */
+            latest?: string | null;
+            /** Newer Count */
+            newer_count?: number | null;
+            /** Includes Major */
+            includes_major?: boolean | null;
+            /**
+             * Releases Url
+             * @default https://github.com/EslamAlaaZaki/dawam/releases
+             */
+            releases_url: string;
+            /** Checked At */
+            checked_at?: string | null;
+        };
         /** UpdateKpiRequest */
         UpdateKpiRequest: {
             /**
@@ -15107,6 +15147,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionInfo"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getUpdates: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
                 };
             };
             /** @description Validation error */

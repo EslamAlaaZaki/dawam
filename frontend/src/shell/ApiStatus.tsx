@@ -2,7 +2,7 @@
 
 import { useApiVersion } from "../api/queries";
 
-/** The API's version, or why it cannot be reached; `dot` adds a status light before it. */
+/** DAWAM's version, or why it cannot be reached; `dot` adds a status light before it. */
 export function ApiStatus({ dot = false }: { dot?: boolean }) {
   const version = useApiVersion();
   const light = dot && (
@@ -25,7 +25,7 @@ export function ApiStatus({ dot = false }: { dot?: boolean }) {
   }
   return (
     <span>
-      {light}API version {version.data.version}
+      {light}DAWAM {version.data.version}
     </span>
   );
 }

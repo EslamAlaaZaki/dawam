@@ -225,7 +225,7 @@ describe("the sign-in pages", () => {
       expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
       expect(screen.getByText("DAWAM")).toBeInTheDocument();
       expect(screen.queryByRole("banner")).not.toBeInTheDocument();
-      expect(await screen.findByText("API version 1.2.3")).toBeInTheDocument();
+      expect(await screen.findByText("DAWAM 1.2.3")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute(
         "href",
         "https://github.com/EslamAlaaZaki/dawam",
@@ -248,7 +248,7 @@ describe("the signed-in shell", () => {
     const sidebar = screen.getByRole("complementary", { name: "Navigation" });
     expect(within(sidebar).getByText("DAWAM")).toBeInTheDocument();
     expect(within(sidebar).getByRole("link", { name: "Workspaces" })).toHaveAttribute("href", "/");
-    expect(within(sidebar).getByText("API version 1.2.3")).toBeInTheDocument();
+    expect(within(sidebar).getByText("DAWAM 1.2.3")).toBeInTheDocument();
     expect(within(sidebar).getByRole("link", { name: "Source on GitHub" })).toHaveAttribute(
       "href",
       "https://github.com/EslamAlaaZaki/dawam",
@@ -284,11 +284,11 @@ describe("the signed-in shell", () => {
 });
 
 describe("the API status footer", () => {
-  it("shows the API version fetched through the generated client", async () => {
+  it("shows the DAWAM version fetched through the generated client", async () => {
     const backend = fakeBackend();
     renderApp(backend);
 
-    expect(await screen.findByText("API version 1.2.3")).toBeInTheDocument();
+    expect(await screen.findByText("DAWAM 1.2.3")).toBeInTheDocument();
     expect(backend.requests).toContainEqual({
       method: "GET",
       path: "/api/v1/version",

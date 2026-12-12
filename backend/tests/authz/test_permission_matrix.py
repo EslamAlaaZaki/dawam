@@ -325,6 +325,7 @@ ROWS: list[Row] = [
     Row("GET", "/api/v1/openapi.json", "API description", public()),
     Row("GET", "/api/v1/docs", "API docs page", public()),
     Row("GET", "/api/v1/version", "what is running", public()),
+    Row("GET", "/api/v1/version/updates", "is a newer DAWAM out", signed_in()),
     # Authentication.
     Row("POST", "/api/v1/auth/login", "sign in", public(), json=credentials_of("owner")),
     Row("POST", "/api/v1/auth/logout", "sign out", public()),

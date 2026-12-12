@@ -88,7 +88,7 @@ flowchart LR
 Network access the installation needs:
 
 - **Inbound:** only `edge` (`DAWAM_PORT`, default 8000).
-- **Outbound from `app` and `worker`:** the LLM providers and source databases you
+- **Outbound from `app` and `worker`:** `api.github.com`, so signed-in users see when a newer DAWAM is out (the server asks when someone opens DAWAM and at most every 6 hours; without internet it shows nothing), the LLM providers and source databases you
   configure, the SMTP server (`app` only), plus the S3 endpoint if you use one, and the
   web search provider and fetched pages if an admin turns on the assistant's web access
   (off by default, [ADR 0008](../docs/adr/0008-assistant-outbound-web-access.md)). When web

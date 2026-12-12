@@ -1,0 +1,28 @@
+name: Version
+
+# The PR title's prefix decides the version change (.claude/rules/versioning.md). Its own
+# workflow, so fixing a title (`edited`) re-runs only this check, not the backend suite. The
+# scripts' own tests run in the backend job of ci.yml (backend/tests/versioning).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Version matches the PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # origin/main, for main's version
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python scripts/check_version.py
