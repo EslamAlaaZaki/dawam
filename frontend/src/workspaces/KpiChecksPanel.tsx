@@ -75,6 +75,12 @@ const CHECKS: Check[] = [
     hint: "Map the linked columns, so the KPI can be computed. Runs only on KPIs that link a measure.",
   },
   {
+    code: "kpi_sql_types",
+    category: "Consistency",
+    title: "Every KPI's Formula SQL compares columns with values of their type",
+    hint: "Compare each column with a value of its own type: a boolean with true or false, a number with a number, a date with a date. Otherwise the KPI fails or gives wrong numbers on the target platform.",
+  },
+  {
     code: "kpi_has_description",
     category: "Documentation",
     title: "Every KPI has a description",
@@ -114,13 +120,25 @@ const cardClasses =
 const labelClasses =
   "flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4 [&_svg]:text-subtle-foreground";
 
+/** A check message with its `quoted` names in the mono font. */
+const withCode = (message: string) =>
+  message.split("`").map((part, i) =>
+    i % 2 === 1 ? (
+      <code key={i} className={cn(monoClasses, "text-foreground")}>
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+
 /** The `table.column` names a "Needs mapping" message waits on. */
 const unmappedOf = (message: string) =>
   /^Needs mapping: (.*) aren't mapped yet$/.exec(message)?.[1] ?? null;
 
 /**
  * The KPI Checks page, the fourth area of the Checks score: its Checks score, how far the
- * model covers the KPIs (overall and by Source System) and the four rule-based checks. A
+ * model covers the KPIs (overall and by Source System) and the five rule-based checks. A
  * failing check lists the KPIs at fault; each name opens its side panel. Run checks scores
  * again (owners and editors).
  */
@@ -496,6 +514,17 @@ export function KpiChecksPanel({
                                 onOpenSuggestions={onOpenSuggestions}
                               />
                             )}
+                            {check.code === "kpi_sql_types" && canEdit && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                title="Opens the KPI's side panel"
+                                onClick={() => onOpenKpi(item.object_id)}
+                              >
+                                <Pencil aria-hidden />
+                                Edit KPI
+                              </Button>
+                            )}
                             {check.code === "kpi_computable" && canEdit && (
                               <Button
                                 type="button"
@@ -517,7 +546,9 @@ export function KpiChecksPanel({
                             )}
                           </span>
                           <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
-                            {unmapped ? (
+                            {check.code === "kpi_sql_types" ? (
+                              withCode(item.message)
+                            ) : unmapped ? (
                               <>
                                 Needs mapping:{" "}
                                 <span className={monoClasses}>{unmapped}</span>{" "}

@@ -70,6 +70,7 @@ def kpis_for_score(db: Session, workspace_id: uuid.UUID) -> list[DesignKpi]:
                 tuple(state.unmapped) if state else (),
                 reason or "not_in_sources" if marked else None,
                 owner,
+                formula_sql,
             )
         )
     return designs

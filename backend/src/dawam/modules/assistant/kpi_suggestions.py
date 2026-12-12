@@ -63,18 +63,20 @@ ACTIVE = ("queued", "running", "paused")
 STOP_POLL_SECONDS = 1.0
 
 LOOKUPS = frozenset(
-    {"search_workspace", "get_object", "get_profile", "get_relationships", "search_documents"}
-)
-DW_LOOKUPS = frozenset(
     {
-        "workspace_overview",
         "search_workspace",
         "get_object",
         "get_profile",
         "get_relationships",
         "search_documents",
+        "list_kpis",
+        "find_columns",
+        "get_kpi_coverage",
+        "web_search",
+        "web_fetch",
     }
 )
+DW_LOOKUPS = LOOKUPS | {"workspace_overview"}
 """At Data Warehouse scope: a summary of each Source System and its column profiles, for any
 system (the model names it)."""
 SUGGEST = "suggest_kpis"
@@ -93,6 +95,10 @@ only, and suggest_kpis documents KPIs under it.
 tables you need in one get_profile call, then call \
 suggest_kpis once with your suggestions, each with a short rationale and every column its \
 formula reads. Suggest a KPI only when those columns exist and hold data.
+- Check list_kpis (also its rejected and suggested KPIs) and get_kpi_coverage so you do not \
+suggest a near-duplicate of an existing or rejected KPI. find_columns finds the columns a \
+formula needs by name or type. web_search and web_fetch, when offered, give industry KPI \
+standards and definitions.
 - If some are dropped, send corrected versions of those only (at most twice), or leave \
 them out.
 - If nothing new fits, do not call suggest_kpis: say so. That is a normal outcome.
@@ -108,9 +114,14 @@ or the DW model. suggest_kpis documents them under the Data Warehouse.
 - Read a summary of each Source System named in the task (search_workspace with a system_id, and \
 get_object for a table's description and classification; not every column) and the \
 relationships within and between them (get_relationships; shared keys such as a customer id).
+- When you need a Core or Mart table's column types or where a column comes from before \
+writing formula_sql, read it with get_object (several ids in one call).
 - Read the profiles of all the tables you need in one get_profile call per system, and \
 compare a column only with values its profile shows, spelled and cased as there: \
 never guess a value.
+- Check list_kpis and get_kpi_coverage so you do not suggest a near-duplicate of an existing \
+or rejected KPI; find_columns finds columns by name or type; web_search and web_fetch, when \
+offered, give industry KPI standards.
 - Then call suggest_kpis once with your suggestions, each with a short rationale and every \
 column its formula reads (and formula_sql when the task shows a DW model). Suggest a KPI only \
 when those columns exist and hold data.
@@ -189,8 +200,9 @@ class ScopedKpiTools:
             pinned = arguments
         if name == "search_workspace" and self._system_id is not None:
             pinned = {**pinned, "kinds": ["source"]}  # this system's objects, nothing else
-        if name == "get_object":  # source objects only, whatever kind the id is
-            pinned = {**pinned, "sources_only": True}
+        if name == "get_object":  # a KPI is never read; one system's job reads source objects only
+            scope = {"sources_only": True} if self._system_id is not None else {"no_kpis": True}
+            pinned = {**pinned, **scope}
         outcome = self._tools.execute(name, pinned)  # as the member, authorised again
         if name == SUGGEST and outcome.status == "ok" and arguments.get("suggestions"):
             result = json.loads(outcome.content)
@@ -209,8 +221,8 @@ class ScopedKpiTools:
 
 def _unscoped(spec: ToolSpec, *, keep_system: bool = False) -> ToolSpec:
     """The spec without ``system_id`` (the job sets it; ``keep_system``: the model chooses it,
-    at Data Warehouse scope); ``get_object`` reads source objects only, and ``suggest_kpis``
-    must be sent suggestions."""
+    at Data Warehouse scope); ``get_object`` reads source objects only (a Source System's
+    job), and ``suggest_kpis`` must be sent suggestions."""
     parameters = json.loads(json.dumps(spec.parameters))
     required = list(parameters.get("required", []))
     if not keep_system:
@@ -366,7 +378,9 @@ class KpiSuggestionJobs:
             )
         except ApiError as exc:
             raise RuntimeError(exc.message) from exc
-        bound = self._tools.bind(user, workspace_id, self._ai.policy(workspace_id), job=True)
+        bound = self._tools.bind(
+            user, workspace_id, self._ai.policy(workspace_id), job=True, web=True
+        )
         tools = ScopedKpiTools(bound, system_id)
         finished = Finished("completed", "", [], 0, 0)
         calls = 0

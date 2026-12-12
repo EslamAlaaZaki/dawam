@@ -161,6 +161,9 @@ class ToolContext:
     web_searches: Iterator[int] = field(default_factory=itertools.count)
     """Numbers this run's ``web_search`` calls (``next`` is atomic, and reads run in
     parallel): past ``MAX_WEB_SEARCHES`` a call is refused before reaching the provider."""
+    web_in_job: bool = False
+    """Set for a job that reaches the web (``bind(web=True)``); the Workspace's web setting
+    still decides whether the tools exist."""
     plan: list[dict[str, Any]] = field(default_factory=list)
     """A job's plan (a todo list): ``{"id", "text", "status"}`` per step, shown in the job's
     UI and kept in its checkpoint."""
@@ -190,6 +193,8 @@ class Tool:
     """Not offered to a job (a job does not start jobs)."""
     job_only: bool = False
     """Offered to a job only (a chat just answers)."""
+    job_opt_in: bool = False
+    """Offered in a chat, and to a job only when the job binds with ``web=True``."""
     compact: bool = False
     """Drop the schema's generated titles: the tool's schema is large and sent on every call."""
     offered: Callable[[ToolContext], bool] | None = None
@@ -382,6 +387,8 @@ class _GetObject(BaseModel):
     column_fields: list[str] | None = _fields_arg("Of each column of a table.")
     sources_only: SkipJsonSchema[bool] = False
     """Set by a KPI suggestion job, never by the model: only source objects are read."""
+    no_kpis: SkipJsonSchema[bool] = False
+    """Set by the cross-system KPI job, never by the model: a KPI is not read."""
 
 
 class _GetSchema(BaseModel):
@@ -579,6 +586,9 @@ class _GetKpiCoverage(BaseModel):
         ]
         | None
     ) = Field(default=None, description="Only the KPIs in this state.")
+    system_id: uuid.UUID | None = Field(
+        default=None, description="Only this Source System's KPIs (not the cross-system ones)."
+    )
 
 
 class _ExplainCheck(BaseModel):
@@ -1246,6 +1256,8 @@ class _ObjectReader:
         if found is None:
             raise _not_found(_KIND_NAMES.get(kind or "", "Object"))
         actual = found["object"]
+        if self._args.no_kpis and actual == "kpi":
+            raise ApiError(422, "out_of_scope", KPIS_IN_TASK)
         if self._args.sources_only and not actual.startswith("source_"):
             message = KPIS_IN_TASK if actual == "kpi" else "Only source objects are read here."
             raise ApiError(422, "out_of_scope", message)
@@ -2512,6 +2524,8 @@ def _get_kpi_coverage(ctx: ToolContext, args: _GetKpiCoverage) -> Any:
     reason it was marked (when it was) and the count of KPIs in each state."""
     kpis = ctx.services.kpis
     items = kpis.coverage(ctx.user, ctx.workspace_id)
+    if args.system_id is not None:
+        items = [i for i in items if i.source_system_id == args.system_id]
     found: dict[uuid.UUID, Any] = {}
     cursor: str | None = None
     while True:  # every page, so no KPI past the first loses its name
@@ -4369,7 +4383,7 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.ASK_ASSISTANT,
         _web_search,
-        chat_only=True,
+        job_opt_in=True,
         offered=_web_search_offered,
     ),
     Tool(
@@ -4380,7 +4394,7 @@ TOOLS: tuple[Tool, ...] = (
         "read",
         Action.ASK_ASSISTANT,
         _web_fetch,
-        chat_only=True,
+        job_opt_in=True,
         offered=_web_fetch_offered,
     ),
     Tool(
@@ -4549,9 +4563,11 @@ class ToolRegistry:
         *,
         job: bool = False,
         effort: str | None = None,
+        web: bool = False,
     ) -> BoundTools:
         """The tools of one run. ``job``: a background job's tools (no ``start_job``; the
-        job-only tools such as ``ask_member``)."""
+        job-only tools such as ``ask_member``). ``web``: a job that may use the web tools
+        (a chat always may)."""
         ctx = ToolContext(
             user,
             workspace_id,
@@ -4561,6 +4577,7 @@ class ToolRegistry:
             effort,
             QueryBudget(self._source_query_seconds),
             job,
+            web_in_job=web,
         )
         return BoundTools(self, ctx, policy)
 
@@ -4624,6 +4641,8 @@ class BoundTools:
     def _offered(self, tool: Tool) -> bool:
         in_job = self._ctx.in_job
         if (tool.chat_only and in_job) or (tool.job_only and not in_job):
+            return False
+        if tool.job_opt_in and in_job and not self._ctx.web_in_job:
             return False
         return tool.offered is None or tool.offered(self._ctx)
 

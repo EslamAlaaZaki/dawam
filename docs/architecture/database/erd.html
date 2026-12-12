@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "d5a9c3e7f182"
+  "e7b2c4d8f915"
  ],
  "modules": [
   {
@@ -581,7 +581,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "findings",
      "app_default": null,
-     "description": "``{title, detail, category, severity, area, table_id, suggestion}`` each, high severity\nfirst; ``category`` is a short label the AI chose.",
+     "description": "``{title, detail, category, topic, severity, area, table_id, suggestion}`` each, high\nseverity first; ``category`` is one of the fixed categories, ``topic`` the AI's own label.",
      "pk": false,
      "fk": []
     },
@@ -694,6 +694,21 @@ a.tlink:hover { text-decoration: underline; }
      "description": "The ``ai_review`` job that made it (its id only: the job row may since be gone).",
      "pk": false,
      "fk": []
+    },
+    {
+     "name": "scoring_version",
+     "type": "integer",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "scoring_version",
+     "app_default": null,
+     "description": "The version of the rule that computed ``area_scores`` from the findings; null for an\nolder review whose scores the AI chose.",
+     "pk": false,
+     "fk": []
     }
    ],
    "primary_key": [
@@ -781,7 +796,7 @@ a.tlink:hover { text-decoration: underline; }
    "module": "warehouse",
    "orm_class": "AiEvaluationRecord",
    "source": "backend/src/dawam/modules/warehouse/tables.py",
-   "description": "One AI review of the whole Data Warehouse (spec §6.11 ``AiEvaluation``): the AI's score\nand one-line reason per area, and its findings. Advice only: it never touches the Checks\nscore."
+   "description": "One AI review of the whole Data Warehouse (spec §6.11 ``AiEvaluation``): its findings,\nand the score and one-line reason per area that code computed from them. Advice only: it\nnever touches the Checks score."
   },
   {
    "name": "assistant_conversations",

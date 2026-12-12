@@ -157,6 +157,8 @@ class DesignKpi:
     """``needs_redesign`` or ``not_in_sources``, with ``not_computable``."""
     owner: str = ""
     """The person or team accountable for the KPI."""
+    formula_sql: str | None = None
+    """The KPI's Formula SQL, as written (``None``: it has none)."""
 
 
 @dataclass(frozen=True)

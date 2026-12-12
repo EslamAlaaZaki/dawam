@@ -26,6 +26,7 @@ from tests.assistant.test_chat import tool
 from tests.assistant.test_source_tools import level
 from tests.authz.matrix import _OneTableSource, snapshot_id, system_id
 from tests.kpis.test_kpi_links import column, dw, table
+from tests.kpis.test_kpis import created
 from tests.roles import RoleClients
 from tests.sources.test_schema_browser import schema
 
@@ -275,6 +276,26 @@ def test_a_profile_call_reads_the_named_systems_profile(roles, model, fake_llm: 
 
     seen = fake_llm.calls[1].messages[-1].content or ""
     assert accounts["id"] in seen and "is_protected" in seen
+
+
+def test_get_object_reads_core_and_mart_tables_but_never_a_kpi(roles, model, fake_llm: FakeAdapter):
+    dw_model(roles)
+    core = table(roles, "dim_branch", "core")
+    column(roles, core["id"], "branch_rate")
+    kpi = created(roles, name="Revenue")
+    fake_llm.script(
+        Reply(tool_calls=(tool("get_object", id=core["id"]), tool("get_object", id=kpi["id"]))),
+        Reply(text="Nothing new."),
+    )
+
+    run(roles)
+
+    results = " ".join(m.content or "" for m in fake_llm.calls[1].messages[-2:])
+    assert "dim_branch" in results and "branch_rate" in results
+    assert "decimal" in results and "mapping_type" in results and '"mapping"' in results
+    assert "Only source objects are read here." not in results
+    assert "The KPIs of this scope are listed in the task." in results
+    assert "Revenue" not in results
 
 
 def test_without_a_dw_model_suggestions_are_words_only(roles, model, fake_llm: FakeAdapter):

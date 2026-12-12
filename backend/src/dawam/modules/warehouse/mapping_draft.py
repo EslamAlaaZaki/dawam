@@ -22,6 +22,7 @@ import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import sqlalchemy as sa
@@ -32,7 +33,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 
 from .lineage_sql import ParsedExpression
-from .mapping_service import SOURCE_LAYER, MappingService, is_system_column
+from .mapping_service import SOURCE_LAYER, MappingService, aggregate_errors, is_system_column
 from .model_service import MODEL_LAYERS
 from .skipped_actions import SkippedAction
 from .tables import (
@@ -645,6 +646,20 @@ class MappingDraftService:
                     "lookup": derived.lookup,
                 }
             )
+        # The check validation makes of an aggregate table's branch: plain outputs the GROUP BY
+        # covers. Run on the draft, so the model fixes it now, not the member after accepting.
+        grouped = aggregate_errors(
+            table.is_aggregate,
+            warehouse.target_platform,
+            SimpleNamespace(**{**values, "name": branch.name}),
+            [
+                (c["column_id"], c["column_name"], c["mapping_type"], c["sql_expression"])
+                for c in out
+            ],
+        )
+        if grouped:
+            problems.extend(f"{where}: {e['message']}" for e in grouped)
+            return None
         mapped = set(done)
         if existing is not None:  # what the branch already maps counts as mapped
             mapped |= set(

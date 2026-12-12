@@ -16,7 +16,7 @@ Every method authorizes through the workspaces policy first. Mappings are audite
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -170,6 +170,42 @@ class LineageEdgeView:
     to_type: str
     to_id: uuid.UUID
     to_label: str
+
+
+def aggregate_errors(
+    is_aggregate: bool,
+    platform: str,
+    branch: Any,
+    outputs: Sequence[tuple[Any, str, str, str]],
+) -> list[dict[str, Any]]:
+    """For an aggregate table, each plain output the branch's GROUP BY does not cover.
+    ``branch`` has the branch's fields (a record, or a draft's values) and ``outputs`` are
+    ``(column_id, column_name, mapping_type, sql_expression)``: what validation and a draft
+    check alike."""
+    if not is_aggregate:
+        return []
+    try:
+        parts: BranchParts = parse_branch(
+            branch.driving_input,
+            branch.joins,
+            branch.filters,
+            branch.group_by,
+            branch.having,
+            platform,
+        )
+    except Unparsable:
+        return []
+    return [
+        {
+            "code": "not_in_group_by",
+            "column_id": column_id,
+            "column_name": name,
+            "message": f"{name} is not aggregated and is not in the GROUP BY of "
+            f"branch {branch.name}.",
+        }
+        for column_id, name, mapping_type, sql in outputs
+        if mapping_type in ("direct", "derived") and not is_group_safe(sql, parts, platform)
+    ]
 
 
 def _invalid(field: str, message: str) -> ApiError:
@@ -1363,32 +1399,12 @@ class MappingService:
         branch: MappingBranchRecord,
         views: list[ColumnMappingView],
     ) -> list[dict[str, Any]]:
-        """For an aggregate table, each plain output the branch's GROUP BY does not cover."""
-        if not table.is_aggregate:
-            return []
-        try:
-            parts: BranchParts = parse_branch(
-                branch.driving_input,
-                branch.joins,
-                branch.filters,
-                branch.group_by,
-                branch.having,
-                platform,
-            )
-        except Unparsable:
-            return []
-        return [
-            {
-                "code": "not_in_group_by",
-                "column_id": v.column_id,
-                "column_name": v.column_name,
-                "message": f"{v.column_name} is not aggregated and is not in the GROUP BY of "
-                f"branch {branch.name}.",
-            }
-            for v in views
-            if v.mapping_type in ("direct", "derived")
-            and not is_group_safe(v.sql_expression, parts, platform)
-        ]
+        return aggregate_errors(
+            table.is_aggregate,
+            platform,
+            branch,
+            [(v.column_id, v.column_name, v.mapping_type, v.sql_expression) for v in views],
+        )
 
     @staticmethod
     def _coverage(

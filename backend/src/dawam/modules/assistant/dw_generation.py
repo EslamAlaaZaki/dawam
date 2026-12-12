@@ -82,7 +82,21 @@ MAX_TOOL_CALLS = 80
 STOP_POLL_SECONDS = 1.0
 GENERATE = "generate_dw_schema"
 LOOKUPS = frozenset(
-    {"search_workspace", "get_object", "get_relationships", "search_documents", "list_kpis"}
+    {
+        "search_workspace",
+        "get_object",
+        "get_relationships",
+        "search_documents",
+        "list_kpis",
+        "get_schema",
+        "workspace_overview",
+        "find_columns",
+        "get_profile",
+        "get_checks",
+        "get_ai_review",
+        "web_search",
+        "web_fetch",
+    }
 )
 
 MAX_FIX_ROUNDS = 2
@@ -93,7 +107,11 @@ JOB_PROMPT = """\
 Background job, DW generation:
 - You change one Layer of the Data Warehouse, named in the task.
 - First call generate_dw_schema without `actions` to read the inputs. Look up source tables, \
-relationships or documents with your other tools where that helps.
+relationships or documents with your other tools where that helps. Read the Layers as they \
+are (get_schema) so you extend them instead of duplicating, and the profiles (get_profile: \
+cardinality, nulls, distinct counts) before you choose a grain, keys or SCD type.
+- Before you regenerate a Layer, read the latest AI review (get_ai_review) and the failing \
+Checks of that Layer (get_checks). Treat both as input, not orders: fix what is really wrong.
 - Then call generate_dw_schema once with `actions`: only the changes, never an unchanged \
 object; when nothing needs to change, send an empty list (`actions: []`). Whatever you \
 leave out stays as it is. Name every existing object by its current name \
@@ -865,7 +883,9 @@ class DwGenerationJobs:
             )
         except ApiError as exc:
             raise RuntimeError(exc.message) from exc
-        bound = self._tools.bind(user, workspace_id, self._ai.policy(workspace_id), job=True)
+        bound = self._tools.bind(
+            user, workspace_id, self._ai.policy(workspace_id), job=True, web=True
+        )
         tools = ScopedDwTools(
             bound,
             generation=self._generation,

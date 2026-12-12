@@ -34,7 +34,7 @@ const SYSTEM = id(100);
 
 function failure(
   code: string,
-  severity: "warning" | "info",
+  severity: "error" | "warning" | "info",
   n: number,
   name: string,
   message: string,
@@ -205,7 +205,7 @@ describe("the KPI Checks page", () => {
       ["Core Banking", "1", "0", "0", "0", "0", "1", "2"],
       ["Data Warehouse", "0", "1", "1", "0", "0", "0", "2"],
     ]);
-    expect(screen.getByText("2 of 4 checks fail.")).toBeInTheDocument();
+    expect(screen.getByText("2 of 5 checks fail.")).toBeInTheDocument();
     const links = screen.getByRole("group", {
       name: "Every KPI links to at least one measure",
     });
@@ -218,7 +218,7 @@ describe("the KPI Checks page", () => {
     expect(
       within(links).getAllByRole("button", { name: "Edit links" }),
     ).toHaveLength(2);
-    expect(screen.getByText("2 checks pass")).toBeInTheDocument();
+    expect(screen.getByText("3 checks pass")).toBeInTheDocument();
   });
 
   it("opens a KPI in Edit links and the Mappings of the layer holding the column", async () => {
@@ -244,9 +244,39 @@ describe("the KPI Checks page", () => {
     expect(params().get("table")).toBe(id(60));
   });
 
+  it("lists a Formula SQL type mismatch with Explain and Edit KPI", async () => {
+    const typed = failure(
+      "kpi_sql_types",
+      "error",
+      5,
+      "Fee income (SAR)",
+      "The Formula SQL compares `dim_transaction_type.is_fee` (`boolean`, `NUMBER(1)` on Oracle) with the text `'Y'` in `WHERE t.is_fee = 'Y'`.",
+    );
+    renderApp(backend([typed], EDITOR), checks);
+
+    const row = await screen.findByRole("group", {
+      name: "Every KPI's Formula SQL compares columns with values of their type",
+    });
+    expect(within(row).getByText("Consistency")).toBeInTheDocument();
+    expect(within(row).getByText("1 error")).toBeInTheDocument();
+    expect(row).toHaveTextContent(
+      "The Formula SQL compares dim_transaction_type.is_fee (boolean, NUMBER(1) on Oracle) with the text 'Y' in WHERE t.is_fee = 'Y'.",
+    );
+    expect(
+      within(row).getByText("dim_transaction_type.is_fee").tagName,
+    ).toBe("CODE");
+    expect(
+      within(row).getByRole("button", { name: "Explain" }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Edit KPI" }));
+    expect(params().get("folder")).toBe("dw/kpis");
+    expect(params().get("kpi")).toBe(id(5));
+    expect(params().get("links")).toBeNull();
+  });
+
   it("says all checks pass when nothing fails", async () => {
     renderApp(backend([]), checks);
 
-    expect(await screen.findByText("All 4 checks pass.")).toBeInTheDocument();
+    expect(await screen.findByText("All 5 checks pass.")).toBeInTheDocument();
   });
 });
