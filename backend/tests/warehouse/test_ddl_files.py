@@ -1,16 +1,19 @@
 """The DDL files (spec §6.9, ADR 0016): the pure builder on a timeline of model changes, per
-platform with golden files, the change rules one by one, the run order, and PostgreSQL running
-every version of the files on databases at different starting points."""
+platform with golden files, the change rules one by one, the run order, and PostgreSQL, SQL
+Server and Oracle running every version of the files on databases at different starting
+points (Snowflake and BigQuery are checked as text only)."""
 
 from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
 import psycopg
+import pymssql
 import pytest
 import sqlalchemy as sa
 
@@ -24,6 +27,8 @@ from dawam.modules.warehouse.ddl_files import (
     run_order,
     table_state,
 )
+from tests.sample_source.oracle import oracle_connect
+from tests.sample_source.sqlserver import ADMIN as SQLSERVER_ADMIN
 
 GOLDEN = Path(__file__).parent / "golden"
 SCHEMAS = {"staging": "stg", "core": "core", "mart": "mart"}
@@ -34,7 +39,8 @@ def col(n: int, name: str, kind: str, nullable=False, role="attribute", ref=None
     return DdlColumn(name, {"type": kind, **t}, nullable, role, ref, desc, uuid.UUID(int=n))
 
 
-DIM_ID, FACT_ID, DATE_ID, BRIDGE_ID = (uuid.UUID(int=n) for n in (100, 200, 300, 400))
+DIM_ID, FACT_ID, DATE_ID, BRIDGE_ID, TIME_ID = (uuid.UUID(int=n) for n in (100, 200, 300, 400, 500))
+Version = tuple[list[DdlTable], dict, DateDimension]
 
 
 def customer(**changes) -> DdlTable:
@@ -68,7 +74,7 @@ def sales(*extra: DdlColumn, name="fact_sales", fk=True, indexes=None, **changes
     return dataclasses.replace(table, **changes)
 
 
-def calendar() -> DdlTable:
+def calendar(*extra: DdlColumn) -> DdlTable:
     return DdlTable(
         DATE_ID,
         "core",
@@ -78,7 +84,19 @@ def calendar() -> DdlTable:
             col(30, "date_key", "integer", role="sk"),
             col(31, "full_date", "date"),
             col(32, "is_weekend", "boolean"),
+            *extra,
         ],
+        {"surrogate_key": -1, "defaults": {}},
+    )
+
+
+def clock(*extra: DdlColumn) -> DdlTable:
+    return DdlTable(
+        TIME_ID,
+        "core",
+        "dim_time",
+        "generated",
+        [col(60, "time_key", "integer", role="sk"), col(61, "hour_24", "integer"), *extra],
         {"surrogate_key": -1, "defaults": {}},
     )
 
@@ -128,6 +146,7 @@ def section(text: str, title: str) -> str:
             "Types and nullability",
             "Unknown row",
             "Rows",
+            "Not null",
             "Foreign keys",
             "Indexes",
             "Comments",
@@ -286,6 +305,44 @@ def test_a_rename_chain_is_merged_and_renaming_back_undoes_it():
     assert "RENAME COLUMN a TO" not in renames
 
 
+@pytest.mark.parametrize(
+    "platform,how",
+    [
+        ("oracle", "Data Pump (REMAP_SCHEMA=core:dw_core)"),
+        ("bigquery", "CREATE TABLE dw_core.fact_sales COPY core.fact_sales"),
+    ],
+)
+def test_a_schema_rename_oracle_and_bigquery_cannot_run_says_what_to_do_by_hand(platform, how):
+    dw = Warehouse(platform).save([customer(), sales()])
+    dw.save([customer(), sales()], schemas={**SCHEMAS, "core": "dw_core"})
+    renames = section(dw.text(FACT_ID), "Renames")
+    assert renames.startswith("-- fact_sales was in ")
+    assert "By hand, before running this file" in renames and how in renames
+    assert "Otherwise this file creates an empty dw_core.fact_sales." in renames
+
+
+def test_bigquery_says_how_to_make_a_column_required_by_hand():
+    dw = Warehouse("bigquery").save([customer(), sales(col(12, "note", "string", True))])
+    dw.save([customer(), sales(col(12, "note", "string", False))])
+    nullability = section(dw.text(FACT_ID), "Types and nullability")
+    assert "BigQuery cannot make note required on an existing table, so it" in nullability
+    assert "By hand, once it has no empty values: recreate the table" in nullability
+
+
+def test_each_file_names_the_files_it_needs_first():
+    other = customer(id=uuid.UUID(int=101), name="dim_client")
+    both = sales(col(14, "client_key", "bigint", role="fk", ref=other.id))
+    dw = Warehouse().save([customer(), other, both, calendar()])
+    assert (
+        "-- Run first: core/dim_client.sql, core/dim_customer.sql "
+        "(or run run-all.sql, which runs every file in order)." in dw.text(FACT_ID).split("\n")
+    )
+    assert (
+        "-- Needs no other file first; run-all.sql runs every file in a safe order."
+        in dw.text(DIM_ID).split("\n")[:3]
+    )
+
+
 def test_a_layer_schema_rename_comes_first_in_renames():
     dw = Warehouse().save([customer(), sales()])
     dw.save([customer(), sales()], schemas={**SCHEMAS, "core": "dw_core"})
@@ -350,13 +407,60 @@ def test_changed_unknown_row_values_update_the_row_where_they_differ():
     assert unknown.count("UPDATE") == 1 and "'N/A'" not in unknown
 
 
-def test_a_column_added_to_a_dimension_fills_the_unknown_row_where_empty():
+def test_a_not_null_column_is_added_nullable_filled_then_set_not_null():
     dw = Warehouse().save([customer(), sales()])
     region = col(3, "region", "string", length=10)
     dw.save([customer(columns=[*customer().columns, region]), sales()])
-    unknown = section(dw.text(DIM_ID), "Unknown row")
+    text = dw.text(DIM_ID)
+    assert section(text, "Columns") == (
+        "ALTER TABLE core.dim_customer ADD COLUMN IF NOT EXISTS region VARCHAR(10);"
+    )
+    unknown = section(text, "Unknown row")
     assert "UPDATE core.dim_customer SET region = 'Unknown'" in unknown
     assert "region IS NULL;" in unknown
+    not_null = section(text, "Not null")
+    assert "is_nullable = 'YES'" in not_null
+    assert "ALTER TABLE core.dim_customer ALTER COLUMN region SET NOT NULL;" in not_null
+    assert text.index("-- Unknown row") < text.index("-- Not null") < text.index("-- Comments")
+    # A fresh database: the CREATE has it NOT NULL already, so the three steps do nothing.
+    assert "region VARCHAR(10) NOT NULL" in section(text, "Table")
+
+
+def test_a_nullable_column_gets_no_not_null_step():
+    dw = Warehouse().save([customer(), sales()])
+    dw.save([customer(), sales(col(12, "note", "string", True, length=20))])
+    assert section(dw.text(FACT_ID), "Not null") == ""
+
+
+@pytest.mark.parametrize("platform", TARGET_PLATFORMS)
+def test_a_date_column_added_to_the_date_rows_is_set_not_null_after_them(platform):
+    dw = Warehouse(platform).save([calendar()])
+    dw.save([calendar(col(33, "day_name", "string", length=12))])
+    text = dw.text(DATE_ID)
+    assert "day_name" in section(text, "Rows")
+    expected = "stays nullable" if platform == "bigquery" else "NOT NULL"
+    assert expected in section(text, "Not null")
+    assert "NOT NULL" not in section(text, "Columns")
+
+
+@pytest.mark.parametrize(
+    "platform,drop",
+    [
+        ("postgresql", "DROP CONSTRAINT %I CASCADE"),
+        ("sqlserver", "FROM sys.foreign_keys f"),
+        ("oracle", "DROP PRIMARY KEY CASCADE"),
+        ("snowflake", "DROP PRIMARY KEY CASCADE"),
+    ],
+)
+def test_a_key_change_drops_the_foreign_keys_that_point_to_it_first(platform, drop):
+    dw = Warehouse(platform).save([customer(), sales()])
+    moved = col(5, "alt_key", "bigint", role="sk")
+    dw.save([customer(columns=[*customer().columns[1:], moved]), sales()])
+    fks = section(dw.text(DIM_ID), "Foreign keys")
+    assert drop in fks
+    assert "their tables'\n-- files add them back" in fks
+    # The fact's file adds its key back, now pointing to the new key.
+    assert "(alt_key)" in section(dw.text(FACT_ID), "Foreign keys")
 
 
 def test_descriptions_become_comments_and_a_change_replaces_the_earlier_one():
@@ -474,16 +578,25 @@ def test_run_all_joins_the_files_in_a_safe_order():
     assert dw.text(FACT_ID) in joined
 
 
-# --- PostgreSQL runs every version ------------------------------------------------------
+# --- every version runs on PostgreSQL, SQL Server and Oracle ---------------------------
 
 
-def versions() -> list[tuple[list[DdlTable], dict, DateDimension]]:
-    """A model through every kind of change, version by version."""
+def versions(core: str = "core", renamed: str = "dw_core") -> list[Version]:
+    """A model through every kind of change, version by version. ``renamed`` is the Core
+    schema's name in the last version (Oracle cannot rename a schema, so it keeps ``core``)."""
+    schemas = {**SCHEMAS, "core": core}
     note = col(12, "note", "string", True, length=20)
     v1_customer = customer(
         columns=[*customer().columns, col(3, "segment", "string", True, length=10)],
         unknown_member={"surrogate_key": -1, "defaults": {"name": "N/A"}},
     )
+    # NOT NULL columns added to tables with rows: the unknown row, the dates, the minutes.
+    v2_customer = customer(
+        columns=[*v1_customer.columns, col(4, "region", "string", length=10)],
+        unknown_member=v1_customer.unknown_member,
+    )
+    days = calendar(col(33, "day_name", "string", length=12))
+    minutes = clock(col(62, "am_pm", "string", length=2))
     longer = DateDimension(start_year=2024, end_year=2025)
     friday = DateDimension(start_year=2024, end_year=2025, weekend_days=("friday",))
     bigger = col(11, "qty", "bigint", role="measure")
@@ -505,123 +618,401 @@ def versions() -> list[tuple[list[DdlTable], dict, DateDimension]]:
         ],
     )
     return [
-        ([customer(), sales(), calendar()], SCHEMAS, DATES),
-        ([v1_customer, sales(note), calendar()], SCHEMAS, longer),
+        ([customer(), sales(), calendar(), clock()], schemas, DATES),
+        ([v1_customer, sales(note), calendar(), clock()], schemas, longer),
         (
             [
-                v1_customer,
+                v2_customer,
                 sales(
                     col(12, "remark", "string", True, length=20),
                     name="fact_orders",
                     description="Orders",
                 ),
-                calendar(),
+                days,
+                minutes,
             ],
-            SCHEMAS,
+            schemas,
             longer,
         ),
         (
             [
-                v1_customer,
+                v2_customer,
                 sales(name="fact_orders", fk=False, indexes=[], description="Orders"),
-                calendar(),
+                days,
+                minutes,
             ],
-            SCHEMAS,
+            schemas,
             friday,
         ),
-        ([v1_customer, v4_sales, calendar()], SCHEMAS, friday),
-        ([v1_customer, v5_sales, calendar()], {**SCHEMAS, "core": "dw_core"}, friday),
+        ([v2_customer, v4_sales, days, minutes], schemas, friday),
+        ([v2_customer, v5_sales, days, minutes], {**schemas, "core": renamed}, friday),
     ]
 
 
-def scripts() -> list[str]:
-    dw = Warehouse()
-    out = []
-    for tables, schemas, dates in versions():
-        out.append(dw.save(tables, schemas, dates).run_all())
-    return out
+def key_versions(core: str = "core") -> list[Version]:
+    """A dimension's primary key moving to another column while a fact's foreign key points
+    to it."""
+
+    def keyed(alt: bool) -> DdlTable:
+        return customer(
+            columns=[
+                col(1, "customer_key", "bigint", role="attribute" if alt else "sk"),
+                col(5, "alt_key", "bigint", role="sk" if alt else "attribute"),
+                col(2, "name", "string", length=20),
+            ],
+            unknown_member=None,
+        )
+
+    schemas = {**SCHEMAS, "core": core}
+    return [([keyed(False), sales()], schemas, DATES), ([keyed(True), sales()], schemas, DATES)]
 
 
-SNAPSHOT = [
-    """SELECT table_schema, table_name, column_name, data_type, character_maximum_length,
-              numeric_precision, is_nullable
-       FROM information_schema.columns WHERE table_schema IN ('core', 'dw_core')""",
-    """SELECT conrelid::regclass::text, CASE WHEN contype = 'p' THEN '' ELSE conname END,
-              pg_get_constraintdef(oid)
-       FROM pg_constraint WHERE connamespace::regnamespace::text IN ('core', 'dw_core')""",
-    """SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid)
-       FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
-       WHERE c.relnamespace::regnamespace::text IN ('core', 'dw_core') AND NOT i.indisprimary""",
-    """SELECT c.oid::regclass::text, a.attname, col_description(c.oid, a.attnum),
-              obj_description(c.oid, 'pg_class')
-       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
-       WHERE c.relkind = 'r' AND c.relnamespace::regnamespace::text IN ('core', 'dw_core')""",
-]
+def scripts(platform: str, timeline: list[Version]) -> list[str]:
+    dw = Warehouse(platform)
+    return [dw.save(tables, schemas, dates).run_all() for tables, schemas, dates in timeline]
 
 
-def snapshot(conn: psycopg.Connection, model: set | None = None) -> list:
-    """The schema and rows, limited to ``model``'s columns when given: an older database keeps
-    the columns the model deleted (they are never dropped)."""
-    columns, *rest = [sorted(conn.execute(q).fetchall(), key=repr) for q in SNAPSHOT]
-    if model is not None:
-        columns = [c for c in columns if (c[0], c[1], c[2]) in model]
-        rest[2] = [c for c in rest[2] if (*c[0].split("."), c[1]) in model]
-    shot = [columns, *rest]
-    kept: dict[str, list[str]] = {}
-    for schema, table, column, *_ in columns:
-        kept.setdefault(f"{schema}.{table}", []).append(column)
-    for name, names in sorted(kept.items()):
-        row = ", ".join(f"'{n}', t.{n}" for n in sorted(names))
-        rows = conn.execute(
-            f"SELECT count(*), md5(string_agg(json_build_object({row})::text, '|' "
-            f"ORDER BY json_build_object({row})::text)) FROM {name} t"
-        ).fetchone()
-        shot.append((name, rows))
-    return shot
+class Database:
+    """A database the files run on, and its catalog and rows as comparable lists."""
+
+    columns: str
+    """``(schema, table, column, ...)`` of every column."""
+    comments: str
+    """``(schema, table, column or NULL, comment)`` of every comment."""
+    catalog: Sequence[str] = ()
+    """The keys and indexes, with names the database makes up left out."""
+
+    def reset(self) -> None:
+        raise NotImplementedError
+
+    def run(self, script: str) -> None:
+        raise NotImplementedError
+
+    def query(self, sql: str) -> list[tuple]:
+        raise NotImplementedError
+
+    def quote(self, name: str) -> str:
+        return f'"{name}"'
+
+    def rows(self, sql: str) -> list[tuple]:
+        return sorted((tuple(r) for r in self.query(sql)), key=repr)
+
+    def snapshot(self, model: set | None = None) -> list:
+        """The schema and rows, limited to ``model``'s columns when given: an older database
+        keeps the columns the model deleted (they are never dropped)."""
+        columns, comments = self.rows(self.columns), self.rows(self.comments)
+        if model is not None:
+            columns = [c for c in columns if c[:3] in model]
+            comments = [c for c in comments if c[2] is None or c[:3] in model]
+        shot: list = [columns, comments, *(self.rows(q) for q in self.catalog)]
+        kept: dict[tuple, list[str]] = {}
+        for schema, table, column, *_ in columns:
+            kept.setdefault((schema, table), []).append(column)
+        for (schema, table), names in sorted(kept.items()):
+            listed = ", ".join(self.quote(n) for n in sorted(names))
+            table_sql = f"{self.quote(schema)}.{self.quote(table)}"
+            shot.append((schema, table, self.rows(f"SELECT {listed} FROM {table_sql}")))
+        return shot
 
 
-def model_columns(shot: list) -> set:
-    return {(c[0], c[1], c[2]) for c in shot[0]}
+def assert_converges(db: Database, files: list[str]) -> None:
+    """Each version's files, run on an empty database, on the first version and on the one
+    before, end with the schema a fresh install has; running them again changes nothing."""
+    for target, script in enumerate(files):
+        db.reset()
+        db.run(script)
+        expected = db.snapshot()
+        model = {c[:3] for c in expected[0]}
+        starts = {None, 0, target - 1} - {-1}
+        for start in sorted(starts, key=lambda s: -1 if s is None else s):
+            db.reset()
+            if start is not None:
+                db.run(files[start])
+            db.run(script)
+            assert db.snapshot(model) == expected, f"version {start} to {target}"
+            before = db.snapshot()
+            db.run(script)
+            assert db.snapshot() == before, f"rerunning version {target}"
 
 
-def test_postgresql_runs_any_version_on_any_older_database_to_the_same_schema(
-    fresh_database_url: str,
-):
+class Postgres(Database):
+    columns = """SELECT table_schema, table_name, column_name, data_type,
+                        character_maximum_length, numeric_precision, is_nullable
+                 FROM information_schema.columns WHERE table_schema IN ('core', 'dw_core')"""
+    comments = """SELECT n.nspname, c.relname, a.attname, col_description(c.oid, a.attnum)
+                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+                  WHERE c.relkind = 'r' AND n.nspname IN ('core', 'dw_core')
+                    AND col_description(c.oid, a.attnum) IS NOT NULL
+                  UNION ALL
+                  SELECT n.nspname, c.relname, NULL, obj_description(c.oid, 'pg_class')
+                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE c.relkind = 'r' AND n.nspname IN ('core', 'dw_core')
+                    AND obj_description(c.oid, 'pg_class') IS NOT NULL"""
+    catalog = (
+        """SELECT conrelid::regclass::text, CASE WHEN contype = 'p' THEN '' ELSE conname END,
+                  pg_get_constraintdef(oid)
+           FROM pg_constraint WHERE connamespace::regnamespace::text IN ('core', 'dw_core')""",
+        """SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid)
+           FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
+           WHERE c.relnamespace::regnamespace::text IN ('core', 'dw_core')
+             AND NOT i.indisprimary""",
+    )
+
+    def __init__(self, conn: psycopg.Connection) -> None:
+        self.conn = conn
+
+    def reset(self) -> None:
+        self.conn.execute(
+            "DROP SCHEMA IF EXISTS core CASCADE; DROP SCHEMA IF EXISTS dw_core CASCADE"
+        )
+
+    def run(self, script: str) -> None:
+        self.conn.execute(script)  # type: ignore[arg-type]
+
+    def query(self, sql: str) -> list[tuple]:
+        return self.conn.execute(sql).fetchall()  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def postgres_db(fresh_database_url: str):
     url = sa.make_url(fresh_database_url)
-    files = scripts()
+    with psycopg.connect(
+        host=url.host,
+        port=url.port,
+        user=url.username,
+        password=url.password,
+        dbname=url.database,
+        autocommit=True,
+    ) as conn:
+        yield Postgres(conn)
 
-    def connect() -> psycopg.Connection:
-        return psycopg.connect(
-            host=url.host,
-            port=url.port,
-            user=url.username,
-            password=url.password,
-            dbname=url.database,
+
+def test_postgresql_runs_any_version_on_any_older_database_to_the_same_schema(postgres_db):
+    assert_converges(postgres_db, scripts("postgresql", versions()))
+
+
+def test_postgresql_moves_a_primary_key_other_tables_point_to(postgres_db):
+    assert_converges(postgres_db, scripts("postgresql", key_versions()))
+
+
+class SqlServer(Database):
+    _in = "IN ('core', 'dw_core')"
+    columns = f"""SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE,
+                         CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE
+                  FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA {_in}"""
+    comments = f"""SELECT OBJECT_SCHEMA_NAME(major_id), OBJECT_NAME(major_id),
+                          CASE WHEN minor_id = 0 THEN NULL ELSE COL_NAME(major_id, minor_id) END,
+                          CAST(value AS NVARCHAR(4000))
+                   FROM sys.extended_properties
+                   WHERE class = 1 AND name = N'MS_Description'
+                     AND OBJECT_SCHEMA_NAME(major_id) {_in}"""
+    catalog = (
+        f"""SELECT OBJECT_SCHEMA_NAME(k.parent_object_id), OBJECT_NAME(k.parent_object_id),
+                   STRING_AGG(c.name, ',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+            FROM sys.key_constraints k
+            JOIN sys.index_columns ic
+              ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id
+            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE k.type = 'PK' AND OBJECT_SCHEMA_NAME(k.parent_object_id) {_in}
+            GROUP BY k.parent_object_id""",
+        f"""SELECT OBJECT_SCHEMA_NAME(f.parent_object_id), OBJECT_NAME(f.parent_object_id),
+                   f.name, COL_NAME(fc.parent_object_id, fc.parent_column_id),
+                   OBJECT_SCHEMA_NAME(f.referenced_object_id),
+                   OBJECT_NAME(f.referenced_object_id),
+                   COL_NAME(fc.referenced_object_id, fc.referenced_column_id)
+            FROM sys.foreign_keys f
+            JOIN sys.foreign_key_columns fc ON fc.constraint_object_id = f.object_id
+            WHERE OBJECT_SCHEMA_NAME(f.parent_object_id) {_in}""",
+        f"""SELECT OBJECT_SCHEMA_NAME(i.object_id), OBJECT_NAME(i.object_id), i.name,
+                   STRING_AGG(COL_NAME(ic.object_id, ic.column_id), ',')
+                       WITHIN GROUP (ORDER BY ic.key_ordinal)
+            FROM sys.indexes i
+            JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            WHERE i.is_primary_key = 0 AND OBJECT_SCHEMA_NAME(i.object_id) {_in}
+              AND OBJECTPROPERTY(i.object_id, 'IsUserTable') = 1
+            GROUP BY i.object_id, i.name""",
+    )
+
+    def __init__(self, container) -> None:
+        self.host = container.get_container_host_ip()
+        self.port = str(container.get_exposed_port(container.port))
+        self.name = f"ddl_{uuid.uuid4().hex[:8]}"
+        self.conn = None
+
+    def connect(self, database: str):
+        return pymssql.connect(
+            server=self.host,
+            port=self.port,
+            user=SQLSERVER_ADMIN[0],
+            password=SQLSERVER_ADMIN[1],
+            database=database,
+            charset="UTF-8",
             autocommit=True,
         )
 
-    with connect() as conn:
-
-        def reset() -> None:
-            conn.execute(
-                "DROP SCHEMA IF EXISTS core CASCADE; DROP SCHEMA IF EXISTS dw_core CASCADE"
+    def drop(self) -> None:
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+        with self.connect("master") as admin:
+            admin.cursor().execute(
+                f"IF DB_ID('{self.name}') IS NOT NULL BEGIN"
+                f" ALTER DATABASE [{self.name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
+                f" DROP DATABASE [{self.name}] END"
             )
 
-        def run(script: str) -> None:
-            conn.execute(script)  # type: ignore[arg-type]
+    def reset(self) -> None:
+        self.drop()
+        with self.connect("master") as admin:
+            admin.cursor().execute(f"CREATE DATABASE [{self.name}]")
+        self.conn = self.connect(self.name)
 
-        for target, script in enumerate(files):
-            reset()
-            run(script)
-            expected = snapshot(conn)
-            starts = {None, 0, target - 1} - {-1}
-            for start in sorted(starts, key=lambda s: -1 if s is None else s):
-                reset()
-                if start is not None:
-                    run(files[start])
-                run(script)
-                model = model_columns(expected)
-                assert snapshot(conn, model) == expected, f"version {start} to {target}"
-                before = snapshot(conn)
-                run(script)
-                assert snapshot(conn) == before, f"rerunning version {target}"
+    def run(self, script: str) -> None:
+        cursor = self.conn.cursor()  # type: ignore[union-attr]
+        for batch in re.split(r"(?m)^GO$", script):
+            if any(line.strip() and not line.startswith("--") for line in batch.splitlines()):
+                cursor.execute(batch)
+
+    def query(self, sql: str) -> list[tuple]:
+        cursor = self.conn.cursor()  # type: ignore[union-attr]
+        cursor.execute(sql)
+        return cursor.fetchall()
+
+    def quote(self, name: str) -> str:
+        return f"[{name}]"
+
+
+@pytest.fixture
+def sqlserver_db(sqlserver):
+    db = SqlServer(sqlserver)
+    try:
+        yield db
+    finally:
+        db.drop()
+
+
+def test_sql_server_runs_any_version_on_any_older_database_to_the_same_schema(sqlserver_db):
+    assert_converges(sqlserver_db, scripts("sqlserver", versions()))
+
+
+def test_sql_server_moves_a_primary_key_other_tables_point_to(sqlserver_db):
+    assert_converges(sqlserver_db, scripts("sqlserver", key_versions()))
+
+
+ORACLE_CORE = "dawam_ddl"
+"""Oracle's Core schema in these tests: the sample source in the same container has CORE."""
+
+
+class Oracle(Database):
+    _in = f"IN ('{ORACLE_CORE.upper()}')"
+    columns = f"""SELECT owner, table_name, column_name, data_type, char_length,
+                         data_precision, data_scale, nullable
+                  FROM all_tab_columns WHERE owner {_in}"""
+    comments = f"""SELECT owner, table_name, CAST(NULL AS VARCHAR2(128)), comments
+                   FROM all_tab_comments
+                   WHERE owner {_in} AND table_type = 'TABLE' AND comments IS NOT NULL
+                   UNION ALL
+                   SELECT owner, table_name, column_name, comments FROM all_col_comments
+                   WHERE owner {_in} AND comments IS NOT NULL"""
+    catalog = (
+        f"""SELECT c.owner, c.table_name,
+                   LISTAGG(cc.column_name, ',') WITHIN GROUP (ORDER BY cc.position)
+            FROM all_constraints c
+            JOIN all_cons_columns cc
+              ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+            WHERE c.constraint_type = 'P' AND c.owner {_in}
+            GROUP BY c.owner, c.table_name""",
+        f"""SELECT c.owner, c.table_name, c.constraint_name, cc.column_name,
+                   r.owner, r.table_name, rc.column_name
+            FROM all_constraints c
+            JOIN all_cons_columns cc
+              ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+            JOIN all_constraints r
+              ON r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name
+            JOIN all_cons_columns rc
+              ON rc.owner = r.owner AND rc.constraint_name = r.constraint_name
+            WHERE c.constraint_type = 'R' AND c.owner {_in}""",
+        f"""SELECT i.owner, i.table_name, i.index_name,
+                   LISTAGG(ic.column_name, ',') WITHIN GROUP (ORDER BY ic.column_position)
+            FROM all_indexes i
+            JOIN all_ind_columns ic
+              ON ic.index_owner = i.owner AND ic.index_name = i.index_name
+            WHERE i.owner {_in} AND NOT EXISTS (
+                SELECT 1 FROM all_constraints c
+                WHERE c.owner = i.owner AND c.index_name = i.index_name
+                  AND c.constraint_type = 'P')
+            GROUP BY i.owner, i.table_name, i.index_name""",
+    )
+
+    def __init__(self, conn) -> None:
+        self.conn = conn
+
+    def reset(self) -> None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT COUNT(*) FROM all_users WHERE username = :name", name=ORACLE_CORE.upper()
+        )
+        if cursor.fetchone()[0]:
+            cursor.execute(f"DROP USER {ORACLE_CORE} CASCADE")
+        cursor.execute(f"CREATE USER {ORACLE_CORE} NO AUTHENTICATION QUOTA UNLIMITED ON users")
+
+    def run(self, script: str) -> None:
+        cursor = self.conn.cursor()
+        for statement in oracle_statements(script):
+            cursor.execute(statement)
+
+    def query(self, sql: str) -> list[tuple]:
+        cursor = self.conn.cursor()
+        cursor.execute(sql)
+        return cursor.fetchall()
+
+
+def oracle_statements(script: str) -> list[str]:
+    """The script's statements as SQL*Plus reads them: a PL/SQL block runs to its ``/`` line,
+    any other statement to the ``;`` that ends a line."""
+    out: list[str] = []
+    current: list[str] = []
+    block = False
+    for line in script.replace("\r\n", "\n").split("\n"):
+        if not current and (not line.strip() or line.startswith("--")):
+            continue
+        if not current:
+            block = line.split(" ")[0] in ("DECLARE", "BEGIN")
+        if block and line == "/":
+            out.append("\n".join(current))
+            current = []
+            continue
+        current.append(line)
+        if not block and line.rstrip().endswith(";"):
+            out.append("\n".join(current).rstrip().rstrip(";"))
+            current = []
+    assert not current, "a statement without its end"
+    return out
+
+
+@pytest.fixture
+def oracle_db(oracle):
+    with oracle_connect(oracle) as conn:
+        conn.autocommit = True
+        db = Oracle(conn)
+        try:
+            yield db
+        finally:
+            conn.cursor().execute(
+                f"BEGIN EXECUTE IMMEDIATE 'DROP USER {ORACLE_CORE} CASCADE'; "
+                "EXCEPTION WHEN OTHERS THEN NULL; END;"
+            )
+
+
+@pytest.mark.oracle
+def test_oracle_runs_any_version_on_any_older_database_to_the_same_schema(oracle_db):
+    # Oracle cannot rename a schema (the file says what to do by hand), so the Core schema
+    # keeps its name.
+    timeline = versions(ORACLE_CORE, ORACLE_CORE)
+    assert_converges(oracle_db, scripts("oracle", timeline))
+
+
+@pytest.mark.oracle
+def test_oracle_moves_a_primary_key_other_tables_point_to(oracle_db):
+    assert_converges(oracle_db, scripts("oracle", key_versions(ORACLE_CORE)))

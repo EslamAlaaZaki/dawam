@@ -55,7 +55,10 @@ from tests.helpers import csrf_token, sign_in
 from tests.no_real_model import _no_real_model_calls  # noqa: F401  (autouse guard)
 from tests.roles import RoleClients
 from tests.sample_source import sample_source  # noqa: F401  (fixture for every test)
-from tests.sample_source.oracle import oracle_source  # noqa: F401  (fixture for `oracle` tests)
+from tests.sample_source.oracle import (  # noqa: F401  (fixtures for `oracle` tests)
+    oracle,
+    oracle_source,
+)
 from tests.sample_source.sqlserver import (  # noqa: F401  (fixtures; the container starts on use)
     sample_source_sqlserver,
     sqlserver,

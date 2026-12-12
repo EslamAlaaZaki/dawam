@@ -1,6 +1,7 @@
 -- ===== create =====
 -- core.fact_sales · DAWAM DDL for Oracle
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 -- Oracle: schema core is a user; create it first (CREATE USER core ...).
@@ -47,6 +48,7 @@ END;
 -- ===== add a nullable column =====
 -- core.fact_sales · DAWAM DDL for Oracle
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 -- Oracle: schema core is a user; create it first (CREATE USER core ...).
@@ -106,6 +108,7 @@ END;
 -- ===== rename it =====
 -- core.fact_sales · DAWAM DDL for Oracle
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Renames
 DECLARE
@@ -178,6 +181,7 @@ END;
 -- ===== remove it =====
 -- core.fact_sales · DAWAM DDL for Oracle
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 -- Oracle: schema core is a user; create it first (CREATE USER core ...).
@@ -224,6 +228,7 @@ END;
 -- ===== re-add the name with another type =====
 -- core.fact_sales · DAWAM DDL for Oracle
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 -- Oracle: schema core is a user; create it first (CREATE USER core ...).
@@ -306,6 +311,7 @@ END;
 -- ===== widen it =====
 -- core.fact_sales · DAWAM DDL for Oracle
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 -- Oracle: schema core is a user; create it first (CREATE USER core ...).

@@ -1,6 +1,7 @@
 -- ===== create =====
 -- core.fact_sales · DAWAM DDL for BigQuery
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -17,6 +18,7 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT IF NOT EXISTS fk_fact_sales_customer_
 -- ===== add a nullable column =====
 -- core.fact_sales · DAWAM DDL for BigQuery
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -37,6 +39,7 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT IF NOT EXISTS fk_fact_sales_customer_
 -- ===== rename it =====
 -- core.fact_sales · DAWAM DDL for BigQuery
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Renames
 IF EXISTS (SELECT 1 FROM core.INFORMATION_SCHEMA.COLUMNS WHERE table_name = 'fact_sales' AND column_name = 'note')
@@ -63,6 +66,7 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT IF NOT EXISTS fk_fact_sales_customer_
 -- ===== remove it =====
 -- core.fact_sales · DAWAM DDL for BigQuery
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -79,6 +83,7 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT IF NOT EXISTS fk_fact_sales_customer_
 -- ===== re-add the name with another type =====
 -- core.fact_sales · DAWAM DDL for BigQuery
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -108,6 +113,7 @@ ALTER TABLE core.fact_sales ADD CONSTRAINT IF NOT EXISTS fk_fact_sales_customer_
 -- ===== widen it =====
 -- core.fact_sales · DAWAM DDL for BigQuery
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;

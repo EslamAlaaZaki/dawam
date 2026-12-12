@@ -145,6 +145,18 @@ describe("the DDL page", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a file's full name on hover", async () => {
+    renderApp(backend("viewer"), PATH);
+
+    const nav = await screen.findByRole("navigation", {
+      name: "Files, in run order",
+    });
+    fireEvent.focus(within(nav).getByRole("button", { name: /dim_customer/ }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "core/dim_customer.sql",
+    );
+  });
+
   it("opens on the first table file and shows another file's text when picked", async () => {
     renderApp(backend("viewer"), PATH);
 

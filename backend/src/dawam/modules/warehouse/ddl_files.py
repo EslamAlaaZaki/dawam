@@ -54,6 +54,7 @@ SECTIONS = (
     "Types and nullability",
     "Unknown row",
     "Rows",
+    "Not null",
     "Foreign keys",
     "Indexes",
     "Comments",
@@ -128,6 +129,7 @@ def table_state(
                 {
                     "column": str(column.id),
                     "target": str(target.id),
+                    "layer": target.layer,
                     "schema": schemas[target.layer],
                     "table": target.name,
                     "key": key.name,
@@ -280,10 +282,9 @@ def advance(lines: Sequence[Line], old: State, new: State) -> tuple[list[Line], 
             out.append(_line("add_column", column=column_id))
             if column["name"].lower() in {n.lower() for n in dropped}:
                 # An older database may still hold a deleted column of this name.
-                out += [
-                    _line("set_type", column=column_id),
-                    _line("set_nullable", column=column_id),
-                ]
+                out.append(_line("set_type", column=column_id))
+                if column["nullable"]:
+                    out.append(_line("set_nullable", column=column_id))
             if column["description"]:
                 out.append(_line("comment", column=column_id))
             continue
@@ -728,13 +729,26 @@ def _rename_schema(sql: _Sql, line: Line) -> list[str]:
                     )
                 )
         else:
-            term = platform_profile(sql.p).schema_term
-            out.append(
-                f"-- {sql.state['name']} was in {term} {old}, now {new}: "
-                f"{platform_profile(sql.p).label} cannot rename a {term}, "
-                f"so move the table by hand."
-            )
+            out.append(_schema_by_hand(sql, old, new))
     return out
+
+
+def _schema_by_hand(sql: _Sql, old: str, new: str) -> str:
+    """Oracle and BigQuery cannot rename a schema: what the DBA does by hand."""
+    name = sql.state["name"]
+    term = platform_profile(sql.p).schema_term
+    how = (
+        f"export it and import it with Data Pump (REMAP_SCHEMA={old}:{new})"
+        if sql.p == "oracle"
+        else f"CREATE SCHEMA IF NOT EXISTS {sql.id(new)}; "
+        f"CREATE TABLE {sql.table(new, name)} COPY {sql.table(old, name)}; "
+        f"then DROP TABLE {sql.table(old, name)}"
+    )
+    return (
+        f"-- {name} was in {term} {old}, now {new}: {platform_profile(sql.p).label} cannot "
+        f"rename a {term}.\n-- By hand, before running this file, move the table: {how}.\n"
+        f"-- Otherwise this file creates an empty {new}.{name}."
+    )
 
 
 def _rename_table(sql: _Sql, line: Line) -> list[str]:
@@ -772,9 +786,10 @@ def _rename_column(sql: _Sql, line: Line) -> list[str]:
 
 
 def _add_column(sql: _Sql, line: Line) -> list[str]:
+    # Added nullable: a table with rows gets its values first (the unknown row, the date and
+    # time rows), then the Not null step sets NOT NULL.
     column = sql.columns[line["column"]]
-    null = "" if column["nullable"] or sql.p == "bigquery" else " NOT NULL"
-    spec = f"{sql.id(column['name'])} {sql.type(column['id'])}{null}"
+    spec = f"{sql.id(column['name'])} {sql.type(column['id'])}"
     if sql.p in ("postgresql", "snowflake", "bigquery"):
         return [f"ALTER TABLE {sql.table()} ADD COLUMN IF NOT EXISTS {spec};"]
     if sql.p == "sqlserver":
@@ -813,7 +828,13 @@ def _set_nullable(sql: _Sql, line: Line) -> list[str]:
     column = sql.columns[line["column"]]
     name, nullable = sql.col(column["id"]), column["nullable"]
     if sql.p == "bigquery" and not nullable:
-        return [f"-- BigQuery cannot make {column['name']} required on an existing table."]
+        target = sql.table()
+        return [
+            f"-- BigQuery cannot make {column['name']} required on an existing table, so it "
+            "stays nullable.\n-- By hand, once it has no empty values: recreate the table with "
+            f"{column['name']} NOT NULL and copy the rows in\n"
+            f"-- (CREATE TABLE ... AS SELECT * FROM {target}, then swap the names)."
+        ]
     if sql.p == "sqlserver":
         check = f" AND is_nullable = {0 if nullable else 1}"
         null = "NULL" if nullable else "NOT NULL"
@@ -830,6 +851,14 @@ def _set_nullable(sql: _Sql, line: Line) -> list[str]:
         action = "DROP NOT NULL" if nullable else "SET NOT NULL"
         statement = f"ALTER TABLE {sql.table()} ALTER COLUMN {name} {action};"
     return [sql.guard([sql.exists(sql.column_query(column["name"], check))], [statement])]
+
+
+def _not_null(sql: _Sql, line: Line) -> list[str]:
+    """The Not null step of an added column: set NOT NULL where it differs, once the rows
+    have their values."""
+    if sql.columns[line["column"]]["nullable"]:
+        return []
+    return _set_nullable(sql, line)
 
 
 def _key_name(sql: _Sql) -> str:
@@ -974,7 +1003,16 @@ def _update_rows(sql: _Sql, line: Line) -> list[str]:
     return out
 
 
+_DEPENDENTS = (
+    "-- A key change first drops the foreign keys that point to the old key; their tables'\n"
+    "-- files add them back (run-all.sql runs those files after this one)."
+)
+
+
 def _set_pk(sql: _Sql, line: Line) -> list[str]:
+    """Replace the primary key where its columns differ from the model's. Other tables'
+    foreign keys that point to the old key go with it (the database refuses to drop a key
+    they depend on), and their own files add them back."""
     state, p = sql.state, sql.p
     wanted = ",".join(_stored(p, sql.columns[c]["name"]) for c in state["key"])
     cols = ", ".join(sql.col(c) for c in state["key"])
@@ -983,6 +1021,7 @@ def _set_pk(sql: _Sql, line: Line) -> list[str]:
     if p == "postgresql":
         add_line = f"\n    {add};" if add else ""
         return [
+            _DEPENDENTS,
             "DO $$\nDECLARE\n  key_name TEXT;\n  key_columns TEXT;\nBEGIN\n"
             "  SELECT c.conname, string_agg(a.attname, ',' ORDER BY k.ord)\n"
             "  INTO key_name, key_columns\n  FROM pg_constraint c\n"
@@ -993,8 +1032,8 @@ def _set_pk(sql: _Sql, line: Line) -> list[str]:
             f"  IF key_columns IS DISTINCT FROM {quote(p, wanted) if wanted else 'NULL'} THEN\n"
             "    IF key_name IS NOT NULL THEN\n"
             f"      EXECUTE format('ALTER TABLE {sql.table().replace(chr(39), chr(39) * 2)} "
-            "DROP CONSTRAINT %I', key_name);\n"
-            f"    END IF;{add_line}\n  END IF;\nEND $$;"
+            "DROP CONSTRAINT %I CASCADE', key_name);\n"
+            f"    END IF;{add_line}\n  END IF;\nEND $$;",
         ]
     if p == "sqlserver":
         add_line = f"\n    {add};" if add else ""
@@ -1002,8 +1041,19 @@ def _set_pk(sql: _Sql, line: Line) -> list[str]:
             f"N'ALTER TABLE {sql.table().replace(chr(39), chr(39) * 2)} "
             "DROP CONSTRAINT ' + QUOTENAME(@key_name)"
         )
+        dependents = (
+            "SELECT @drop = STRING_AGG(CAST(N'ALTER TABLE ' "
+            "+ QUOTENAME(OBJECT_SCHEMA_NAME(f.parent_object_id)) + N'.' "
+            "+ QUOTENAME(OBJECT_NAME(f.parent_object_id)) "
+            "+ N' DROP CONSTRAINT ' + QUOTENAME(f.name) AS NVARCHAR(MAX)), N'; ')\n"
+            "FROM sys.foreign_keys f\n"
+            "JOIN sys.key_constraints k ON k.parent_object_id = f.referenced_object_id "
+            "AND k.unique_index_id = f.key_index_id\n"
+            f"WHERE k.parent_object_id = OBJECT_ID({sql.obj()}) AND k.type = 'PK'"
+        )
         return [
-            "DECLARE @key_name SYSNAME, @key_columns NVARCHAR(MAX);\n"
+            _DEPENDENTS,
+            "DECLARE @key_name SYSNAME, @key_columns NVARCHAR(MAX), @drop NVARCHAR(MAX);\n"
             "SELECT @key_name = k.name,\n"
             "       @key_columns = STRING_AGG(c.name, N',')\n"
             "           WITHIN GROUP (ORDER BY ic.key_ordinal)\n"
@@ -1014,12 +1064,17 @@ def _set_pk(sql: _Sql, line: Line) -> list[str]:
             f"WHERE k.parent_object_id = OBJECT_ID({sql.obj()}) AND k.type = 'PK'\n"
             "GROUP BY k.name;\n"
             f"IF ISNULL(@key_columns, N'') <> {string_literal(p, wanted)}\nBEGIN\n"
-            f"    IF @key_name IS NOT NULL EXEC({drop});{add_line}\nEND;"
+            "    IF @key_name IS NOT NULL\n    BEGIN\n"
+            f"{_indent([dependents + ';'], 8)}\n"
+            f"        SET @drop = CONCAT(@drop + N'; ', {drop});\n"
+            f"        EXEC(@drop);\n    END;{add_line}\nEND;",
         ]
     if p == "oracle":
         differs = f"cols IS NULL OR cols <> {quote(p, wanted)}" if wanted else "cols IS NOT NULL"
+        drop = f"ALTER TABLE {sql.table()} DROP PRIMARY KEY CASCADE"
         add_line = f"\n    EXECUTE IMMEDIATE {quote(p, add)};" if add else ""
         return [
+            _DEPENDENTS,
             "DECLARE\n  cols VARCHAR2(4000);\nBEGIN\n"
             "  SELECT LISTAGG(cc.column_name, ',') WITHIN GROUP (ORDER BY cc.position) INTO cols\n"
             "  FROM all_constraints c\n"
@@ -1029,20 +1084,21 @@ def _set_pk(sql: _Sql, line: Line) -> list[str]:
             f"AND c.table_name = {sql.lit(state['name'])} AND c.constraint_type = 'P';\n"
             f"  IF {differs} THEN\n"
             "    IF cols IS NOT NULL THEN\n"
-            f"      EXECUTE IMMEDIATE {quote(p, f'ALTER TABLE {sql.table()} DROP PRIMARY KEY')};\n"
-            f"    END IF;{add_line}\n  END IF;\nEND;\n/"
+            f"      EXECUTE IMMEDIATE {quote(p, drop)};\n"
+            f"    END IF;{add_line}\n  END IF;\nEND;\n/",
         ]
     if p == "snowflake":
         add_line = f"\n    {add};" if add else ""
         return [
+            _DEPENDENTS,
             "EXECUTE IMMEDIATE $$\nDECLARE\n  cols VARCHAR;\nBEGIN\n"
             f"  SHOW PRIMARY KEYS IN TABLE {sql.table()};\n"
             '  SELECT LISTAGG("column_name", \',\') WITHIN GROUP (ORDER BY "key_sequence")\n'
             "  INTO :cols FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));\n"
             f"  IF (cols IS DISTINCT FROM {quote(p, wanted) if wanted else 'NULL'}) THEN\n"
             "    IF (cols IS NOT NULL) THEN\n"
-            f"      ALTER TABLE {sql.table()} DROP PRIMARY KEY;\n"
-            f"    END IF;{add_line}\n  END IF;\nEND;\n$$;"
+            f"      ALTER TABLE {sql.table()} DROP PRIMARY KEY CASCADE;\n"
+            f"    END IF;{add_line}\n  END IF;\nEND;\n$$;",
         ]
     schema = sql.id(state["schema"])
     current = (
@@ -1302,6 +1358,8 @@ def render(lines: Sequence[Line], state: State) -> str:
     ordered = sorted(enumerate(lines), key=lambda x: (_OPS[x[1]["op"]][1], x[0]))
     for _, line in ordered:
         by_section[line["section"]] += _RENDER[line["op"]](sql, line)
+        if line["op"] == "add_column":
+            by_section["Not null"] += _not_null(sql, line)
     for link in state["links"]:
         name = sql.columns[link["column"]]["name"]
         by_section["Foreign keys"].append(
@@ -1315,7 +1373,8 @@ def render(lines: Sequence[Line], state: State) -> str:
         }
     header = (
         f"-- {state['schema']}.{state['name']} · DAWAM DDL for {_label(state)}\n"
-        "-- Rerunnable: every statement checks the database first."
+        "-- Rerunnable: every statement checks the database first.\n"
+        f"-- {_needs(state)}"
     )
     body = [
         f"-- {section}\n" + "\n\n".join(statements)
@@ -1323,6 +1382,22 @@ def render(lines: Sequence[Line], state: State) -> str:
         if statements
     ]
     return "\n\n".join([header, *body]) + "\n"
+
+
+def _needs(state: State) -> str:
+    """The header line naming the files to run before this one: the tables its foreign keys
+    point to."""
+    own = path_of(state)
+    needs = sorted(
+        {
+            f"{fk['layer']}/{fk['table']}.sql"
+            for fk in state["foreign_keys"]
+            if f"{fk['layer']}/{fk['table']}.sql" != own
+        }
+    )
+    if not needs:
+        return "Needs no other file first; run-all.sql runs every file in a safe order."
+    return f"Run first: {', '.join(needs)} (or run run-all.sql, which runs every file in order)."
 
 
 def run_order(states: Sequence[State], ids: Sequence[str]) -> list[int]:

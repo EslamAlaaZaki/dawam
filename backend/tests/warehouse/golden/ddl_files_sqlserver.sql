@@ -1,6 +1,7 @@
 -- ===== create =====
 -- core.fact_sales · DAWAM DDL for SQL Server
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'core')
@@ -30,6 +31,7 @@ GO
 -- ===== add a nullable column =====
 -- core.fact_sales · DAWAM DDL for SQL Server
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'core')
@@ -65,6 +67,7 @@ GO
 -- ===== rename it =====
 -- core.fact_sales · DAWAM DDL for SQL Server
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Renames
 IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'core.fact_sales') AND name = N'note')
@@ -108,6 +111,7 @@ GO
 -- ===== remove it =====
 -- core.fact_sales · DAWAM DDL for SQL Server
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'core')
@@ -137,6 +141,7 @@ GO
 -- ===== re-add the name with another type =====
 -- core.fact_sales · DAWAM DDL for SQL Server
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'core')
@@ -185,6 +190,7 @@ GO
 -- ===== widen it =====
 -- core.fact_sales · DAWAM DDL for SQL Server
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'core')

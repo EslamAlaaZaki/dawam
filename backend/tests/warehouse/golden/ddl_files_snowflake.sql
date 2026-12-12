@@ -1,6 +1,7 @@
 -- ===== create =====
 -- core.fact_sales · DAWAM DDL for Snowflake
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -27,6 +28,7 @@ $$;
 -- ===== add a nullable column =====
 -- core.fact_sales · DAWAM DDL for Snowflake
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -57,6 +59,7 @@ $$;
 -- ===== rename it =====
 -- core.fact_sales · DAWAM DDL for Snowflake
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Renames
 EXECUTE IMMEDIATE $$
@@ -101,6 +104,7 @@ $$;
 -- ===== remove it =====
 -- core.fact_sales · DAWAM DDL for Snowflake
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -127,6 +131,7 @@ $$;
 -- ===== re-add the name with another type =====
 -- core.fact_sales · DAWAM DDL for Snowflake
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -182,6 +187,7 @@ $$;
 -- ===== widen it =====
 -- core.fact_sales · DAWAM DDL for Snowflake
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;

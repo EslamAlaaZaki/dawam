@@ -34,6 +34,11 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { toast } from "../components/ui/sonner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { ErrorText, monoClasses } from "./parts";
@@ -52,6 +57,7 @@ const SECTIONS = new Set([
   "Types and nullability",
   "Unknown row",
   "Rows",
+  "Not null",
   "Foreign keys",
   "Indexes",
   "Comments",
@@ -381,27 +387,34 @@ function FileButton({
   onPick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-current={selected ? "true" : undefined}
-      onClick={onPick}
-      className={cn(
-        "flex h-8 w-full items-center gap-2 rounded-md px-2 text-start hover:bg-muted",
-        selected && "bg-primary-subtle text-primary hover:bg-primary-subtle",
-      )}
-    >
-      <span
-        className={cn(
-          monoClasses,
-          "w-5 text-xs tabular-nums",
-          selected ? "text-primary" : "text-subtle-foreground",
-        )}
-      >
-        {file.step === null ? "" : String(file.step).padStart(2, "0")}
-      </span>
-      <span className={cn(monoClasses, "min-w-0 flex-1 truncate")}>
-        {fileName(file)}
-      </span>
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-current={selected ? "true" : undefined}
+          onClick={onPick}
+          className={cn(
+            "flex h-8 w-full items-center gap-2 rounded-md px-2 text-start hover:bg-muted",
+            selected && "bg-primary-subtle text-primary hover:bg-primary-subtle",
+          )}
+        >
+          <span
+            className={cn(
+              monoClasses,
+              "w-5 text-xs tabular-nums",
+              selected ? "text-primary" : "text-subtle-foreground",
+            )}
+          >
+            {file.step === null ? "" : String(file.step).padStart(2, "0")}
+          </span>
+          <span className={cn(monoClasses, "min-w-0 flex-1 truncate")}>
+            {fileName(file)}
+          </span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="right" className={monoClasses}>
+        {file.path}
+      </TooltipContent>
+    </Tooltip>
   );
 }
