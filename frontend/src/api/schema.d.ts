@@ -1247,29 +1247,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/report": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Download Score Report
-         * @description The latest score as a report (any member): the overall, per-Layer and per-table
-         *     scores, and every failed check with its severity, object and fix hint. To keep a copy,
-         *     save it to the file area with `POST .../files/score-report`. 404 before the Data
-         *     Warehouse is set up.
-         */
-        get: operations["downloadScoreReport"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/data-warehouse/score/disabled-checks": {
         parameters: {
             query?: never;
@@ -3660,30 +3637,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/pii/inventory/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Download Pii Inventory
-         * @description The PII inventory (any member): the accepted PII source columns and the DW columns
-         *     they feed, with category, hashing (`pseudonymised` or `not hashed`), handling note and
-         *     reviewer, never values. PII-influenced tables are listed on their own sheet or section.
-         *     To keep a copy, save it to the file area with
-         *     `POST .../data-warehouse/files/pii-inventory`.
-         */
-        get: operations["downloadPiiInventory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/comments": {
         parameters: {
             query?: never;
@@ -4008,6 +3961,53 @@ export interface paths {
          *     the Data Warehouse is set up.
          */
         post: operations["savePiiInventory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/score/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Score Report
+         * @description The latest score as a report (any member): the overall, per-Layer and per-table
+         *     scores, and every failed check with its severity, object and fix hint. `pdf` renders the
+         *     Markdown as a PDF (`score-report.pdf`). To keep a copy, save it to the file area with
+         *     `POST .../files/score-report`. 404 before the Data Warehouse is set up.
+         */
+        get: operations["downloadScoreReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/pii/inventory/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Pii Inventory
+         * @description The PII inventory (any member): the accepted PII source columns and the DW columns
+         *     they feed, with category, hashing (`pseudonymised` or `not hashed`), handling note and
+         *     reviewer, never values. PII-influenced tables are listed on their own sheet or section.
+         *     `pdf` renders the Markdown as a PDF (`pii-inventory.pdf`). To keep a copy, save it to the
+         *     file area with `POST .../data-warehouse/files/pii-inventory`.
+         */
+        get: operations["downloadPiiInventory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5527,6 +5527,30 @@ export interface paths {
          *     `no_agent_model`; 404 before the Data Warehouse is set up.
          */
         post: operations["startAiReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/data-warehouse/evaluations/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Ai Review Report
+         * @description The latest AI review as a report (any member): the AI score, each area's score and
+         *     reason, the findings by area (high severity first) and, at the end, the dismissed
+         *     findings with who dismissed them, when and why. Only what the AI review page shows.
+         *     `pdf` renders the Markdown as a PDF (`ai-review.pdf`). 404 `not_found` before the Data
+         *     Warehouse is set up or when no review has run.
+         */
+        get: operations["downloadAiReviewReport"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -18051,50 +18075,6 @@ export interface operations {
             };
         };
     };
-    downloadScoreReport: {
-        parameters: {
-            query?: {
-                /** @description `md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks). */
-                format?: "md" | "xlsx";
-            };
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The score report. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/markdown; charset=utf-8": unknown;
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     listDisabledChecks: {
         parameters: {
             query?: never;
@@ -23495,50 +23475,6 @@ export interface operations {
             };
         };
     };
-    downloadPiiInventory: {
-        parameters: {
-            query?: {
-                /** @description `xlsx` (three sheets) or `md` (Markdown tables). */
-                format?: "xlsx" | "md";
-            };
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The PII inventory. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
-                    "text/markdown; charset=utf-8": unknown;
-                };
-            };
-            /** @description Validation error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     listComments: {
         parameters: {
             query: {
@@ -24244,6 +24180,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceFile"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadScoreReport: {
+        parameters: {
+            query?: {
+                /** @description `pdf`, `md` (Markdown) or `xlsx` (Summary, Layers, Tables, Failed checks). */
+                format?: "pdf" | "md" | "xlsx";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The score report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadPiiInventory: {
+        parameters: {
+            query?: {
+                /** @description `pdf`, `xlsx` (three sheets) or `md` (Markdown tables). */
+                format?: "pdf" | "xlsx" | "md";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PII inventory. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation error */
@@ -28092,6 +28118,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiReviewJob"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadAiReviewReport: {
+        parameters: {
+            query?: {
+                /** @description `pdf`, `md` (Markdown) or `xlsx` (Scores, Findings, Dismissed). */
+                format?: "pdf" | "md" | "xlsx";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest AI review report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation error */
