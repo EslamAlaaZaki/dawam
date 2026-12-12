@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date, datetime
 from functools import lru_cache
 
 from .calendar import DATE_KEY
@@ -21,6 +22,7 @@ from .lineage_sql import (
     is_group_safe,
     parse_branch,
     parse_expression,
+    text_comparisons,
 )
 from .naming import check_column_name, check_staging_name, check_table_name
 from .platforms import max_identifier_length
@@ -837,6 +839,82 @@ def kpi_computable(kpi: DesignKpi, design: Design) -> Outcome | None:
     if kpi.feasibility == "needs_mapping":
         return fail(f"Needs mapping: {', '.join(kpi.unmapped)} aren't mapped yet", severity="info")
     return PASS
+
+
+_NUMBER_TYPES = ("smallint", "integer", "bigint", "decimal", "float", "double")
+_DATE_TYPES = ("date", "timestamp", "timestamptz")
+_ORACLE_BOOLEAN = "NUMBER(1)"
+
+
+def _fits(data_type: str, text: str) -> bool:
+    """Whether a text literal is a value of the column type ``data_type`` (only booleans,
+    numbers and dates are judged: text fits any other type)."""
+    if data_type == "boolean":
+        return False  # compare with TRUE or FALSE, never a string
+    if data_type in _NUMBER_TYPES:
+        try:
+            float(text)
+        except ValueError:
+            return False
+        return True
+    if data_type in _DATE_TYPES:
+        for parse in (date.fromisoformat, datetime.fromisoformat):
+            try:
+                parse(text.strip())
+            except ValueError:
+                continue
+            return True
+        return False
+    return True
+
+
+def _model_table(name: str, design: Design) -> DesignTable | None:
+    candidates = design.by_name.get(name, ())
+    return next((t for t in candidates if t.layer in MODEL), None) or next(iter(candidates), None)
+
+
+@registry.kpi_check(
+    "kpi_sql_types",
+    category="consistency",
+    severity="error",
+    hint="Compare each column with a value of its own type: a boolean with true or false, a "
+    "number with a number, a date with a date. Otherwise the KPI fails or gives wrong numbers "
+    "on the target platform.",
+    title="Every KPI's Formula SQL compares columns with values of their type",
+)
+def kpi_sql_types(kpi: DesignKpi, design: Design) -> Outcome | None:
+    if not kpi.formula_sql:
+        return None
+    parsed = text_comparisons(kpi.formula_sql, design.platform)
+    if parsed is None:
+        return None  # kpi_computable reports SQL that doesn't parse
+    tables, comparisons = parsed
+    read = {name: _model_table(name, design) for name in tables}
+    if any(t is None for t in read.values()):
+        return None  # nor a table the model doesn't have
+    wrong: list[str] = []
+    for comparison in comparisons:
+        hits = [
+            (table, column)
+            for name in comparison.tables
+            if (table := read.get(name)) is not None
+            for column in table.columns
+            if column.name.lower() == comparison.column
+        ]
+        if len(hits) != 1:
+            continue  # a column it can't resolve
+        table, column = hits[0]
+        data_type = str(column.data_type.get("type") or "")
+        if _fits(data_type, comparison.text):
+            continue
+        named = f"`{data_type}`"
+        if data_type == "boolean" and design.platform == "oracle":
+            named += f", `{_ORACLE_BOOLEAN}` on Oracle"
+        wrong.append(
+            f"The Formula SQL compares `{table.name}.{column.name}` ({named}) with the text "
+            f"`'{comparison.text}'` in `{comparison.written}`."
+        )
+    return fail(" ".join(wrong)) if wrong else PASS
 
 
 # --- performance readiness -----------------------------------------------------------

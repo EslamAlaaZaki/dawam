@@ -380,3 +380,70 @@ def sql_reads(sql: str, platform: str, names: Renames) -> bool:
     """Whether a whole statement (a KPI's formula SQL) names one of ``names``."""
     tree = _read_only_parse(sql, platform)
     return tree is not None and bool(_edits(tree, names, platform))
+
+
+@dataclass(frozen=True)
+class TextComparison:
+    """A column compared with a text literal in a whole statement (a KPI's formula SQL)."""
+
+    tables: tuple[str, ...]
+    """The table the column is qualified with (alias resolved), else every table the
+    statement reads (lower case)."""
+    column: str
+    """Lower case."""
+    text: str
+    """The literal's value, unquoted."""
+    written: str
+    """The comparison as written, with its clause (``WHERE t.is_fee = 'Y'``)."""
+
+
+_COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+_CLAUSES = ((exp.Where, "WHERE "), (exp.Having, "HAVING "), (exp.Join, "ON "))
+
+
+def _clause(node: exp.Expression) -> str:
+    parent = node.parent
+    while parent is not None and not isinstance(parent, exp.Select):
+        for kind, keyword in _CLAUSES:
+            if isinstance(parent, kind):
+                return keyword
+        parent = parent.parent
+    return ""
+
+
+def text_comparisons(
+    sql: str, platform: str
+) -> tuple[tuple[str, ...], list[TextComparison]] | None:
+    """The tables a whole statement reads (lower case) and every place it compares a column
+    with a text literal (``=``, ``<>``, ``<``, ``>``, ``<=``, ``>=`` or ``IN``); ``None``
+    when it does not parse. CTE and subquery names are not tables."""
+    tree = _read_only_parse(sql, platform)
+    if tree is None:
+        return None
+    opaque = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
+    opaque |= {s.alias.lower() for s in tree.find_all(exp.Subquery) if s.alias}
+    aliases: dict[str, str] = {}
+    for reference in tree.find_all(exp.Table):
+        name = reference.name.lower()
+        if isinstance(reference.this, exp.Identifier) and name not in opaque:
+            aliases[(reference.alias or reference.name).lower()] = name
+    tables = tuple(dict.fromkeys(aliases.values()))
+    found: list[TextComparison] = []
+
+    def add(column: exp.Expression, literal: exp.Expression, node: exp.Expression) -> None:
+        if not isinstance(column, exp.Column) or isinstance(column.this, exp.Star):
+            return
+        if not isinstance(literal, exp.Literal) or not literal.is_string:
+            return
+        qualifier = (column.table or "").lower()
+        owner = (aliases[qualifier],) if qualifier in aliases else () if qualifier else tables
+        written = _clause(node) + node.sql(dialect=DIALECTS.get(platform))
+        found.append(TextComparison(owner, column.name.lower(), literal.this, written))
+
+    for node in tree.find_all(*_COMPARISONS):
+        add(node.this, node.expression, node)
+        add(node.expression, node.this, node)
+    for node in tree.find_all(exp.In):
+        for literal in node.expressions:
+            add(node.this, literal, node)
+    return tables, found

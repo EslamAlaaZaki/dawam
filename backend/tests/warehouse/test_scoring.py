@@ -979,6 +979,99 @@ def test_kpi_computable_fails_on_needs_data_and_needs_mapping_and_skips_unlinked
     ]
 
 
+def _typed_model() -> tuple[DesignTable, DesignTable]:
+    types = table(
+        "dim_transaction_type",
+        "dimension",
+        columns=(
+            col("is_fee", data_type={"type": "boolean"}),
+            col("type_name", data_type={"type": "string", "length": 50}),
+        ),
+    )
+    txn = table(
+        "fact_transaction",
+        columns=(
+            col("amount", "measure", data_type={"type": "decimal", "precision": 18, "scale": 2}),
+            col("opened_date", data_type={"type": "date"}),
+            col("posted_at", data_type={"type": "timestamp"}),
+        ),
+    )
+    return types, txn
+
+
+def _sql_types(*formulas: str | None, platform="postgresql"):
+    """The ``kpi_sql_types`` finding of each formula, in order (``None`` when skipped)."""
+    kpis = tuple(
+        DesignKpi(uuid.uuid4(), f"K{i}", "Net", owner="Finance", formula_sql=sql)
+        for i, sql in enumerate(formulas)
+    )
+    report = evaluate(design(*_typed_model(), platform=platform, kpis=kpis), product_registry)
+    found = {f.object_name: f for f in report.findings if f.code == "kpi_sql_types"}
+    return [found.get(k.name) for k in kpis]
+
+
+FEE_SQL = (
+    "SELECT SUM(f.amount) FROM fact_transaction f JOIN dim_transaction_type t "
+    "ON f.amount > 0 WHERE t.is_fee = 'Y'"
+)
+
+
+def test_kpi_sql_types_fails_a_boolean_compared_with_text():
+    [fee] = _sql_types(FEE_SQL)
+
+    assert not fee.passed and fee.severity == "error" and fee.layer == "dw"
+    assert product_registry.spec("kpi_sql_types").category == "consistency"
+    assert fee.message == (
+        "The Formula SQL compares `dim_transaction_type.is_fee` (`boolean`) with the text "
+        "`'Y'` in `WHERE t.is_fee = 'Y'`."
+    )
+
+
+def test_kpi_sql_types_names_number_1_on_oracle():
+    [fee] = _sql_types(FEE_SQL, platform="oracle")
+
+    assert fee.message == (
+        "The Formula SQL compares `dim_transaction_type.is_fee` (`boolean`, `NUMBER(1)` on "
+        "Oracle) with the text `'Y'` in `WHERE t.is_fee = 'Y'`."
+    )
+
+
+def test_kpi_sql_types_fails_a_number_or_a_date_compared_with_text_of_another_type():
+    number, date, stamp = _sql_types(
+        "SELECT SUM(amount) FROM fact_transaction WHERE amount = 'zero'",
+        "SELECT COUNT(*) FROM fact_transaction WHERE opened_date >= 'last month'",
+        "SELECT COUNT(*) FROM fact_transaction f WHERE f.posted_at IN ('2024-01-01', 'today')",
+    )
+
+    assert not number.passed and "`fact_transaction.amount` (`decimal`)" in number.message
+    assert "the text `'zero'`" in number.message
+    assert not date.passed and "`fact_transaction.opened_date` (`date`)" in date.message
+    assert "`WHERE opened_date >= 'last month'`" in date.message
+    assert not stamp.passed and "the text `'today'`" in stamp.message
+
+
+def test_kpi_sql_types_passes_values_of_the_columns_type():
+    findings = _sql_types(
+        "SELECT SUM(f.amount) FROM fact_transaction f JOIN dim_transaction_type t "
+        "ON f.amount > 0 WHERE t.is_fee = TRUE AND t.type_name = 'Fee' AND f.amount > '10.5' "
+        "AND f.opened_date >= '2024-01-01' AND f.posted_at < '2024-01-01 10:00:00'",
+    )
+
+    assert [f.passed for f in findings] == [True]
+
+
+def test_kpi_sql_types_skips_what_it_cannot_read():
+    findings = _sql_types(
+        None,
+        "SELECT SUM(amount FROM",  # does not parse: kpi_computable reports it
+        "SELECT SUM(x.amount) FROM fact_unknown x WHERE x.flag = 'Y'",  # no such table
+        "SELECT SUM(amount) FROM fact_transaction WHERE no_such = 'Y'",  # no such column
+    )
+
+    assert findings[:3] == [None, None, None]
+    assert findings[3].passed  # the comparison it can't resolve is left out
+
+
 def test_the_kpis_area_averages_the_kpi_scores_and_the_total_averages_the_areas():
     customers, sales, amount = _sales_with_measure()
     perfect = DesignKpi(
