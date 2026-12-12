@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dawam.modules.activity import record_activity
+from dawam.modules.audit import delete_workspace_audit
 from dawam.modules.auth import SecurityEventRecorder, User
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
@@ -480,7 +481,7 @@ class WorkspaceService:
                 at=now,
             )
             if self._on_archived is not None:
-                self._on_archived(db, record.id, now)
+                self._on_archived(db, record.id, now, user.id)
 
     def unarchive(self, user: User, workspace_id: uuid.UUID) -> None:
         """Make an archived Workspace editable again. Raises ``ApiError`` 409
@@ -536,6 +537,7 @@ class WorkspaceService:
                 ip=ip,
                 db=db,
             )
+            delete_workspace_audit(db, record.id)
             db.delete(record)
 
     def add_member(

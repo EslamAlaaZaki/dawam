@@ -176,22 +176,22 @@ class StagingService:
         )
         write_rows(db, rows)
         if rows.tables:
-            record_audit(
-                db,
-                workspace_id=workspace_id,
-                actor_id=user.id,
-                entity_type="data_warehouse",
-                entity_id=warehouse_id,
-                old=None,
-                new={
-                    "staging_generated": {
-                        "tables": len(rows.tables),
-                        "columns": len(rows.columns),
-                        "flagged": len(flags),
-                    }
-                },
-                at=now,
-            )
+            warehouse = db.get(DataWarehouseRecord, warehouse_id)
+            assert warehouse is not None
+            schema = warehouse.layer_physical_schemas.get("staging") or "staging"
+            for table in rows.tables:
+                record_audit(
+                    db,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    action="add",
+                    entity_type="dw_table",
+                    entity_id=table["id"],
+                    object_name=f"{schema}.{table['name']}",
+                    old=None,
+                    new={"name": table["name"], "layer": "staging"},
+                    at=now,
+                )
             record_activity(
                 db,
                 workspace_id=workspace_id,

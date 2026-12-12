@@ -62,6 +62,7 @@ import { SourceSummaryPanel } from "./SourceSummaryPanel";
 import { MembersPanel } from "./MembersPanel";
 import { ModelPanel } from "./ModelPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
+import { AuditPanel } from "./AuditPanel";
 import { IndexStatusPanel } from "./IndexStatusPanel";
 import { SystemsPanel } from "./SourceSystemPanels";
 import { WorkspaceSettingsDialog } from "./WorkspaceSettingsDialog";
@@ -412,6 +413,8 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             />
           ) : folder.id === "document-index" ? (
             <IndexStatusPanel workspace={workspace.data} />
+          ) : folder.id === "audit" ? (
+            <AuditPanel workspace={workspace.data} />
           ) : documentsSystem ? (
             <DocumentsPanel
               key={folder.id}

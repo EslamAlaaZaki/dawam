@@ -23,6 +23,7 @@ from typing import Any, Protocol
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from dawam.modules.audit import ambient_via, record_audit
 from dawam.modules.auth import User
 from dawam.modules.notifications import NotificationService
 from dawam.modules.workspaces import Action, WorkspaceService
@@ -334,6 +335,37 @@ class _Context:
         self._service._update(self._job_id, self._attempt, result=dict(result))
 
 
+AUDIT_NAMES = {"assistant_task": "Assistant task"}
+"""The name a job type's audit entries use instead of the job's title, for a type whose
+title may hold a member's request text."""
+
+
+def _audit_job(
+    db: Session,
+    record: JobRecord,
+    action: str,
+    actor_id: uuid.UUID | None,
+    via: str,
+    at: datetime,
+    *,
+    new: dict[str, Any] | None = None,
+) -> None:
+    """Audit a job started or cancelled: a plain action, named by its title."""
+    record_audit(
+        db,
+        workspace_id=record.workspace_id,
+        actor_id=actor_id,
+        action=action,
+        entity_type="job",
+        entity_id=record.id,
+        object_name=AUDIT_NAMES.get(record.type, record.title),
+        old=None,
+        new=new,
+        at=at,
+        via=via,
+    )
+
+
 class JobService:
     def __init__(
         self,
@@ -386,14 +418,18 @@ class JobService:
             created_at=self._clock(),
         )
         job_id = record.id
+        via = "system" if created_by is None else ambient_via()
         if db is not None:
             db.add(record)
             db.flush()
+            _audit_job(db, record, "start", created_by, via, record.created_at)
             if self._runner.inline:
                 sa.event.listen(db, "after_commit", lambda _: self._run_inline(job_id), once=True)
             return _view(record)
         with Session(self._engine) as own, own.begin():
             own.add(record)
+            own.flush()
+            _audit_job(own, record, "start", created_by, via, record.created_at)
         self._run_inline(job_id)
         return self._load_view(job_id)
 
@@ -476,9 +512,12 @@ class JobService:
             record = own.scalars(query).first()
             return _view(record) if record is not None else None
 
-    def cancel_for_workspace(self, db: Session, workspace_id: uuid.UUID, at: datetime) -> None:
+    def cancel_for_workspace(
+        self, db: Session, workspace_id: uuid.UUID, at: datetime, actor_id: uuid.UUID | None
+    ) -> None:
         """Cancel the Workspace's queued and running jobs, in ``db``'s transaction (the
-        archive hook). A running handler notices at its next ``raise_if_cancelled``."""
+        archive hook), each audited as cancelled by ``actor_id``, who archived it. A running
+        handler notices at its next ``raise_if_cancelled``."""
         active = list(
             db.scalars(
                 sa.select(JobRecord).where(
@@ -493,6 +532,9 @@ class JobService:
         )
         for record in active:
             self._abandon(db, record, "The job was cancelled.")
+            _audit_job(
+                db, record, "cancel", actor_id, "user", at, new={"cause": "workspace_archived"}
+            )
 
     # -- for users -----------------------------------------------------------------
 
@@ -563,6 +605,7 @@ class JobService:
             record.finished_at = self._clock()
             record.checkpoint = None
             self._abandon(db, record, "The job was cancelled.")
+            _audit_job(db, record, "cancel", user.id, ambient_via(), record.finished_at)
             db.flush()
             return _view(record)
 

@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
@@ -226,6 +227,44 @@ def _write(record: DataWarehouseRecord, settings: _Settings) -> None:
     record.date_dim_settings = dates
 
 
+def _settings_fields(record: DataWarehouseRecord) -> dict[str, Any]:
+    """The setup as flat audited fields: ``target_platform``, ``schemas.core``,
+    ``naming_rules.<rule>``, ``date_dimension.<setting>``."""
+    return {
+        "target_platform": record.target_platform,
+        **{f"schemas.{k}": v for k, v in record.layer_physical_schemas.items()},
+        **{f"naming_rules.{k}": v for k, v in record.naming_rules.items()},
+        **{f"date_dimension.{k}": v for k, v in record.date_dim_settings.items()},
+    }
+
+
+def _audit_settings(
+    db: Session,
+    user: User,
+    record: DataWarehouseRecord,
+    before: dict[str, Any] | None,
+    at: datetime,
+) -> None:
+    """Audit a setup or a change to it as an edit of the Data Warehouse, changed fields
+    only."""
+    after = _settings_fields(record)
+    changed = [f for f in after if before is None or before.get(f) != after[f]]
+    if not changed:
+        return
+    record_audit(
+        db,
+        workspace_id=record.workspace_id,
+        actor_id=user.id,
+        action="edit",
+        entity_type="data_warehouse",
+        entity_id=record.id,
+        object_name="Data Warehouse",
+        old=None if before is None else {f: before.get(f) for f in changed},
+        new={f: after[f] for f in changed},
+        at=at,
+    )
+
+
 class DataWarehouseService:
     """The "Set up Data Warehouse" step and what it records. Every method that acts for
     a user authorizes through the Workspace policy first."""
@@ -300,6 +339,7 @@ class DataWarehouseService:
             with Session(self._engine) as db, db.begin():
                 db.add(record)
                 db.flush()
+                _audit_settings(db, user, record, None, now)
                 return _view(record)
         except IntegrityError as exc:
             constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
@@ -362,10 +402,12 @@ class DataWarehouseService:
                 date_dimension or current.date_dimension,
             )
             _validate(settings)
+            before = _settings_fields(record)
             _write(record, settings)
             record.version += 1
             record.updated_at = self._clock()
             db.flush()
+            _audit_settings(db, user, record, before, record.updated_at)
             return _view(record, platform_locked=self._platform_locked(db, record))
 
     @staticmethod

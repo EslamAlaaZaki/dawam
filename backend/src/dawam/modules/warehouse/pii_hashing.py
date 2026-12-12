@@ -30,6 +30,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from . import audit_names
 from .platforms import TargetPlatform
 from .staging_naming import TYPE_FLAGS
 from .staging_types import translate_type
@@ -217,6 +218,8 @@ class PiiHashingService:
                     actor_id=user.id,
                     entity_type="column_mapping",
                     entity_id=record.id,
+                    action="edit",
+                    object_name=audit_names.column_name(db, column),
                     old=old,
                     new={"mapping_type": mapping_type, "sql_expression": sql},
                     at=now,

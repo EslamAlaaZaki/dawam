@@ -11466,7 +11466,7 @@
           "workspaces"
         ],
         "summary": "List Audit",
-        "description": "The audit trail of the Workspace's critical entities, newest first, with old and\nnew values (any member, viewers included; 404 for anyone else). Entries are\nread-only: old values are re-entered by hand as a new change, never restored.\nConnection entries never hold secrets, and show host and username to owners only.",
+        "description": "The Workspace's Audit page: every design change and every job started or\ncancelled, newest first, with who, how and the old and new values (owners only; 404\nfor anyone else). Entries are read-only: old values are re-entered by hand as a new\nchange, never restored. Connection entries never hold secrets.",
         "operationId": "listAudit",
         "parameters": [
           {
@@ -11480,43 +11480,34 @@
             }
           },
           {
-            "name": "entity_type",
+            "name": "action",
             "in": "query",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 64
+                  "enum": [
+                    "add",
+                    "rename",
+                    "edit",
+                    "delete",
+                    "upload",
+                    "accept",
+                    "reject",
+                    "start",
+                    "cancel"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Entity Type"
+              "title": "Action"
             }
           },
           {
-            "name": "entity_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 64
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "One object.",
-              "title": "Entity Id"
-            },
-            "description": "One object."
-          },
-          {
-            "name": "actor_id",
+            "name": "actor",
             "in": "query",
             "required": false,
             "schema": {
@@ -11526,37 +11517,17 @@
                   "format": "uuid"
                 },
                 {
-                  "type": "null"
-                }
-              ],
-              "title": "Actor Id"
-            }
-          },
-          {
-            "name": "via",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "user",
-                    "ai",
-                    "regeneration",
-                    "sync",
-                    "propagation",
-                    "import",
-                    "platform_change",
-                    "system_code_change"
-                  ],
+                  "const": "system",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Via"
-            }
+              "description": "One actor's user id, or `system` for entries nobody made.",
+              "title": "Actor"
+            },
+            "description": "One actor's user id, or `system` for entries nobody made."
           },
           {
             "name": "since",
@@ -11637,6 +11608,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/audit/actors": {
+      "get": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "List Audit Actors",
+        "description": "Who the Workspace's Audit page names, for its Who filter: each actor with their\nlatest name and whether they have left, then the system if anything was done by\nnobody (owners only; 404 for anyone else).",
+        "operationId": "listAuditActors",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditActor"
+                  },
+                  "title": "Response Listauditactors"
                 }
               }
             }
@@ -20767,6 +20796,7 @@
           "score.manage_settings",
           "comment.create",
           "file.upload",
+          "audit.view",
           "connection.view",
           "connection.manage",
           "installation.manage_settings",
@@ -21776,6 +21806,39 @@
         ],
         "title": "AiReviewList"
       },
+      "AuditActor": {
+        "properties": {
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id",
+            "description": "Null for the system."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "former": {
+            "type": "boolean",
+            "title": "Former",
+            "description": "No longer a member of the Workspace."
+          }
+        },
+        "type": "object",
+        "required": [
+          "actor_id",
+          "name",
+          "former"
+        ],
+        "title": "AuditActor"
+      },
       "AuditEntry": {
         "properties": {
           "id": {
@@ -21783,16 +21846,51 @@
             "format": "uuid",
             "title": "Id"
           },
-          "actor": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "rename",
+              "edit",
+              "delete",
+              "upload",
+              "accept",
+              "reject",
+              "start",
+              "cancel"
+            ],
+            "title": "Action",
+            "description": "The kind of change."
+          },
+          "actor_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ActivityActor"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Who did it; null if that user is gone."
+            "title": "Actor Id",
+            "description": "Who made it; null for the system."
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name",
+            "description": "Their name at the time; null for the system."
+          },
+          "actor_former": {
+            "type": "boolean",
+            "title": "Actor Former",
+            "description": "The actor is no longer a member."
           },
           "via": {
             "type": "string",
@@ -21804,19 +21902,32 @@
               "propagation",
               "import",
               "platform_change",
-              "system_code_change"
+              "system_code_change",
+              "system"
             ],
             "title": "Via",
-            "description": "How: by hand, the AI, a sync, an import, ..."
+            "description": "How: by hand, the AI, propagation downstream, the system, ..."
           },
           "entity_type": {
             "type": "string",
             "title": "Entity Type",
-            "description": "What kind of entity changed: `kpi`, `member`, ..."
+            "description": "What kind of object changed: `dw_column`, `job`, ..."
           },
           "entity_id": {
             "type": "string",
             "title": "Entity Id"
+          },
+          "object_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Name",
+            "description": "The object's name at the time."
           },
           "old": {
             "anyOf": [
@@ -21853,10 +21964,14 @@
         "type": "object",
         "required": [
           "id",
-          "actor",
+          "action",
+          "actor_id",
+          "actor_name",
+          "actor_former",
           "via",
           "entity_type",
           "entity_id",
+          "object_name",
           "old",
           "new",
           "created_at"

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from dawam.modules.warehouse.source_changes import SourceChangesService, waiting_removals
 from dawam.modules.warehouse.tables import DataWarehouseRecord, StagingSourceChangeRecord
 from dawam.modules.workspaces import WorkspaceService
+from tests.audit.trail import listed as audit_listed
 from tests.lineage.test_lineage import accept_pii
 from tests.propagation.test_direct_apply import (
     column,
@@ -205,6 +206,9 @@ def test_a_rejected_new_table_is_not_added_and_comes_back_with_the_next_snapshot
     snapshot(warehouse, system)
 
     assert decide(warehouse, "reject", row(warehouse, "new_table")) == 1
+    [entry] = audit_listed(warehouse, action="reject")
+    assert (entry["entity_type"], entry["actor_name"]) == ("staging_source_change", "Editor")
+    assert entry["object_name"].startswith("staging.stg_crm_public_customers")
 
     assert staging_tables(warehouse) == {}
     assert rows(warehouse) == []
@@ -519,6 +523,12 @@ def test_mark_as_rename_confirms_it_on_the_source_schema_and_makes_one_renamed_r
         id=layered["ids"]["customers"]["columns"]["name"],
     )
     assert tuple(source) == ("full_name", "present")
+    [entry] = audit_listed(warehouse, action="rename")
+    assert (entry["entity_type"], entry["object_name"]) == (
+        "source_column",
+        "public.customers.full_name",
+    )
+    assert (entry["old"]["name"], entry["new"]["name"]) == ("name", "full_name")
 
 
 def test_accepting_a_rename_renames_staging_and_direct_copies_and_rewrites_the_rest(

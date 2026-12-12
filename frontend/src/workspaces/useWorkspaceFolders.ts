@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useDataWarehouse } from "../api/dataWarehouse";
 import { useSourceSystems } from "../api/systems";
+import { allows, useWorkspace } from "../api/workspaces";
 import { findFolder, workspaceFolders, type Folder } from "./folders";
 
 /**
@@ -19,12 +20,14 @@ export function useWorkspaceFolders(
   const searchParams = useSearchParams();
   const warehouse = useDataWarehouse(workspaceId);
   const systems = useSourceSystems(workspaceId);
+  const workspace = useWorkspace(workspaceId);
 
   const systemList = systems.data ?? [];
   const root: Folder = workspaceFolders(
     workspaceName,
     warehouse.data?.set_up ?? false,
     systemList,
+    workspace.data ? allows(workspace.data, "audit.view") : false,
   );
   const requested = searchParams.get("folder") ?? "";
   // The setup step becomes the Data Warehouse folder itself once it is done, so a

@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dawam.modules.activity import record_activity
+from dawam.modules.audit import record_audit
 from dawam.modules.auth import User
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
@@ -205,6 +206,7 @@ class SourceSystemService:
                 _ensure_name_free(db, workspace_id, record.name)
                 db.add(record)
                 db.flush()
+                self._audit(db, user, "add", record, None, _fields(record))
                 self._record_activity(db, user, "source_system.created", record)
                 return _view(record)
         except IntegrityError as exc:
@@ -324,6 +326,7 @@ class SourceSystemService:
                             "This Source System has Staging Tables named after its System Code, "
                             "so the code can no longer be changed.",
                         )
+                before = _fields(record)
                 if name is not None:
                     cleaned = _clean(name, "name", NAME_MAX_LENGTH, required=True)
                     if cleaned.lower() != record.name.lower():
@@ -345,6 +348,17 @@ class SourceSystemService:
                 record.version += 1
                 record.updated_at = self._clock()
                 db.flush()
+                after = _fields(record)
+                changed = [f for f in after if before[f] != after[f]]
+                if changed:
+                    self._audit(
+                        db,
+                        user,
+                        "rename" if {"name", "code"} & set(changed) else "edit",
+                        record,
+                        {f: before[f] for f in changed},
+                        {f: after[f] for f in changed},
+                    )
                 self._record_activity(
                     db,
                     user,
@@ -366,6 +380,7 @@ class SourceSystemService:
             record.version += 1
             record.updated_at = self._clock()
             db.flush()
+            self._audit(db, user, "delete", record, _fields(record), None)
             self._record_activity(db, user, "source_system.deleted", record)
 
     def _load(
@@ -388,6 +403,28 @@ class SourceSystemService:
             raise _not_found()
         return record
 
+    def _audit(
+        self,
+        db: Session,
+        user: User,
+        action: str,
+        record: SourceSystemRecord,
+        old: dict[str, str] | None,
+        new: dict[str, str] | None,
+    ) -> None:
+        record_audit(
+            db,
+            workspace_id=record.workspace_id,
+            actor_id=user.id,
+            action=action,
+            entity_type="source_system",
+            entity_id=record.id,
+            object_name=record.code,
+            old=old,
+            new=new,
+            at=self._clock(),
+        )
+
     def _record_activity(
         self, db: Session, user: User, verb: str, record: SourceSystemRecord
     ) -> None:
@@ -402,6 +439,17 @@ class SourceSystemService:
             details={"code": record.code},
             at=self._clock(),
         )
+
+
+def _fields(record: SourceSystemRecord) -> dict[str, str]:
+    """A Source System's audited fields."""
+    return {
+        "name": record.name,
+        "code": record.code,
+        "description": record.description,
+        "business_owner": record.business_owner,
+        "technical_owner": record.technical_owner,
+    }
 
 
 def _integrity_error(exc: IntegrityError) -> Exception:

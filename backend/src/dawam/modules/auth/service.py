@@ -199,6 +199,12 @@ def _user(record: UserRecord) -> User:
     )
 
 
+def display_name_in(db: Session, user_id: uuid.UUID) -> str | None:
+    """The user's current display name, read in the caller's transaction; ``None`` if
+    there is no such user. For a record that keeps the name as it was (the audit trail)."""
+    return db.scalar(sa.select(UserRecord.display_name).where(UserRecord.id == user_id))
+
+
 def _start_session(
     db: Session,
     user: UserRecord,

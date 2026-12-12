@@ -37,6 +37,7 @@ from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
+from .internal import audit_names
 from .internal.pii import is_protected
 from .tables import (
     PII_CATEGORIES,
@@ -431,7 +432,13 @@ class PiiService:
             for finding in findings:
                 self._decide(db, user, system, finding, "accepted", now)
             self._flag(
-                db, user, system, column, {"is_sensitive": True, "pii_category": category}, now
+                db,
+                user,
+                system,
+                column,
+                {"is_sensitive": True, "pii_category": category},
+                now,
+                action="accept",
             )
             self._scrub_profile(db, column.id)
             self._activity(db, user, system, column, table, "accepted", now, category=category)
@@ -513,6 +520,8 @@ class PiiService:
             actor_id=user.id,
             entity_type="pii_finding",
             entity_id=finding.id,
+            action="reject" if decision == "rejected" and not removed else None,
+            object_name=audit_names.column_name(db, finding.src_column_id),
             old={"status": old_status},
             new={"status": decision},
             at=now,
@@ -553,7 +562,11 @@ class PiiService:
         column: SrcColumnRecord,
         new: dict[str, object],
         now: datetime,
+        *,
+        action: str = "edit",
     ) -> None:
+        """Set the column's PII fields, audited as ``action`` (``accept`` when it accepts
+        the AI's findings, ``edit`` by hand)."""
         old = {f: getattr(column, f) for f in new}
         changed = [f for f in new if old[f] != new[f]]
         if not changed:
@@ -571,6 +584,8 @@ class PiiService:
             actor_id=user.id,
             entity_type="source_column",
             entity_id=column.id,
+            action=action,
+            object_name=audit_names.object_name(db, column),
             old={f: plain(old[f]) for f in changed},
             new={f: plain(new[f]) for f in changed},
             at=now,
