@@ -6,6 +6,7 @@ import {
   FileCode,
   Info,
   RotateCcw,
+  Table2,
   TriangleAlert,
 } from "lucide-react";
 import { useState } from "react";
@@ -36,7 +37,9 @@ import {
 import { toast } from "../components/ui/sonner";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
+import { MappingsExplorer } from "./mappingParts";
 import { ErrorText, monoClasses } from "./parts";
+import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
 
 const GROUPS = [
   { layer: "staging", label: "Staging" },
@@ -52,6 +55,7 @@ const SECTIONS = new Set([
   "Types and nullability",
   "Unknown row",
   "Rows",
+  "Not null",
   "Foreign keys",
   "Indexes",
   "Comments",
@@ -113,6 +117,8 @@ function Files({
   const platform = PLATFORM_LABELS[list.platform];
   const tables = list.items.filter((f) => f.layer !== null);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [closed, setClosed] = useState<Set<string>>(new Set());
   const [resetting, setResetting] = useState(false);
   const reset = useResetDdlFiles(workspace.id);
   const canReset = allows(workspace, "ddl.reset");
@@ -120,6 +126,9 @@ function Files({
   // Opens on the first table's file; a file removed since falls back to it too.
   const selected =
     list.items.find((f) => f.path === chosen) ?? tables[0] ?? list.items[0];
+  const needle = search.trim().toLowerCase();
+  const matches = (f: DdlFile) =>
+    !needle || f.path.toLowerCase().includes(needle);
   const text = useDdlFileText(workspace.id, selected?.path ?? null);
 
   const header = (
@@ -178,7 +187,25 @@ function Files({
   }
 
   const lines = (text.data ?? "").replace(/\n$/, "").split("\n");
-  const runAll = list.items.find((f) => f.layer === null);
+  const runAll = list.items.find((f) => f.layer === null && matches(f));
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    items: tables.filter((f) => f.layer === g.layer && matches(f)),
+  })).filter((g) => g.items.length > 0);
+
+  function leaf(file: DdlFile, level: number) {
+    return (
+      <TreeLeaf
+        key={file.path}
+        name={fileName(file)}
+        title={file.path}
+        icon={file.layer === null ? <FileCode /> : <Table2 />}
+        level={level}
+        selected={selected?.path === file.path}
+        onOpen={() => setChosen(file.path)}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -195,48 +222,45 @@ function Files({
           databases keep them until you drop them by hand.
         </span>
       </p>
-      <div className="flex flex-wrap items-start gap-4">
-        <nav
-          aria-label="Files, in run order"
-          className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5 rounded-pill border border-border p-2 lg:max-w-75"
-        >
-          <div className="flex justify-between px-2 pt-1 pb-2 text-xs font-medium text-subtle-foreground">
-            <span>Files, in run order</span>
-            <span className="tabular-nums">{list.items.length} files</span>
-          </div>
-          {runAll && (
-            <FileButton
-              file={runAll}
-              selected={selected.path === runAll.path}
-              onPick={() => setChosen(runAll.path)}
-            />
-          )}
-          {GROUPS.map(({ layer, label }) => {
-            const group = tables.filter((f) => f.layer === layer);
-            return (
-              group.length > 0 && (
-                <div key={layer} className="flex flex-col gap-0.5">
-                  <div className="px-2 pt-2.5 pb-1 text-xs font-medium text-subtle-foreground">
-                    {label}
-                  </div>
-                  {group.map((f) => (
-                    <FileButton
-                      key={f.path}
-                      file={f}
-                      selected={selected.path === f.path}
-                      onPick={() => setChosen(f.path)}
-                    />
-                  ))}
-                </div>
-              )
-            );
-          })}
-        </nav>
-
-        <section
-          aria-label="File"
-          className="flex min-w-0 flex-[999_1_32rem] flex-col overflow-hidden rounded-pill border border-border"
-        >
+      <MappingsExplorer
+        idPrefix="ddl"
+        placeholder="A file name"
+        treeLabel="Files, in run order"
+        search={search}
+        onSearch={setSearch}
+        empty={!runAll && groups.length === 0}
+        emptyText="No file matches."
+        tree={
+          <>
+            {runAll && leaf(runAll, 0)}
+            {groups.map(({ layer, label, items }) => {
+              const key = layer;
+              return (
+                <TreeGroup
+                  key={layer}
+                  label={label}
+                  icon={null}
+                  count={items.length}
+                  level={0}
+                  open={needle !== "" || !closed.has(key)}
+                  onToggle={() =>
+                    setClosed((c) => {
+                      const next = new Set(c);
+                      if (!next.delete(key)) {
+                        next.add(key);
+                      }
+                      return next;
+                    })
+                  }
+                >
+                  {items.map((f) => leaf(f, 1))}
+                </TreeGroup>
+              );
+            })}
+          </>
+        }
+      >
+        <section aria-label="File" className="flex min-w-0 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
             <div className="flex min-w-0 flex-col">
               <span className={cn(monoClasses, "font-medium")}>
@@ -310,7 +334,7 @@ function Files({
             </div>
           )}
         </section>
-      </div>
+      </MappingsExplorer>
 
       <Dialog open={resetting} onOpenChange={setResetting}>
         <DialogContent className="w-[min(480px,calc(100%-2rem))]">
@@ -368,40 +392,5 @@ function Files({
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function FileButton({
-  file,
-  selected,
-  onPick,
-}: {
-  file: DdlFile;
-  selected: boolean;
-  onPick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-current={selected ? "true" : undefined}
-      onClick={onPick}
-      className={cn(
-        "flex h-8 w-full items-center gap-2 rounded-md px-2 text-start hover:bg-muted",
-        selected && "bg-primary-subtle text-primary hover:bg-primary-subtle",
-      )}
-    >
-      <span
-        className={cn(
-          monoClasses,
-          "w-5 text-xs tabular-nums",
-          selected ? "text-primary" : "text-subtle-foreground",
-        )}
-      >
-        {file.step === null ? "" : String(file.step).padStart(2, "0")}
-      </span>
-      <span className={cn(monoClasses, "min-w-0 flex-1 truncate")}>
-        {fileName(file)}
-      </span>
-    </button>
   );
 }

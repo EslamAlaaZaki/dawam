@@ -126,22 +126,69 @@ describe("the DDL page", () => {
   it("lists run-all.sql first, then each Layer's files numbered by run step", async () => {
     renderApp(backend("viewer"), PATH);
 
-    const nav = await screen.findByRole("navigation", {
+    const nav = await screen.findByRole("list", {
       name: "Files, in run order",
     });
-    expect(within(nav).getByText("4 files")).toBeInTheDocument();
     const buttons = within(nav).getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([
       "run-all.sql",
-      "01stg_orders.sql",
-      "02dim_customer.sql",
-      "03fct_sales.sql",
+      "Staging1",
+      "stg_orders.sql",
+      "Core1",
+      "dim_customer.sql",
+      "Mart1",
+      "fct_sales.sql",
     ]);
     expect(within(nav).getByText("Staging")).toBeInTheDocument();
     expect(within(nav).getByText("Core")).toBeInTheDocument();
     expect(within(nav).getByText("Mart")).toBeInTheDocument();
     expect(
       screen.getByText(/Scripts for PostgreSQL, one per table/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a file's full path on hover", async () => {
+    renderApp(backend("viewer"), PATH);
+
+    expect(
+      await screen.findByRole("button", { name: /dim_customer/ }),
+    ).toHaveAttribute("title", "core/dim_customer.sql");
+  });
+
+  it("filters the files by name and keeps the groups that match", async () => {
+    renderApp(backend("viewer"), PATH);
+
+    fireEvent.change(await screen.findByRole("searchbox"), {
+      target: { value: "dim_" },
+    });
+
+    const nav = screen.getByRole("list", { name: "Files, in run order" });
+    expect(
+      within(nav)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Core1", "dim_customer.sql"]);
+
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "nothing" },
+    });
+    expect(screen.getByText("No file matches.")).toBeInTheDocument();
+  });
+
+  it("collapses and expands a folder group", async () => {
+    renderApp(backend("viewer"), PATH);
+
+    const core = await screen.findByRole("button", { name: /^Core/ });
+    fireEvent.click(core);
+    expect(
+      screen.queryByRole("button", { name: /dim_customer\.sql/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /run-all\.sql/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(core);
+    expect(
+      screen.getByRole("button", { name: /dim_customer\.sql/ }),
     ).toBeInTheDocument();
   });
 

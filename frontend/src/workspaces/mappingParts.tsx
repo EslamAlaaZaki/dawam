@@ -142,7 +142,8 @@ export function MappingsExplorer({
   onSearch,
   empty,
   tree,
-  legend,
+  legend = [],
+  emptyText = "No table matches.",
   children,
 }: {
   idPrefix: string;
@@ -153,7 +154,9 @@ export function MappingsExplorer({
   /** True when nothing matches: the tree gives way to a line saying so. */
   empty: boolean;
   tree: ReactNode;
-  legend: { label: string; className: string }[];
+  legend?: { label: string; className: string }[];
+  /** What the line says when nothing matches. */
+  emptyText?: string;
   children: ReactNode;
 }) {
   return (
@@ -180,7 +183,7 @@ export function MappingsExplorer({
         </div>
         {empty ? (
           <p className="flex-1 p-4 text-sm text-muted-foreground">
-            No table matches.
+            {emptyText}
           </p>
         ) : (
           <ul
@@ -190,20 +193,22 @@ export function MappingsExplorer({
             {tree}
           </ul>
         )}
-        <ul
-          aria-label="Legend"
-          className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border px-4 pt-2 pb-3 text-xs text-subtle-foreground"
-        >
-          {legend.map(({ label, className }) => (
-            <li key={label} className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden
-                className={cn("size-1.5 rounded-full", className)}
-              />
-              {label}
-            </li>
-          ))}
-        </ul>
+        {legend.length > 0 && (
+          <ul
+            aria-label="Legend"
+            className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border px-4 pt-2 pb-3 text-xs text-subtle-foreground"
+          >
+            {legend.map(({ label, className }) => (
+              <li key={label} className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className={cn("size-1.5 rounded-full", className)}
+                />
+                {label}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <div className="flex min-w-0 flex-col bg-surface-raised">{children}</div>
     </div>

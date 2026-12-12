@@ -1,6 +1,7 @@
 -- ===== create =====
 -- core.fact_sales · DAWAM DDL for PostgreSQL
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -25,6 +26,7 @@ CREATE INDEX IF NOT EXISTS ix_fact_sales_customer_key ON core.fact_sales (custom
 -- ===== add a nullable column =====
 -- core.fact_sales · DAWAM DDL for PostgreSQL
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -53,6 +55,7 @@ CREATE INDEX IF NOT EXISTS ix_fact_sales_customer_key ON core.fact_sales (custom
 -- ===== rename it =====
 -- core.fact_sales · DAWAM DDL for PostgreSQL
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Renames
 DO $$
@@ -90,6 +93,7 @@ CREATE INDEX IF NOT EXISTS ix_fact_sales_customer_key ON core.fact_sales (custom
 -- ===== remove it =====
 -- core.fact_sales · DAWAM DDL for PostgreSQL
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -114,6 +118,7 @@ CREATE INDEX IF NOT EXISTS ix_fact_sales_customer_key ON core.fact_sales (custom
 -- ===== re-add the name with another type =====
 -- core.fact_sales · DAWAM DDL for PostgreSQL
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
@@ -157,6 +162,7 @@ CREATE INDEX IF NOT EXISTS ix_fact_sales_customer_key ON core.fact_sales (custom
 -- ===== widen it =====
 -- core.fact_sales · DAWAM DDL for PostgreSQL
 -- Rerunnable: every statement checks the database first.
+-- Run first: core/dim_customer.sql (or run run-all.sql, which runs every file in order).
 
 -- Table
 CREATE SCHEMA IF NOT EXISTS core;
