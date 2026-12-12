@@ -58,7 +58,7 @@ def test_only_the_worst_three_findings_of_a_category_count_in_one_area():
     # 7.5 + 3 + 3; the other three lows don't count
     assert score_areas(worst, {"core"})["core"] == {
         "score": 87,  # 86.5, rounded half up
-        "reason": "Lost 13.5 on Grain and additivity (1 medium, 5 low).",
+        "reason": "Lost 13.5 on Grain and additivity (worst 3 of 6: 1 medium, 2 low).",
     }
     # six lows: 9, not 18 capped at 15
     assert score_areas([f("Grain and additivity", "low")] * 6, {"core"})["core"]["score"] == 91

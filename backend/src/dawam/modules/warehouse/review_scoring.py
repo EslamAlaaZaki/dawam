@@ -63,19 +63,20 @@ def _points(value: float) -> str:
 def _area(
     findings: Sequence[Mapping[str, Any]], rule: ScoringRule, unreviewed: Sequence[str]
 ) -> dict[str, Any]:
-    costs: dict[str, list[float]] = {}
-    counts: dict[str, dict[str, int]] = {}
+    filed: dict[str, list[tuple[float, str]]] = {}
     for finding in findings:
         category = finding.get("category")
         if category not in rule.weights:
             category = OTHER
         severity = str(finding.get("severity"))
-        cost = rule.weights.get(category, 0) * rule.factors.get(severity, 0)
-        costs.setdefault(category, []).append(cost)
-        tally = counts.setdefault(category, {})
-        tally[severity] = tally.get(severity, 0) + 1
-    lost = {c: sum(sorted(each, reverse=True)[: rule.counted]) for c, each in costs.items()}
-    capped = {c: min(points, rule.weights.get(c, 0)) for c, points in lost.items()}
+        if severity not in rule.factors:
+            continue  # costs nothing
+        cost = rule.weights.get(category, 0) * rule.factors[severity]
+        filed.setdefault(category, []).append((cost, severity))
+    worst = {c: sorted(each, key=lambda e: -e[0])[: rule.counted] for c, each in filed.items()}
+    capped = {
+        c: min(sum(cost for cost, _ in each), rule.weights.get(c, 0)) for c, each in worst.items()
+    }
     order = list(rule.weights)
     ranked = sorted(
         (c for c in capped if capped[c] > 0),
@@ -83,7 +84,10 @@ def _area(
     )
     parts = []
     for category in ranked:
-        tally = ", ".join(f"{counts[category][s]} {s}" for s in SEVERITIES if s in counts[category])
+        severities = [s for _, s in worst[category]]
+        tally = ", ".join(f"{severities.count(s)} {s}" for s in SEVERITIES if s in severities)
+        if len(filed[category]) > len(worst[category]):
+            tally = f"worst {len(worst[category])} of {len(filed[category])}: {tally}"
         parts.append(f"{_points(capped[category])} on {category} ({tally})")
     reason = f"Lost {', '.join(parts)}." if parts else "No findings."
     if unreviewed:

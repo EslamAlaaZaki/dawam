@@ -36,6 +36,7 @@ each agent step, so a job whose worker died resumes there. One review runs per W
 from __future__ import annotations
 
 import contextvars
+import copy
 import json
 import logging
 import threading
@@ -771,6 +772,7 @@ class AiReviewJobs:
         for layer in LAYERS:
             batches = _packed(layers[layer])
             for i, batch in enumerate(batches, 1):
+                batch = copy.deepcopy(batch)  # ``_fit`` cuts the pass's copy, never the model's
                 ids = {str(t["id"]) for t in batch}
                 title = f"{LAYER_NAMES[layer]} tables {i}/{len(batches)}"
                 payload: dict[str, Any] = {
@@ -813,6 +815,7 @@ class AiReviewJobs:
         ]
         batches = _packed(kpis)
         for i, batch in enumerate(batches, 1):
+            batch = copy.deepcopy(batch)
             ids = {k["id"] for k in batch}
             payload = {
                 "platform": platform,
@@ -821,11 +824,13 @@ class AiReviewJobs:
                     lambda c, ids=ids: c.object_type == "kpi" and str(c.object_id) in ids
                 ),
             }
+            title = f"KPIs {i}/{len(batches)}"
+            truncated |= _fit(payload, lambda line, title=title: log(f"{title}: {line}"))
             passes.append(
                 Pass(
                     f"kpis:{i}",
                     "KPIs",
-                    f"KPIs {i}/{len(batches)}",
+                    title,
                     "kpis",
                     tuple(k["name"] for k in batch),
                     payload,
@@ -945,14 +950,20 @@ def _task(review_pass: Pass) -> str:
     """What a pass's task says before its data: the target platform, and that its items are
     in the data already."""
     count = len(review_pass.names)
-    included = {
-        "tables": f"Its {count} tables are included below in full",
-        "kpis": f"Its {count} KPIs are included below in full",
-    }.get(review_pass.kind, "This area's tables or KPIs are included below in outline")
+    what = {"tables": f"Its {count} tables", "kpis": f"Its {count} KPIs"}
+    included = what.get(review_pass.kind, "This area's tables or KPIs") + " are included below"
+    if review_pass.payload.get("truncated"):
+        included += (
+            ", shortened to fit (`truncated`): read what was left out with get_object, and "
+            "otherwise only their neighbours"
+        )
+    elif review_pass.kind == "area":
+        included += " in outline: read only their neighbours"
+    else:
+        included += " in full: read only their neighbours"
     return (
         f"{review_pass.title}. Target platform: {review_pass.payload.get('platform')}: judge "
-        f"types and SQL for it. {included}: read only their neighbours. Review this part of "
-        "the data warehouse:\n"
+        f"types and SQL for it. {included}. Review this part of the data warehouse:\n"
     )
 
 
@@ -1200,19 +1211,30 @@ def _tables(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return [t for tables in payload.get("layers", {}).values() for t in tables]
 
 
-def _drop_mapping_columns(payload: dict[str, Any]) -> None:
+def _drop_mapping_columns(payload: dict[str, Any]) -> bool:
+    dropped = False
     for table in _tables(payload):
         mapping = table.get("mapping") or {}
         for part in (mapping, *mapping.get("branches", [])):
-            part.pop("columns", None)
-            part.pop("sql", None)
+            dropped |= part.pop("columns", None) is not None
+            dropped |= part.pop("sql", None) is not None
+    return dropped
 
 
-def _drop_descriptions(payload: dict[str, Any]) -> None:
+def _drop_descriptions(payload: dict[str, Any]) -> bool:
+    dropped = False
     for table in _tables(payload):
-        table.pop("description", None)
+        dropped |= table.pop("description", None) is not None
         for column in table.get("columns", []):
-            column.pop("description", None)
+            dropped |= column.pop("description", None) is not None
+    return dropped
+
+
+def _kpi_dropper(key: str) -> Callable[[dict[str, Any]], bool]:
+    def drop(payload: dict[str, Any]) -> bool:
+        return any([kpi.pop(key, None) is not None for kpi in payload.get("kpis", [])])
+
+    return drop
 
 
 TABLE_OUTLINE = ("id", "name", "kind", "grain")
@@ -1239,19 +1261,22 @@ def _outline_largest(payload: dict[str, Any]) -> bool:
 
 def _fit(payload: dict[str, Any], log: Callable[[str], None]) -> bool:
     """Keep a pass's data under ``MAX_PAYLOAD_BYTES``: drop the per-column mapping detail
-    and SQL, then the descriptions, then cut the largest tables to their outline one by one,
-    while it is larger. Whether anything was dropped (then the payload says ``truncated``)."""
+    and SQL, then the descriptions, then the KPIs' Formula SQL and definitions (names and
+    linked measures stay), then cut the largest tables to their outline one by one, while it
+    is larger. Whether anything was dropped (then the payload says ``truncated``)."""
     steps = (
         (_drop_mapping_columns, "how each column is mapped"),
         (_drop_descriptions, "table and column descriptions"),
+        (_kpi_dropper("formula_sql"), "the KPIs' Formula SQL"),
+        (_kpi_dropper("definition"), "the KPIs' definitions"),
     )
     dropped = False
     for drop, what in steps:
         if _size(payload) <= MAX_PAYLOAD_BYTES:
             break
-        drop(payload)
-        dropped = True
-        log(f"too large: it leaves out {what}.")
+        if drop(payload):
+            dropped = True
+            log(f"too large: it leaves out {what}.")
     outlined = 0
     while _size(payload) > MAX_PAYLOAD_BYTES and _outline_largest(payload):
         outlined += 1

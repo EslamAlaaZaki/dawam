@@ -602,6 +602,40 @@ def test_a_pass_too_large_drops_detail_then_shows_outlines(
     assert review["truncated"] is True
 
 
+def test_a_shortened_pass_cuts_its_own_copy_and_says_so(
+    roles: RoleClients, model, warehouse, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(ai_review, "MAX_PAYLOAD_BYTES", 10)
+    created(roles, name="Total loans", formula_sql="SELECT SUM(f.amount) FROM fact_loan f")
+    fake_llm.script(*[CLEAN] * 6)  # Core, Mart, KPIs, the three areas
+
+    job = job_of(roles, run(roles))
+
+    seen = passes(fake_llm)
+    assert set(tables_of(seen["Core tables 1/1"])[0]) == {
+        "id",
+        "name",
+        "kind",
+        "grain",
+        "column_count",
+    }
+    # the KPI read after the cut Core pass still sees fact_loan's columns
+    [kpi] = seen["KPIs 1/1"]["kpis"]
+    assert list(kpi["column_types"]) == ["fact_loan.amount"]
+    # the KPI area keeps names and measures, without Formula SQL, and says it is shortened
+    area = seen["KPIs area 1/3"]
+    assert area["truncated"] is True and area["kpis"][0]["name"] == "Total loans"
+    assert "formula_sql" not in area["kpis"][0]
+    assert "KPIs area 1/3: too large: it leaves out the KPIs' Formula SQL." in job["log"]
+    task = next(
+        m.content
+        for c in fake_llm.calls
+        for m in c.messages
+        if m.role == "user" and m.content.startswith("Core tables 1/1.")
+    )
+    assert "shortened to fit" in task and "in full" not in task
+
+
 def test_every_table_is_read_however_many_there_are(
     roles: RoleClients, model, warehouse, fake_llm, monkeypatch
 ):
