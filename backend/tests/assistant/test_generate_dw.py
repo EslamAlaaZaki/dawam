@@ -16,11 +16,13 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import DW_GENERATE_JOB
+from dawam.modules.assistant.dw_generation import _spec
+from dawam.modules.assistant.internal.json_schema import validate
 from dawam.modules.assistant.internal.tools import _generated_table, _GenTable
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import LlmError, Reply
 from dawam.modules.llm.internal.e2e import adds
-from dawam.modules.warehouse import GenerationService, KpiHint
+from dawam.modules.warehouse import GENERATION_ACTIONS, GenerationService, KpiHint
 from dawam.modules.warehouse.generation import (
     GENERATOR,
     DwColumnHandler,
@@ -762,6 +764,70 @@ def test_a_new_column_of_an_existing_table_is_one_suggestion(staged, model, fake
     assert row["kind"] == "column" and row["column_name"] == "segment"
     accept(staged, row["id"])
     assert "segment" in {c["name"] for c in tables(staged)["core.dim_customer"]["columns"]}
+
+
+def test_a_bare_action_gets_an_example_and_its_complete_version_is_kept(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    segment = {"data_type": {"type": "string", "length": 20}, "role": "attribute"}
+    bare = {"action": "add_column", "target": "core.dim_customer.segment", "why": "a segment"}
+
+    job = run(
+        staged,
+        fake_llm,
+        [bare],
+        [{"action": "add_column", "target": "core.dim_customer.segment", "column": segment}],
+    )
+
+    assert job["status"] == "succeeded"
+    first, second = results(fake_llm)[1:]
+    assert "add_column gives `column`" in first
+    assert '"example"' in first and '"role": "degenerate_dimension"' in first
+    assert '"skipped"' not in second
+    [row] = suggested(staged)
+    assert row["column_name"] == "segment"
+
+
+def test_the_tool_schema_requires_each_actions_details():
+    schema = _spec().parameters
+    items = schema["properties"]["actions"]["anyOf"][0]["items"]
+    defs = schema["$defs"]
+
+    def variant(name: str) -> dict[str, Any]:
+        for ref in items["anyOf"]:
+            node = defs[ref["$ref"].rsplit("/", 1)[1]]
+            if name in node["properties"]["action"]["enum"]:
+                return node
+        raise AssertionError(name)
+
+    def resolve(node: dict[str, Any]) -> dict[str, Any]:
+        return defs[node["$ref"].rsplit("/", 1)[1]] if "$ref" in node else node
+
+    needs = {
+        "add_table": "table",
+        "update_table": "table",
+        "add_column": "column",
+        "update_column": "column",
+        "rename_table": "new_name",
+        "rename_column": "new_name",
+        "remove_table": "reason",
+        "remove_column": "reason",
+        "add_index": "columns",
+        "remove_index": "columns",
+    }
+    assert set(needs) == set(GENERATION_ACTIONS)
+    for action, field in needs.items():
+        assert {"action", "target", field} <= set(variant(action)["required"]), action
+    assert {"data_type", "role"} <= set(
+        resolve(variant("add_column")["properties"]["column"])["required"]
+    )
+    assert resolve(variant("update_column")["properties"]["column"])["minProperties"] == 1
+    assert resolve(variant("update_table")["properties"]["table"])["minProperties"] == 1
+    table = resolve(variant("add_table")["properties"]["table"])
+    assert {"kind", "columns"} <= set(table["required"])
+    column = resolve(table["properties"]["columns"]["items"])
+    assert {"name", "data_type", "role"} <= set(column["required"])
+    assert "why" not in variant("add_column")["required"]
+    assert "discriminator" not in str(schema)
 
 
 def test_a_generated_table_a_user_deleted_may_be_suggested_again(staged, model, fake_llm):
@@ -1799,3 +1865,16 @@ def test_kpi_gaps_list_redesign_marks_waiting_suggestions_and_missing_columns():
         ("Failing", "check_failing_needs_data"),
     ]
     assert gaps[1]["staging_tables"] == ["stg_crm_campaigns"]
+
+
+def test_limited_mode_rejects_an_action_without_its_details():
+    schema = _spec().parameters
+
+    def errors(action: dict[str, Any]) -> list[str]:
+        return validate({"actions": [action]}, schema)
+
+    assert errors({"action": "add_column", "target": "core.x.y", "why": "w"})
+    assert errors({"action": "add_index", "target": "core.x"})
+    assert errors({"action": "update_table", "target": "core.x", "table": {}})
+    complete = {"data_type": {"type": "string"}, "role": "attribute"}
+    assert not errors({"action": "add_column", "target": "core.x.y", "column": complete})

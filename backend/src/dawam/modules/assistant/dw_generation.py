@@ -29,10 +29,10 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import sqlalchemy as sa
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from dawam.modules.auth import User
@@ -128,6 +128,8 @@ removals of other objects are ignored. Leave out an action you can't fix: it is 
 - `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
 checks): cover them. KPIs listed as not covered are information: add the facts they need from \
 Staging, or leave them. A KPI is computed from a fact: a dimension alone covers none.
+- Every action carries its details (`table`, `column`, `columns`, `new_name` or `reason`); \
+`why` alone is never enough.
 - Nothing is applied: the member accepts or rejects each change.
 - Finish with one short sentence.\
 """
@@ -236,17 +238,136 @@ class _JobGenerate(BaseModel):
     )
 
 
+_AT_LEAST_ONE = ConfigDict(json_schema_extra={"minProperties": 1})
+_TARGET = (
+    "The object by its current name: core.dim_customer, or core.dim_customer.city for a "
+    "column. add_table and add_column: the new name. An index action: its table."
+)
+
+
+class _NewColumn(_ColumnSpec):
+    """A column of an added table: its name, data_type and role."""
+
+    name: str = Field(max_length=128, description="The column's name.")
+    data_type: dict[str, Any] = Field(
+        description="`{type, length?, precision?, scale?}`; see the note."
+    )
+    role: _Role
+
+
+class _AddedColumn(_ColumnSpec):
+    """The column of an add_column: its data_type and role (and additivity for a measure)."""
+
+    data_type: dict[str, Any] = Field(
+        description="`{type, length?, precision?, scale?}`; see the note."
+    )
+    role: _Role
+
+
+class _ColumnChange(_ColumnSpec):
+    """The fields an update_column changes: at least one."""
+
+    model_config = _AT_LEAST_ONE
+
+
+class _NewTable(_TableSpec):
+    """The table of an add_table: its kind and columns."""
+
+    kind: Literal["fact", "dimension", "bridge"]
+    columns: list[_NewColumn] = Field(max_length=300)  # type: ignore[assignment]
+
+
+class _TableChange(_TableSpec):
+    """The fields an update_table changes: at least one."""
+
+    model_config = _AT_LEAST_ONE
+
+
+class _Variant(BaseModel):
+    target: str = Field(min_length=1, max_length=400, description=_TARGET)
+    why: str = Field(
+        default="",
+        max_length=300,
+        description="An explanation only, never a substitute for the fields this action "
+        "requires (add_index: why it helps).",
+    )
+
+
+class _AddTable(_Variant):
+    action: Literal["add_table"]
+    table: _NewTable
+
+
+class _UpdateTable(_Variant):
+    action: Literal["update_table"]
+    table: _TableChange
+
+
+class _AddColumn(_Variant):
+    action: Literal["add_column"]
+    column: _AddedColumn
+
+
+class _UpdateColumn(_Variant):
+    action: Literal["update_column"]
+    column: _ColumnChange
+
+
+class _Rename(_Variant):
+    action: Literal["rename_table", "rename_column"]
+    new_name: str = Field(
+        min_length=1, max_length=128, description="The new name, without its Layer."
+    )
+
+
+class _Remove(_Variant):
+    action: Literal["remove_table", "remove_column"]
+    reason: str = Field(min_length=1, max_length=1000, description="Why it goes.")
+
+
+class _IndexAction(_Variant):
+    action: Literal["add_index", "remove_index"]
+    columns: list[str] = Field(
+        min_length=1, max_length=16, description="The index's columns, in order."
+    )
+
+
+_ActionSpec = Annotated[
+    _AddTable | _UpdateTable | _AddColumn | _UpdateColumn | _Rename | _Remove | _IndexAction,
+    Field(discriminator="action"),
+]
+
+
 class _JobGenerateSpec(BaseModel):
-    actions: list[_Action] | None = Field(
+    actions: list[_ActionSpec] | None = Field(
         default=None,
         max_length=300,
-        description="Leave out to read the inputs. Then only the changes, as actions.",
+        description="Leave out to read the inputs. Then only the changes, as actions; each "
+        "carries its details (`table`, `column`, `columns`, `new_name` or `reason`).",
     )
+
+
+def _enum_consts(node: Any) -> None:
+    """A one-value ``const`` as a one-value ``enum``, a ``oneOf`` as ``anyOf`` and no
+    ``discriminator`` (an OpenAPI keyword): every provider, and the limited-mode checker,
+    reads that."""
+    if isinstance(node, dict):
+        node.pop("discriminator", None)
+        if "oneOf" in node:
+            node["anyOf"] = node.pop("oneOf")
+        if "const" in node:
+            node["enum"] = [node.pop("const")]
+        for sub in node.values():
+            _enum_consts(sub)
+    elif isinstance(node, list):
+        for sub in node:
+            _enum_consts(sub)
 
 
 def _spec() -> ToolSpec:
     schema = _JobGenerateSpec.model_json_schema()
     _drop_titles(schema)
+    _enum_consts(schema)
     return ToolSpec(
         GENERATE,
         "Read the inputs of this run (leave out `actions`), then send only its changes in "
@@ -424,6 +545,80 @@ def _designed(raw: Any) -> DesignAction | str:
         why=a.why,
         reason=a.reason,
     )
+
+
+_EXAMPLES: dict[str, dict[str, Any]] = {
+    "add_table": {
+        "action": "add_table",
+        "target": "core.dim_branch",
+        "table": {
+            "kind": "dimension",
+            "columns": [
+                {"name": "branch_key", "data_type": {"type": "integer"}, "role": "sk"},
+                {
+                    "name": "branch_name",
+                    "data_type": {"type": "varchar", "length": 100},
+                    "role": "attribute",
+                },
+            ],
+        },
+    },
+    "update_table": {
+        "action": "update_table",
+        "target": "core.dim_customer",
+        "table": {"grain": "one row per customer"},
+    },
+    "add_column": {
+        "action": "add_column",
+        "target": "core.fact_transaction.transaction_id",
+        "column": {"data_type": {"type": "varchar", "length": 50}, "role": "degenerate_dimension"},
+    },
+    "update_column": {
+        "action": "update_column",
+        "target": "core.dim_customer.city",
+        "column": {"is_nullable": False},
+    },
+    "rename_table": {
+        "action": "rename_table",
+        "target": "core.dim_cust",
+        "new_name": "dim_customer",
+    },
+    "rename_column": {
+        "action": "rename_column",
+        "target": "core.dim_customer.cust_nm",
+        "new_name": "customer_name",
+    },
+    "remove_table": {
+        "action": "remove_table",
+        "target": "core.dim_unused",
+        "reason": "no fact or KPI uses it",
+    },
+    "remove_column": {
+        "action": "remove_column",
+        "target": "core.dim_customer.fax",
+        "reason": "no source or KPI uses it",
+    },
+    "add_index": {
+        "action": "add_index",
+        "target": "core.fact_transaction",
+        "columns": ["customer_key", "date_key"],
+        "why": "joins filter on both",
+    },
+    "remove_index": {
+        "action": "remove_index",
+        "target": "core.fact_transaction",
+        "columns": ["customer_key", "date_key"],
+    },
+}
+
+
+def _skipped_for_model(raw: Any, why: str) -> dict[str, Any]:
+    """A skipped action as the model sees it: with a filled-in example of its kind."""
+    out: dict[str, Any] = {"action": raw, "reason": why}
+    example = _EXAMPLES.get(_shown(raw)[0])
+    if example is not None:
+        out["example"] = example
+    return out
 
 
 def _shown(raw: Any) -> tuple[str, str]:
@@ -688,7 +883,7 @@ class ScopedDwTools:
             "changes": len(plan.items),
         }
         if skipped:
-            out["skipped"] = [{"action": raw, "reason": why} for raw, why in skipped]
+            out["skipped"] = [_skipped_for_model(raw, why) for raw, why in skipped]
         if ignored:
             out["ignored"] = {
                 "actions": [

@@ -142,6 +142,8 @@ def _check_object(
     errors: list[str],
     depth: int,
 ) -> None:
+    if len(value) < schema.get("minProperties", 0):
+        errors.append(f"{path}: needs at least {schema['minProperties']} field(s)")
     properties: dict[str, Any] = schema.get("properties", {})
     for name in schema.get("required", []):
         if name not in value:
