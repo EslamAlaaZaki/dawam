@@ -382,6 +382,8 @@ class _GetObject(BaseModel):
     column_fields: list[str] | None = _fields_arg("Of each column of a table.")
     sources_only: SkipJsonSchema[bool] = False
     """Set by a KPI suggestion job, never by the model: only source objects are read."""
+    no_kpis: SkipJsonSchema[bool] = False
+    """Set by the cross-system KPI job, never by the model: a KPI is not read."""
 
 
 class _GetSchema(BaseModel):
@@ -1246,6 +1248,8 @@ class _ObjectReader:
         if found is None:
             raise _not_found(_KIND_NAMES.get(kind or "", "Object"))
         actual = found["object"]
+        if self._args.no_kpis and actual == "kpi":
+            raise ApiError(422, "out_of_scope", KPIS_IN_TASK)
         if self._args.sources_only and not actual.startswith("source_"):
             message = KPIS_IN_TASK if actual == "kpi" else "Only source objects are read here."
             raise ApiError(422, "out_of_scope", message)

@@ -108,6 +108,8 @@ or the DW model. suggest_kpis documents them under the Data Warehouse.
 - Read a summary of each Source System named in the task (search_workspace with a system_id, and \
 get_object for a table's description and classification; not every column) and the \
 relationships within and between them (get_relationships; shared keys such as a customer id).
+- When you need a Core or Mart table's column types or where a column comes from before \
+writing formula_sql, read it with get_object (several ids in one call).
 - Read the profiles of all the tables you need in one get_profile call per system, and \
 compare a column only with values its profile shows, spelled and cased as there: \
 never guess a value.
@@ -189,8 +191,9 @@ class ScopedKpiTools:
             pinned = arguments
         if name == "search_workspace" and self._system_id is not None:
             pinned = {**pinned, "kinds": ["source"]}  # this system's objects, nothing else
-        if name == "get_object":  # source objects only, whatever kind the id is
-            pinned = {**pinned, "sources_only": True}
+        if name == "get_object":  # a KPI is never read; one system's job reads source objects only
+            scope = {"sources_only": True} if self._system_id is not None else {"no_kpis": True}
+            pinned = {**pinned, **scope}
         outcome = self._tools.execute(name, pinned)  # as the member, authorised again
         if name == SUGGEST and outcome.status == "ok" and arguments.get("suggestions"):
             result = json.loads(outcome.content)
@@ -209,8 +212,8 @@ class ScopedKpiTools:
 
 def _unscoped(spec: ToolSpec, *, keep_system: bool = False) -> ToolSpec:
     """The spec without ``system_id`` (the job sets it; ``keep_system``: the model chooses it,
-    at Data Warehouse scope); ``get_object`` reads source objects only, and ``suggest_kpis``
-    must be sent suggestions."""
+    at Data Warehouse scope); ``get_object`` reads source objects only (a Source System's
+    job), and ``suggest_kpis`` must be sent suggestions."""
     parameters = json.loads(json.dumps(spec.parameters))
     required = list(parameters.get("required", []))
     if not keep_system:
