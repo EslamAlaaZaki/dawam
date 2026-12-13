@@ -104,6 +104,7 @@ afterEach(() => clearCookie());
 describe("fallback models", () => {
   it("lists the ordered fallbacks in mono names and offers only tested models", async () => {
     renderApp(api({ agent: ["m2"] }, []), "/admin/llm");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Fallback models" }), { button: 0 });
 
     const section = await screen.findByRole("region", {
       name: "Agent fallback models",
@@ -121,6 +122,7 @@ describe("fallback models", () => {
   it("adds, reorders and removes models by saving the whole list", async () => {
     const puts: unknown[] = [];
     renderApp(api({ agent: ["m2"] }, puts), "/admin/llm");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Fallback models" }), { button: 0 });
     const section = await screen.findByRole("region", {
       name: "Agent fallback models",
     });

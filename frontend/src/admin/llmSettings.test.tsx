@@ -198,7 +198,7 @@ describe("AI roles, budgets and usage page", () => {
     expect(screen.queryByLabelText(/^Agent model/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Embedding model")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Save roles" }),
+      screen.queryByRole("button", { name: /^Save roles of / }),
     ).not.toBeInTheDocument();
   });
 
@@ -468,18 +468,14 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Budget settings" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Budget settings",
-    });
-    const installation = await within(dialog).findByLabelText(
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Budgets" }), { button: 0 });
+    const panel = await screen.findByRole("tabpanel", { name: "Budgets" });
+    const installation = await within(panel).findByLabelText(
       /^Installation \(tokens/,
     );
     fireEvent.change(installation, { target: { value: "2000" } });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Save installation budget" }),
+      within(panel).getByRole("button", { name: "Save installation budget" }),
     );
     await waitFor(() =>
       expect(requests.some((r) => r.method === "PUT")).toBe(true),
@@ -489,7 +485,7 @@ describe("AI roles, budgets and usage page", () => {
     });
 
     const tokenForm = within(
-      within(dialog).getByRole("form", { name: "Workspace budget" }),
+      within(panel).getByRole("form", { name: "Workspace budget" }),
     );
     fireEvent.change(tokenForm.getByLabelText("Workspace"), {
       target: { value: WORKSPACE },
@@ -498,7 +494,7 @@ describe("AI roles, budgets and usage page", () => {
       target: { value: "300" },
     });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Set Workspace budget" }),
+      within(panel).getByRole("button", { name: "Set Workspace budget" }),
     );
     await waitFor(() =>
       expect(
@@ -517,14 +513,10 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Budget settings" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Budget settings",
-    });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Budgets" }), { button: 0 });
+    const panel = await screen.findByRole("tabpanel", { name: "Budgets" });
     const installation = within(
-      await within(dialog).findByRole("form", {
+      await within(panel).findByRole("form", {
         name: "Installation currency budget",
       }),
     );
@@ -547,7 +539,7 @@ describe("AI roles, budgets and usage page", () => {
     );
 
     const workspace = within(
-      within(dialog).getByRole("form", { name: "Workspace currency budget" }),
+      within(panel).getByRole("form", { name: "Workspace currency budget" }),
     );
     fireEvent.change(workspace.getByLabelText("Workspace"), {
       target: { value: WORKSPACE },
@@ -569,7 +561,7 @@ describe("AI roles, budgets and usage page", () => {
     );
 
     fireEvent.click(
-      within(dialog).getByRole("button", {
+      within(panel).getByRole("button", {
         name: "Remove currency budget for Core",
       }),
     );
@@ -581,6 +573,7 @@ describe("AI roles, budgets and usage page", () => {
   it("shows usage per Workspace and per user and filters by month", async () => {
     const requests = renderApp(api(), "/admin/llm/settings");
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Usage" }), { button: 0 });
     const perWorkspace = await screen.findByRole("table", {
       name: "Usage per Workspace",
     });
@@ -599,6 +592,7 @@ describe("AI roles, budgets and usage page", () => {
   it("shows cost as unknown, not zero, for a model without a price", async () => {
     renderApp(api(), "/admin/llm/settings");
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Usage" }), { button: 0 });
     const perWorkspace = await screen.findByRole("table", {
       name: "Usage per Workspace",
     });
@@ -623,6 +617,7 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Usage" }), { button: 0 });
     const perWorkspace = await screen.findByRole("table", {
       name: "Usage per Workspace",
     });
@@ -641,6 +636,7 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Prices" }), { button: 0 });
     const table = await screen.findByRole("table", { name: "Model prices" });
     expect(within(table).getByText("big")).toBeInTheDocument();
 
