@@ -1,0 +1,68 @@
+name: Deploy GitHub Pages
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/architecture/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: gh-pages
+
+      - name: Assemble site
+        shell: bash
+        env:
+          PAGES_OUTPUT: ${{ runner.temp }}/pages-site
+        run: |
+          mkdir -p "$PAGES_OUTPUT/architecture"
+          cp -R site/* "$PAGES_OUTPUT/"
+          touch "$PAGES_OUTPUT/.nojekyll"
+          cp docs/architecture/workflow-main-flow-*/main-flow.html "$PAGES_OUTPUT/architecture/main-flow.html"
+          cp docs/architecture/architecture-system-overview-*/system-overview.html "$PAGES_OUTPUT/architecture/system-overview.html"
+          cp docs/architecture/architecture-llm-layer-*/llm-layer.html "$PAGES_OUTPUT/architecture/llm-layer.html"
+          cp docs/architecture/dataflow-rag-pipeline-*/rag-pipeline.html "$PAGES_OUTPUT/architecture/rag-pipeline.html"
+
+      - name: Update gh-pages
+        shell: bash
+        env:
+          PAGES_OUTPUT: ${{ runner.temp }}/pages-site
+        run: |
+          rsync -a --delete --exclude='/.git' "$PAGES_OUTPUT/" gh-pages/
+          cd gh-pages
+          git add --all
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Deploy Pages from main"
+          git push origin HEAD:gh-pages
+
+      # Pushes authenticated with GITHUB_TOKEN do not trigger a Pages build.
+      - name: Request Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
