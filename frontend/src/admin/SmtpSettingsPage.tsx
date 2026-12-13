@@ -89,12 +89,7 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   }
 
   return (
-    <SettingsSection
-      title="SMTP server"
-      description="Where DAWAM's email goes out. With SMTP off, links DAWAM would email are listed under Links to share."
-      onSubmit={onSubmit}
-      formLabel="SMTP settings"
-    >
+    <SettingsSection onSubmit={onSubmit} formLabel="SMTP settings">
       <SettingsCard
         footer={
           <>

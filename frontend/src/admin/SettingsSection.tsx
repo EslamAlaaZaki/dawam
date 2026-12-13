@@ -26,7 +26,7 @@ export function SettingsPageHeading({
   );
 }
 
-/** A settings row with the section description beside its controls. */
+/** A settings row with an optional title and description beside its controls. */
 export function SettingsSection({
   title,
   description,
@@ -34,8 +34,8 @@ export function SettingsSection({
   formLabel,
   children,
 }: {
-  title: string;
-  description: string;
+  title?: string;
+  description?: string;
   onSubmit?: FormEventHandler<HTMLFormElement>;
   formLabel?: string;
   children: ReactNode;
@@ -46,16 +46,20 @@ export function SettingsSection({
   return (
     <Section
       aria-label={formLabel}
-      aria-labelledby={formLabel ? undefined : headingId}
+      aria-labelledby={!formLabel && title ? headingId : undefined}
       onSubmit={onSubmit}
       className="flex flex-wrap gap-x-8 gap-y-4 border-t border-border pt-6"
     >
-      <div className="max-w-70 flex-[1_1_220px]">
-        <h2 id={headingId} className="text-md font-semibold">
-          {title}
-        </h2>
-        <p className="mt-1 text-muted-foreground">{description}</p>
-      </div>
+      {title && (
+        <div className="max-w-70 flex-[1_1_220px]">
+          <h2 id={headingId} className="text-md font-semibold">
+            {title}
+          </h2>
+          {description && (
+            <p className="mt-1 text-muted-foreground">{description}</p>
+          )}
+        </div>
+      )}
       <div className="min-w-0 flex-[999_1_420px]">{children}</div>
     </Section>
   );
