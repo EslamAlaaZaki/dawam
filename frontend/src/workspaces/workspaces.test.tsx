@@ -296,6 +296,20 @@ describe("the Workspace list", () => {
     );
   });
 
+  it("shows active Workspaces before archived ones", async () => {
+    const archived = workspace(
+      "33333333-3333-4333-8333-333333333333",
+      "Archived",
+      "owner",
+      { status: "archived", archived_at: "2026-02-01T09:00:00Z" },
+    );
+    renderApp(fakeBackend({ workspaces: [archived, RETAIL] }));
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards[0]).toHaveAccessibleName("Retail DW");
+    expect(cards[1]).toHaveAccessibleName("Archived");
+  });
+
   it("says so when the user belongs to no Workspace", async () => {
     renderApp(fakeBackend());
 

@@ -45,6 +45,10 @@ export function WorkspaceListPage() {
   const workspaces = useWorkspaces();
   const [creating, setCreating] = useState(false);
   const items = workspaces.data?.pages.flatMap((page) => page.items) ?? [];
+  const orderedItems = [
+    ...items.filter((workspace) => workspace.status !== "archived"),
+    ...items.filter((workspace) => workspace.status === "archived"),
+  ];
   const empty = !workspaces.isPending && !workspaces.error && items.length === 0;
   const createButton = (variant: "primary" | "secondary") => (
     <Button variant={variant} onClick={() => setCreating(true)}>
@@ -81,7 +85,7 @@ export function WorkspaceListPage() {
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(320px,1fr))]">
-            {items.map((workspace) => (
+            {orderedItems.map((workspace) => (
               <WorkspaceCard key={workspace.id} workspace={workspace} />
             ))}
           </div>
