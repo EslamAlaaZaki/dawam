@@ -265,7 +265,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
               href={`/workspaces/${workspace.id}`}
               title={workspace.name}
               className={cn(
-                "relative after:absolute after:inset-0 after:rounded-pill focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-primary block cursor-pointer truncate no-underline hover:text-primary",
+                "after:absolute after:inset-0 after:rounded-pill focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-primary block cursor-pointer truncate no-underline hover:text-primary",
                 archived ? "text-muted-foreground" : "text-foreground",
               )}
             >
