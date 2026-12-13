@@ -58,8 +58,8 @@ export function WorkspaceListPage() {
     <section className="flex flex-col gap-5">
       <PageHeader
         title="Workspaces"
-        description="The Workspaces you are a member of."
         actions={createButton(empty ? "secondary" : "primary")}
+        hideTitle
       />
       {workspaces.isPending ? (
         <Loading />
