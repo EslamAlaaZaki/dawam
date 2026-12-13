@@ -515,6 +515,19 @@ describe("a Workspace's card in the list", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name }));
   }
 
+  it("stretches the Workspace link across the card and keeps its menu usable", async () => {
+    renderApp(fakeBackend({ workspaces: [OWNED] }));
+
+    const card = await screen.findByRole("article", { name: "Retail DW" });
+    const link = within(card).getByRole("link", { name: "Retail DW" });
+    expect(within(card).getByText("Retail banking")).toBeInTheDocument();
+    expect(link).toHaveClass("after:absolute", "after:inset-0");
+
+    openMenu(within(card).getByRole("button", { name: "Actions for Retail DW" }));
+    expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(currentLocation()).toBe("/");
+  });
+
   it("lets an owner edit the details in a popup", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);

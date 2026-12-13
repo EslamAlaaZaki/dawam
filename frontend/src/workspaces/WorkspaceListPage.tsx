@@ -248,7 +248,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
     <article
       aria-labelledby={nameId}
       className={cn(
-        "relative flex min-h-44 min-w-0 flex-col gap-3 rounded-pill border border-border p-5 transition-colors duration-120 hover:border-border-strong has-aria-expanded:border-border-strong motion-reduce:transition-none",
+        "relative flex min-h-44 min-w-0 cursor-pointer flex-col gap-3 rounded-pill border border-border p-5 transition-colors duration-120 hover:border-border-strong has-aria-expanded:border-border-strong motion-reduce:transition-none",
         archived ? "bg-surface" : "bg-surface-raised",
       )}
     >
@@ -265,7 +265,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
               href={`/workspaces/${workspace.id}`}
               title={workspace.name}
               className={cn(
-                "block truncate no-underline hover:text-primary",
+                "relative after:absolute after:inset-0 after:rounded-pill focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-primary block cursor-pointer truncate no-underline hover:text-primary",
                 archived ? "text-muted-foreground" : "text-foreground",
               )}
             >
@@ -282,7 +282,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="-me-1 size-7 aria-expanded:bg-muted"
+                className="-me-1 relative z-10 size-7 aria-expanded:bg-muted"
                 aria-label={`Actions for ${workspace.name}`}
               >
                 <MoreHorizontal aria-hidden />
