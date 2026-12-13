@@ -299,7 +299,7 @@ function BudgetMeter({
       ? "0 token budget"
       : workspace
         ? `${percent.toLocaleString("en")}% of ${compactTokens.format(budget)}`
-        : `${percent.toLocaleString("en")}% of the ${budget.toLocaleString("en")} budget`;
+        : `${percent.toLocaleString("en")}% of the ${compactTokens.format(budget)} budget`;
 
   return (
     <div className={workspace ? "flex items-center gap-2" : "mt-2 space-y-1.5"}>
@@ -314,7 +314,7 @@ function BudgetMeter({
           "whitespace-nowrap text-xs tabular-nums",
           danger ? "text-danger-strong" : warning ? "text-warning-strong" : "text-subtle-foreground",
         )}
-        title={workspace ? `${budget.toLocaleString("en")} tokens` : undefined}
+        title={`${budget.toLocaleString("en")} tokens`}
       >
         {caption}
       </p>
@@ -348,8 +348,8 @@ function UsageSection() {
           <dl className="flex flex-wrap gap-3">
             <div className={usageTileClasses}>
               <dt className="text-xs text-muted-foreground">Tokens</dt>
-              <dd className={usageValueClasses}>
-                {data.totals.total_tokens.toLocaleString("en")}
+              <dd className={usageValueClasses} title={`${data.totals.total_tokens.toLocaleString("en")} tokens`}>
+                {compactTokens.format(data.totals.total_tokens)}
               </dd>
               {data.installation_monthly_token_budget !== null && (
                 <dd>
@@ -390,7 +390,9 @@ function UsageSection() {
                     <TableCell className="font-medium">
                       {row.workspace_name ?? "No Workspace"}
                     </TableCell>
-                    <TableCell numeric>{row.totals.total_tokens.toLocaleString("en")}</TableCell>
+                    <TableCell numeric title={`${row.totals.total_tokens.toLocaleString("en")} tokens`}>
+                      {compactTokens.format(row.totals.total_tokens)}
+                    </TableCell>
                     <TableCell numeric>{row.totals.calls.toLocaleString("en")}</TableCell>
                     <TableCell numeric>{formatCost(row.totals.cost)}</TableCell>
                     <TableCell>
@@ -423,7 +425,9 @@ function UsageSection() {
                     <TableCell className="font-medium">
                       {row.display_name ?? row.email ?? "System"}
                     </TableCell>
-                    <TableCell numeric>{row.totals.total_tokens.toLocaleString("en")}</TableCell>
+                    <TableCell numeric title={`${row.totals.total_tokens.toLocaleString("en")} tokens`}>
+                      {compactTokens.format(row.totals.total_tokens)}
+                    </TableCell>
                     <TableCell numeric>{row.totals.calls.toLocaleString("en")}</TableCell>
                     <TableCell numeric>{formatCost(row.totals.cost)}</TableCell>
                     <TableCell aria-hidden />

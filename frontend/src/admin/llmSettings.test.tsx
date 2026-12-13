@@ -115,9 +115,9 @@ const BUDGETS: LlmBudgets = {
 };
 
 const TOTALS = {
-  prompt_tokens: 80,
-  completion_tokens: 20,
-  total_tokens: 100,
+  prompt_tokens: 3_000_000,
+  completion_tokens: 400_000,
+  total_tokens: 3_400_000,
   calls: 2,
   estimated_calls: 0,
   cost: { amounts: [], unpriced_calls: 2 },
@@ -126,13 +126,13 @@ const TOTALS = {
 const USAGE: LlmUsage = {
   month: "2026-01",
   totals: TOTALS,
-  installation_monthly_token_budget: 1000,
+  installation_monthly_token_budget: 5_000_000,
   workspaces: [
     {
       workspace_id: WORKSPACE,
       workspace_name: "Core",
       totals: TOTALS,
-      tokens_by_role: { agent: 100 },
+      tokens_by_role: { agent: TOTALS.total_tokens },
       monthly_token_budget: 500,
     },
   ],
@@ -142,7 +142,7 @@ const USAGE: LlmUsage = {
       email: ROOT.email,
       display_name: "Root Admin",
       totals: TOTALS,
-      tokens_by_role: { agent: 100 },
+      tokens_by_role: { agent: TOTALS.total_tokens },
     },
   ],
 };
@@ -566,6 +566,9 @@ describe("AI roles, budgets and usage page", () => {
     expect(within(perWorkspace).getByText("Core")).toBeInTheDocument();
     const perUser = screen.getByRole("table", { name: "Usage per user" });
     expect(within(perUser).getByText("Root Admin")).toBeInTheDocument();
+    expect(screen.getAllByTitle("3,400,000 tokens")).toHaveLength(3);
+    expect(screen.getAllByText("3.4M")).toHaveLength(3);
+    expect(screen.getByText("68% of the 5M budget")).toHaveAttribute("title", "5,000,000 tokens");
 
     fireEvent.change(screen.getByLabelText("Month"), {
       target: { value: "2025-12" },
