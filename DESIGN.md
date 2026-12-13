@@ -48,9 +48,10 @@ Dark values (light values are in the tables below):
 | `--foreground` | `#EDEDF0` |
 | `--muted-foreground` | `#A1A1AA` |
 | `--subtle-foreground` | `#8B8B95` |
-| `--primary` | `#8B8BF5` |
+| `--primary` | `#2DD4BF` |
+| `--primary-hover` | `#5EEAD4` |
 | `--primary-foreground` | `#0B0B0F` |
-| `--primary-subtle` | `#1E1E3A` |
+| `--primary-subtle` | `#0E2826` |
 | `--success` | `#4ADE80` |
 | `--warning` | `#FBBF24` |
 | `--danger` | `#F87171` |
@@ -77,9 +78,10 @@ Dark values (light values are in the tables below):
 
 | Token | Value | Use |
 |---|---|---|
-| `--primary` | `#5B5BD6` | Primary buttons, links, active nav, focus ring |
+| `--primary` | `#0F766E` | Primary buttons, links, active nav, focus ring |
+| `--primary-hover` | `#115E59` | Primary button hover |
 | `--primary-foreground` | `#FFFFFF` | Text on primary |
-| `--primary-subtle` | `#EEEEFC` | Selected rows, active nav background |
+| `--primary-subtle` | `#E6F3F1` | Selected rows, active nav background |
 
 At most **one** primary button per view. Everything else is secondary (bordered) or ghost.
 
@@ -98,7 +100,7 @@ Each semantic color also has a `-subtle` background (about 10% tint) for badges.
 
 | Tag | Color family |
 |---|---|
-| PK | Accent (indigo) |
+| PK | Accent (teal) |
 | FK | Info (sky) |
 | PII | Danger (red) |
 | Failed data quality check | Warning (amber) |

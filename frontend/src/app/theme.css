@@ -1,5 +1,5 @@
 /* The app's styles: Tailwind CSS v4 and the Precision minimal tokens of DESIGN.md §2
-   (neutrals, one indigo accent, semantic colours, data tags, AI), light and dark.
+   (neutrals, one teal accent, semantic colours, data tags, AI), light and dark.
 
    Tailwind's preflight is left out on purpose: a small reset of our own stands in for it,
    scoped to `.dawam-ui` and to shadcn/ui parts (`[data-slot]`). */
@@ -23,10 +23,10 @@
   --muted-foreground: #5f5f6b;
   --subtle-foreground: #71717a;
   /* The one accent. */
-  --primary: #5b5bd6;
-  --primary-hover: #4f4fc4;
+  --primary: #0f766e;
+  --primary-hover: #115e59;
   --primary-foreground: #ffffff;
-  --primary-subtle: #eeeefc;
+  --primary-subtle: #e6f3f1;
   /* Semantic colours, their ~8% badge tints, and the "strong" colour for badge and inline
      text: the light success, warning and info fall short of 4.5:1 as text. */
   --success: #16a34a;
@@ -71,10 +71,10 @@
   --foreground: #ededf0;
   --muted-foreground: #a1a1aa;
   --subtle-foreground: #8b8b95;
-  --primary: #8b8bf5;
-  --primary-hover: #a0a0f7;
+  --primary: #2dd4bf;
+  --primary-hover: #5eead4;
   --primary-foreground: #0b0b0f;
-  --primary-subtle: #1e1e3a;
+  --primary-subtle: #0e2826;
   --success: #4ade80;
   --success-subtle: #13241d;
   --success-strong: var(--success);
