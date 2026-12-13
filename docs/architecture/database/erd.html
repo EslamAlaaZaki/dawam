@@ -226,7 +226,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "f2c8d4a6b913"
+  "b41e6f27ca03"
  ],
  "modules": [
   {
@@ -13618,6 +13618,21 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "read_at",
      "app_default": null,
      "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "ref_parent_id",
+     "type": "uuid",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "ref_parent_id",
+     "app_default": null,
+     "description": "Parent of the referenced object when the link needs both ids.",
      "pk": false,
      "fk": []
     }

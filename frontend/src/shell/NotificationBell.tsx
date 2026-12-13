@@ -32,41 +32,67 @@ import {
 } from "../components/ui/popover";
 import { isToday, relativeTime } from "../lib/relativeTime";
 
-/** Where a notification opens: the Workspace home; for a finished catalog job (it points at
- * its Source System) that system's Source schema on the Data catalog tab; for a finished DW
- * generation run its Layer's Model > Suggested, for a mapping draft its Mappings > Suggested;
- * for a regeneration offer the Model page with
- * its Generate button (Core), or the table whose mapping changed; for a Snapshot's source
- * changes Staging > Mappings > Source changes. */
+/** Open the referenced page or fall back to the Workspace home. */
 export function notificationHref(
   notification: Notification,
   workspaceId: string,
 ): string {
   const home = `/workspaces/${workspaceId}`;
-  const { ref_type: type, ref_id: id } = notification;
-  if (type === "source_system" && id) {
-    return `${home}?folder=systems/${id}/source-schema&tab=data-catalog`;
+  const folder = `${home}?folder=`;
+  const { kind, ref_type: type, ref_id: id, ref_parent_id: parent } = notification;
+  switch (type) {
+    case "source_system":
+      if (!id) return home;
+      return kind === "needs_owner"
+        ? `${folder}systems/${id}/connection`
+        : `${folder}systems/${id}/source-schema&tab=data-catalog`;
+    case "source_profiling":
+      return id ? `${folder}systems/${id}/profiling` : home;
+    case "source_pii":
+      return id ? `${folder}systems/${id}/pii` : home;
+    case "source_relationships":
+      return id ? `${folder}systems/${id}/er-diagram` : home;
+    case "source_schema":
+      return id ? `${folder}systems/${id}/source-schema` : home;
+    case "source_table":
+      return id && parent ? `${folder}systems/${parent}/source-schema&table=${id}` : home;
+    case "system_kpi_suggestions":
+      return id ? `${folder}systems/${id}/kpis&tab=suggested` : home;
+    case "dw_kpi_suggestions":
+      return `${folder}dw/kpis&tab=suggested`;
+    case "kpi_link_suggestions":
+      return `${folder}dw/kpis&tab=link-suggestions`;
+    case "kpi":
+      return id ? `${folder}dw/kpis&kpi=${id}` : home;
+    case "ai_review":
+      return `${folder}dw/ai-review`;
+    case "dw_ddl":
+      return `${folder}dw/ddl`;
+    case "document_index":
+      return `${folder}document-index`;
+    case "assistant_job":
+      return id ? `${home}?job=${id}` : home;
+    case "dw_core_suggestions":
+    case "dw_mart_suggestions":
+      return `${folder}dw/${type === "dw_core_suggestions" ? "core" : "mart"}/model&tab=suggested`;
+    case "mapping_core_suggestions":
+    case "mapping_mart_suggestions":
+      return `${folder}dw/${type === "mapping_core_suggestions" ? "core" : "mart"}/mappings&tab=suggested`;
+    case "staging_source_changes":
+      return `${folder}dw/staging/mappings&tab=source-changes`;
+    case "data_warehouse":
+      return `${folder}dw/core/model`;
   }
-  if (type === "dw_core_suggestions" || type === "dw_mart_suggestions") {
-    const layer = type === "dw_core_suggestions" ? "core" : "mart";
-    return `${home}?folder=dw/${layer}/model&tab=suggested`;
+
+  const object = /^(core|mart|staging)_(table|column|mapping)$/.exec(type ?? "");
+  if (object && id) {
+    const [, layer, item] = object;
+    const page = layer === "staging" || item === "mapping" ? "mappings" : "model";
+    const model = `${folder}dw/${layer}/${page}`;
+    if (item === "table") return `${model}&table=${id}`;
+    if (parent) return `${model}&table=${parent}&column=${id}`;
   }
-  if (
-    type === "mapping_core_suggestions" ||
-    type === "mapping_mart_suggestions"
-  ) {
-    const layer = type === "mapping_core_suggestions" ? "core" : "mart";
-    return `${home}?folder=dw/${layer}/mappings&tab=suggested`;
-  }
-  if ((type === "core_table" || type === "mart_table") && id) {
-    return `${home}?folder=dw/${type.split("_")[0]}/model&table=${id}`;
-  }
-  if (type === "staging_source_changes") {
-    return `${home}?folder=dw/staging/mappings&tab=source-changes`;
-  }
-  if (type === "data_warehouse") {
-    return `${home}?folder=dw/core/model`;
-  }
+
   return home;
 }
 

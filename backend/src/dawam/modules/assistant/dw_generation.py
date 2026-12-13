@@ -1041,21 +1041,19 @@ class DwGenerationJobs:
     # -- the job ------------------------------------------------------------------------
 
     @staticmethod
-    def finished_notice(
-        title: str, params: Mapping[str, Any], result: Mapping[str, Any] | None
-    ) -> FinishedNotice:
+    def finished_notice(job: Job) -> FinishedNotice:
         """The finish notification: how many suggestions wait, linked to the Layer's Model >
         Suggested."""
-        layer = str(params["layer"])
-        made = int((result or {}).get("suggestions", 0))
+        layer = str((job.params or {})["layer"])
+        made = int((job.result or {}).get("suggestions", 0))
         where = f"{LAYER_LABELS[layer]} layer"
         noun = "suggestion" if made == 1 else "suggestions"
-        uncovered = str((result or {}).get("uncovered") or "")
+        uncovered = str((job.result or {}).get("uncovered") or "")
         return FinishedNotice(
-            f"{where}: {made} {noun}. Nothing changes until you accept them."
-            + (f" {uncovered}" if uncovered else ""),
             f"dw_{layer}_suggestions",
-            uuid.UUID(str(params["workspace_id"])),
+            job.workspace_id,
+            message=f"{where}: {made} {noun}. Nothing changes until you accept them."
+            + (f" {uncovered}" if uncovered else ""),
         )
 
     def run(self, params: Mapping[str, Any], ctx: JobContext) -> None:

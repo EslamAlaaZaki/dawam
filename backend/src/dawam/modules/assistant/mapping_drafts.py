@@ -702,19 +702,17 @@ class MappingDraftJobs:
     # -- the job ------------------------------------------------------------------------
 
     @staticmethod
-    def finished_notice(
-        title: str, params: Mapping[str, Any], result: Mapping[str, Any] | None
-    ) -> FinishedNotice:
+    def finished_notice(job: Job) -> FinishedNotice:
         """The finish notification: how many suggestions wait (and were skipped), linked to
         the Layer's Mappings > Suggested."""
-        layer = str(params["layer"])
-        made = int((result or {}).get("suggestions", 0))
-        skipped = int((result or {}).get("skipped", 0))
+        layer = str((job.params or {})["layer"])
+        made = int((job.result or {}).get("suggestions", 0))
+        skipped = int((job.result or {}).get("skipped", 0))
         return FinishedNotice(
-            f"{LAYER_LABELS[layer]} mappings: {outcome_text(made, skipped, [])} Nothing changes "
-            "until you accept them.",
             f"mapping_{layer}_suggestions",
-            uuid.UUID(str(params["workspace_id"])),
+            job.workspace_id,
+            message=f"{LAYER_LABELS[layer]} mappings: {outcome_text(made, skipped, [])} "
+            "Nothing changes until you accept them.",
         )
 
     def run(self, params: Mapping[str, Any], ctx: JobContext) -> None:

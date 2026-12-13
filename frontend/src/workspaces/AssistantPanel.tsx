@@ -334,12 +334,12 @@ function JobPlan({ plan }: { plan: NonNullable<Job["plan"]> }) {
 function JobProgress({
   workspaceId,
   jobId,
-  title,
+  title: label,
   link,
 }: {
   workspaceId: string;
   jobId: string;
-  title: string;
+  title?: string;
   /** Where the job's output is reviewed, e.g. a Layer's Model > Suggested. */
   link?: { href: string; label: string };
 }) {
@@ -348,6 +348,10 @@ function JobProgress({
   const answer = useAnswerJob(workspaceId);
   const [reply, setReply] = useState("");
   const current = job.data;
+  if (!label && (job.isError || (current && current.workspace_id !== workspaceId))) {
+    return <ErrorText>Could not open this job in the Workspace.</ErrorText>;
+  }
+  const title = label ?? current?.title ?? "Job";
   if (link) {
     return <ReviewJobCard title={title} status={current?.status} link={link} />;
   }
@@ -1171,11 +1175,13 @@ const conversationClasses =
 export function AssistantPanel({
   workspace,
   context,
+  linkedJob = null,
   request = null,
   onClose,
 }: {
   workspace: Workspace;
   context: PageContext | null;
+  linkedJob?: string | null;
   /** A question to ask on the member's behalf (a page action), once per `nonce`. */
   request?: AssistantRequest | null;
   /** Closes the panel (the overlay below 1024px has no other way out). */
@@ -1600,6 +1606,11 @@ export function AssistantPanel({
         </div>
         {/* The assistant's signature: a 1px gradient rule under its header. */}
         <div aria-hidden className="h-px shrink-0 bg-ai-gradient" />
+        {linkedJob && (
+          <div className="max-h-1/2 shrink-0 overflow-y-auto px-4 pt-4">
+            <JobProgress key={linkedJob} workspaceId={workspace.id} jobId={linkedJob} />
+          </div>
+        )}
         <div ref={thread} className="flex-1 overflow-y-auto px-4 py-4">
           <div className="flex min-h-full w-full flex-col gap-4">
           {archived && (

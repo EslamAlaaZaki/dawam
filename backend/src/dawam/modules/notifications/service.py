@@ -39,6 +39,7 @@ class Notification:
     ref_type: str | None
     ref_id: uuid.UUID | None
     """What it points at (e.g. a job), for the UI to link to."""
+    ref_parent_id: uuid.UUID | None
     created_at: datetime
     read_at: datetime | None
 
@@ -71,6 +72,7 @@ def _notification(record: NotificationRecord) -> Notification:
         workspace_id=record.workspace_id,
         ref_type=record.ref_type,
         ref_id=record.ref_id,
+        ref_parent_id=record.ref_parent_id,
         created_at=record.created_at,
         read_at=record.read_at,
     )
@@ -90,6 +92,7 @@ class NotificationService:
         workspace_id: uuid.UUID | None = None,
         ref_type: str | None = None,
         ref_id: uuid.UUID | None = None,
+        ref_parent_id: uuid.UUID | None = None,
         db: Session | None = None,
         unless_unread: bool = False,
     ) -> int:
@@ -110,6 +113,7 @@ class NotificationService:
                 NotificationRecord.workspace_id.is_not_distinct_from(workspace_id),
                 NotificationRecord.ref_type.is_not_distinct_from(ref_type),
                 NotificationRecord.ref_id.is_not_distinct_from(ref_id),
+                NotificationRecord.ref_parent_id.is_not_distinct_from(ref_parent_id),
             )
             if db is not None:
                 taken = set(db.scalars(unread))
@@ -127,6 +131,7 @@ class NotificationService:
                 message=message[:MESSAGE_MAX_LENGTH],
                 ref_type=ref_type,
                 ref_id=ref_id,
+                ref_parent_id=ref_parent_id,
                 created_at=now,
             )
             for user_id in recipients

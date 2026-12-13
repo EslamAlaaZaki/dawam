@@ -37,6 +37,7 @@ class Notification(BaseModel):
     workspace_id: uuid.UUID | None
     ref_type: str | None
     ref_id: uuid.UUID | None
+    ref_parent_id: uuid.UUID | None
     created_at: datetime
     read_at: datetime | None = Field(description="When you read it; null while it is unread.")
 

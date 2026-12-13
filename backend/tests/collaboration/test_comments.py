@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from tests.roles import RoleClients
+from tests.sources.test_schema_import import add_system, csvs, latest, tables_of, upload
+from tests.warehouse.test_core_mart_model import base, column, dimension, get_table
+from tests.warehouse.test_staging_generation import generate, staging_tables
 
 OBJECT_ID = str(uuid.uuid4())
 
@@ -111,10 +115,73 @@ def test_mentioning_members_notifies_them_but_not_the_author(roles: RoleClients)
     assert sorted(response.json()["mentions"]) == sorted([editor, owner, viewer])
     [note] = unread(roles, "editor")
     assert note["kind"] == "mention"
-    assert note["ref_type"] == "comment" and note["ref_id"] == response.json()["id"]
+    assert (note["ref_type"], note["ref_id"], note["ref_parent_id"]) == ("kpi", OBJECT_ID, None)
     assert "Viewer" in note["message"]
     assert len(unread(roles, "owner")) == 1
     assert unread(roles, "viewer") == []
+
+
+@pytest.mark.parametrize("object_type", ["source_table", "source_column"])
+def test_a_source_mention_points_at_its_table(roles: RoleClients, object_type: str):
+    system = add_system(roles)
+    upload(roles, system, csvs())
+    table = tables_of(latest(roles, system))[("sales", "Customer")]
+    object_id = table["id"] if object_type == "source_table" else table["columns"][0]["id"]
+    editor = str(member(roles, "editor").id)
+
+    response = comment(roles, object_type=object_type, object_id=object_id, mentions=[editor])
+
+    assert response.status_code == 201, response.text
+    [note] = [n for n in unread(roles, "editor") if n["kind"] == "mention"]
+    assert (note["ref_type"], note["ref_id"], note["ref_parent_id"]) == (
+        "source_table",
+        table["id"],
+        system.rsplit("/", 1)[-1],
+    )
+
+
+@pytest.mark.parametrize("layer", ["staging", "core", "mart"])
+def test_dw_mentions_point_at_the_item_in_its_layer(roles: RoleClients, layer: str):
+    setup = roles.client("editor").post(base(roles), json={"target_platform": "postgresql"})
+    assert setup.status_code == 201, setup.text
+    if layer == "staging":
+        system = add_system(roles)
+        upload(roles, system, csvs())
+        generated = generate(roles)
+        assert generated.is_success, generated.text
+        [table] = staging_tables(roles).values()
+        dw_column = get_table(roles, table["id"])["columns"][0]
+        mapping_id = dw_column["id"]
+    else:
+        table = dimension(roles, layer=layer)
+        dw_column = column(
+            roles, table["id"], name="customer_no", data_type={"type": "integer"}, role="attribute"
+        )
+        mapping = roles.client("editor").put(
+            f"{base(roles)}/tables/{table['id']}/mapping/columns/{dw_column['id']}",
+            json={"mapping_type": "constant", "sql_expression": "1"},
+        )
+        assert mapping.status_code == 200, mapping.text
+        mapping_id = mapping.json()["id"]
+    editor = str(member(roles, "editor").id)
+    for object_type, ref, item_id, parent in (
+        ("dw_table", "table", table["id"], None),
+        ("dw_column", "column", dw_column["id"], table["id"]),
+        ("mapping", "mapping", mapping_id, table["id"]),
+    ):
+        response = comment(roles, object_type=object_type, object_id=item_id, mentions=[editor])
+
+        assert response.status_code == 201, response.text
+        [note] = [
+            n
+            for n in unread(roles, "editor")
+            if n["kind"] == "mention" and f"on a {object_type.replace('_', ' ')}:" in n["message"]
+        ]
+        assert (note["ref_type"], note["ref_id"], note["ref_parent_id"]) == (
+            f"{layer}_{ref}",
+            dw_column["id"] if object_type == "mapping" else item_id,
+            parent,
+        )
 
 
 def test_mentioning_a_non_member_is_refused_and_notifies_nobody(roles: RoleClients):

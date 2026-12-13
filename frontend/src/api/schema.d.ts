@@ -10900,6 +10900,8 @@ export interface components {
             ref_type: string | null;
             /** Ref Id */
             ref_id: string | null;
+            /** Ref Parent Id */
+            ref_parent_id: string | null;
             /**
              * Created At
              * Format: date-time

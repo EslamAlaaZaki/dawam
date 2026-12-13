@@ -246,6 +246,27 @@ def _summary(record: SnapshotRecord) -> SnapshotSummary:
     )
 
 
+def source_table_location(
+    db: Session, workspace_id: uuid.UUID, object_id: uuid.UUID, *, is_column: bool
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """The Source Schema table and its Source System for a Workspace's table or column."""
+    query = (
+        sa.select(SrcTableRecord.id, SourceSystemRecord.id)
+        .select_from(SrcTableRecord)
+        .join(SrcDbSchemaRecord, SrcTableRecord.db_schema_id == SrcDbSchemaRecord.id)
+        .join(SourceSystemRecord, SrcDbSchemaRecord.source_system_id == SourceSystemRecord.id)
+        .where(SourceSystemRecord.workspace_id == workspace_id)
+    )
+    if is_column:
+        query = query.join(SrcColumnRecord, SrcColumnRecord.table_id == SrcTableRecord.id).where(
+            SrcColumnRecord.id == object_id
+        )
+    else:
+        query = query.where(SrcTableRecord.id == object_id)
+    row = db.execute(query).one_or_none()
+    return (row[0], row[1]) if row else None
+
+
 def _not_found(what: str = "Source System") -> ApiError:
     return ApiError(404, "not_found", f"{what} not found.")
 

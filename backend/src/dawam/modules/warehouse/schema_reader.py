@@ -184,6 +184,34 @@ def column_layers(
     return {column_id: layer for column_id, layer in rows}
 
 
+def dw_object_location(
+    db: Session, workspace_id: uuid.UUID, object_type: str, object_id: uuid.UUID
+) -> tuple[uuid.UUID, uuid.UUID, str] | None:
+    """The item to open, its table, and its Layer. A mapping opens on its DW column."""
+    is_column = object_type != "dw_table"
+    item_id = DwColumnRecord.id if is_column else DwTableRecord.id
+    query = (
+        sa.select(item_id, DwTableRecord.id, DwTableRecord.layer)
+        .select_from(DwTableRecord)
+        .join(DataWarehouseRecord, DwTableRecord.data_warehouse_id == DataWarehouseRecord.id)
+        .where(DataWarehouseRecord.workspace_id == workspace_id, DwTableRecord.status != DELETED)
+    )
+    if is_column:
+        query = query.join(DwColumnRecord, DwColumnRecord.table_id == DwTableRecord.id)
+    matches = item_id == object_id
+    if object_type == "mapping":
+        # The staging mapping API addresses the mapping by its column id.
+        matches = sa.or_(
+            matches,
+            sa.exists().where(
+                ColumnMappingRecord.id == object_id,
+                ColumnMappingRecord.dw_column_id == DwColumnRecord.id,
+            ),
+        )
+    row = db.execute(query.where(matches)).one_or_none()
+    return (row[0], row[1], row[2]) if row else None
+
+
 def mart_columns_reading(db: Session, core_column_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
     """For each Core column a Mart column is mapped from (a ``value`` edge), that Mart
     column as ``table.column``: a KPI links to the highest Layer holding the measure."""

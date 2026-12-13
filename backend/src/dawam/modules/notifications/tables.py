@@ -30,5 +30,7 @@ class NotificationRecord(Base):
     message: Mapped[str] = mapped_column(sa.String(MESSAGE_MAX_LENGTH))
     ref_type: Mapped[str | None] = mapped_column(sa.String(REF_TYPE_MAX_LENGTH))
     ref_id: Mapped[uuid.UUID | None] = mapped_column()
+    ref_parent_id: Mapped[uuid.UUID | None] = mapped_column()
+    """Parent of the referenced object when the link needs both ids."""
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

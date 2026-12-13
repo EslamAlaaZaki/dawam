@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1 — 2026-12-13
+- Every notification now opens the page it is about. A finished or failed job opens where its result is shown: KPI suggestions, KPI link suggestions, AI review, a system's Profiling, PII, ER diagram or Source schema, the DDL, or the Document index.
+- A job waiting for your answer, and a finished Assistant task, open the Assistant on that job, where you can answer it, follow its progress or cancel it.
+- A mention opens the table, column, KPI or mapping the comment is on.
+- A request for a live Connection opens the system's Connection page.
+
 ## 1.7.0 — 2026-12-12
 - **AI review** findings can be dismissed, with an optional reason, and restored. Dismissed findings sit in their own tab, don't count in the score, stay dismissed in later reviews, and the next review is told not to raise them again.
 - **AI review** keeps a finding from the previous review open only when it can quote what it sees now; otherwise the finding is dropped. The score is gentler on each finding, so the same findings now give a fairer score.

@@ -11,6 +11,7 @@ built on the app's database, settings and clock.
 from __future__ import annotations
 
 import functools
+import uuid
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -43,7 +44,14 @@ from dawam.modules.files import (
     RegisteredVisionModels,
     WorkspaceDocumentAi,
 )
-from dawam.modules.jobs import JobContext, JobHandler, JobRunner, UnknownJobTypeError
+from dawam.modules.jobs import (
+    FinishedNotice,
+    Job,
+    JobContext,
+    JobHandler,
+    JobRunner,
+    UnknownJobTypeError,
+)
 from dawam.modules.llm import (
     UNKNOWN_FEATURE,
     AdapterFactory,
@@ -90,6 +98,37 @@ AI_FEATURES: Mapping[str, str] = {
 }
 """The feature a job type's model calls are recorded under (#631); any other type's calls
 are ``unknown``, with the job's id all the same."""
+
+
+_WORKSPACE_JOB_REFS = {
+    KPI_AUTO_LINK_JOB: "kpi_link_suggestions",
+    AI_REVIEW_JOB: "ai_review",
+    DDL_RESET_JOB: "dw_ddl",
+    INDEX_JOB: "document_index",
+    REINDEX_JOB: "document_index",
+}
+_SYSTEM_JOB_REFS = {
+    PROFILE_JOB: "source_profiling",
+    PII_SCAN_JOB: "source_pii",
+    PII_AI_JOB: "source_pii",
+    INFER_JOB: "source_relationships",
+    EXTRACT_JOB: "source_schema",
+}
+
+
+def _finished_notice(job: Job) -> FinishedNotice:
+    params = job.params or {}
+    if job.type == ASSISTANT_JOB:
+        return FinishedNotice("assistant_job", job.id)
+    if job.type == KPI_SUGGEST_JOB:
+        if (system_id := params.get("source_system_id")) is not None:
+            return FinishedNotice("system_kpi_suggestions", uuid.UUID(str(system_id)))
+        return FinishedNotice("dw_kpi_suggestions", job.workspace_id)
+    if job.type in _SYSTEM_JOB_REFS:
+        return FinishedNotice(
+            _SYSTEM_JOB_REFS[job.type], uuid.UUID(str(params["source_system_id"]))
+        )
+    return FinishedNotice(_WORKSPACE_JOB_REFS[job.type], job.workspace_id)
 
 
 def with_ai_call_context(job_type: str, handler: JobHandler) -> JobHandler:
@@ -245,6 +284,8 @@ def _service_handlers(
     )
     runner.on_abandoned(INDEX_JOB, documents.abandon_index)
     runner.on_abandoned(REINDEX_JOB, documents.abandon_reindex)
+    for job_type in (*_WORKSPACE_JOB_REFS, *_SYSTEM_JOB_REFS, ASSISTANT_JOB, KPI_SUGGEST_JOB):
+        runner.on_finished(job_type, _finished_notice)
     runner.on_finished(CATALOG_SUGGEST_JOB, catalog.finished_notice)
     runner.on_finished(DW_GENERATE_JOB, DwGenerationJobs.finished_notice)
     runner.on_finished(MAPPING_DRAFT_JOB, MappingDraftJobs.finished_notice)
