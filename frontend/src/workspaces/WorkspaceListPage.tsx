@@ -22,7 +22,6 @@ import {
   type Workspace,
 } from "../api/workspaces";
 import { EmptyState } from "../components/EmptyState";
-import { PageHeader } from "../components/PageHeader";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -49,29 +48,39 @@ export function WorkspaceListPage() {
   const empty = !workspaces.isPending && !workspaces.error && items.length === 0;
   const createButton = (variant: "primary" | "secondary") => (
     <Button variant={variant} onClick={() => setCreating(true)}>
-      <Plus aria-hidden />
+      {!empty && <Plus aria-hidden />}
       New workspace
     </Button>
   );
 
   return (
-    <section className="flex flex-col gap-5">
-      <PageHeader
-        title="Workspaces"
-        actions={createButton(empty ? "secondary" : "primary")}
-        hideTitle
-      />
+    <section className="flex w-full max-w-300 flex-col gap-5">
+      <div className="flex justify-end">
+        <h1 className="sr-only">Workspaces</h1>
+        {createButton(empty ? "secondary" : "primary")}
+      </div>
       {workspaces.isPending ? (
         <Loading />
       ) : workspaces.error ? (
         <ErrorText>Could not load your Workspaces: {workspaces.error.message}</ErrorText>
       ) : empty ? (
-        <EmptyState icon={<Folder />} title="No Workspaces yet" action={createButton("primary")}>
-          You are not a member of any Workspace yet. Create one to get started.
+        <EmptyState
+          className="min-h-116 justify-center p-8"
+          icon={
+            <span className="grid size-10 place-items-center rounded-pill bg-muted text-muted-foreground">
+              <Folder />
+            </span>
+          }
+          title={<h2 className="mt-2">No Workspaces yet</h2>}
+          action={createButton("primary")}
+        >
+          <span className="block max-w-90">
+            You are not a member of any Workspace yet. Create one to get started.
+          </span>
         </EmptyState>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
             {items.map((workspace) => (
               <WorkspaceCard key={workspace.id} workspace={workspace} />
             ))}
@@ -239,7 +248,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
     <article
       aria-labelledby={nameId}
       className={cn(
-        "relative flex min-h-39 min-w-0 flex-col gap-3 rounded-xl border border-border p-4 transition-colors duration-120 hover:border-border-strong motion-reduce:transition-none",
+        "relative flex min-h-39 min-w-0 flex-col gap-3 rounded-pill border border-border p-4 transition-colors duration-120 hover:border-border-strong has-aria-expanded:border-border-strong motion-reduce:transition-none",
         archived ? "bg-surface" : "bg-surface-raised",
       )}
     >
@@ -273,7 +282,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-7"
+                className="-me-1 size-7 aria-expanded:bg-muted"
                 aria-label={`Actions for ${workspace.name}`}
               >
                 <MoreHorizontal aria-hidden />
@@ -281,6 +290,8 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
+              className="min-w-42 rounded-pill"
+              sideOffset={0}
               onCloseAutoFocus={(event) => {
                 if (openingDialog.current) {
                   event.preventDefault();
@@ -290,19 +301,19 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
             >
               {canEdit && (
                 <DropdownMenuItem onSelect={() => openDialog("edit")}>
-                  <Pencil aria-hidden />
+                  <Pencil aria-hidden className="text-foreground!" />
                   Edit
                 </DropdownMenuItem>
               )}
               {canArchive && (
                 <DropdownMenuItem disabled={archive.isPending} onSelect={() => archive.mutate()}>
-                  <Archive aria-hidden />
+                  <Archive aria-hidden className="text-foreground!" />
                   Archive
                 </DropdownMenuItem>
               )}
               {canUnarchive && (
                 <DropdownMenuItem disabled={unarchive.isPending} onSelect={() => unarchive.mutate()}>
-                  <ArchiveRestore aria-hidden />
+                  <ArchiveRestore aria-hidden className="text-foreground!" />
                   Unarchive
                 </DropdownMenuItem>
               )}
@@ -328,8 +339,8 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="accent">{ROLE_LABELS[workspace.role]}</Badge>
-        {archived && <Badge variant="neutral">Archived</Badge>}
+        <Badge variant="accent" className="px-2">{ROLE_LABELS[workspace.role]}</Badge>
+        {archived && <Badge variant="neutral" className="border border-border px-2">Archived</Badge>}
         <time
           className="ms-auto text-xs text-subtle-foreground"
           dateTime={workspace.updated_at}
