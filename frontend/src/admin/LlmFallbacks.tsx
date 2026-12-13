@@ -18,14 +18,13 @@ const ROLES: { role: LlmFallbackRole; label: string }[] = [
   { role: "light", label: "Light" },
 ];
 
-/** The ordered fallback models per role, below the provider tables. */
+/** The ordered fallback models per role, on the Fallback models tab. */
 export function LlmFallbacks({ providers }: { providers: LlmProvider[] }) {
   const fallbacks = useLlmFallbacks();
   const models = providers.flatMap((p) => p.models);
 
   return (
     <>
-      <h3 className="text-md font-semibold text-foreground">Fallback models</h3>
       <p className="text-sm text-muted-foreground">
         When a role&apos;s model is unavailable or times out, these are tried in
         order. A budget or policy refusal never falls back, and an internal-only
@@ -92,7 +91,7 @@ function RoleList({
       aria-label={`${label} fallback models`}
       className="flex flex-col gap-2 rounded-pill border border-border bg-surface-raised p-3"
     >
-      <h4 className="text-sm font-medium">{label} role</h4>
+      <h3 className="text-sm font-medium">{label} role</h3>
       {ids.length === 0 ? (
         <p className="text-sm text-muted-foreground">No fallback models.</p>
       ) : (
