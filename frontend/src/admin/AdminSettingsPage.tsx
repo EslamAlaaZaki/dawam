@@ -85,11 +85,7 @@ function RegistrationForm({
   }
 
   return (
-    <SettingsSection
-      title="Self-registration"
-      description="Who can create an account without an invitation."
-      onSubmit={onSubmit}
-    >
+    <SettingsSection onSubmit={onSubmit} formLabel="Self-registration settings">
       <SettingsCard
         footer={
           <Button type="submit" variant="primary" className="ms-auto" disabled={update.isPending}>
