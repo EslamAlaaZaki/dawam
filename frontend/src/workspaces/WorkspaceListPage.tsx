@@ -55,7 +55,7 @@ export function WorkspaceListPage() {
 
   return (
     <section className="flex w-full max-w-300 flex-col gap-5">
-      <div className="flex justify-end">
+      <div className="flex justify-start">
         <h1 className="sr-only">Workspaces</h1>
         {createButton(empty ? "secondary" : "primary")}
       </div>
@@ -80,7 +80,7 @@ export function WorkspaceListPage() {
         </EmptyState>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(320px,1fr))]">
             {items.map((workspace) => (
               <WorkspaceCard key={workspace.id} workspace={workspace} />
             ))}
@@ -248,7 +248,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
     <article
       aria-labelledby={nameId}
       className={cn(
-        "relative flex min-h-39 min-w-0 flex-col gap-3 rounded-pill border border-border p-4 transition-colors duration-120 hover:border-border-strong has-aria-expanded:border-border-strong motion-reduce:transition-none",
+        "relative flex min-h-44 min-w-0 flex-col gap-3 rounded-pill border border-border p-5 transition-colors duration-120 hover:border-border-strong has-aria-expanded:border-border-strong motion-reduce:transition-none",
         archived ? "bg-surface" : "bg-surface-raised",
       )}
     >
