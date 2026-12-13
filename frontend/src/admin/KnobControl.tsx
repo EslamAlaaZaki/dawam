@@ -30,13 +30,16 @@ export function parseNumber(text: string): SettingValue {
   return text.trim() === "" || Number.isNaN(n) ? text : n;
 }
 
-/** The control that edits one Document AI knob: a switch, a select or a number field. */
+/** The control that edits one Document AI knob: a switch, a select or a number field.
+ * Pass an id when the caller renders the label separately. */
 export function KnobControl({
   knob,
   value,
   onChange,
   disabled = false,
   label = knob.label,
+  id,
+  descriptionId,
   min = knob.min,
   max = knob.max,
 }: {
@@ -45,53 +48,64 @@ export function KnobControl({
   onChange: (value: SettingValue) => void;
   disabled?: boolean;
   label?: string;
+  id?: string;
+  descriptionId?: string;
   min?: number | null;
   max?: number | null;
 }) {
+  const fieldProps = { id, disabled, "aria-describedby": descriptionId };
+
   if (knob.kind === "bool") {
-    return (
+    const control = (
+      <Switch
+        {...fieldProps}
+        checked={value === true}
+        onCheckedChange={onChange}
+      />
+    );
+    return id ? control : (
       <label className="flex items-center gap-2 text-sm font-medium">
-        <Switch
-          checked={value === true}
-          onCheckedChange={onChange}
-          disabled={disabled}
-        />
+        {control}
         {label}
       </label>
     );
   }
+
+  let control;
   if (knob.kind === "choice") {
-    return (
-      <label className="flex flex-col gap-1.5 text-sm font-medium">
-        {label}
-        <NativeSelect
-          value={String(value)}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {knob.choices.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+    control = (
+      <NativeSelect
+        {...fieldProps}
+        value={String(value)}
+        className={id ? "h-8 w-auto max-w-full" : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {knob.choices.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </NativeSelect>
     );
-  }
-  return (
-    <label className="flex flex-col gap-1.5 text-sm font-medium">
-      {label}
+  } else {
+    control = (
       <Input
+        {...fieldProps}
         type="number"
         inputMode={knob.kind === "int" ? "numeric" : "decimal"}
         step={knob.kind === "int" ? 1 : "any"}
         min={min ?? undefined}
         max={max ?? undefined}
         value={String(value)}
-        disabled={disabled}
         onChange={(e) => onChange(parseNumber(e.target.value))}
-        className="max-w-40"
+        className={id ? "h-8 w-24 tabular-nums" : "max-w-40"}
       />
+    );
+  }
+  return id ? control : (
+    <label className="flex flex-col gap-1.5 text-sm font-medium">
+      {label}
+      {control}
     </label>
   );
 }
