@@ -1,9 +1,9 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Archive, ArchiveRestore, Folder, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   useNewWorkspaceModels,
@@ -21,49 +21,34 @@ import {
   useWorkspaces,
   type Workspace,
 } from "../api/workspaces";
+import { EmptyState } from "../components/EmptyState";
 import { PageHeader } from "../components/PageHeader";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
-import {
-  EntityTable,
-  type EntityColumn,
-} from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
+import { relativeTime } from "../lib/relativeTime";
+import { cn } from "../lib/utils";
+import { Loading } from "../shell/Loading";
 import { DetailsFields, detailsFrom } from "./DetailsFields";
 import { ErrorText, Hint, NativeSelect, labelClasses } from "./parts";
-
-const COLUMNS: EntityColumn<Workspace>[] = [
-  {
-    header: "Name",
-    cell: (workspace) => (
-      <Link
-        href={`/workspaces/${workspace.id}`}
-        className="font-medium text-primary underline underline-offset-2 hover:text-primary-hover"
-      >
-        {workspace.name}
-      </Link>
-    ),
-  },
-  {
-    header: "Business domain",
-    cell: (workspace) => (
-      <span className="text-muted-foreground">{workspace.domain}</span>
-    ),
-  },
-  {
-    header: "Your role",
-    cell: (workspace) => <Badge variant="accent">{ROLE_LABELS[workspace.role]}</Badge>,
-  },
-];
 
 /** The Workspaces the signed-in user is a member of, with their role in each. */
 export function WorkspaceListPage() {
   const workspaces = useWorkspaces();
   const [creating, setCreating] = useState(false);
-  const createButton = (
-    <Button variant="primary" onClick={() => setCreating(true)}>
+  const items = workspaces.data?.pages.flatMap((page) => page.items) ?? [];
+  const empty = !workspaces.isPending && !workspaces.error && items.length === 0;
+  const createButton = (variant: "primary" | "secondary") => (
+    <Button variant={variant} onClick={() => setCreating(true)}>
       <Plus aria-hidden />
       New workspace
     </Button>
@@ -74,23 +59,35 @@ export function WorkspaceListPage() {
       <PageHeader
         title="Workspaces"
         description="The Workspaces you are a member of."
-        actions={createButton}
+        actions={createButton(empty ? "secondary" : "primary")}
       />
-      <EntityTable
-        rows={workspaces.data?.pages.flatMap((page) => page.items)}
-        rowKey={(workspace) => workspace.id}
-        rowLabel={(workspace) => workspace.name}
-        columns={COLUMNS}
-        actions={(workspace) => <WorkspaceActions workspace={workspace} />}
-        isPending={workspaces.isPending}
-        error={workspaces.error}
-        loadErrorPrefix="Could not load your Workspaces:"
-        emptyMessage="You are not a member of any Workspace yet. Create one to get started."
-        emptyAction={createButton}
-        hasMore={workspaces.hasNextPage}
-        isLoadingMore={workspaces.isFetchingNextPage}
-        onLoadMore={() => void workspaces.fetchNextPage()}
-      />
+      {workspaces.isPending ? (
+        <Loading />
+      ) : workspaces.error ? (
+        <ErrorText>Could not load your Workspaces: {workspaces.error.message}</ErrorText>
+      ) : empty ? (
+        <EmptyState icon={<Folder />} title="No Workspaces yet" action={createButton("primary")}>
+          You are not a member of any Workspace yet. Create one to get started.
+        </EmptyState>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+            {items.map((workspace) => (
+              <WorkspaceCard key={workspace.id} workspace={workspace} />
+            ))}
+          </div>
+          {workspaces.hasNextPage && (
+            <Button
+              variant="secondary"
+              className="self-center"
+              disabled={workspaces.isFetchingNextPage}
+              onClick={() => void workspaces.fetchNextPage()}
+            >
+              Load more
+            </Button>
+          )}
+        </>
+      )}
       <CreateWorkspaceDialog open={creating} onOpenChange={setCreating} />
     </section>
   );
@@ -207,62 +204,152 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
   );
 }
 
-/** What the member's role lets them do to one Workspace. */
-function WorkspaceActions({ workspace }: { workspace: Workspace }) {
+/** A Workspace's details and the actions available to the signed-in member. */
+function WorkspaceCard({ workspace }: { workspace: Workspace }) {
   const archive = useArchiveWorkspace(workspace.id);
   const unarchive = useUnarchiveWorkspace(workspace.id);
-  const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [dialog, setDialog] = useState<"edit" | "delete" | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const openingDialog = useRef(false);
+
+  const canEdit = allows(workspace, "workspace.edit");
+  const canArchive = allows(workspace, "workspace.archive");
+  const canUnarchive = allows(workspace, "workspace.unarchive");
+  const canDelete = allows(workspace, "workspace.delete");
+  const hasOtherActions = canEdit || canArchive || canUnarchive;
   const problem = archive.error ?? unarchive.error;
+  const archived = workspace.status === "archived";
+  const nameId = `workspace-name-${workspace.id}`;
+  const initials = workspace.name
+    .trim()
+    .split(/\s+/, 2)
+    .map(([initial]) => initial)
+    .join("")
+    .toUpperCase();
+
+  function openDialog(next: "edit" | "delete") {
+    // Let the dialog remember the menu trigger as its opener without the menu
+    // taking focus back from the dialog when it closes.
+    openingDialog.current = true;
+    menuTrigger.current?.focus();
+    setDialog(next);
+  }
 
   return (
-    <>
-      <div className="flex flex-wrap gap-2">
-        {allows(workspace, "workspace.edit") && (
-          <Button size="sm" onClick={() => setEditing(true)}>
-            Edit
-          </Button>
+    <article
+      aria-labelledby={nameId}
+      className={cn(
+        "relative flex min-h-39 min-w-0 flex-col gap-3 rounded-xl border border-border p-4 transition-colors duration-120 hover:border-border-strong motion-reduce:transition-none",
+        archived ? "bg-surface" : "bg-surface-raised",
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-xs font-medium text-muted-foreground"
+        >
+          {initials}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 id={nameId} className="text-md font-medium">
+            <Link
+              href={`/workspaces/${workspace.id}`}
+              title={workspace.name}
+              className={cn(
+                "block truncate no-underline hover:text-primary",
+                archived ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
+              {workspace.name}
+            </Link>
+          </h3>
+          <p className="wrap-break-word text-sm text-muted-foreground">{workspace.domain}</p>
+        </div>
+        {(hasOtherActions || canDelete) && (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                ref={menuTrigger}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label={`Actions for ${workspace.name}`}
+              >
+                <MoreHorizontal aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                if (openingDialog.current) {
+                  event.preventDefault();
+                  openingDialog.current = false;
+                }
+              }}
+            >
+              {canEdit && (
+                <DropdownMenuItem onSelect={() => openDialog("edit")}>
+                  <Pencil aria-hidden />
+                  Edit
+                </DropdownMenuItem>
+              )}
+              {canArchive && (
+                <DropdownMenuItem disabled={archive.isPending} onSelect={() => archive.mutate()}>
+                  <Archive aria-hidden />
+                  Archive
+                </DropdownMenuItem>
+              )}
+              {canUnarchive && (
+                <DropdownMenuItem disabled={unarchive.isPending} onSelect={() => unarchive.mutate()}>
+                  <ArchiveRestore aria-hidden />
+                  Unarchive
+                </DropdownMenuItem>
+              )}
+              {canDelete && hasOtherActions && <DropdownMenuSeparator />}
+              {canDelete && (
+                <DropdownMenuItem variant="danger" onSelect={() => openDialog("delete")}>
+                  <Trash2 aria-hidden />
+                  Delete
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
-        {allows(workspace, "workspace.archive") && (
-          <Button
-            size="sm"
-            disabled={archive.isPending}
-            onClick={() => archive.mutate()}
-          >
-            Archive
-          </Button>
-        )}
-        {allows(workspace, "workspace.unarchive") && (
-          <Button
-            size="sm"
-            disabled={unarchive.isPending}
-            onClick={() => unarchive.mutate()}
-          >
-            Unarchive
-          </Button>
-        )}
-        {allows(workspace, "workspace.delete") && (
-          <Button
-            size="sm"
-            className="text-danger-strong"
-            onClick={() => setDeleting(true)}
-          >
-            Delete
-          </Button>
-        )}
+      </div>
+      <div className="flex-1">
+        <p
+          className={cn(
+            "line-clamp-2 wrap-break-word text-sm",
+            workspace.description ? "text-muted-foreground" : "text-subtle-foreground",
+          )}
+        >
+          {workspace.description || "No description"}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="accent">{ROLE_LABELS[workspace.role]}</Badge>
+        {archived && <Badge variant="neutral">Archived</Badge>}
+        <time
+          className="ms-auto text-xs text-subtle-foreground"
+          dateTime={workspace.updated_at}
+          title={new Date(workspace.updated_at).toLocaleString()}
+        >
+          Updated {relativeTime(workspace.updated_at)}
+        </time>
       </div>
       {problem && <ErrorText>{problem.message}</ErrorText>}
       <EditWorkspaceDialog
         workspace={workspace}
-        open={editing}
-        onOpenChange={setEditing}
+        open={dialog === "edit"}
+        onOpenChange={(open) => setDialog(open ? "edit" : null)}
       />
       <DeleteWorkspaceDialog
         workspace={workspace}
-        open={deleting}
-        onOpenChange={setDeleting}
+        open={dialog === "delete"}
+        onOpenChange={(open) => setDialog(open ? "delete" : null)}
       />
-    </>
+    </article>
   );
 }
 

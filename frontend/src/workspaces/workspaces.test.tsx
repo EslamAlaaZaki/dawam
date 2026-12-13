@@ -282,20 +282,13 @@ describe("the Workspace list", () => {
   it("lists the user's Workspaces with their role in each", async () => {
     renderApp(fakeBackend({ workspaces: [RETAIL, CLAIMS] }));
 
-    const table = await screen.findByRole("table");
-    const rows = within(table)
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole("cell")
-          .map((cell) => cell.textContent)
-          .slice(0, 3),
-      );
-    expect(rows).toEqual([
-      ["Claims", "Insurance", "Viewer"],
-      ["Retail DW", "Retail banking", "Owner"],
-    ]);
+    const [claims, retail] = await screen.findAllByRole("article");
+    expect(claims).toHaveAccessibleName("Claims");
+    expect(claims).toHaveTextContent("Insurance");
+    expect(claims).toHaveTextContent("Viewer");
+    expect(retail).toHaveAccessibleName("Retail DW");
+    expect(retail).toHaveTextContent("Retail banking");
+    expect(retail).toHaveTextContent("Owner");
     expect(screen.getByRole("link", { name: "Retail DW" })).toHaveAttribute(
       "href",
       `/workspaces/${RETAIL.id}`,
