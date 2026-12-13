@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openSettings } from "../test/settingsDialog";
+import { openMenu } from "../test/menus";
 import { createApiClient } from "../api/client";
 import { Toaster } from "../components/ui/sonner";
 import { ApiClientContext } from "../api/context";
@@ -499,7 +500,7 @@ describe("creating a Workspace", () => {
   });
 });
 
-describe("a Workspace's row in the list", () => {
+describe("a Workspace's card in the list", () => {
   const OWNED = workspace(RETAIL.id, "Retail DW", "owner", {
     domain: "Retail banking",
     permissions: [
@@ -509,12 +510,16 @@ describe("a Workspace's row in the list", () => {
     ],
   });
 
+  async function selectAction(name: string) {
+    openMenu(await screen.findByRole("button", { name: "Actions for Retail DW" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
+  }
+
   it("lets an owner edit the details in a popup", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
 
-    const row = await screen.findByRole("row", { name: "Retail DW" });
-    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    await selectAction("Edit");
     const dialog = await screen.findByRole("dialog", {
       name: "Edit workspace",
     });
@@ -546,7 +551,7 @@ describe("a Workspace's row in the list", () => {
     });
     renderApp(backend);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Unarchive" }));
+    await selectAction("Unarchive");
 
     await waitFor(() =>
       expect(backend.requests.some((r) => r.path.endsWith("/unarchive"))).toBe(
@@ -558,15 +563,17 @@ describe("a Workspace's row in the list", () => {
   it("offers an editor or viewer no row actions", async () => {
     renderApp(fakeBackend({ workspaces: [CLAIMS] }));
 
-    const row = await screen.findByRole("row", { name: "Claims" });
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    await screen.findByRole("article", { name: "Claims" });
+    expect(
+      screen.queryByRole("button", { name: "Actions for Claims" }),
+    ).not.toBeInTheDocument();
   });
 
   it("archives an owned Workspace", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+    await selectAction("Archive");
 
     await waitFor(() =>
       expect(backend.requests.some((r) => r.path.endsWith("/archive"))).toBe(
@@ -579,8 +586,7 @@ describe("a Workspace's row in the list", () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
 
-    const row = await screen.findByRole("row", { name: "Retail DW" });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    await selectAction("Delete");
     const dialog = await screen.findByRole("dialog", {
       name: "Delete Retail DW?",
     });
