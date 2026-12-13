@@ -70,7 +70,7 @@ h4, h5, h6 { font-size: 10pt; font-weight: 500; margin: 12pt 0 4pt; color: #5F5F
 p { margin: 0 0 6pt; }
 ul, ol { margin: 0 0 6pt; padding-left: 16pt; }
 li { margin: 2pt 0; }
-a { color: #5B5BD6; text-decoration: none; }
+a { color: #0F766E; text-decoration: none; }
 strong { font-weight: 600; }
 hr { border: 0; border-top: 1px solid #E6E6E9; margin: 14pt 0; }
 img { max-width: 100%; }

@@ -70,7 +70,7 @@ export function documentedUnder(
   return systems.find((s) => s.id === kpi.source_system_id)?.name ?? "Source System";
 }
 
-/** Neutral for a Source System, indigo for the Data Warehouse. */
+/** Neutral for a Source System, the accent for the Data Warehouse. */
 export function UnderBadge({
   kpi,
   systems,
