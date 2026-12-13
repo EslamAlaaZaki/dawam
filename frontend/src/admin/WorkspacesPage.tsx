@@ -1,5 +1,6 @@
 "use client";
 
+import { Archive, Trash2, UserCheck } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -12,25 +13,32 @@ import { useArchiveWorkspace, useDeleteWorkspace } from "../api/workspaces";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
 import {
+  EntityRowMenu,
   EntityTable,
   type EntityColumn,
 } from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { toast } from "../components/ui/sonner";
 import { PageHeader } from "../components/PageHeader";
+import { relativeTime } from "../lib/relativeTime";
+import { cn } from "../lib/utils";
 import { NativeSelect, labelClasses } from "./parts";
-
-function day(iso: string): string {
-  return new Date(iso).toLocaleDateString();
-}
 
 const WORKSPACE_COLUMNS: EntityColumn<AdminWorkspace>[] = [
   {
     header: "Name",
     className: "font-medium",
-    cell: (workspace) => workspace.name,
+    cell: (workspace) => (
+      <div className={cn("flex items-center gap-2.5", workspace.status === "archived" && "text-muted-foreground")}>
+        <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-md border border-border bg-muted font-mono text-2xs text-muted-foreground">
+          {workspace.name.trim().split(/\s+/, 2).map(([initial]) => initial).join("").toUpperCase()}
+        </span>
+        <span className="max-w-52 truncate" title={workspace.name}>{workspace.name}</span>
+      </div>
+    ),
   },
   {
     header: "Status",
@@ -45,24 +53,32 @@ const WORKSPACE_COLUMNS: EntityColumn<AdminWorkspace>[] = [
   },
   {
     header: "Owners",
-    cell: (workspace) =>
-      workspace.owners.map((owner) => (
-        <div key={owner.user_id}>
-          {owner.display_name} ({owner.email})
-          {!owner.is_active && " — deactivated"}
-        </div>
-      )),
+    cell: (workspace) => <WorkspaceOwners workspace={workspace} />,
   },
-  { header: "Members", cell: (workspace) => workspace.member_count },
+  {
+    header: "Members",
+    className: "text-right tabular-nums",
+    cell: (workspace) => workspace.member_count.toLocaleString(),
+  },
   {
     header: "Created",
     className: "text-muted-foreground",
-    cell: (workspace) => day(workspace.created_at),
+    cell: (workspace) => (
+      <time dateTime={workspace.created_at}>
+        {new Date(workspace.created_at).toLocaleDateString("en-GB", {
+          day: "numeric", month: "short", year: "numeric",
+        })}
+      </time>
+    ),
   },
   {
     header: "Updated",
     className: "text-muted-foreground",
-    cell: (workspace) => day(workspace.updated_at),
+    cell: (workspace) => (
+      <time dateTime={workspace.updated_at} title={new Date(workspace.updated_at).toLocaleString()}>
+        {relativeTime(workspace.updated_at)}
+      </time>
+    ),
   },
 ];
 
@@ -75,7 +91,7 @@ export function WorkspacesPage() {
   const workspaces = useAdminWorkspaces();
 
   return (
-    <section className="flex flex-col gap-5">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Workspaces"
         description="Every Workspace's name, owners and size. Never its content."
@@ -99,6 +115,50 @@ export function WorkspacesPage() {
   );
 }
 
+function WorkspaceOwners({ workspace }: { workspace: AdminWorkspace }) {
+  const [first, ...rest] = workspace.owners;
+  return (
+    <div className={workspace.status === "archived" ? "text-muted-foreground" : undefined}>
+      <div className="flex items-center gap-2">
+        {first && (
+          <span className={cn("max-w-48 truncate", !first.is_active && "text-subtle-foreground")} title={first.display_name}>
+            {first.display_name}
+          </span>
+        )}
+        {rest.length > 0 && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" className="h-5 px-1 text-sm font-normal text-subtle-foreground">
+                +{rest.length} more
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="max-h-64 overflow-y-auto rounded-pill p-3" aria-label="More owners">
+              <ul className="flex flex-col gap-2">
+                {rest.map((owner) => (
+                  <li key={owner.user_id}>
+                    <p className={owner.is_active ? undefined : "text-subtle-foreground"}>{owner.display_name}</p>
+                    <OwnerEmail owner={owner} />
+                  </li>
+                ))}
+              </ul>
+            </PopoverContent>
+          </Popover>
+        )}
+        {!workspace.has_active_owner && <Badge variant="warning" dot>No active owner</Badge>}
+      </div>
+      {first && <OwnerEmail owner={first} />}
+    </div>
+  );
+}
+
+function OwnerEmail({ owner }: { owner: AdminWorkspace["owners"][number] }) {
+  return (
+    <p className="max-w-64 truncate text-xs text-subtle-foreground" title={owner.email}>
+      {owner.email}{!owner.is_active && " · deactivated"}
+    </p>
+  );
+}
+
 /** What an admin can do to one Workspace: reassign when orphaned, archive, delete once archived. */
 function WorkspaceActions({ workspace }: { workspace: AdminWorkspace }) {
   const [reassigning, setReassigning] = useState(false);
@@ -108,26 +168,30 @@ function WorkspaceActions({ workspace }: { workspace: AdminWorkspace }) {
 
   return (
     <>
-      <div className="flex flex-wrap gap-2">
-        {!workspace.has_active_owner && (
-          <Button size="sm" onClick={() => setReassigning(true)}>
-            Reassign ownership
-          </Button>
-        )}
-        {!archived && (
-          <Button size="sm" onClick={() => setArchiving(true)}>
-            Archive
-          </Button>
-        )}
-        {archived && (
-          <Button
-            size="sm"
-            className="text-danger-strong"
-            onClick={() => setDeleting(true)}
-          >
-            Delete
-          </Button>
-        )}
+      <div className="flex justify-end">
+        <EntityRowMenu
+          name={workspace.name}
+          items={[
+            !workspace.has_active_owner && {
+              label: "Reassign ownership",
+              icon: UserCheck,
+              opensDialog: true,
+              onSelect: () => setReassigning(true),
+            },
+            archived ? {
+              label: "Delete",
+              icon: Trash2,
+              danger: true,
+              opensDialog: true,
+              onSelect: () => setDeleting(true),
+            } : {
+              label: "Archive",
+              icon: Archive,
+              opensDialog: true,
+              onSelect: () => setArchiving(true),
+            },
+          ]}
+        />
       </div>
       {!workspace.has_active_owner && (
         <ReassignDialog

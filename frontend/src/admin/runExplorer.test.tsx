@@ -125,7 +125,7 @@ describe("the assistant run explorer", () => {
     renderApp(backend(ADMIN), "/admin/ai-runs");
 
     const nav = await screen.findByRole("navigation", { name: "Administration" });
-    expect(within(nav).getByRole("link", { name: "Assistant runs" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "AI runs" })).toHaveAttribute(
       "href",
       "/admin/ai-runs",
     );
@@ -211,8 +211,8 @@ describe("the assistant run explorer", () => {
     renderApp(backend(ADMIN, seen), "/admin/ai-runs");
     await screen.findByRole("row", { name: `Run ${RUN.id}` });
 
-    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
 
     await screen.findByRole("row", { name: `Run ${RUN.id}` });
     expect(seen.some((r) => r.query.status === "failed")).toBe(true);
@@ -334,10 +334,11 @@ describe("the Jobs & search tab", () => {
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
     await screen.findByRole("row", { name: `Job ${JOB.key}` });
 
-    const form = screen.getByRole("form", { name: "Filter jobs" });
-    fireEvent.change(within(form).getByLabelText("Feature"), { target: { value: "search" } });
-    fireEvent.change(within(form).getByLabelText("Status"), { target: { value: "partial" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Filter" }));
+    const filters = screen.getByRole("search", { name: "Filter jobs" });
+    fireEvent.click(within(filters).getByRole("button", { name: "Feature" }));
+    fireEvent.click(screen.getByRole("button", { name: "Document search" }));
+    fireEvent.click(within(filters).getByRole("button", { name: "Status" }));
+    fireEvent.click(screen.getByRole("button", { name: "Partial" }));
 
     await screen.findByRole("row", { name: `Job ${JOB.key}` });
     expect(seen.some((r) => r.query.feature === "search" && r.query.status === "partial")).toBe(
@@ -430,9 +431,9 @@ describe("jobs with no model call, and the refresh button", () => {
     renderApp(backendWith(seen), "/admin/ai-runs");
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
     await screen.findByRole("row", { name: `Job ${QUEUED.key}` });
-    const form = screen.getByRole("form", { name: "Filter jobs" });
-    fireEvent.change(within(form).getByLabelText("Status"), { target: { value: "failed" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Filter" }));
+    const filters = screen.getByRole("search", { name: "Filter jobs" });
+    fireEvent.click(within(filters).getByRole("button", { name: "Status" }));
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
     await waitFor(() => expect(seen.some((r) => r.query.status === "failed")).toBe(true));
     const before = seen.length;
 

@@ -1,8 +1,17 @@
-import type { ReactNode } from "react";
+import { MoreHorizontal, type LucideIcon } from "lucide-react";
+import { Fragment, useRef, type ReactNode } from "react";
 
 import { EmptyState, ErrorText, TableCard } from "../../admin/parts";
+import { cn } from "../../lib/utils";
 import { Loading } from "../../shell/Loading";
 import { Button } from "../ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 import {
   Table,
   TableBody,
@@ -72,49 +81,118 @@ export function EntityTable<T>({
     );
   }
   return (
-    <>
-      <TableCard
-        footer={
-          count && (
-            <span>
-              {rows.length} {count}
-              {hasMore && " so far"}
-            </span>
-          )
-        }
-      >
+    <div className="flex flex-col gap-3">
+      <TableCard>
         <Table>
           <TableHeader>
             <TableRow>
               {columns.map((column) => (
-                <TableHead key={column.header} scope="col">
+                <TableHead
+                  key={column.header}
+                  scope="col"
+                  className={cn(column.className, "h-9 whitespace-nowrap text-xs font-medium text-muted-foreground")}
+                >
                   {column.header}
                 </TableHead>
               ))}
-              {actions && <TableHead scope="col">Actions</TableHead>}
+              {actions && (
+                <TableHead scope="col" className="h-9">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((row) => (
               <TableRow key={rowKey(row)} aria-label={rowLabel(row)}>
                 {columns.map((column) => (
-                  <TableCell key={column.header} className={column.className}>
+                  <TableCell key={column.header} className={cn("h-12", column.className)}>
                     {column.cell(row)}
                   </TableCell>
                 ))}
                 {actions && (
-                  <TableCell className="whitespace-normal">{actions(row)}</TableCell>
+                  <TableCell className="h-12 whitespace-normal">{actions(row)}</TableCell>
                 )}
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </TableCard>
-      {hasMore && (
-        <Button className="self-start" onClick={onLoadMore} disabled={isLoadingMore}>
-          Load more
-        </Button>
+      {(count || hasMore) && (
+        <div className="flex items-center justify-between gap-3">
+          {count && (
+            <p className="text-sm text-subtle-foreground tabular-nums">
+              {rows.length.toLocaleString()} {count}{hasMore && " so far"}
+            </p>
+          )}
+          {hasMore && (
+            <Button variant="secondary" className="ms-auto" onClick={onLoadMore} disabled={isLoadingMore}>
+              Load more
+            </Button>
+          )}
+        </div>
       )}
-    </>
+    </div>
+  );
+}
+
+/** Give a dialog opened from the menu a persistent opener to return focus to. */
+export function EntityRowMenu({
+  name,
+  items,
+}: {
+  name: string;
+  items: (false | {
+    label: string;
+    icon: LucideIcon;
+    onSelect: () => void;
+    opensDialog?: boolean;
+    disabled?: boolean;
+    danger?: boolean;
+  })[];
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openingDialog = useRef(false);
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" ref={trigger} variant="ghost" size="icon" className="size-7 aria-expanded:bg-muted" aria-label={`Actions for ${name}`}>
+          <MoreHorizontal aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-52 rounded-pill"
+        sideOffset={0}
+        onCloseAutoFocus={(event) => {
+          if (openingDialog.current) {
+            event.preventDefault();
+            openingDialog.current = false;
+          }
+        }}
+      >
+        {items.filter((item) => item !== false).map(({ label, icon: Icon, onSelect, opensDialog, disabled, danger }, index) => (
+          <Fragment key={label}>
+            {danger && index > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              disabled={disabled}
+              variant={danger ? "danger" : "default"}
+              onSelect={() => {
+                if (opensDialog) {
+                  // The dialog remembers the opener before the menu closes.
+                  openingDialog.current = true;
+                  trigger.current?.focus();
+                }
+                onSelect();
+              }}
+            >
+              <Icon aria-hidden />
+              {label}
+            </DropdownMenuItem>
+          </Fragment>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

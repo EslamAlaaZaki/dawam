@@ -136,13 +136,13 @@ const ADMIN_GROUPS: {
     label: "Security",
     links: [
       { href: "/admin/security-events", icon: Shield, name: "Security events" },
-      { href: "/admin/settings", icon: Settings, name: "Admin settings" },
+      { href: "/admin/settings", icon: Settings, name: "Sign-up" },
     ],
   },
   {
     label: "Email",
     links: [
-      { href: "/admin/email", icon: Mail, name: "Settings" },
+      { href: "/admin/email", icon: Mail, name: "Email server" },
       { href: "/admin/email/links", icon: Link2, name: "Links to share" },
     ],
   },
@@ -157,7 +157,7 @@ const ADMIN_GROUPS: {
       },
       { href: "/admin/llm/document-ai", icon: FileSearch, name: "Document AI" },
       { href: "/admin/web", icon: Globe, name: "Web access" },
-      { href: "/admin/ai-runs", icon: ListTree, name: "Assistant runs" },
+      { href: "/admin/ai-runs", icon: ListTree, name: "AI runs" },
     ],
   },
 ];

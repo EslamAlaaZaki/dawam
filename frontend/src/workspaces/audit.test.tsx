@@ -239,17 +239,18 @@ describe("the Audit page", () => {
       screen.queryByRole("button", { name: "Clear filters" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Change type"), {
-      target: { value: "edit" },
-    });
-    const who = screen.getByLabelText("Who");
-    await within(who).findByRole("option", {
+    fireEvent.click(screen.getByRole("button", { name: "Change type" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Who" }));
+    await screen.findByRole("button", {
       name: "Laila Hassan (former member)",
     });
-    fireEvent.change(who, { target: { value: "system" } });
+    fireEvent.click(screen.getByRole("button", { name: "System" }));
+    fireEvent.click(screen.getByRole("button", { name: "Date" }));
     fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "2026-12-01" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
 
     await waitFor(() => {
       const last = requests.filter((r) => r.path === BASE).at(-1)!;
@@ -268,9 +269,11 @@ describe("the Audit page", () => {
     const requests = renderApp(backend("owner"), FOLDER);
     await screen.findByRole("row", { name: "Edited KPI: Net revenue" });
 
+    fireEvent.click(screen.getByRole("button", { name: "Date" }));
     fireEvent.change(screen.getByLabelText("To"), {
       target: { value: "2026-12-10" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
 
     await waitFor(() => {
       const last = requests.filter((r) => r.path === BASE).at(-1)!;

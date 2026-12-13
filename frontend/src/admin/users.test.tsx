@@ -83,10 +83,11 @@ describe("searching and paging users", () => {
     );
     await screen.findByRole("row", { name: /grace@example\.com/ });
 
-    fireEvent.change(screen.getByLabelText("Search"), { target: { value: " grace " } });
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "user" } });
-    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "deactivated" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search name or email" }), { target: { value: " grace " } });
+    fireEvent.click(screen.getByRole("button", { name: "Role" }));
+    fireEvent.click(screen.getByRole("button", { name: "User" }));
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deactivated" }));
 
     await waitFor(() =>
       expect(requests.filter((r) => r.path === "/api/v1/admin/users").at(-1)?.query).toEqual({
@@ -119,6 +120,13 @@ describe("searching and paging users", () => {
 });
 
 describe("changing a user", () => {
+  function openActions(row: HTMLElement, name: string) {
+    const opener = within(row).getByRole("button", { name: `Actions for ${name}` });
+    opener.focus();
+    fireEvent.keyDown(opener, { key: "Enter" });
+    return opener;
+  }
+
   function withGrace(onPatch: (r: ApiRequest) => Response) {
     let grace = { ...GRACE };
     return as(ROOT, (r) => {
@@ -142,7 +150,8 @@ describe("changing a user", () => {
     );
     const row = await screen.findByRole("row", { name: /grace@example\.com/ });
 
-    fireEvent.click(within(row).getByRole("button", { name: "Deactivate" }));
+    openActions(row, GRACE.display_name);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Deactivate" }));
     const dialog = await screen.findByRole("dialog", { name: /Deactivate grace@example\.com/ });
     expect(requests.find((r) => r.method === "PATCH")).toBeUndefined();
     fireEvent.click(within(dialog).getByRole("button", { name: "Deactivate" }));
@@ -162,10 +171,8 @@ describe("changing a user", () => {
   it("sends nothing when the deactivation is cancelled, and returns focus to the button", async () => {
     const requests = renderApp(withGrace(() => json(GRACE)), "/admin/users");
     const row = await screen.findByRole("row", { name: /grace@example\.com/ });
-    const opener = within(row).getByRole("button", { name: "Deactivate" });
-    opener.focus();
-
-    fireEvent.click(opener);
+    const opener = openActions(row, GRACE.display_name);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Deactivate" }));
     const dialog = await screen.findByRole("dialog", { name: /Deactivate grace@example\.com/ });
     fireEvent.keyDown(dialog, { key: "Escape" });
 
@@ -180,10 +187,8 @@ describe("changing a user", () => {
       "/admin/users",
     );
     const row = await screen.findByRole("row", { name: /grace@example\.com/ });
-    const opener = within(row).getByRole("button", { name: "Edit" });
-    opener.focus();
-
-    fireEvent.click(opener);
+    const opener = openActions(row, GRACE.display_name);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit user" });
     expect(within(dialog).getByLabelText("Email")).toHaveValue("grace@example.com");
     expect(within(dialog).getByLabelText("Display name")).toHaveValue("Grace Hopper");
@@ -209,15 +214,14 @@ describe("changing a user", () => {
     );
     const row = await screen.findByRole("row", { name: /grace@example\.com/ });
 
-    fireEvent.click(within(row).getByRole("button", { name: "Make admin" }));
+    const opener = openActions(row, GRACE.display_name);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Make admin" }));
 
     await waitFor(() =>
-      expect(
-        within(screen.getByRole("row", { name: /grace@example\.com/ })).getByRole("button", {
-          name: "Make user",
-        }),
-      ).toBeInTheDocument(),
+      expect(row).toHaveTextContent("Admin"),
     );
+    fireEvent.keyDown(opener, { key: "Enter" });
+    expect(screen.getByRole("menuitem", { name: "Make user" })).toBeInTheDocument();
     expect(requests.find((r) => r.method === "PATCH")?.body).toEqual({ system_role: "admin" });
   });
 
@@ -230,7 +234,8 @@ describe("changing a user", () => {
     );
     const row = await screen.findByRole("row", { name: /root@example\.com/ });
 
-    fireEvent.click(within(row).getByRole("button", { name: "Make user" }));
+    openActions(row, ROOT_ROW.display_name);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Make user" }));
 
     expect(await within(row).findByRole("alert")).toHaveTextContent(
       "This is the last active admin; promote another user first.",
@@ -241,7 +246,8 @@ describe("changing a user", () => {
     renderApp(withGrace(() => json(GRACE)), "/admin/users");
     const row = await screen.findByRole("row", { name: /grace@example\.com/ });
 
-    fireEvent.click(within(row).getByRole("button", { name: "Force password reset" }));
+    openActions(row, GRACE.display_name);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Force password reset" }));
 
     expect(await within(row).findByText(/could not be emailed/)).toBeInTheDocument();
     expect(within(row).getByRole("link", { name: "Links to share" })).toHaveAttribute(
@@ -383,15 +389,15 @@ describe("the security events page", () => {
     );
     await screen.findByRole("row", { name: /user_deactivated/ });
 
-    fireEvent.change(screen.getByLabelText("Event type"), {
-      target: { value: "user_deactivated" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Event" }));
+    fireEvent.click(screen.getByRole("button", { name: "user_deactivated" }));
     fireEvent.change(screen.getByLabelText("Actor email"), {
       target: { value: "root@example.com" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Date" }));
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-01-05" } });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-01-06" } });
-    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
 
     await waitFor(() => {
       const query = requests
