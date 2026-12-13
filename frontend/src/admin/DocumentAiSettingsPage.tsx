@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Info } from "lucide-react";
+import { useId, useState, type FormEvent } from "react";
 
 import {
   useInstallationDocumentAi,
@@ -23,7 +24,8 @@ import {
 } from "../components/ui/tabs";
 import { Loading } from "../shell/Loading";
 import { KNOB_GROUPS, KnobControl, parseNumber } from "./KnobControl";
-import { ErrorText, PageHead, formCardClasses, labelClasses } from "./parts";
+import { ErrorText } from "./parts";
+import { SettingsCard, SettingsPageHeading } from "./SettingsSection";
 
 type BoundsDraft = Record<string, { min: SettingValue; max: SettingValue }>;
 
@@ -69,8 +71,8 @@ export function DocumentAiSettingsPage() {
     );
   }
   return (
-    <section className="flex flex-col gap-6">
-      <PageHead
+    <section className="flex max-w-238 flex-col gap-6">
+      <SettingsPageHeading
         title="Document AI"
         description="How documents are chunked, indexed and searched, for every Workspace."
       />
@@ -129,12 +131,12 @@ function SettingsForm({
     <form
       onSubmit={onSubmit}
       aria-label="Document AI settings"
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-6"
     >
-      <Tabs defaultValue={KNOB_GROUPS[0]?.key} className="gap-4">
+      <Tabs defaultValue={KNOB_GROUPS[0]?.key} className="gap-6">
         <TabsList
           aria-label="Document AI setting groups"
-          className="max-w-xl px-0"
+          className="gap-5 px-0"
         >
           {KNOB_GROUPS.map((group) => (
             <TabsTrigger key={group.key} value={group.key}>
@@ -142,38 +144,52 @@ function SettingsForm({
             </TabsTrigger>
           ))}
         </TabsList>
-        {KNOB_GROUPS.map((group) => (
-          <TabsContent key={group.key} value={group.key}>
-            <section aria-label={group.title} className={formCardClasses}>
-              {settings.knobs
-                .filter((knob) => knob.group === group.key)
-                .map((knob) => (
-                  <KnobRow
-                    key={knob.key}
-                    knob={knob}
-                    value={values[knob.key] ?? knob.default}
-                    onChange={(v) => setValues({ ...values, [knob.key]: v })}
-                    bounds={bounds[knob.key]}
-                    onBounds={(b) => setBounds({ ...bounds, [knob.key]: b })}
-                  />
-                ))}
-            </section>
-          </TabsContent>
-        ))}
+        <SettingsCard
+          footer={
+            <>
+              <p className="flex-1 text-sm text-subtle-foreground">
+                Saves all four tabs together.
+              </p>
+              <Button type="submit" variant="primary" disabled={update.isPending}>
+                Save settings
+              </Button>
+            </>
+          }
+        >
+          {KNOB_GROUPS.map((group) => (
+            <TabsContent key={group.key} value={group.key}>
+              <section aria-label={group.title} className="divide-y divide-border">
+                {settings.knobs
+                  .filter((knob) => knob.group === group.key)
+                  .map((knob) => (
+                    <KnobRow
+                      key={knob.key}
+                      knob={knob}
+                      value={values[knob.key] ?? knob.default}
+                      onChange={(v) => setValues({ ...values, [knob.key]: v })}
+                      bounds={bounds[knob.key]}
+                      onBounds={(b) => setBounds({ ...bounds, [knob.key]: b })}
+                    />
+                  ))}
+              </section>
+            </TabsContent>
+          ))}
+        </SettingsCard>
       </Tabs>
       {update.isError && <ErrorText>{update.error.message}</ErrorText>}
       {reindex && (
-        <div className="flex flex-col gap-2 rounded-md border border-border px-3 py-2">
-          <p role="status" className="text-sm text-muted-foreground">
-            The new settings apply to documents indexed from now on. Re-index
-            every Workspace&apos;s documents to apply them to the others?
-          </p>
-          {reindexAll.isError && (
-            <ErrorText>{reindexAll.error.message}</ErrorText>
-          )}
-          <div className="flex gap-2">
+        <div className="flex flex-col gap-2 rounded-pill border border-border bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex min-w-0 flex-[1_1_360px] items-center gap-3">
+              <Info aria-hidden="true" className="size-4 shrink-0 text-info-strong" />
+              <p role="status" className="text-muted-foreground">
+                Saved. The new settings apply to documents indexed from now on.
+                Re-index every Workspace&apos;s documents to apply them to the others?
+              </p>
+            </div>
             <Button
               type="button"
+              variant="secondary"
               disabled={reindexAll.isPending}
               onClick={() =>
                 reindexAll.mutate(undefined, {
@@ -186,17 +202,13 @@ function SettingsForm({
             >
               Re-index now
             </Button>
-            <Button type="button" onClick={() => setReindex(false)}>
+            <Button type="button" variant="ghost" onClick={() => setReindex(false)}>
               Not now
             </Button>
           </div>
+          {reindexAll.isError && <ErrorText>{reindexAll.error.message}</ErrorText>}
         </div>
       )}
-      <div className="flex items-center gap-2">
-        <Button type="submit" variant="primary" disabled={update.isPending}>
-          Save settings
-        </Button>
-      </div>
     </form>
   );
 }
@@ -214,43 +226,53 @@ function KnobRow({
   bounds?: { min: SettingValue; max: SettingValue };
   onBounds: (bounds: { min: SettingValue; max: SettingValue }) => void;
 }) {
+  const id = useId();
+  const descriptionId = `${id}-description`;
+
   return (
-    <div className="flex flex-col gap-2 border-t border-border pt-3 first-of-type:border-t-0 first-of-type:pt-0">
-      <div className="flex flex-wrap items-end gap-3">
-        <KnobControl knob={knob} value={value} onChange={onChange} />
-        <Badge variant={knob.owner ? "success" : "neutral"}>
-          {knob.owner ? "Owners may override" : "Admin only"}
-        </Badge>
-      </div>
-      <p className="text-sm text-muted-foreground">{knob.description}</p>
-      {bounds && (
-        <div className="flex flex-wrap gap-3">
-          <label className={labelClasses}>
-            {`${knob.label}: owners' minimum`}
-            <Input
-              type="number"
-              step={knob.kind === "int" ? 1 : "any"}
-              value={String(bounds.min)}
-              onChange={(e) =>
-                onBounds({ ...bounds, min: parseNumber(e.target.value) })
-              }
-              className="max-w-40"
-            />
-          </label>
-          <label className={labelClasses}>
-            {`${knob.label}: owners' maximum`}
-            <Input
-              type="number"
-              step={knob.kind === "int" ? 1 : "any"}
-              value={String(bounds.max)}
-              onChange={(e) =>
-                onBounds({ ...bounds, max: parseNumber(e.target.value) })
-              }
-              className="max-w-40"
-            />
-          </label>
+    <div className="flex flex-wrap items-start justify-between gap-4 px-5 py-4">
+      <div className="min-w-0 flex-[1_1_320px]">
+        <label htmlFor={id} className="font-medium">{knob.label}</label>
+        <p id={descriptionId} className="mt-0.5 text-muted-foreground">{knob.description}</p>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <Badge variant={knob.owner ? "success" : "neutral"}>
+            {knob.owner ? "Owners may override" : "Admin only"}
+          </Badge>
+          {bounds && (
+            <>
+              <span>between</span>
+              <Input
+                aria-label={`${knob.label}: owners' minimum`}
+                type="number"
+                step={knob.kind === "int" ? 1 : "any"}
+                value={String(bounds.min)}
+                onChange={(e) =>
+                  onBounds({ ...bounds, min: parseNumber(e.target.value) })
+                }
+                className="h-7 w-20 tabular-nums"
+              />
+              <span>and</span>
+              <Input
+                aria-label={`${knob.label}: owners' maximum`}
+                type="number"
+                step={knob.kind === "int" ? 1 : "any"}
+                value={String(bounds.max)}
+                onChange={(e) =>
+                  onBounds({ ...bounds, max: parseNumber(e.target.value) })
+                }
+                className="h-7 w-20 tabular-nums"
+              />
+            </>
+          )}
         </div>
-      )}
+      </div>
+      <KnobControl
+        id={id}
+        descriptionId={descriptionId}
+        knob={knob}
+        value={value}
+        onChange={onChange}
+      />
     </div>
   );
 }

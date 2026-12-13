@@ -42,14 +42,18 @@ describe("the admin settings page", () => {
     const nav = await screen.findByRole("navigation", {
       name: "Administration",
     });
-    fireEvent.click(within(nav).getByRole("link", { name: "Admin settings" }));
+    const link = within(nav).getAllByRole("link").find(
+      (item) => item.getAttribute("href") === "/admin/settings",
+    );
+    expect(link).toBeDefined();
+    fireEvent.click(link!);
 
     expect(
-      await screen.findByRole("heading", { name: "Admin settings" }),
+      await screen.findByRole("heading", { name: "Sign-up" }),
     ).toBeInTheDocument();
     expect(currentLocation()).toBe("/admin/settings");
     expect(
-      await screen.findByLabelText("Allow self-registration"),
+      await screen.findByRole("switch", { name: "Allow self-registration" }),
     ).toBeChecked();
     expect(screen.getByLabelText("Allowed email domains")).toHaveValue(
       "example.com",
@@ -60,13 +64,13 @@ describe("the admin settings page", () => {
     const api = signedInAs();
     renderApp(api, "/admin/settings");
 
-    const toggle = await screen.findByLabelText("Allow self-registration");
+    const toggle = await screen.findByRole("switch", { name: "Allow self-registration" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     fireEvent.change(screen.getByLabelText("Allowed email domains"), {
       target: { value: " example.com \n\nacme.org\n" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
     expect(api.requests.find((r) => r.method === "PUT")).toEqual({
@@ -92,7 +96,7 @@ describe("the admin settings page", () => {
     fireEvent.change(await screen.findByLabelText("Allowed email domains"), {
       target: { value: "localhost" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "'localhost' is not a domain name (e.g. example.com).",
