@@ -566,8 +566,10 @@ describe("AI roles, budgets and usage page", () => {
     expect(within(perWorkspace).getByText("Core")).toBeInTheDocument();
     const perUser = screen.getByRole("table", { name: "Usage per user" });
     expect(within(perUser).getByText("Root Admin")).toBeInTheDocument();
-    expect(screen.getAllByTitle("3,400,000 tokens")).toHaveLength(3);
-    expect(screen.getAllByText("3.4M")).toHaveLength(3);
+    expect(screen.getAllByTitle("3,000,000 tokens")).toHaveLength(3);
+    expect(screen.getAllByTitle("400,000 tokens")).toHaveLength(3);
+    expect(screen.getAllByText("3M")).toHaveLength(3);
+    expect(screen.getAllByText("400K")).toHaveLength(3);
     expect(screen.getByText("68% of the 5M budget")).toHaveAttribute("title", "5,000,000 tokens");
 
     fireEvent.change(screen.getByLabelText("Month"), {
