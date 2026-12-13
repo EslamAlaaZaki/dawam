@@ -1,6 +1,6 @@
 import { cn } from "../lib/utils";
 
-/** DAWAM's mark (stacked D: four bars in the accent) and its name. */
+/** Dal tile: the first letter of دوام in the accent */
 export function Wordmark({ className }: { className?: string }) {
   return (
     <div
@@ -10,10 +10,14 @@ export function Wordmark({ className }: { className?: string }) {
       )}
     >
       <svg viewBox="0 0 24 24" fill="none" aria-hidden className="size-5">
-        <rect x="2.5" y="2.5" width="12" height="3.8" rx="1.9" className="fill-primary" />
-        <rect x="2.5" y="7.6" width="19" height="3.8" rx="1.9" opacity=".8" className="fill-primary" />
-        <rect x="2.5" y="12.7" width="19" height="3.8" rx="1.9" opacity=".6" className="fill-primary" />
-        <rect x="2.5" y="17.8" width="12" height="3.8" rx="1.9" opacity=".4" className="fill-primary" />
+        <rect x="1" y="1" width="22" height="22" rx="6" className="fill-primary" />
+        <path
+          d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8"
+          fill="none"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          className="stroke-primary-foreground"
+        />
       </svg>
       <span>DAWAM</span>
     </div>
