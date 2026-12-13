@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Pencil, Shield, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 
 import {
   useDeleteWebProvider,
@@ -13,14 +14,16 @@ import {
   type WebSettings,
 } from "../api/web";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
+import { EntityRowMenu } from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import { Switch } from "../components/ui/switch";
+import { relativeTime } from "../lib/relativeTime";
 import { Loading } from "../shell/Loading";
-import { ErrorText, NativeSelect, labelClasses } from "./parts";
-import { SettingsCard, SettingsPageHeading, SettingsSection } from "./SettingsSection";
+import { AdminFormDialog, ErrorText, h3Classes, labelClasses, NativeSelect } from "./parts";
+import { SettingsCard, SettingsPageHeading } from "./SettingsSection";
 
 const LABELS: Record<WebProviderKind, string> = {
   searxng: "SearXNG",
@@ -45,10 +48,8 @@ export function WebAccessPage() {
     );
   }
   const saved = settings.data;
-  const byKind = (kind: WebProviderKind) =>
-    saved.providers.find((p) => p.kind === kind);
   return (
-    <section className="flex max-w-238 flex-col gap-6">
+    <section className="flex max-w-220 flex-col gap-4">
       <SettingsPageHeading
         title="Web access"
         enabled={saved.enabled}
@@ -59,21 +60,16 @@ export function WebAccessPage() {
         }
       />
       <WebSwitchForm key={saved.updated_at ?? "none"} saved={saved} />
-      <SettingsSection
-        title="Search providers"
-        description="Where web searches are sent. Register one, test it, then pick it above."
-      >
-        <div className="flex flex-col gap-3">
-          <SearxngForm
-            key={`searxng-${byKind("searxng")?.updated_at ?? "none"}`}
-            provider={byKind("searxng")}
-          />
-          <LangSearchForm
-            key={`langsearch-${byKind("langsearch")?.updated_at ?? "none"}`}
-            provider={byKind("langsearch")}
-          />
+      <section aria-labelledby="search-providers" className="mt-4 flex flex-col gap-4">
+        <div>
+          <h2 id="search-providers" className={h3Classes}>Search providers</h2>
+          <p className="text-sm text-muted-foreground">Set one up, test it, then pick it above.</p>
         </div>
-      </SettingsSection>
+        <div className="divide-y divide-border rounded-pill border border-border bg-surface-raised">
+          <ProviderRow kind="searxng" provider={saved.providers.find((provider) => provider.kind === "searxng")} />
+          <ProviderRow kind="langsearch" provider={saved.providers.find((provider) => provider.kind === "langsearch")} />
+        </div>
+      </section>
     </section>
   );
 }
@@ -99,237 +95,224 @@ function WebSwitchForm({ saved }: { saved: WebSettings }) {
   }
 
   return (
-    <SettingsSection
-      title="Web search and fetch"
-      description="Before a search goes out, DAWAM removes sensitive data from it (names, numbers, emails, dates and the like), so only the topic is sent. DAWAM opens web pages itself and never opens internal company addresses."
-      onSubmit={onSubmit}
-      formLabel="Web access"
-    >
+    <form onSubmit={onSubmit} aria-label="Web access">
       <SettingsCard
         footer={
-          <Button type="submit" variant="primary" className="ms-auto" disabled={save.isPending}>
-            Save
-          </Button>
+          <>
+            <p className="flex flex-1 items-start gap-2 text-sm text-muted-foreground">
+              <Shield className="mt-0.5 size-4 shrink-0 text-subtle-foreground" aria-hidden />
+              <span>Sensitive data (names, numbers, emails, dates) is removed before a search goes out. DAWAM opens pages itself and never opens internal company addresses.</span>
+            </p>
+            <Button type="submit" variant="primary" className="ms-2" disabled={save.isPending}>Save</Button>
+          </>
         }
       >
-        <div className="flex flex-col gap-4 p-5">
-          <label className="flex items-center justify-between gap-3 font-medium">
-            Let the assistant use the web
-            <Switch checked={enabled} onCheckedChange={setEnabled} />
-          </label>
-          <label className={labelClasses}>
-            Search provider for Workspaces
-            <NativeSelect
-              name="normal_provider"
-              className="h-8"
-              defaultValue={saved.normal_provider ?? ""}
-            >
+        <div className="divide-y divide-border">
+          <div className="flex items-center gap-6 px-5 py-4">
+            <div className="flex-1">
+              <label htmlFor="web-enabled" className="font-medium">Let the assistant use the web</label>
+              <p id="web-enabled-description" className="mt-0.5 text-sm text-muted-foreground">Off: the assistant has no web access at all.</p>
+            </div>
+            <Switch id="web-enabled" aria-describedby="web-enabled-description" checked={enabled} onCheckedChange={setEnabled} />
+          </div>
+          <div className="flex items-center gap-6 px-5 py-4">
+            <div className="flex-1">
+              <label htmlFor="web-normal-provider" className="font-medium">Search for Workspaces</label>
+              <p id="web-normal-description" className="mt-0.5 text-sm text-muted-foreground">Used by every Workspace that is not internal-only.</p>
+            </div>
+            <NativeSelect id="web-normal-provider" aria-describedby="web-normal-description" name="normal_provider" className="h-8 w-65" defaultValue={saved.normal_provider ?? ""}>
               <option value="">None: no web search</option>
-              {saved.providers.map((p) => (
-                <option key={p.kind} value={p.kind}>
-                  {p.label} ({p.internal ? "internal" : "external"})
+              {saved.providers.map((provider) => (
+                <option key={provider.kind} value={provider.kind}>
+                  {provider.label} ({provider.internal ? "internal" : "external"})
                 </option>
               ))}
             </NativeSelect>
-          </label>
-          <label className={labelClasses}>
-            Search provider for internal-only Workspaces
-            <NativeSelect
-              name="internal_provider"
-              className="h-8"
-              defaultValue={saved.internal_provider ?? ""}
-            >
+          </div>
+          <div className="flex items-center gap-6 px-5 py-4">
+            <div className="flex-1">
+              <label htmlFor="web-internal-provider" className="font-medium">Search for internal-only Workspaces</label>
+              <p id="web-internal-description" className="mt-0.5 text-sm text-muted-foreground">Only internal providers can be picked.</p>
+            </div>
+            <NativeSelect id="web-internal-provider" aria-describedby="web-internal-description" name="internal_provider" className="h-8 w-65" defaultValue={saved.internal_provider ?? ""}>
               <option value="">None: no web access</option>
-              {internal.map((p) => (
-                <option key={p.kind} value={p.kind}>
-                  {p.label} (internal)
-                </option>
+              {internal.map((provider) => (
+                <option key={provider.kind} value={provider.kind}>{provider.label} (internal)</option>
               ))}
             </NativeSelect>
-          </label>
-          {save.isError && <ErrorText>{save.error.message}</ErrorText>}
+          </div>
         </div>
+        {save.isError && <div className="px-5 pb-4"><ErrorText>{save.error.message}</ErrorText></div>}
       </SettingsCard>
-    </SettingsSection>
-  );
-}
-
-function TestStatus({ provider }: { provider: WebProvider }) {
-  const { test_ok } = provider;
-  if (test_ok === null) {
-    return <Badge className="ms-auto" variant="neutral">Not tested</Badge>;
-  }
-  return (
-    <Badge className="ms-auto" variant={test_ok ? "success" : "danger"} dot>
-      {test_ok ? "Test passed" : "Test failed"}
-    </Badge>
-  );
-}
-
-function ProviderActions({ provider }: { provider: WebProvider | undefined }) {
-  const test = useTestWebProvider();
-  const remove = useDeleteWebProvider();
-  const [removing, setRemoving] = useState(false);
-  if (!provider) {
-    return null;
-  }
-  const label = LABELS[provider.kind];
-  return (
-    <>
-      <Button
-        type="button"
-        variant="secondary"
-        disabled={test.isPending}
-        onClick={() =>
-          test.mutate(provider.kind, {
-            onSuccess: (tested) =>
-              tested.test_ok
-                ? toast.success(`${label} answered.`)
-                : toast.error(`${label} did not answer.`),
-          })
-        }
-      >
-        Test
-      </Button>
-      <Button type="button" variant="ghost" className="ms-auto" onClick={() => setRemoving(true)}>
-        Remove
-      </Button>
-      {test.isError && (
-        <div className="basis-full">
-          <ErrorText>{test.error.message}</ErrorText>
-        </div>
-      )}
-      <ConfirmDialog
-        open={removing}
-        onOpenChange={(next) => {
-          if (!next) remove.reset();
-          setRemoving(next);
-        }}
-        title={`Remove ${label}?`}
-        description="Workspaces that search through it have no web search until another provider is chosen."
-        confirmLabel="Remove"
-        pending={remove.isPending}
-        error={remove.error}
-        onConfirm={() =>
-          remove.mutate(provider.kind, { onSuccess: () => setRemoving(false) })
-        }
-      />
-    </>
-  );
-}
-
-function ProviderHead({
-  provider,
-  label,
-  kind,
-  children,
-}: {
-  provider: WebProvider | undefined;
-  label: string;
-  kind: string;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-semibold">{label}</h3>
-        <Badge variant="outline" className="bg-surface ring-border">{kind}</Badge>
-        {provider && <TestStatus provider={provider} />}
-      </div>
-      <p className="text-muted-foreground">{children}</p>
-      {provider?.test_error && (
-        <p className="text-sm text-danger-strong">{provider.test_error}</p>
-      )}
-    </>
-  );
-}
-
-const providerCardClasses =
-  "flex flex-col gap-3 rounded-pill border border-border bg-surface-raised px-5 py-4";
-
-function SearxngForm({ provider }: { provider: WebProvider | undefined }) {
-  const save = useSaveWebProvider();
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    save.mutate(
-      {
-        kind: "searxng",
-        body: { base_url: String(form.get("base_url") ?? "").trim() },
-      },
-      { onSuccess: () => toast.success("SearXNG saved.") },
-    );
-  }
-
-  return (
-    <form onSubmit={onSubmit} aria-label="SearXNG" className={providerCardClasses}>
-      <ProviderHead provider={provider} label="SearXNG" kind="Internal">
-        Your self-hosted SearXNG server, no API key. Turn on its JSON output:
-        add <code className="font-mono text-xs">json</code> under{" "}
-        <code className="font-mono text-xs">search.formats</code> in its settings.yml.
-      </ProviderHead>
-      <label className={labelClasses}>
-        SearXNG URL
-        <Input
-          name="base_url"
-          className="h-8 font-mono"
-          placeholder="http://searxng:8080"
-          defaultValue={provider?.base_url ?? ""}
-          required
-        />
-      </label>
-      {save.isError && <ErrorText>{save.error.message}</ErrorText>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          {provider ? "Save" : "Register"}
-        </Button>
-        <ProviderActions provider={provider} />
-      </div>
     </form>
   );
 }
 
-function LangSearchForm({ provider }: { provider: WebProvider | undefined }) {
+function ProviderRow({ kind, provider }: { kind: WebProviderKind; provider: WebProvider | undefined }) {
+  const test = useTestWebProvider();
+  const remove = useDeleteWebProvider();
+  const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [testedVersion, setTestedVersion] = useState<string>();
+  const label = provider?.label ?? LABELS[kind];
+  const internal = provider?.internal ?? kind === "searxng";
+  const testOk = provider?.test_ok;
+  const headingId = kind + "-provider";
+  const error = provider && (
+    (testedVersion === provider.updated_at ? test.error?.message : undefined) ?? provider.test_error
+  );
+
+  return (
+    <section aria-labelledby={headingId} className="flex items-start gap-4 px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <h3 id={headingId} className="font-medium">{label}</h3>
+          <Badge variant="outline" className="bg-surface ring-border">{internal ? "Internal" : "External"}</Badge>
+        </div>
+        {provider ? (
+          kind === "searxng" ? (
+            <p className="mt-1 truncate font-mono text-sm text-muted-foreground" title={provider.base_url ?? undefined}>{provider.base_url}</p>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">{provider.has_api_key ? "API key saved" : "No API key saved"}</p>
+          )
+        ) : (
+          <p className="mt-1 text-sm text-muted-foreground">Not set up</p>
+        )}
+        {error && <div className="mt-1.5"><ErrorText>{error}</ErrorText></div>}
+      </div>
+      {provider ? (
+        <>
+          <div className="text-right">
+            <Badge variant={testOk == null ? "neutral" : testOk ? "success" : "danger"} dot={testOk != null}>
+              {testOk == null ? "Not tested" : testOk ? "Test passed" : "Test failed"}
+            </Badge>
+            {provider.last_tested_at && (
+              <time dateTime={provider.last_tested_at} className="mt-1 block text-xs text-subtle-foreground">
+                {relativeTime(provider.last_tested_at)}
+              </time>
+            )}
+          </div>
+          <Button
+            type="button"
+            disabled={test.isPending}
+            onClick={() => {
+              setTestedVersion(provider.updated_at);
+              test.mutate(kind, {
+                onSuccess: (tested) => tested.test_ok
+                  ? toast.success(label + " answered.")
+                  : toast.error(label + " did not answer."),
+              });
+            }}
+          >
+            Test
+          </Button>
+          <EntityRowMenu name={label} items={[
+            { label: kind === "searxng" ? "Edit" : "Change key", icon: Pencil, opensDialog: true, onSelect: () => setEditing(true) },
+            { label: "Remove", icon: Trash2, danger: true, opensDialog: true, onSelect: () => setRemoving(true) },
+          ]} />
+        </>
+      ) : (
+        <Button type="button" onClick={() => setEditing(true)}>Set up</Button>
+      )}
+      {editing && (
+        <ProviderDialog
+          kind={kind}
+          provider={provider}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            test.reset();
+            setEditing(false);
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={(open) => {
+          if (!open) remove.reset();
+          setRemoving(open);
+        }}
+        title={"Remove " + label + "?"}
+        description="Workspaces that search through it have no web search until another provider is chosen."
+        confirmLabel="Remove"
+        pending={remove.isPending}
+        error={remove.error}
+        onConfirm={() => remove.mutate(kind, {
+          onSuccess: () => {
+            test.reset();
+            setRemoving(false);
+          },
+        })}
+      />
+    </section>
+  );
+}
+
+function ProviderDialog({
+  kind,
+  provider,
+  onClose,
+  onSaved,
+}: {
+  kind: WebProviderKind;
+  provider: WebProvider | undefined;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const save = useSaveWebProvider();
+  const label = LABELS[kind];
+  const searxng = kind === "searxng";
+  const title = provider ? (searxng ? "Edit SearXNG" : "Change LangSearch key") : "Set up " + label;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const apiKey = String(form.get("api_key") ?? "").trim();
-    // Left empty: keep the saved key (the API then leaves it as it is).
-    save.mutate(
-      { kind: "langsearch", body: apiKey ? { api_key: apiKey } : {} },
-      { onSuccess: () => toast.success("LangSearch saved.") },
-    );
+    const body = searxng
+      ? { base_url: String(form.get("base_url") ?? "").trim() }
+      : apiKey ? { api_key: apiKey } : {};
+    save.mutate({ kind, body }, {
+      onSuccess: () => {
+        toast.success(label + " saved.");
+        onSaved();
+      },
+    });
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="LangSearch" className={providerCardClasses}>
-      <ProviderHead provider={provider} label="LangSearch" kind="External">
-        A cloud search API with a free tier. Queries go to LangSearch under
-        this installation&apos;s key; internal-only Workspaces never use it.
-      </ProviderHead>
-      <label className={labelClasses}>
-        API key
-        <Input
-          name="api_key"
-          type="password"
-          className="h-8"
-          autoComplete="new-password"
-          placeholder={
-            provider?.has_api_key ? "Saved: leave empty to keep it" : ""
-          }
-          required={!provider?.has_api_key}
-        />
-      </label>
-      {save.isError && <ErrorText>{save.error.message}</ErrorText>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          {provider ? "Save" : "Register"}
-        </Button>
-        <ProviderActions provider={provider} />
-      </div>
-    </form>
+    <AdminFormDialog
+      title={title}
+      description={searxng ? (
+        <>
+          Your self-hosted SearXNG server, no API key. Turn on its JSON output: add{" "}
+          <code className="font-mono text-xs">json</code> under{" "}
+          <code className="font-mono text-xs">search.formats</code> in its settings.yml.
+        </>
+      ) : (
+        "A cloud search API with a free tier. Queries go to LangSearch under this installation's key; internal-only Workspaces never use it."
+      )}
+      pending={save.isPending}
+      error={save.error}
+      onClose={onClose}
+      onSubmit={onSubmit}
+    >
+      {searxng ? (
+        <label className={labelClasses}>
+          SearXNG URL
+          <Input name="base_url" className="h-8 font-mono" placeholder="http://searxng:8080" defaultValue={provider?.base_url ?? ""} required />
+        </label>
+      ) : (
+        <label className={labelClasses}>
+          API key
+          <Input
+            name="api_key"
+            type="password"
+            className="h-8"
+            autoComplete="new-password"
+            placeholder={provider?.has_api_key ? "Saved: leave empty to keep it" : ""}
+            required={!provider?.has_api_key}
+          />
+        </label>
+      )}
+    </AdminFormDialog>
   );
 }

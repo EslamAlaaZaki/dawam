@@ -162,7 +162,8 @@ function api(extra?: (r: ApiRequest) => Response | undefined) {
       return json({ items: [PROVIDER, EXTERNAL] });
     if (r.path === "/api/v1/admin/llm/budgets") return json(BUDGETS);
     if (r.path === "/api/v1/admin/llm/usage") return json(USAGE);
-    if (r.path === "/api/v1/admin/llm/prices") return json({ prices: [PRICE] });
+    if (r.path === "/api/v1/admin/llm/prices" && r.method === "GET")
+      return json({ prices: [PRICE] });
     if (r.path === "/api/v1/admin/workspaces") {
       return json({
         items: [{ id: WORKSPACE, name: "Core" }],
@@ -470,13 +471,10 @@ describe("AI roles, budgets and usage page", () => {
 
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Budgets" }), { button: 0 });
     const panel = await screen.findByRole("tabpanel", { name: "Budgets" });
-    const installation = await within(panel).findByLabelText(
-      /^Installation \(tokens/,
-    );
-    fireEvent.change(installation, { target: { value: "2000" } });
-    fireEvent.click(
-      within(panel).getByRole("button", { name: "Save installation budget" }),
-    );
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit limits" }));
+    const installation = within(await screen.findByRole("dialog", { name: "Edit limits" }));
+    fireEvent.change(installation.getByLabelText("Tokens per month"), { target: { value: "2000" } });
+    fireEvent.click(installation.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(requests.some((r) => r.method === "PUT")).toBe(true),
     );
@@ -484,18 +482,16 @@ describe("AI roles, budgets and usage page", () => {
       monthly_token_budget: 2000,
     });
 
-    const tokenForm = within(
-      within(panel).getByRole("form", { name: "Workspace budget" }),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(within(panel).getByRole("button", { name: "Add Workspace limit" }));
+    const tokenForm = within(await screen.findByRole("dialog", { name: "Add Workspace limit" }));
     fireEvent.change(tokenForm.getByLabelText("Workspace"), {
       target: { value: WORKSPACE },
     });
     fireEvent.change(tokenForm.getByLabelText("Tokens per month"), {
       target: { value: "300" },
     });
-    fireEvent.click(
-      within(panel).getByRole("button", { name: "Set Workspace budget" }),
-    );
+    fireEvent.click(tokenForm.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         requests.some((r) =>
@@ -515,22 +511,15 @@ describe("AI roles, budgets and usage page", () => {
 
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Budgets" }), { button: 0 });
     const panel = await screen.findByRole("tabpanel", { name: "Budgets" });
-    const installation = within(
-      await within(panel).findByRole("form", {
-        name: "Installation currency budget",
-      }),
-    );
-    fireEvent.change(installation.getByLabelText("Currency (ISO code)"), {
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit limits" }));
+    const installation = within(await screen.findByRole("dialog", { name: "Edit limits" }));
+    fireEvent.change(installation.getByLabelText("Currency"), {
       target: { value: "eur" },
     });
-    fireEvent.change(installation.getByLabelText("Amount per month"), {
+    fireEvent.change(installation.getByLabelText("Amount"), {
       target: { value: "50" },
     });
-    fireEvent.click(
-      installation.getByRole("button", {
-        name: "Save installation currency budget",
-      }),
-    );
+    fireEvent.click(installation.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         requests.find((r) => r.path.endsWith("/budgets/installation/cost"))
@@ -538,18 +527,15 @@ describe("AI roles, budgets and usage page", () => {
       ).toEqual({ currency: "EUR", amount: "50" }),
     );
 
-    const workspace = within(
-      within(panel).getByRole("form", { name: "Workspace currency budget" }),
-    );
-    fireEvent.change(workspace.getByLabelText("Workspace"), {
-      target: { value: WORKSPACE },
-    });
-    fireEvent.change(workspace.getByLabelText("Amount per month"), {
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const menu = within(panel).getByRole("button", { name: "Actions for Core" });
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit limits" }));
+    const workspace = within(await screen.findByRole("dialog", { name: "Edit limits" }));
+    fireEvent.change(workspace.getByLabelText("Amount"), {
       target: { value: "7.5" },
     });
-    fireEvent.click(
-      workspace.getByRole("button", { name: "Set Workspace currency budget" }),
-    );
+    fireEvent.click(workspace.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         requests.find(
@@ -560,13 +546,13 @@ describe("AI roles, budgets and usage page", () => {
       ).toEqual({ currency: "USD", amount: "7.5" }),
     );
 
-    fireEvent.click(
-      within(panel).getByRole("button", {
-        name: "Remove currency budget for Core",
-      }),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove limits" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Remove the limits for Core?" }));
+    fireEvent.click(confirm.getByRole("button", { name: "Remove limits" }));
     await waitFor(() =>
-      expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+      expect(requests.some((r) => r.method === "DELETE" && r.path.endsWith("/cost"))).toBe(true),
     );
   });
 
@@ -640,20 +626,21 @@ describe("AI roles, budgets and usage page", () => {
     const table = await screen.findByRole("table", { name: "Model prices" });
     expect(within(table).getByText("big")).toBeInTheDocument();
 
-    const form = screen.getByRole("form", { name: "Model price" });
-    fireEvent.change(within(form).getByLabelText("Model name"), {
+    fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+    const form = within(await screen.findByRole("dialog", { name: "Set price" }));
+    fireEvent.change(form.getByLabelText("Model"), {
       target: { value: "small" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Input price/), {
+    fireEvent.change(form.getByLabelText("Input"), {
       target: { value: "1" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Output price/), {
+    fireEvent.change(form.getByLabelText("Output"), {
       target: { value: "2" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Cached input price/), {
+    fireEvent.change(form.getByLabelText("Cached input"), {
       target: { value: "0.5" },
     });
-    fireEvent.click(within(form).getByRole("button", { name: "Save price" }));
+    fireEvent.click(form.getByRole("button", { name: "Save price" }));
     await waitFor(() =>
       expect(
         requests.some(
@@ -665,9 +652,9 @@ describe("AI roles, budgets and usage page", () => {
       ).toBe(true),
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Remove price of big" }),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.keyDown(within(table).getByRole("button", { name: "Actions for big" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove price" }));
     await waitFor(() =>
       expect(
         requests.some(
