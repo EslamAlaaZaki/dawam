@@ -3,7 +3,6 @@
 import {
   Fragment,
   useState,
-  type FormEvent,
   type ReactNode,
 } from "react";
 
@@ -18,9 +17,9 @@ import {
 import { useAiJobs } from "../api/adminAiJobs";
 import { useAdminWorkspaces } from "../api/adminWorkspaces";
 import { useUsers } from "../api/users";
+import { FilterBar, type FilterDateRange } from "../components/FilterBar";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import {
   Sheet,
   SheetContent,
@@ -38,10 +37,8 @@ import { Loading } from "../shell/Loading";
 import {
   EmptyState,
   ErrorText,
-  NativeSelect,
   PageHead,
   TableCard,
-  labelClasses,
 } from "./parts";
 import { JobsAndSearch } from "./RunExplorerJobs";
 import {
@@ -59,7 +56,13 @@ import {
   when,
 } from "./runExplorerParts";
 
-const STATUSES = ["running", "completed", "tool_limit", "cancelled", "failed"];
+const STATUSES = [
+  { value: "running", label: "Running" },
+  { value: "completed", label: "Completed" },
+  { value: "tool_limit", label: "Tool limit" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "failed", label: "Failed" },
+];
 
 /** How long the run took; a run still going has no time yet. */
 function responseTime(run: RunSummary): string {
@@ -117,86 +120,56 @@ function TabCount({ n }: { n: number }) {
 
 /** The assistant's runs across all Workspaces; a row opens the run's step timeline in a side sheet. */
 function AssistantRuns() {
-  const [filters, setFilters] = useState<RunFilters>({});
+  const [workspace, setWorkspace] = useState("");
+  const [member, setMember] = useState("");
+  const [status, setStatus] = useState("");
+  const [date, setDate] = useState<FilterDateRange | null>(null);
+  const filters: RunFilters = {
+    ...(workspace && { workspace_id: workspace }),
+    ...(member && { member_id: member }),
+    ...(status && { status }),
+    ...(date?.from && { started_from: startOfDay(date.from) }),
+    ...(date?.to && { started_to: startOfDay(date.to, 1) }), // the whole of the "To" day
+  };
   const sheet = useRowSheet();
   const runs = useAssistantRuns(filters);
   const workspaces = useAdminWorkspaces();
   const members = useUsers({});
 
-  function onFilter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const workspace = String(form.get("workspace_id") ?? "");
-    const member = String(form.get("member_id") ?? "");
-    const status = String(form.get("status") ?? "");
-    const from = String(form.get("from") ?? "");
-    const to = String(form.get("to") ?? "");
-    setFilters({
-      ...(workspace && { workspace_id: workspace }),
-      ...(member && { member_id: member }),
-      ...(status && { status }),
-      ...(from && { started_from: startOfDay(from) }),
-      ...(to && { started_to: startOfDay(to, 1) }), // the whole of the "To" day
-    });
-  }
-
   return (
     <div className="flex flex-col gap-4">
       {runs.data && <SummaryRow runs={runs.data} />}
-      <form
-        className="flex flex-wrap items-end gap-3"
-        aria-label="Filter runs"
-        onSubmit={onFilter}
-      >
-        <label className={labelClasses}>
-          Workspace
-          <NativeSelect name="workspace_id" defaultValue="">
-            <option value="">Any Workspace</option>
-            {workspaces.data?.pages
-              .flatMap((page) => page.items)
-              .map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          Member
-          <NativeSelect name="member_id" defaultValue="">
-            <option value="">Any member</option>
-            {members.data?.pages
-              .flatMap((page) => page.items)
-              .map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.email}
-                </option>
-              ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          Status
-          <NativeSelect name="status" defaultValue="">
-            <option value="">Any status</option>
-            {STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          From
-          <Input name="from" type="date" />
-        </label>
-        <label className={labelClasses}>
-          To
-          <Input name="to" type="date" />
-        </label>
-        <Button type="submit" size="lg">
-          Filter
-        </Button>
-      </form>
+      <FilterBar
+        label="Filter runs"
+        filters={[
+          {
+            name: "Workspace",
+            anyLabel: "Any Workspace",
+            findPlaceholder: "Find a Workspace",
+            choices: workspaces.data?.pages.flatMap((page) =>
+              page.items.map((w) => ({ value: w.id, label: w.name }))) ?? [],
+            value: workspace,
+            onChange: setWorkspace,
+          },
+          {
+            name: "Member",
+            anyLabel: "Any member",
+            findPlaceholder: "Find a member",
+            choices: members.data?.pages.flatMap((page) =>
+              page.items.map((u) => ({ value: u.id, label: u.email, keywords: u.display_name }))) ?? [],
+            value: member,
+            onChange: setMember,
+          },
+          { name: "Status", anyLabel: "Any status", choices: STATUSES, value: status, onChange: setStatus },
+        ]}
+        date={{ value: date, onChange: setDate }}
+        onClear={() => {
+          setWorkspace("");
+          setMember("");
+          setStatus("");
+          setDate(null);
+        }}
+      />
       {runs.isPending ? (
         <Loading />
       ) : runs.isError ? (

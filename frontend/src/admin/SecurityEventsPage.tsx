@@ -1,15 +1,15 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 
 import {
   useSecurityEvents,
   type SecurityEvent,
   type SecurityEventFilters,
 } from "../api/users";
+import { FilterBar, type FilterDateRange } from "../components/FilterBar";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import {
   Table,
   TableBody,
@@ -19,12 +19,8 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { Loading } from "../shell/Loading";
-import {
-  ErrorText,
-  NativeSelect,
-  PageHead,
-  TableCard,
-  labelClasses, EmptyState } from "./parts";
+import { isToday } from "../lib/relativeTime";
+import { EmptyState, ErrorText, PageHead, TableCard } from "./parts";
 
 /** The event types DAWAM records, for the filter. */
 const EVENT_TYPES = [
@@ -49,6 +45,7 @@ const EVENT_TYPES = [
   "workspace_deleted",
   "workspace_ownership_reassigned",
 ];
+const EVENT_CHOICES = EVENT_TYPES.map((type) => ({ value: type, label: type }));
 
 /** Badge color for an event type: problems red, successes green, everything else neutral. */
 function eventVariant(type: string): "danger" | "success" | "neutral" {
@@ -63,68 +60,53 @@ function startOfDay(day: string, days = 0): string {
   return new Date(year!, month! - 1, date! + days).toISOString();
 }
 
-function when(iso: string): string {
-  return new Date(iso).toLocaleString();
+function dayLabel(iso: string): string {
+  const today = new Date();
+  if (isToday(iso, today.getTime())) return "Today";
+  today.setDate(today.getDate() - 1);
+  if (isToday(iso, today.getTime())) return "Yesterday";
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 /** The security-event log (story 23): sign-ins, role changes, deactivations, ... */
 export function SecurityEventsPage() {
-  const [filters, setFilters] = useState<SecurityEventFilters>({});
+  const [eventType, setEventType] = useState("");
+  const [search, setSearch] = useState("");
+  const [date, setDate] = useState<FilterDateRange | null>(null);
+  const actor = search.trim();
+  const filters: SecurityEventFilters = {
+    ...(eventType && { event_type: eventType }),
+    ...(actor && { actor }),
+    ...(date?.from && { since: startOfDay(date.from) }),
+    ...(date?.to && { until: startOfDay(date.to, 1) }), // the whole of the "To" day
+  };
   const events = useSecurityEvents(filters);
-
-  function onFilter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const eventType = String(form.get("event_type") ?? "");
-    const actor = String(form.get("actor") ?? "").trim();
-    const from = String(form.get("from") ?? "");
-    const to = String(form.get("to") ?? "");
-    setFilters({
-      ...(eventType && { event_type: eventType }),
-      ...(actor && { actor }),
-      ...(from && { since: startOfDay(from) }),
-      ...(to && { until: startOfDay(to, 1) }), // the whole of the "To" day
-    });
-  }
+  const rows = events.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHead
         title="Security events"
         description="Sign-ins, role changes, deactivations and other security-relevant activity."
       />
-      <form
-        className="flex flex-wrap items-end gap-3"
-        aria-label="Filter security events"
-        onSubmit={onFilter}
-      >
-        <label className={labelClasses}>
-          Event type
-          <NativeSelect name="event_type" defaultValue="">
-            <option value="">Any event</option>
-            {EVENT_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {type}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          Actor email
-          <Input name="actor" type="search" />
-        </label>
-        <label className={labelClasses}>
-          From
-          <Input name="from" type="date" />
-        </label>
-        <label className={labelClasses}>
-          To
-          <Input name="to" type="date" />
-        </label>
-        <Button type="submit" size="lg">
-          Filter
-        </Button>
-      </form>
+      <FilterBar
+        label="Filter security events"
+        search={{ placeholder: "Actor email", value: search, onChange: setSearch }}
+        filters={[{
+          name: "Event",
+          anyLabel: "Any event",
+          choices: EVENT_CHOICES,
+          value: eventType,
+          onChange: setEventType,
+          mono: true,
+        }]}
+        date={{ value: date, onChange: setDate }}
+        onClear={() => {
+          setEventType("");
+          setSearch("");
+          setDate(null);
+        }}
+      />
       {events.isPending ? (
         <Loading />
       ) : events.isError ? (
@@ -134,36 +116,38 @@ export function SecurityEventsPage() {
       ) : (
         <>
           <TableCard>
-            <Table>
+            <Table aria-label="Security events" className="[&_th]:h-9 [&_td]:h-12 [&_td]:align-top [&_td]:py-2">
               <TableHeader>
                 <TableRow>
-                  <TableHead scope="col">When</TableHead>
-                  <TableHead scope="col">Event</TableHead>
-                  <TableHead scope="col">Actor</TableHead>
-                  <TableHead scope="col">Details</TableHead>
-                  <TableHead scope="col">IP address</TableHead>
+                  <TableHead scope="col" className="w-3/20">When</TableHead>
+                  <TableHead scope="col" className="w-1/5">Event</TableHead>
+                  <TableHead scope="col" className="w-1/5">Actor</TableHead>
+                  <TableHead scope="col" className="w-3/10">Details</TableHead>
+                  <TableHead scope="col" className="w-3/20">IP address</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {events.data.pages.flatMap((page) =>
-                  page.items.map((event) => (
-                    <EventRow key={event.id} event={event} />
-                  )),
-                )}
+                {rows.map((event) => <EventRow key={event.id} event={event} />)}
               </TableBody>
             </Table>
           </TableCard>
-          {events.data.pages[0]?.items.length === 0 && (
-            <EmptyState>No events match.</EmptyState>
-          )}
-          {events.hasNextPage && (
-            <Button
-              className="self-start"
-              onClick={() => void events.fetchNextPage()}
-              disabled={events.isFetchingNextPage}
-            >
-              Load more
-            </Button>
+          {rows.length === 0 && <EmptyState>No events match.</EmptyState>}
+          {(rows.length > 0 || events.hasNextPage) && (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-subtle-foreground tabular-nums">
+                {rows.length.toLocaleString()} {rows.length === 1 ? "event" : "events"}{events.hasNextPage && " so far"}
+              </p>
+              {events.hasNextPage && (
+                <Button
+                  className="ms-auto"
+                  variant="secondary"
+                  onClick={() => void events.fetchNextPage()}
+                  disabled={events.isFetchingNextPage}
+                >
+                  Load more
+                </Button>
+              )}
+            </div>
           )}
         </>
       )}
@@ -177,11 +161,18 @@ function EventRow({ event }: { event: SecurityEvent }) {
       ([key, value]) =>
         `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
     )
-    .join(", ");
+    .join(" · ");
+  const date = new Date(event.created_at);
+  const timestamp = date.toLocaleString();
   return (
-    <TableRow aria-label={`${event.event_type} at ${when(event.created_at)}`}>
-      <TableCell className="text-muted-foreground">
-        {when(event.created_at)}
+    <TableRow aria-label={`${event.event_type} at ${timestamp}`}>
+      <TableCell>
+        <time dateTime={event.created_at} title={timestamp}>
+          <span className="block">{dayLabel(event.created_at)}</span>
+          <span className="block text-xs text-subtle-foreground">
+            {date.toLocaleTimeString("en-GB")}
+          </span>
+        </time>
       </TableCell>
       <TableCell>
         <Badge variant={eventVariant(event.event_type)} className="font-mono">
@@ -191,11 +182,11 @@ function EventRow({ event }: { event: SecurityEvent }) {
       <TableCell>{event.actor_email ?? event.actor_id ?? "—"}</TableCell>
       <TableCell
         mono
-        className="whitespace-normal break-words text-muted-foreground"
+        className="text-xs whitespace-normal wrap-break-word text-muted-foreground"
       >
         {details}
       </TableCell>
-      <TableCell mono className="text-muted-foreground">
+      <TableCell mono className="text-xs text-muted-foreground">
         {event.ip ?? "—"}
       </TableCell>
     </TableRow>

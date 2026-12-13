@@ -99,7 +99,7 @@ describe("inviting someone", () => {
   }
 
   async function invite(email: string) {
-    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Invite user" }));
     const dialog = await screen.findByRole("dialog", { name: "Invite user" });
     fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: email } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
