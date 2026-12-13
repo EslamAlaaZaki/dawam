@@ -32535,6 +32535,18 @@
             ],
             "title": "Ref Id"
           },
+          "ref_parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Parent Id"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -32562,6 +32574,7 @@
           "workspace_id",
           "ref_type",
           "ref_id",
+          "ref_parent_id",
           "created_at",
           "read_at"
         ],

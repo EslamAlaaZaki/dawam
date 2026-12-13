@@ -207,7 +207,12 @@ def test_an_editor_requests_a_connection_and_the_owner_is_notified(roles: RoleCl
 
     assert response.status_code == 202 and response.json()["owners_notified"] >= 1
     unread = roles.client("owner").get("/api/v1/notifications").json()
-    assert any(n["kind"] == "needs_owner" for n in unread["items"])
+    [notice] = [n for n in unread["items"] if n["kind"] == "needs_owner"]
+    assert (notice["ref_type"], notice["ref_id"], notice["ref_parent_id"]) == (
+        "source_system",
+        system.rsplit("/", 1)[-1],
+        None,
+    )
 
 
 def test_a_connection_request_is_refused_once_there_is_a_connection(

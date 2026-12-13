@@ -143,7 +143,7 @@ class JobRunner(Protocol):
         ...
 
     def on_finished(self, job_type: str, hook: FinishedHook) -> None:
-        """Register how a succeeded job of ``job_type`` words and links its notification."""
+        """Register where a job's end notification links and how success is worded."""
         ...
 
     def finished(self, job_type: str) -> FinishedHook | None:
@@ -158,16 +158,16 @@ AbandonedHook = Callable[[Session, Mapping[str, Any], str], None]
 
 @dataclass(frozen=True)
 class FinishedNotice:
-    """What a succeeded job's notification says and points at instead of the default."""
+    """The destination for success or failure, with optional wording for success."""
 
-    message: str
     ref_type: str
     ref_id: uuid.UUID
+    message: str | None = None
 
 
-FinishedHook = Callable[[str, Mapping[str, Any], Mapping[str, Any] | None], FinishedNotice | None]
-"""``hook(title, params, result)``: the notification of a succeeded job, or ``None`` for
-the default ("finished", ``ref_type="job"``)."""
+FinishedHook = Callable[["Job"], FinishedNotice | None]
+"""``hook(job)``: the job's notification (with its submitted params available), or
+``None`` for the default."""
 
 
 class _Handlers:
@@ -179,8 +179,7 @@ class _Handlers:
         self._finished: dict[str, FinishedHook] = {}
 
     def on_finished(self, job_type: str, hook: FinishedHook) -> None:
-        """Let a module word and link the notification of its succeeded jobs. The first
-        hook for a type stays."""
+        """Let a module link its jobs' end notifications. The first hook for a type stays."""
         self._finished.setdefault(job_type, hook)
 
     def finished(self, job_type: str) -> FinishedHook | None:
@@ -249,7 +248,7 @@ class Job:
     result: dict[str, Any] | None = None
     """The outcome the handler reported (``JobContext.set_result``), if any."""
     params: dict[str, Any] | None = None
-    """What it was submitted with; set only by ``by_ids``."""
+    """What it was submitted with, for internal readers and finish hooks."""
 
 
 @dataclass(frozen=True)
@@ -804,7 +803,7 @@ class JobService:
                     kind="job",
                     message=f'Job "{record.title}" needs your answer.',
                     workspace_id=record.workspace_id,
-                    ref_type="job",
+                    ref_type="assistant_job",
                     ref_id=record.id,
                     db=db,
                 )
@@ -832,15 +831,17 @@ class JobService:
                 else f'Job "{record.title}" failed: {record.error}'
             )
             ref_type, ref_id = "job", record.id
-            hook = self._runner.finished(record.type) if status == "succeeded" else None
+            hook = self._runner.finished(record.type)
             notice = None
             if hook is not None:
                 try:
-                    notice = hook(record.title, record.params, record.result)
+                    notice = hook(replace(_view(record), params=record.params))
                 except Exception:
                     logger.exception("finish notice of %s job %s failed", record.type, record.id)
             if notice is not None:
-                message, ref_type, ref_id = notice.message, notice.ref_type, notice.ref_id
+                ref_type, ref_id = notice.ref_type, notice.ref_id
+                if status == "succeeded" and notice.message is not None:
+                    message = notice.message
             self._notifications.notify(
                 [record.created_by],
                 kind="job",

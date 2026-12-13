@@ -8,6 +8,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -152,7 +153,21 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const workspace = useWorkspace(workspaceId);
   const { folder, wanted, table, column, rename, select, openKpi, openLinkSuggestions, warehouse, systems, systemList } =
     useWorkspaceFolders(workspaceId, workspace.data?.name ?? "");
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const linkedJob = searchParams.get("job") || null;
+  const [chatOpen, setChatOpen] = useState(false);
+  const assistantOpen = chatOpen || linkedJob !== null;
+
+  function closeAssistant() {
+    setChatOpen(false);
+    if (linkedJob) {
+      const params = new URLSearchParams(searchParams);
+      params.delete("job");
+      router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
+    }
+  }
   // The chat's width once the member has dragged it; null keeps the default. Not kept
   // across reloads.
   const [chatWidth, setChatWidth] = useState<number | null>(null);
@@ -199,7 +214,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
       toggleRef.current?.focus();
     }
     wasOpen.current = assistantOpen;
-  }, [assistantOpen]);
+  }, [assistantOpen, workspace.isSuccess]);
   // The panel mounts the first time it opens and then stays, so a conversation in
   // progress survives closing it and moving between folders.
   const [assistantUsed, setAssistantUsed] = useState(false);
@@ -282,7 +297,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   function ask(asked: Omit<AssistantRequest, "nonce">) {
     setRequest((last) => ({ ...asked, nonce: (last?.nonce ?? 0) + 1 }));
     setAssistantUsed(true);
-    setAssistantOpen(true);
+    setChatOpen(true);
   }
 
   return (
@@ -299,8 +314,12 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
                 aria-expanded={assistantOpen}
                 aria-controls="assistant-panel"
                 onClick={() => {
-                  setAssistantUsed(true);
-                  setAssistantOpen((open) => !open);
+                  if (assistantOpen) {
+                    closeAssistant();
+                  } else {
+                    setAssistantUsed(true);
+                    setChatOpen(true);
+                  }
                 }}
               >
                 <span
@@ -562,19 +581,20 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
         hidden={!assistantOpen}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
-            setAssistantOpen(false);
+            closeAssistant();
           }
         }}
         style={chatStyle}
         className="dawam-ui fixed top-12 right-0 bottom-0 z-20 w-[min(680px,100vw)] overflow-hidden border-l border-border bg-background shadow-lg outline-none lg:w-[var(--chat-width,min(680px,55vw))]"
       >
         <ChatResizer width={chatWidth} onResize={resizeChat} />
-        {assistantUsed && (
+        {(assistantUsed || linkedJob) && (
           <div className="h-full">
             <AssistantPanel
               workspace={workspace.data}
+              linkedJob={linkedJob}
               request={request}
-              onClose={() => setAssistantOpen(false)}
+              onClose={closeAssistant}
               context={
                 openSystem
                   ? {

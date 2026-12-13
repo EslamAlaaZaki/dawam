@@ -111,7 +111,7 @@ def test_a_succeeded_job_notifies_its_creator(inline, roles):
 
 
 def test_a_failing_finish_hook_keeps_the_job_succeeded_with_the_default_notice(inline, roles):
-    def broken(title, params, result):
+    def broken(job):
         raise RuntimeError("no notice today")
 
     inline._runner.on_finished("ok", broken)
@@ -133,6 +133,73 @@ def test_a_failed_job_keeps_its_log_and_says_why(inline, roles):
     [note] = unread(roles)
     assert "failed" in note["message"]
     assert "refused the connection" in note["message"]
+
+
+@pytest.mark.parametrize(
+    ("job_type", "extra", "ref_type", "target"),
+    [
+        ("kpi_suggest", {"scope": "data_warehouse"}, "dw_kpi_suggestions", "workspace"),
+        ("kpi_suggest", {"source_system_id": True}, "system_kpi_suggestions", "system"),
+        ("kpi_auto_link", {}, "kpi_link_suggestions", "workspace"),
+        ("ai_review", {}, "ai_review", "workspace"),
+        ("profile", {"source_system_id": True}, "source_profiling", "system"),
+        ("pii_scan", {"source_system_id": True}, "source_pii", "system"),
+        ("pii_ai_detect", {"source_system_id": True}, "source_pii", "system"),
+        ("infer_relationships", {"source_system_id": True}, "source_relationships", "system"),
+        ("extract", {"source_system_id": True}, "source_schema", "system"),
+        ("ddl_reset", {}, "dw_ddl", "workspace"),
+        ("reindex_documents", {}, "document_index", "workspace"),
+        ("index_document", {}, "document_index", "workspace"),
+        ("assistant_task", {}, "assistant_job", "job"),
+        ("catalog_suggest", {"source_system_id": True}, "source_system", "system"),
+        ("dw_generate", {"layer": "core"}, "dw_core_suggestions", "workspace"),
+        ("dw_generate", {"layer": "mart"}, "dw_mart_suggestions", "workspace"),
+        ("mapping_draft", {"layer": "core"}, "mapping_core_suggestions", "workspace"),
+        ("mapping_draft", {"layer": "mart"}, "mapping_mart_suggestions", "workspace"),
+    ],
+)
+def test_job_notifications_open_the_result_page(
+    app, roles, clock, settings, job_type, extra, ref_type, target
+):
+    def run(params, ctx):
+        if params["fail"]:
+            raise RuntimeError("Could not finish")
+
+    runner = InlineJobRunner()
+    runner.register(job_type, run)
+    job_handlers.register_job_handlers(
+        runner, engine=app.state.engine, settings=settings, clock=clock
+    )
+    service = JobService(app.state.engine, runner=runner, clock=clock)
+    roles.client("owner")
+    system_id = str(uuid.uuid4())
+    params = {"workspace_id": str(roles.workspace_id), **extra}
+    if "source_system_id" in params:
+        params["source_system_id"] = system_id
+
+    for fail in (False, True):
+        clock.advance(timedelta(seconds=1))
+        job = service.submit(
+            roles.workspace_id,
+            job_type,
+            {**params, "fail": fail},
+            title="Result job",
+            created_by=roles.user("owner").id,
+        )
+        note = unread(roles)[0]
+        target_id = {"workspace": str(roles.workspace_id), "system": system_id, "job": str(job.id)}
+        assert (note["ref_type"], note["ref_id"], note["ref_parent_id"]) == (
+            ref_type,
+            target_id[target],
+            None,
+        )
+        if fail:
+            assert job.status == "failed"
+            assert note["message"] == 'Job "Result job" failed: Could not finish'
+        else:
+            assert job.status == "succeeded"
+            if job_type not in {"catalog_suggest", "dw_generate", "mapping_draft"}:
+                assert note["message"] == 'Job "Result job" finished.'
 
 
 def test_the_worker_claims_and_runs_queued_jobs_oldest_first(queued, roles, clock, settings):

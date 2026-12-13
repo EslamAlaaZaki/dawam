@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Notification } from "../api/notifications";
@@ -11,6 +11,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { notificationHref } from "./NotificationBell";
 
 const ADA: Me = {
   id: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -28,6 +29,7 @@ function note(id: string, message: string): Notification {
     workspace_id: "11111111-1111-4111-8111-111111111111",
     ref_type: "workspace",
     ref_id: "11111111-1111-4111-8111-111111111111",
+    ref_parent_id: null,
     created_at: "2026-01-05T09:00:00Z",
     read_at: null,
   };
@@ -74,6 +76,98 @@ beforeEach(() => {
 });
 afterEach(() => clearCookie());
 
+describe("notification destinations", () => {
+  it.each([
+    ["dw_kpi_suggestions", "w", null, "?folder=dw/kpis&tab=suggested"],
+    ["system_kpi_suggestions", "s", null, "?folder=systems/s/kpis&tab=suggested"],
+    ["kpi_link_suggestions", "w", null, "?folder=dw/kpis&tab=link-suggestions"],
+    ["ai_review", "w", null, "?folder=dw/ai-review"],
+    ["source_profiling", "s", null, "?folder=systems/s/profiling"],
+    ["source_pii", "s", null, "?folder=systems/s/pii"],
+    ["source_relationships", "s", null, "?folder=systems/s/er-diagram"],
+    ["source_schema", "s", null, "?folder=systems/s/source-schema"],
+    ["dw_ddl", "w", null, "?folder=dw/ddl"],
+    ["document_index", "w", null, "?folder=document-index"],
+    ["assistant_job", "j", null, "?job=j"],
+    ["source_table", "t", "s", "?folder=systems/s/source-schema&table=t"],
+    ["core_table", "t", null, "?folder=dw/core/model&table=t"],
+    ["mart_table", "t", null, "?folder=dw/mart/model&table=t"],
+    ["staging_table", "t", null, "?folder=dw/staging/mappings&table=t"],
+    ["core_column", "c", "t", "?folder=dw/core/model&table=t&column=c"],
+    ["mart_column", "c", "t", "?folder=dw/mart/model&table=t&column=c"],
+    ["staging_column", "c", "t", "?folder=dw/staging/mappings&table=t&column=c"],
+    ["kpi", "k", null, "?folder=dw/kpis&kpi=k"],
+    ["core_mapping", "c", "t", "?folder=dw/core/mappings&table=t&column=c"],
+    ["mart_mapping", "c", "t", "?folder=dw/mart/mappings&table=t&column=c"],
+    ["staging_mapping", "c", "t", "?folder=dw/staging/mappings&table=t&column=c"],
+    ["comment", "old", null, ""],
+  ])("opens %s on its page", (ref_type, ref_id, ref_parent_id, query) => {
+    expect(notificationHref({ ...FIRST, ref_type, ref_id, ref_parent_id }, "w")).toBe(
+      `/workspaces/w${query}`,
+    );
+  });
+
+  it("opens a live Connection request on Connection", () => {
+    const request: Notification = {
+      ...FIRST,
+      kind: "needs_owner",
+      ref_type: "source_system",
+      ref_id: "s",
+    };
+    expect(notificationHref(request, "w")).toBe("/workspaces/w?folder=systems/s/connection");
+  });
+
+  it("opens the Assistant on a paused job outside a conversation", async () => {
+    const workspaceId = FIRST.workspace_id;
+    const jobId = "33333333-3333-4333-8333-333333333333";
+    const api = `/api/v1/workspaces/${workspaceId}`;
+    const requests = renderApp((request) => {
+      switch (`${request.method} ${request.path}`) {
+        case "GET /api/v1/me":
+          return json(ADA);
+        case `GET ${api}`:
+          return json({
+            id: workspaceId,
+            name: "Retail DW",
+            role: "owner",
+            permissions: ["workspace.view", "assistant.ask"],
+            status: "active",
+          });
+        case `GET ${api}/assistant/conversations`:
+          return json({ items: [] });
+        case `GET /api/v1/jobs/${jobId}`:
+          return json({
+            id: jobId,
+            workspace_id: workspaceId,
+            title: "Profile source tables",
+            status: "paused",
+            progress: 30,
+            question: "May I profile all tables?",
+          });
+        case `POST /api/v1/jobs/${jobId}/answer`:
+          return json({ status: "queued" });
+      }
+    }, `/workspaces/${workspaceId}?job=${jobId}`);
+
+    const card = await screen.findByRole("status", { name: "Job: Profile source tables" });
+    expect(within(card).getByText("May I profile all tables?")).toBeVisible();
+    expect(within(card).getByRole("progressbar")).toHaveValue(30);
+    expect(within(card).getByRole("textbox", { name: "Your answer" })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Decline" })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Cancel job" })).toBeVisible();
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(requests).toContainEqual(expect.objectContaining({
+        method: "POST",
+        path: `/api/v1/jobs/${jobId}/answer`,
+        body: { answer: "Yes" },
+      })),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close Assistant" }));
+    expect(screen.getByRole("button", { name: "Assistant" })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
 describe("the notification bell in the header", () => {
   it("shows the unread count and lists the notifications when opened", async () => {
     renderApp(backend([FIRST, SECOND]), "/");
@@ -89,7 +183,7 @@ describe("the notification bell in the header", () => {
     );
   });
 
-  it("opens a finished catalog job on its Source System's Data catalog tab, other jobs on the Workspace home", async () => {
+  it("opens a catalog job on Data catalog and a legacy job on the Workspace home", async () => {
     const system = "22222222-2222-4222-8222-222222222222";
     const catalog: Notification = {
       ...note("a0000000-0000-4000-8000-000000000003", 'Job "Suggest catalog entries" finished with 59 suggestions.'),

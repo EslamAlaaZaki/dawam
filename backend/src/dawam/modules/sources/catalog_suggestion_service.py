@@ -528,17 +528,15 @@ class CatalogSuggestionService:
     # -- the job ------------------------------------------------------------------------
 
     @staticmethod
-    def finished_notice(
-        title: str, params: Mapping[str, Any], result: Mapping[str, Any] | None
-    ) -> FinishedNotice:
+    def finished_notice(job: Job) -> FinishedNotice:
         """The finish notification of a ``catalog_suggest`` job: how many suggestions are
         ready, linked to its Source System (the bell opens the Data catalog tab)."""
-        made = int((result or {}).get("made", 0))
+        made = int((job.result or {}).get("made", 0))
         noun = "suggestion" if made == 1 else "suggestions"
         return FinishedNotice(
-            f'Job "{title}" finished with {made} {noun}.',
             "source_system",
-            uuid.UUID(str(params["source_system_id"])),
+            uuid.UUID(str((job.params or {})["source_system_id"])),
+            message=f'Job "{job.title}" finished with {made} {noun}.',
         )
 
     def run(self, params: Mapping[str, Any], ctx: JobContext) -> None:

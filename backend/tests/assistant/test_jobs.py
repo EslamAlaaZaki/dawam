@@ -435,6 +435,13 @@ def test_a_job_pauses_to_ask_the_member_and_resumes_with_the_answer(
     [paused] = jobs_of(roles)
     assert paused["id"] == str(job.id) and paused["status"] == "paused"
     assert paused["question"] == "Which KPIs matter?"
+    notes = owner.get("/api/v1/notifications").json()["items"]
+    [notice] = [n for n in notes if n["message"].endswith("needs your answer.")]
+    assert (notice["ref_type"], notice["ref_id"], notice["ref_parent_id"]) == (
+        "assistant_job",
+        str(job.id),
+        None,
+    )
     assert [s["text"] for s in paused["plan"]] == ["Read", "Ask", "Finish"]  # kept while paused
     assert "Asked the member" in paused["log"]
     messages = owner.get(f"{base(roles)}/conversations/{cid}").json()["messages"]

@@ -194,6 +194,7 @@ from .snapshot_service import (
     SnapshotService,
     SnapshotSummary,
     SourceSchema,
+    source_table_location,
 )
 from .source_query_service import (
     DEFAULT_BUDGET_SECONDS,
@@ -305,5 +306,6 @@ __all__ = [
     "source_system_contents",
     "source_system_names",
     "source_table_indexes",
+    "source_table_location",
     "untraceable_views",
 ]

@@ -11,14 +11,13 @@ from sqlalchemy.orm import Session
 
 from dawam.modules.auth import AuthService, User
 from dawam.modules.notifications import NotificationService
+from dawam.modules.sources import source_table_location
+from dawam.modules.warehouse import dw_object_location
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
 from .tables import BODY_MAX_LENGTH, MAX_MENTIONS, OBJECT_TYPES, CommentRecord
-
-NOTIFICATION_REF = "comment"
-"""The ``ref_type`` of a mention notification; its ``ref_id`` is the comment."""
 
 
 @dataclass(frozen=True)
@@ -53,6 +52,23 @@ class CommentThread:
 
 def _invalid(message: str) -> ApiError:
     return ApiError(422, "invalid_comment", message)
+
+
+def _mention_ref(
+    db: Session, workspace_id: uuid.UUID, object_type: str, object_id: uuid.UUID
+) -> tuple[str | None, uuid.UUID | None, uuid.UUID | None]:
+    if object_type == "kpi":
+        return "kpi", object_id, None
+    if object_type in ("source_table", "source_column"):
+        if source := source_table_location(
+            db, workspace_id, object_id, is_column=object_type == "source_column"
+        ):
+            return "source_table", source[0], source[1]
+    elif warehouse := dw_object_location(db, workspace_id, object_type, object_id):
+        item_id, table_id, layer = warehouse
+        item_type = object_type.removeprefix("dw_")
+        return f"{layer}_{item_type}", item_id, None if item_type == "table" else table_id
+    return None, None, None
 
 
 class CommentService:
@@ -133,14 +149,18 @@ class CommentService:
             db.flush()
             recipients = [m for m in mentioned if m != user.id]
             if recipients:
+                ref_type, ref_id, ref_parent_id = _mention_ref(
+                    db, workspace_id, object_type, object_id
+                )
                 self._notifications.notify(
                     recipients,
                     kind="mention",
                     message=f"{user.display_name} mentioned you in a comment on a "
                     f"{object_type.replace('_', ' ')}: {body}",
                     workspace_id=workspace_id,
-                    ref_type=NOTIFICATION_REF,
-                    ref_id=record.id,
+                    ref_type=ref_type,
+                    ref_id=ref_id,
+                    ref_parent_id=ref_parent_id,
                     db=db,
                 )
             return self._views(db, [record])[0]
