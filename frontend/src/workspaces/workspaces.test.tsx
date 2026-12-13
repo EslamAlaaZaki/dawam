@@ -296,6 +296,20 @@ describe("the Workspace list", () => {
     );
   });
 
+  it("shows active Workspaces before archived ones", async () => {
+    const archived = workspace(
+      "33333333-3333-4333-8333-333333333333",
+      "Archived",
+      "owner",
+      { status: "archived", archived_at: "2026-02-01T09:00:00Z" },
+    );
+    renderApp(fakeBackend({ workspaces: [archived, RETAIL] }));
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards[0]).toHaveAccessibleName("Retail DW");
+    expect(cards[1]).toHaveAccessibleName("Archived");
+  });
+
   it("says so when the user belongs to no Workspace", async () => {
     renderApp(fakeBackend());
 
@@ -514,6 +528,19 @@ describe("a Workspace's card in the list", () => {
     openMenu(await screen.findByRole("button", { name: "Actions for Retail DW" }));
     fireEvent.click(await screen.findByRole("menuitem", { name }));
   }
+
+  it("stretches the Workspace link across the card and keeps its menu usable", async () => {
+    renderApp(fakeBackend({ workspaces: [OWNED] }));
+
+    const card = await screen.findByRole("article", { name: "Retail DW" });
+    const link = within(card).getByRole("link", { name: "Retail DW" });
+    expect(within(card).getByText("Retail banking")).toBeInTheDocument();
+    expect(link).toHaveClass("after:absolute", "after:inset-0");
+
+    openMenu(within(card).getByRole("button", { name: "Actions for Retail DW" }));
+    expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(currentLocation()).toBe("/");
+  });
 
   it("lets an owner edit the details in a popup", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
