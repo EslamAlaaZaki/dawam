@@ -110,9 +110,6 @@ export function LocationTrail() {
       .sort((a, b) => b.href.length - a.href.length)[0];
     return <Trail labels={page ? ["Admin", page.name] : ["Admin"]} />;
   }
-  if (WORKSPACE_LIST_PATHS.has(pathname)) {
-    return <Trail labels={["Workspaces"]} />;
-  }
   return null;
 }
 
