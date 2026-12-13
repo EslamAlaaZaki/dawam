@@ -44,10 +44,21 @@ import { ErrorText, Hint, NativeSelect, labelClasses } from "./parts";
 export function WorkspaceListPage() {
   const workspaces = useWorkspaces();
   const [creating, setCreating] = useState(false);
+  const archivedOnLoad = useRef(new Map<string, boolean>());
   const items = workspaces.data?.pages.flatMap((page) => page.items) ?? [];
+  for (const workspace of items) {
+    // This cache intentionally captures each ID's first loaded status during render.
+    // eslint-disable-next-line react-hooks/refs
+    if (!archivedOnLoad.current.has(workspace.id)) {
+      // eslint-disable-next-line react-hooks/refs
+      archivedOnLoad.current.set(workspace.id, workspace.status === "archived");
+    }
+  }
   const orderedItems = [
-    ...items.filter((workspace) => workspace.status !== "archived"),
-    ...items.filter((workspace) => workspace.status === "archived"),
+    // eslint-disable-next-line react-hooks/refs
+    ...items.filter((workspace) => !archivedOnLoad.current.get(workspace.id)),
+    // eslint-disable-next-line react-hooks/refs
+    ...items.filter((workspace) => archivedOnLoad.current.get(workspace.id)),
   ];
   const empty = !workspaces.isPending && !workspaces.error && items.length === 0;
   const createButton = (variant: "primary" | "secondary") => (

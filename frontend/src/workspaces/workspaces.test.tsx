@@ -609,6 +609,29 @@ describe("a Workspace's card in the list", () => {
     );
   });
 
+  it("keeps an archived Workspace in its original card order", async () => {
+    const second = workspace(
+      "44444444-4444-4444-8444-444444444444",
+      "Claims",
+      "owner",
+    );
+    const backend = fakeBackend({ workspaces: [OWNED, second] });
+    renderApp(backend);
+
+    const cards = await screen.findAllByRole("article");
+    const expectedOrder = cards.map((card) => card.getAttribute("aria-labelledby"));
+    expect(expectedOrder).toHaveLength(2);
+    expect(expectedOrder).toContain(`workspace-name-${OWNED.id}`);
+
+    await selectAction("Archive");
+    await waitFor(() =>
+      expect(backend.requests.some((r) => r.path.endsWith("/archive"))).toBe(true),
+    );
+
+    expect(await screen.findByText("Archived")).toBeInTheDocument();
+    expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-labelledby"))).toEqual(expectedOrder);
+  });
+
   it("deletes only once the name is typed in the confirmation", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
