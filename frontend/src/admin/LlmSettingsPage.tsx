@@ -299,7 +299,7 @@ function BudgetMeter({
       ? "0 token budget"
       : workspace
         ? `${percent.toLocaleString("en")}% of ${compactTokens.format(budget)}`
-        : `${percent.toLocaleString("en")}% of the ${budget.toLocaleString("en")} budget`;
+        : `${percent.toLocaleString("en")}% of the ${compactTokens.format(budget)} budget`;
 
   return (
     <div className={workspace ? "flex items-center gap-2" : "mt-2 space-y-1.5"}>
@@ -314,7 +314,7 @@ function BudgetMeter({
           "whitespace-nowrap text-xs tabular-nums",
           danger ? "text-danger-strong" : warning ? "text-warning-strong" : "text-subtle-foreground",
         )}
-        title={workspace ? `${budget.toLocaleString("en")} tokens` : undefined}
+        title={`${budget.toLocaleString("en")} tokens`}
       >
         {caption}
       </p>
@@ -347,19 +347,28 @@ function UsageSection() {
         <>
           <dl className="flex flex-wrap gap-3">
             <div className={usageTileClasses}>
-              <dt className="text-xs text-muted-foreground">Tokens</dt>
-              <dd className={usageValueClasses}>
-                {data.totals.total_tokens.toLocaleString("en")}
+              <dt className="text-xs text-muted-foreground">Tokens in</dt>
+              <dd className={usageValueClasses} title={`${data.totals.prompt_tokens.toLocaleString("en")} tokens`}>
+                {compactTokens.format(data.totals.prompt_tokens)}
               </dd>
-              {data.installation_monthly_token_budget !== null && (
+            </div>
+            <div className={usageTileClasses}>
+              <dt className="text-xs text-muted-foreground">Tokens out</dt>
+              <dd className={usageValueClasses} title={`${data.totals.completion_tokens.toLocaleString("en")} tokens`}>
+                {compactTokens.format(data.totals.completion_tokens)}
+              </dd>
+            </div>
+            {data.installation_monthly_token_budget !== null && (
+              <div className={usageTileClasses}>
+                <dt className="text-xs text-muted-foreground">Budget</dt>
                 <dd>
                   <BudgetMeter
                     tokens={data.totals.total_tokens}
                     budget={data.installation_monthly_token_budget}
                   />
                 </dd>
-              )}
-            </div>
+              </div>
+            )}
             <div className={usageTileClasses}>
               <dt className="text-xs text-muted-foreground">Calls</dt>
               <dd className={usageValueClasses}>{data.totals.calls.toLocaleString("en")}</dd>
@@ -377,11 +386,12 @@ function UsageSection() {
             <Table aria-label="Usage per Workspace" className="[&_tbody_td]:h-12">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[30%]">Workspace</TableHead>
-                  <TableHead className="w-[16%] text-right">Tokens</TableHead>
-                  <TableHead className="w-[12%] text-right">Calls</TableHead>
+                  <TableHead className="w-[26%]">Workspace</TableHead>
+                  <TableHead className="w-[12%] text-right">In</TableHead>
+                  <TableHead className="w-[12%] text-right">Out</TableHead>
+                  <TableHead className="w-[10%] text-right">Calls</TableHead>
                   <TableHead className="w-[14%] text-right">Cost</TableHead>
-                  <TableHead className="w-[28%]">Budget</TableHead>
+                  <TableHead className="w-[26%]">Budget</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -390,7 +400,12 @@ function UsageSection() {
                     <TableCell className="font-medium">
                       {row.workspace_name ?? "No Workspace"}
                     </TableCell>
-                    <TableCell numeric>{row.totals.total_tokens.toLocaleString("en")}</TableCell>
+                    <TableCell numeric title={`${row.totals.prompt_tokens.toLocaleString("en")} tokens`}>
+                      {compactTokens.format(row.totals.prompt_tokens)}
+                    </TableCell>
+                    <TableCell numeric title={`${row.totals.completion_tokens.toLocaleString("en")} tokens`}>
+                      {compactTokens.format(row.totals.completion_tokens)}
+                    </TableCell>
                     <TableCell numeric>{row.totals.calls.toLocaleString("en")}</TableCell>
                     <TableCell numeric>{formatCost(row.totals.cost)}</TableCell>
                     <TableCell>
@@ -410,11 +425,12 @@ function UsageSection() {
             <Table aria-label="Usage per user" className="[&_tbody_td]:h-12">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[30%]">User</TableHead>
-                  <TableHead className="w-[16%] text-right">Tokens</TableHead>
-                  <TableHead className="w-[12%] text-right">Calls</TableHead>
+                  <TableHead className="w-[26%]">User</TableHead>
+                  <TableHead className="w-[12%] text-right">In</TableHead>
+                  <TableHead className="w-[12%] text-right">Out</TableHead>
+                  <TableHead className="w-[10%] text-right">Calls</TableHead>
                   <TableHead className="w-[14%] text-right">Cost</TableHead>
-                  <TableHead aria-hidden className="w-[28%]" />
+                  <TableHead aria-hidden className="w-[26%]" />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -423,7 +439,12 @@ function UsageSection() {
                     <TableCell className="font-medium">
                       {row.display_name ?? row.email ?? "System"}
                     </TableCell>
-                    <TableCell numeric>{row.totals.total_tokens.toLocaleString("en")}</TableCell>
+                    <TableCell numeric title={`${row.totals.prompt_tokens.toLocaleString("en")} tokens`}>
+                      {compactTokens.format(row.totals.prompt_tokens)}
+                    </TableCell>
+                    <TableCell numeric title={`${row.totals.completion_tokens.toLocaleString("en")} tokens`}>
+                      {compactTokens.format(row.totals.completion_tokens)}
+                    </TableCell>
                     <TableCell numeric>{row.totals.calls.toLocaleString("en")}</TableCell>
                     <TableCell numeric>{formatCost(row.totals.cost)}</TableCell>
                     <TableCell aria-hidden />
