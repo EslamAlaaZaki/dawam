@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 
+import { SettingsCard } from "../admin/SettingsSection";
 import { ApiError } from "../api/client";
 import {
   useSetWorkspaceAiSettings,
@@ -17,18 +18,13 @@ import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
 import { Switch } from "../components/ui/switch";
 import { Loading } from "../shell/Loading";
+import { SettingsCardHeading, SettingsSaveBar } from "./SettingsCardParts";
 import {
-  Actions,
-  DetailList,
   ErrorText,
   Hint,
   NativeSelect,
-  Panel,
   checkClasses,
   checkLabelClasses,
-  fieldsetClasses,
-  h3Classes,
-  h4Classes,
   labelClasses,
 } from "./parts";
 
@@ -36,8 +32,13 @@ const NONE = "";
 const VISION_NONE = "None: the self-hosted OCR engine reads scanned pages";
 const RERANK_NONE = "None: search results keep their fused order";
 
-/** A settings section inside the dialog: the dialog is the card, so no border of its own. */
-const dialogFormClasses = "flex max-w-xl flex-col gap-4";
+const EMBEDDING_NONE = "None: document search matches text only";
+const INTERNAL_HINT =
+  "Restricts the Workspace to models on internal providers. Switching it asks first; the change is saved with Save.";
+const VISION_HINT =
+  "Reads the scanned pages of uploaded PDFs. A vision model gets the page images only when the Workspace shares documents (AI privacy); otherwise the self-hosted OCR engine reads them.";
+const RERANK_HINT =
+  "Reorders the best document-search results by relevance. An external model gets the passages only when the Workspace shares documents (AI privacy).";
 
 /**
  * The Workspace's AI settings (stories 160, 161): its Workspace Models. Every member sees
@@ -52,89 +53,176 @@ export function AiSettingsPanel({ workspace }: { workspace: Workspace }) {
   }
   if (settings.isError) {
     // Not an alert: the rest of the page works without it.
-    return (
-      <Panel aria-labelledby="ai-title" className="border-0 p-0">
-        <h3 id="ai-title" className={h3Classes}>
-          AI settings
-        </h3>
-        <Hint>Could not load the AI settings: {settings.error.message}</Hint>
-      </Panel>
-    );
+    return <Hint>Could not load the AI settings: {settings.error.message}</Hint>;
   }
   return allows(workspace, "workspace.edit") &&
     workspace.status === "active" ? (
     <OwnerForm workspaceId={workspace.id} settings={settings.data} />
   ) : (
-    <Panel aria-labelledby="ai-title" className="border-0 p-0">
-      <h3 id="ai-title" className={h3Classes}>
-        AI settings
-      </h3>
+    <section aria-label="AI models" className="flex flex-col gap-5">
       <Chosen settings={settings.data} />
-      <LightFeatures settings={settings.data} />
       <Hint>
         {workspace.status === "active"
           ? "Only owners can choose the models."
           : "The Workspace is archived, so its models cannot change."}
       </Hint>
-    </Panel>
+    </section>
   );
-}
-
-function names(models: WorkspaceModel[]): string {
-  return models
-    .map((m) => (m.is_default ? `${m.name} (default)` : m.name))
-    .join(", ");
 }
 
 function Chosen({ settings }: { settings: WorkspaceAiSettings }) {
   return (
-    <DetailList>
-      <dt>Internal-only</dt>
-      <dd>{settings.internal_only ? "On" : "Off"}</dd>
-      <dt>Agent models</dt>
-      <dd>{names(settings.agent_models) || "None chosen"}</dd>
-      <dt>Light models</dt>
-      <dd>
-        {names(settings.light_models) ||
-          "None: the light-role features are off"}
-      </dd>
-      <dt>Embedding model</dt>
-      <dd>
-        {settings.embedding_model?.name ??
-          "None: document search matches text only"}
-        {settings.embedding_rebuilding && (
-          <span className="text-muted-foreground">
-            {" "}
-            (re-embedding documents)
-          </span>
-        )}
-      </dd>
-      <dt>Vision model</dt>
-      <dd>{settings.vision_model?.name ?? VISION_NONE}</dd>
-      <dt>Rerank model</dt>
-      <dd>{settings.rerank_model?.name ?? RERANK_NONE}</dd>
-    </DetailList>
+    <>
+      <InternalCard hint={INTERNAL_HINT}>
+        <Badge variant={settings.internal_only ? "success" : "neutral"}>
+          {settings.internal_only ? "On" : "Off"}
+        </Badge>
+      </InternalCard>
+      <ModelCard role="agent">
+        <ChosenModels models={settings.agent_models} empty="None chosen" />
+      </ModelCard>
+      <ModelCard role="light" features={<LightFeatures settings={settings} />}>
+        <ChosenModels models={settings.light_models} empty="None: the light-role features are off" />
+      </ModelCard>
+      <SearchCard>
+        <dl className="flex flex-col gap-4 p-5">
+          <div>
+            <dt className="font-medium">Embedding model</dt>
+            <dd>
+              {settings.embedding_model?.name ?? EMBEDDING_NONE}
+              <Hint className="mt-1">{embeddingHint(settings.embedding_rebuilding)}</Hint>
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Vision model</dt>
+            <dd>
+              {settings.vision_model?.name ?? VISION_NONE}
+              <Hint className="mt-1">{VISION_HINT}</Hint>
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Rerank model</dt>
+            <dd>
+              {settings.rerank_model?.name ?? RERANK_NONE}
+              <Hint className="mt-1">{RERANK_HINT}</Hint>
+            </dd>
+          </div>
+        </dl>
+      </SearchCard>
+    </>
+  );
+}
+
+function ChosenModels({ models, empty }: { models: WorkspaceModel[]; empty: string }) {
+  if (!models.length) return <Hint className="px-5 py-3">{empty}</Hint>;
+
+  return (
+    <ul className="divide-y divide-border">
+      {models.map((model) => (
+        <li key={model.id} className="flex items-center justify-between gap-4 px-5 py-3">
+          <ModelName model={model} />
+          {model.is_default && <Badge variant="neutral">Default</Badge>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function InternalCard({ hint, children }: { hint: string; children: ReactNode }) {
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId}>
+      <SettingsCard>
+        <SettingsCardHeading id={titleId} title="Internal-only" />
+        <div className="flex items-center justify-between gap-4 px-5 py-3">
+          <div>
+            <p className="font-medium">Use internal providers only</p>
+            <Hint className="mt-0.5">{hint}</Hint>
+          </div>
+          {children}
+        </div>
+      </SettingsCard>
+    </section>
+  );
+}
+
+function ModelCard({
+  role,
+  children,
+  features,
+}: {
+  role: "agent" | "light";
+  children: ReactNode;
+  features?: ReactNode;
+}) {
+  const titleId = useId();
+  return (
+    <div role="group" aria-labelledby={titleId}>
+      <SettingsCard>
+        <SettingsCardHeading
+          id={titleId}
+          title={role === "agent" ? "Agent models" : "Light models"}
+          description={
+            role === "agent"
+              ? "Check the models the Workspace may use and mark one as the default."
+              : "None chosen turns the light-role features off."
+          }
+        />
+        {children}
+        {features}
+      </SettingsCard>
+    </div>
+  );
+}
+
+function SearchCard({ children }: { children: ReactNode }) {
+  return (
+    <SettingsCard>
+      <SettingsCardHeading
+        title="Search and reading"
+        description="The models behind document search and scanned pages."
+      />
+      {children}
+    </SettingsCard>
+  );
+}
+
+function embeddingHint(rebuilding: boolean): string {
+  return rebuilding
+    ? "The documents are being embedded again with this model. Until that finishes, document search matches text only."
+    : "Changing the model embeds indexed documents again in the background; document search matches text only until that finishes.";
+}
+
+function ModelName({ model, stale }: { model: ModelChoice; stale?: boolean }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 flex-col">
+        <span className="break-words font-medium">{model.name}{stale ? " (no longer offered)" : ""}</span>{" "}
+        <span className="break-words text-xs text-muted-foreground">{model.provider_name}</span>
+      </span>
+      {!model.internal && <>{" "}<Badge className="shrink-0" variant="warning">External</Badge></>}
+    </span>
   );
 }
 
 /** The features that run on the light role, each on or off (all off without a light model). */
 function LightFeatures({ settings }: { settings: WorkspaceAiSettings }) {
   return (
-    <section aria-label="Light-role features" className="flex flex-col gap-2">
-      <h4 className={h4Classes}>Light-role features</h4>
+    <section aria-label="Light-role features" className="flex flex-col gap-2 border-t border-border bg-surface px-5 py-3">
+      <h4 className="text-xs font-medium text-muted-foreground">Light-role features</h4>
       <ul className="flex flex-col gap-2">
         {settings.light_features.map((feature) => (
           <li
             key={feature.key}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
+            className="flex items-center justify-between gap-3"
           >
             <span className="flex flex-col">
               <span className="text-sm font-medium">{feature.name}</span>
-              <span className="text-sm text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {feature.description}
               </span>
             </span>
-            <Badge variant={feature.enabled ? "success" : "neutral"} dot>
+            <Badge variant={feature.enabled ? "success" : "neutral"} className="shrink-0" dot>
               {feature.enabled ? "On" : "Off"}
             </Badge>
           </li>
@@ -255,32 +343,21 @@ function OwnerForm({
   }
 
   return (
-    <form
-      className={dialogFormClasses}
-      onSubmit={onSubmit}
-      aria-labelledby="ai-title"
-    >
-      <h3 id="ai-title" className={h3Classes}>
-        AI settings
-      </h3>
-      <section aria-label="Internal-only" className="flex flex-col gap-2">
-        <label className={checkLabelClasses}>
-          <Switch
-            checked={internalOnly}
-            disabled={!internalOnly && !settings.internal_agent_available}
-            onCheckedChange={() => setConfirming(true)}
-          />
-          Internal-only
-        </label>
-        {!internalOnly && !settings.internal_agent_available ? (
-          <Hint>Register and test an internal agent model first.</Hint>
-        ) : (
-          <Hint>
-            Restricts the Workspace to models on internal providers. Switching
-            it asks first; the change is saved with Save.
-          </Hint>
-        )}
-      </section>
+    <form className="flex flex-col gap-5" onSubmit={onSubmit} aria-label="AI models">
+      <InternalCard
+        hint={
+          !internalOnly && !settings.internal_agent_available
+            ? "Register and test an internal agent model first."
+            : INTERNAL_HINT
+        }
+      >
+        <Switch
+          aria-label="Use internal providers only"
+          checked={internalOnly}
+          disabled={!internalOnly && !settings.internal_agent_available}
+          onCheckedChange={() => setConfirming(true)}
+        />
+      </InternalCard>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -308,7 +385,6 @@ function OwnerForm({
       />
       <RoleModels
         role="agent"
-        title="Agent models"
         rows={offered(
           internalOnly,
           settings.choices.agent,
@@ -319,7 +395,6 @@ function OwnerForm({
       />
       <RoleModels
         role="light"
-        title="Light models"
         rows={offered(
           internalOnly,
           settings.choices.light,
@@ -328,81 +403,39 @@ function OwnerForm({
         pick={light}
         onChange={setLight}
         none="None chosen: the light-role features are off."
+        features={<LightFeatures settings={settings} />}
       />
-      <LightFeatures settings={settings} />
-      <label className={labelClasses}>
-        Embedding model
-        <NativeSelect
-          value={embedding}
-          onChange={(event) => setEmbedding(event.target.value)}
-        >
-          <option value={NONE}>None: document search matches text only</option>
-          {embeddingChoices.map(({ model, stale }) => (
-            <option key={model.id} value={model.id}>
-              {model.name} ({model.provider_name})
-              {stale ? " (no longer offered)" : ""}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      {settings.embedding_rebuilding ? (
-        <Hint>
-          The documents are being embedded again with this model. Until that
-          finishes, document search matches text only.
-        </Hint>
-      ) : (
-        <Hint>
-          Changing the model embeds indexed documents again in the background;
-          document search matches text only until that finishes.
-        </Hint>
-      )}
-      <label className={labelClasses}>
-        Vision model
-        <NativeSelect
-          value={vision}
-          onChange={(event) => setVision(event.target.value)}
-        >
-          <option value={NONE}>{VISION_NONE}</option>
-          {visionChoices.map(({ model, stale }) => (
-            <option key={model.id} value={model.id}>
-              {model.name} ({model.provider_name})
-              {model.internal ? "" : " (external)"}
-              {stale ? " (no longer offered)" : ""}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <Hint>
-        Reads the scanned pages of uploaded PDFs. A vision model gets the
-        page images only when the Workspace shares documents (AI privacy); otherwise
-        the self-hosted OCR engine reads them.
-      </Hint>
-      <label className={labelClasses}>
-        Rerank model
-        <NativeSelect
-          value={rerank}
-          onChange={(event) => setRerank(event.target.value)}
-        >
-          <option value={NONE}>{RERANK_NONE}</option>
-          {rerankChoices.map(({ model, stale }) => (
-            <option key={model.id} value={model.id}>
-              {model.name} ({model.provider_name})
-              {model.internal ? "" : " (external)"}
-              {stale ? " (no longer offered)" : ""}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <Hint>
-        Reorders the best document-search results by relevance. An external
-        model gets the passages only when the Workspace shares
-        documents (AI privacy).
-      </Hint>
-      {internalOnly && (
-        <Hint>
-          The Workspace is internal-only: only internal models are offered.
-        </Hint>
-      )}
+      <SearchCard>
+        <div className="flex flex-col gap-4 p-5">
+          <ModelSelect
+            label="Embedding model"
+            value={embedding}
+            onChange={setEmbedding}
+            choices={embeddingChoices}
+            none={EMBEDDING_NONE}
+            hint={embeddingHint(settings.embedding_rebuilding)}
+          />
+          <ModelSelect
+            label="Vision model"
+            value={vision}
+            onChange={setVision}
+            choices={visionChoices}
+            none={VISION_NONE}
+            hint={VISION_HINT}
+            markExternal
+          />
+          <ModelSelect
+            label="Rerank model"
+            value={rerank}
+            onChange={setRerank}
+            choices={rerankChoices}
+            none={RERANK_NONE}
+            hint={RERANK_HINT}
+            markExternal
+          />
+          {internalOnly && <Hint>The Workspace is internal-only: only internal models are offered.</Hint>}
+        </div>
+      </SearchCard>
       {save.isError && (
         <ErrorText>
           {save.error instanceof ApiError
@@ -410,30 +443,73 @@ function OwnerForm({
             : "Could not save."}
         </ErrorText>
       )}
-      <Actions>
+      <SettingsSaveBar summary="One Save for every model on this tab.">
         <Button type="submit" variant="primary" disabled={save.isPending}>
           Save
         </Button>
-      </Actions>
+      </SettingsSaveBar>
     </form>
+  );
+}
+
+function ModelSelect({
+  label,
+  value,
+  onChange,
+  choices,
+  none,
+  hint,
+  markExternal,
+}: {
+  label: string;
+  value: string;
+  onChange: (id: string) => void;
+  choices: ReturnType<typeof offered>;
+  none: string;
+  hint: string;
+  markExternal?: boolean;
+}) {
+  const hintId = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <label className={labelClasses}>
+        {label}
+        <NativeSelect
+          className="h-9"
+          value={value}
+          aria-describedby={hintId}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value={NONE}>{none}</option>
+          {choices.map(({ model, stale }) => (
+            <option key={model.id} value={model.id}>
+              {model.name} ({model.provider_name})
+              {markExternal && !model.internal ? " (external)" : ""}
+              {stale ? " (no longer offered)" : ""}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      <Hint id={hintId} className="text-xs">{hint}</Hint>
+    </div>
   );
 }
 
 /** One role's models: a checkbox per model and a radio marking the default. */
 function RoleModels({
   role,
-  title,
   rows,
   pick,
   onChange,
   none,
+  features,
 }: {
   role: "agent" | "light";
-  title: string;
   rows: { model: ModelChoice; stale: boolean }[];
   pick: Pick;
   onChange: (next: Pick) => void;
   none?: string;
+  features?: ReactNode;
 }) {
   function toggle(id: string, on: boolean) {
     const ids = on ? [...pick.ids, id] : pick.ids.filter((x) => x !== id);
@@ -442,42 +518,39 @@ function RoleModels({
   }
 
   return (
-    <fieldset className={fieldsetClasses}>
-      <legend className={h4Classes}>{title}</legend>
-      {rows.length === 0 && <Hint>No model is enabled for this role.</Hint>}
-      {rows.map(({ model, stale }) => {
-        const chosen = pick.ids.includes(model.id);
-        return (
-          <div
-            key={model.id}
-            className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-border px-3 py-2"
-          >
-            <label className={checkLabelClasses}>
-              <input
-                type="checkbox"
-                className={checkClasses}
-                checked={chosen}
-                onChange={(event) => toggle(model.id, event.target.checked)}
-              />
-              {model.name} ({model.provider_name})
-              {stale ? " (no longer offered)" : ""}
-            </label>
-            <label className={checkLabelClasses}>
-              <input
-                type="radio"
-                name={`default-${role}`}
-                className={checkClasses}
-                aria-label={`Default ${role} model: ${model.name}`}
-                checked={pick.defaultId === model.id}
-                disabled={!chosen}
-                onChange={() => onChange({ ...pick, defaultId: model.id })}
-              />
-              Default
-            </label>
-          </div>
-        );
-      })}
-      {none && pick.ids.length === 0 && <Hint>{none}</Hint>}
-    </fieldset>
+    <ModelCard role={role} features={features}>
+      {rows.length === 0 && <Hint className="px-5 py-3">No model is enabled for this role.</Hint>}
+      <ul className="divide-y divide-border">
+        {rows.map(({ model, stale }) => {
+          const chosen = pick.ids.includes(model.id);
+          return (
+            <li key={model.id} className="flex items-center justify-between gap-4 px-5 py-3">
+              <label className="flex min-w-0 items-center gap-3">
+                <input
+                  type="checkbox"
+                  className={`${checkClasses} shrink-0`}
+                  checked={chosen}
+                  onChange={(event) => toggle(model.id, event.target.checked)}
+                />
+                <ModelName model={model} stale={stale} />
+              </label>
+              <label className={`${checkLabelClasses} shrink-0`}>
+                <input
+                  type="radio"
+                  name={`default-${role}`}
+                  className={checkClasses}
+                  aria-label={`Default ${role} model: ${model.name}`}
+                  checked={pick.defaultId === model.id}
+                  disabled={!chosen}
+                  onChange={() => onChange({ ...pick, defaultId: model.id })}
+                />
+                Default
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {none && pick.ids.length === 0 && <Hint className="border-t border-border px-5 py-3">{none}</Hint>}
+    </ModelCard>
   );
 }

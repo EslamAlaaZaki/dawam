@@ -136,10 +136,13 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("region", { name: "AI settings" });
-    expect(card).toHaveTextContent("Agent modelsBig (default), Small");
-    expect(card).toHaveTextContent("Light modelsSmall (default)");
+    await openSettings("AI models");
+    const card = await screen.findByRole("region", { name: "AI models" });
+    const agents = within(card).getByRole("group", { name: "Agent models" });
+    expect(within(agents).getByText("Big").closest("li")).toHaveTextContent("Default");
+    expect(within(agents).getByText("Small").closest("li")).not.toHaveTextContent("Default");
+    const lights = within(card).getByRole("group", { name: "Light models" });
+    expect(within(lights).getByText("Small").closest("li")).toHaveTextContent("Default");
     expect(card).toHaveTextContent("Embedding modelEmbed-1");
     expect(card).toHaveTextContent("Only owners can choose the models.");
     expect(
@@ -166,8 +169,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     const features = within(card).getByRole("region", {
       name: "Light-role features",
     });
@@ -186,8 +189,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("region", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("region", { name: "AI models" });
     expect(card).toHaveTextContent("archived");
     expect(within(card).queryByRole("checkbox")).not.toBeInTheDocument();
   });
@@ -211,8 +214,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     const agents = within(card).getByRole("group", { name: "Agent models" });
     expect(
       within(agents).getByRole("radio", { name: "Default agent model: Big" }),
@@ -248,8 +251,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     const picker = within(card).getByLabelText("Vision model");
     expect(picker).toHaveValue("");
     expect(card).toHaveTextContent(
@@ -270,8 +273,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     const picker = within(card).getByLabelText("Rerank model");
     expect(picker).toHaveValue("");
     fireEvent.change(picker, { target: { value: RERANK } });
@@ -293,8 +296,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("region", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("region", { name: "AI models" });
     expect(card).toHaveTextContent("Vision modelQwen-VL");
   });
 
@@ -316,14 +319,10 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     const agents = within(card).getByRole("group", { name: "Agent models" });
-    expect(
-      within(agents)
-        .getAllByRole("checkbox")
-        .map((c) => c.parentElement?.textContent),
-    ).toEqual(["Local (Local)"]);
+    expect(within(agents).getByRole("checkbox")).toHaveAccessibleName("Local Local");
     expect(card).toHaveTextContent("only internal models are offered");
   });
 
@@ -337,8 +336,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     const picker = within(card).getByLabelText("Embedding model");
     expect(picker).toBeEnabled();
     expect(picker).toHaveValue(EMBED);
@@ -362,8 +361,8 @@ describe("the Workspace AI settings card", () => {
       PATH,
     );
 
-    await openSettings("AI");
-    const card = await screen.findByRole("form", { name: "AI settings" });
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(
@@ -383,15 +382,15 @@ describe("the Workspace AI settings card", () => {
         ),
         PATH,
       );
-      await openSettings("AI");
-      const card = await screen.findByRole("form", { name: "AI settings" });
+      await openSettings("AI models");
+      const card = await screen.findByRole("form", { name: "AI models" });
       return { requests, card };
     }
 
     it("turns on after a confirmation, replacing external models in the same save", async () => {
       const { requests, card } = await ownerForm();
       fireEvent.click(
-        within(card).getByRole("switch", { name: "Internal-only" }),
+        within(card).getByRole("switch", { name: "Use internal providers only" }),
       );
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent("Only internal models are offered");
@@ -400,11 +399,7 @@ describe("the Workspace AI settings card", () => {
 
       expect(within(card).getByRole("switch")).toBeChecked();
       const agents = within(card).getByRole("group", { name: "Agent models" });
-      expect(
-        within(agents)
-          .getAllByRole("checkbox")
-          .map((c) => c.parentElement?.textContent),
-      ).toEqual(["Local (Local)"]);
+      expect(within(agents).getByRole("checkbox")).toHaveAccessibleName("Local Local");
       fireEvent.click(within(agents).getByRole("checkbox", { name: /^Local/ }));
       fireEvent.change(within(card).getByLabelText("Embedding model"), {
         target: { value: "" },
@@ -475,8 +470,8 @@ describe("the Workspace AI settings card", () => {
         PATH,
       );
       void requests;
-      await openSettings("AI");
-      const card = await screen.findByRole("form", { name: "AI settings" });
+      await openSettings("AI models");
+      const card = await screen.findByRole("form", { name: "AI models" });
       fireEvent.click(within(card).getByRole("switch"));
       const dialog = await screen.findByRole("dialog");
       fireEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
@@ -493,9 +488,10 @@ describe("the Workspace AI settings card", () => {
         ),
         PATH,
       );
-      await openSettings("AI");
-      const card = await screen.findByRole("region", { name: "AI settings" });
-      expect(card).toHaveTextContent("Internal-onlyOn");
+      await openSettings("AI models");
+      const card = await screen.findByRole("region", { name: "AI models" });
+      const internal = within(card).getByRole("region", { name: "Internal-only" });
+      expect(within(internal).getByText("On")).toBeInTheDocument();
       expect(within(card).queryByRole("switch")).not.toBeInTheDocument();
     });
 
@@ -523,9 +519,10 @@ describe("the Workspace AI settings card", () => {
         ),
         PATH,
       );
-      await openSettings("AI");
-      const card = await screen.findByRole("region", { name: "AI settings" });
-      expect(card).toHaveTextContent("Internal-onlyOn");
+      await openSettings("AI models");
+      const card = await screen.findByRole("region", { name: "AI models" });
+      const internal = within(card).getByRole("region", { name: "Internal-only" });
+      expect(within(internal).getByText("On")).toBeInTheDocument();
       expect(within(card).queryByRole("switch")).not.toBeInTheDocument();
     });
   });

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
+import { SettingsCard } from "../admin/SettingsSection";
 import { ApiError } from "../api/client";
 import {
   useSetWorkspaceAiSettings,
@@ -15,14 +16,8 @@ import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
 import { Switch } from "../components/ui/switch";
 import { Loading } from "../shell/Loading";
-import {
-  Actions,
-  ErrorText,
-  Hint,
-  Panel,
-  checkLabelClasses,
-  h3Classes,
-} from "./parts";
+import { SettingsCardHeading } from "./SettingsCardParts";
+import { ErrorText, Hint } from "./parts";
 
 type Kind = "share_profiles" | "share_documents" | "share_samples";
 type Shared = Record<Kind, boolean>;
@@ -63,68 +58,63 @@ export function AiPrivacyPanel({ workspace }: { workspace: Workspace }) {
   }
   if (settings.isError) {
     return (
-      <Panel aria-labelledby="ai-privacy-title" className="border-0 p-0">
-        <h3 id="ai-privacy-title" className={h3Classes}>
-          AI privacy
-        </h3>
-        <Hint>
-          Could not load the AI privacy settings: {settings.error.message}
-        </Hint>
-      </Panel>
+      <Hint>Could not load the AI privacy settings: {settings.error.message}</Hint>
     );
   }
   return allows(workspace, "workspace.edit") &&
     workspace.status === "active" ? (
     <OwnerForm workspaceId={workspace.id} settings={settings.data} />
   ) : (
-    <Panel aria-labelledby="ai-privacy-title" className="border-0 p-0">
-      <h3 id="ai-privacy-title" className={h3Classes}>
-        AI privacy
-      </h3>
-      <ul className="flex flex-col gap-2">
-        <Row label="Metadata" text={METADATA_TEXT} fixed />
-        {KINDS.map((k) => (
-          <Row
-            key={k.key}
-            label={k.label}
-            text={k.text}
-            on={settings.data[k.key]}
-          />
-        ))}
-      </ul>
-      <Hint>
-        {workspace.status === "active"
-          ? "Only owners can change what the AI may see."
-          : "The Workspace is archived, so what the AI may see cannot change."}
-      </Hint>
-    </Panel>
+    <section aria-labelledby="ai-privacy-title">
+      <SettingsCard>
+        <PrivacyRows>
+          {KINDS.map((k) => {
+            const shared = settings.data[k.key];
+            return (
+              <Row key={k.key} label={k.label} text={k.text}>
+                <Badge variant={shared ? "success" : "neutral"} dot>
+                  {shared ? "Shared" : "Not shared"}
+                </Badge>
+              </Row>
+            );
+          })}
+        </PrivacyRows>
+        <Hint className="border-t border-border px-5 py-3">
+          {workspace.status === "active"
+            ? "Only owners can change what the AI may see."
+            : "The Workspace is archived, so what the AI may see cannot change."}
+        </Hint>
+      </SettingsCard>
+    </section>
   );
 }
 
-function Row({
-  label,
-  text,
-  on,
-  fixed,
-}: {
-  label: string;
-  text: string;
-  on?: boolean;
-  fixed?: boolean;
-}) {
+function PrivacyRows({ children }: { children: ReactNode }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
-      <span className="flex flex-col">
-        <span className="text-sm font-medium">{label}</span>
-        <span className="text-sm text-muted-foreground">{text}</span>
-      </span>
-      {fixed ? (
-        <Badge variant="neutral">Always shared</Badge>
-      ) : (
-        <Badge variant={on ? "success" : "neutral"} dot>
-          {on ? "Shared" : "Not shared"}
-        </Badge>
-      )}
+    <>
+      <SettingsCardHeading
+        id="ai-privacy-title"
+        title="What the models may see"
+        description="For every model role. Metadata is always shared; the rest is off until you turn it on. Turning one on asks first."
+      />
+      <ul className="divide-y divide-border">
+        <Row label="Metadata" text={METADATA_TEXT}>
+          <Badge variant="neutral">Always shared</Badge>
+        </Row>
+        {children}
+      </ul>
+    </>
+  );
+}
+
+function Row({ label, text, children }: { label: string; text: string; children: ReactNode }) {
+  return (
+    <li className="flex items-center justify-between gap-4 px-5 py-3">
+      <div className="min-w-0">
+        <p className="font-medium">{label}</p>
+        <Hint className="mt-0.5">{text}</Hint>
+      </div>
+      {children}
     </li>
   );
 }
@@ -165,42 +155,34 @@ function OwnerForm({
   }
 
   return (
-    <form
-      className="flex max-w-xl flex-col gap-4"
-      onSubmit={onSubmit}
-      aria-labelledby="ai-privacy-title"
-    >
-      <h3 id="ai-privacy-title" className={h3Classes}>
-        AI privacy
-      </h3>
-      <Hint>
-        What the models may see, for every model role. Metadata is always
-        shared; the rest is off until you turn it on. Changes are saved with
-        Save.
-      </Hint>
-      <section aria-label="Metadata" className="flex flex-col gap-1">
-        <span className="flex items-center gap-2 text-sm font-medium">
-          Metadata
-          <Badge variant="neutral">Always shared</Badge>
-        </span>
-        <Hint>{METADATA_TEXT}</Hint>
-      </section>
-      {KINDS.map((k) => (
-        <section
-          key={k.key}
-          aria-label={k.label}
-          className="flex flex-col gap-1"
-        >
-          <label className={checkLabelClasses}>
-            <Switch
-              checked={shared[k.key]}
-              onCheckedChange={() => toggle(k.key)}
-            />
-            {k.label}
-          </label>
-          <Hint>{k.text}</Hint>
-        </section>
-      ))}
+    <form onSubmit={onSubmit} aria-labelledby="ai-privacy-title">
+      <SettingsCard
+        footer={
+          <Button className="ms-auto" type="submit" variant="primary" disabled={save.isPending}>
+            Save
+          </Button>
+        }
+      >
+        <PrivacyRows>
+          {KINDS.map((k) => (
+            <Row key={k.key} label={k.label} text={k.text}>
+              <Switch
+                aria-label={k.label}
+                className="shrink-0"
+                checked={shared[k.key]}
+                onCheckedChange={() => toggle(k.key)}
+              />
+            </Row>
+          ))}
+        </PrivacyRows>
+        {save.isError && (
+          <div className="border-t border-border px-5 py-3">
+            <ErrorText>
+              {save.error instanceof ApiError ? save.error.message : "Could not save."}
+            </ErrorText>
+          </div>
+        )}
+      </SettingsCard>
       <ConfirmDialog
         open={asking !== null}
         onOpenChange={(open) => !open && setAsking(null)}
@@ -214,18 +196,6 @@ function OwnerForm({
           setAsking(null);
         }}
       />
-      {save.isError && (
-        <ErrorText>
-          {save.error instanceof ApiError
-            ? save.error.message
-            : "Could not save."}
-        </ErrorText>
-      )}
-      <Actions>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          Save
-        </Button>
-      </Actions>
     </form>
   );
 }

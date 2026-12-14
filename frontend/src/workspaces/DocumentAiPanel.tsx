@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { useReindexAllDocuments } from "../api/files";
 import {
@@ -12,24 +12,22 @@ import {
 } from "../api/documentAi";
 import { allows, type Workspace } from "../api/workspaces";
 import { KNOB_GROUPS, KnobControl, knobText } from "../admin/KnobControl";
-import { Badge } from "../components/ui/badge";
+import { SettingsCard } from "../admin/SettingsSection";
 import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
 import { Loading } from "../shell/Loading";
+import { SettingsCardHeading, SettingsSaveBar } from "./SettingsCardParts";
 import {
-  Actions,
-  DetailList,
   ErrorText,
   Hint,
-  Panel,
   checkClasses,
   checkLabelClasses,
-  h3Classes,
-  h4Classes,
 } from "./parts";
 
+const INTRO = "Override how this Workspace's documents are chunked and searched. A setting left alone uses the installation's value.";
+
 /**
- * The Workspace's Document AI settings (24.1): the chunking and retrieval knobs its owners
+ * The Workspace's RAG settings (24.1): the chunking and retrieval knobs its owners
  * may override, within the bounds an admin set; every other knob inherits the installation's
  * value. Every member sees the effective values; owners of an active Workspace override them.
  */
@@ -39,56 +37,109 @@ export function DocumentAiPanel({ workspace }: { workspace: Workspace }) {
     return <Loading />;
   }
   if (settings.isError) {
-    return (
-      <Panel aria-labelledby="document-ai-title" className="border-0 p-0">
-        <h3 id="document-ai-title" className={h3Classes}>
-          Document AI
-        </h3>
-        <Hint>
-          Could not load the Document AI settings: {settings.error.message}
-        </Hint>
-      </Panel>
-    );
+    return <Hint>Could not load the RAG settings: {settings.error.message}</Hint>;
   }
   if (allows(workspace, "workspace.edit") && workspace.status === "active") {
     return <OwnerForm workspaceId={workspace.id} settings={settings.data} />;
   }
   return (
-    <Panel aria-labelledby="document-ai-title" className="border-0 p-0">
-      <h3 id="document-ai-title" className={h3Classes}>
-        Document AI
-      </h3>
-      <DetailList>
-        {settings.data.knobs.map((knob) => (
-          <Effective key={knob.key} knob={knob} settings={settings.data} />
-        ))}
-      </DetailList>
+    <section aria-label="RAG settings" className="flex flex-col gap-5">
+      <Hint>{INTRO}</Hint>
+      <KnobCards
+        settings={settings.data}
+        render={(knob) => (
+          <KnobRow
+            key={knob.key}
+            knob={knob}
+            settings={settings.data}
+            overridden={knob.key in settings.data.overrides}
+          >
+            {knob.key in settings.data.overrides && (
+              <span className="font-mono">{displayValue(knob, settings.data.effective[knob.key])}</span>
+            )}
+          </KnobRow>
+        )}
+      />
       <Hint>
         {workspace.status === "active"
           ? "Only owners can override these settings."
           : "The Workspace is archived, so its settings cannot change."}
       </Hint>
-    </Panel>
+    </section>
   );
 }
 
-function Effective({
+function KnobCards({
+  settings,
+  render,
+}: {
+  settings: WorkspaceDocumentAi;
+  render: (knob: KnobInfo) => ReactNode;
+}) {
+  return KNOB_GROUPS.map((group) => {
+    const knobs = settings.knobs.filter((knob) => knob.group === group.key);
+    if (!knobs.length) return null;
+
+    return (
+      <section key={group.key} aria-label={group.title}>
+        <SettingsCard>
+          <SettingsCardHeading
+            title={group.title}
+            description={
+              group.key === "chunking"
+                ? "A change applies to documents indexed from now on; after saving you can re-index the rest."
+                : undefined
+            }
+          />
+          <div className="divide-y divide-border">{knobs.map(render)}</div>
+        </SettingsCard>
+      </section>
+    );
+  });
+}
+
+function displayValue(knob: KnobInfo, value: SettingValue | undefined) {
+  const text = knobText(knob, value);
+  return knob.kind === "choice" ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+function KnobRow({
   knob,
   settings,
+  overridden,
+  controlId,
+  children,
 }: {
   knob: KnobInfo;
   settings: WorkspaceDocumentAi;
+  overridden: boolean;
+  controlId?: string;
+  children: ReactNode;
 }) {
+  const bounds = settings.bounds[knob.key];
   return (
-    <>
-      <dt>{knob.label}</dt>
-      <dd>
-        {knobText(knob, settings.effective[knob.key])}
-        {knob.key in settings.overrides && (
-          <span className="text-muted-foreground"> (this Workspace)</span>
+    <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+      <div className="min-w-56 flex-1">
+        {controlId ? (
+          <label htmlFor={controlId} className="font-medium">{knob.label}</label>
+        ) : (
+          <p className="font-medium">{knob.label}</p>
         )}
-      </dd>
-    </>
+        <Hint id={controlId && `${controlId}-description`} className="mt-0.5">{knob.description}</Hint>
+        <p className="mt-1 text-xs text-subtle-foreground">
+          {overridden ? (
+            <span className="font-medium text-primary">This Workspace</span>
+          ) : (
+            <span>
+              Installation value:{" "}
+              <span className="font-mono">{displayValue(knob, settings.inherited[knob.key] ?? knob.default)}</span>
+            </span>
+          )}
+          {bounds && ` · Allowed: ${bounds.min} to ${bounds.max}`}
+        </p>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -124,7 +175,7 @@ function OwnerForm({
       { version: settings.version, overrides },
       {
         onSuccess: (saved) => {
-          toast.success("Document AI settings saved.");
+          toast.success("RAG settings saved.");
           setReindex(
             saved.knobs.some(
               (k) => k.reindex && saved.effective[k.key] !== before[k.key],
@@ -136,43 +187,21 @@ function OwnerForm({
   }
 
   return (
-    <form
-      onSubmit={onSubmit}
-      aria-labelledby="document-ai-title"
-      className="flex max-w-xl flex-col gap-4"
-    >
-      <h3 id="document-ai-title" className={h3Classes}>
-        Document AI
-      </h3>
-      <Hint>
-        Override how this Workspace&apos;s documents are chunked and searched. A
-        setting left alone uses the installation&apos;s value.
-      </Hint>
-      {KNOB_GROUPS.map((group) => {
-        const knobs = settings.knobs.filter((k) => k.group === group.key);
-        if (knobs.length === 0) {
-          return null;
-        }
-        return (
-          <section
-            key={group.key}
-            aria-label={group.title}
-            className="flex flex-col gap-3"
-          >
-            <h4 className={h4Classes}>{group.title}</h4>
-            {knobs.map((knob) => (
-              <OverrideRow
-                key={knob.key}
-                knob={knob}
-                settings={settings}
-                value={overrides[knob.key]}
-                onToggle={(on) => toggle(knob, on)}
-                onChange={(v) => setOverrides({ ...overrides, [knob.key]: v })}
-              />
-            ))}
-          </section>
-        );
-      })}
+    <form onSubmit={onSubmit} aria-label="RAG settings" className="flex flex-col gap-5">
+      <Hint>{INTRO}</Hint>
+      <KnobCards
+        settings={settings}
+        render={(knob) => (
+          <OverrideRow
+            key={knob.key}
+            knob={knob}
+            settings={settings}
+            value={overrides[knob.key]}
+            onToggle={(on) => toggle(knob, on)}
+            onChange={(v) => setOverrides({ ...overrides, [knob.key]: v })}
+          />
+        )}
+      />
       {update.isError && <ErrorText>{update.error.message}</ErrorText>}
       {reindex && (
         <div className="flex flex-col gap-2 rounded-md border border-border px-3 py-2">
@@ -204,11 +233,11 @@ function OwnerForm({
           </div>
         </div>
       )}
-      <Actions>
+      <SettingsSaveBar summary={`${Object.keys(overrides).length} settings overridden`}>
         <Button type="submit" variant="primary" disabled={update.isPending}>
-          Save Document AI settings
+          Save RAG settings
         </Button>
-      </Actions>
+      </SettingsSaveBar>
     </form>
   );
 }
@@ -226,12 +255,15 @@ function OverrideRow({
   onToggle: (on: boolean) => void;
   onChange: (value: SettingValue) => void;
 }) {
+  const controlId = useId();
   const overridden = value !== undefined;
   const bounds = settings.bounds[knob.key];
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border px-3 py-2">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <KnobRow knob={knob} settings={settings} overridden={overridden} controlId={controlId}>
+      <div className="ms-auto flex items-center gap-3 [&_input[type=number]:disabled]:bg-muted [&_select]:capitalize [&_select:disabled]:bg-muted [&_[role=switch]:disabled]:bg-muted">
         <KnobControl
+          id={controlId}
+          descriptionId={`${controlId}-description`}
           knob={knob}
           value={
             overridden ? value : (settings.inherited[knob.key] ?? knob.default)
@@ -252,15 +284,6 @@ function OverrideRow({
           Override
         </label>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {knob.description}
-        {bounds && ` Allowed: ${bounds.min} to ${bounds.max}.`}
-      </p>
-      {!overridden && (
-        <Badge variant="neutral" className="self-start">
-          Installation value: {knobText(knob, settings.inherited[knob.key])}
-        </Badge>
-      )}
-    </div>
+    </KnobRow>
   );
 }

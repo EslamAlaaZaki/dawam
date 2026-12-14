@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Member } from "../api/members";
 import type { Me } from "../api/queries";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
+import { openMenu } from "../test/menus";
 import { currentLocation } from "../test/navigation";
+import { openSettings } from "../test/settingsDialog";
 import {
   apiError,
   json,
@@ -98,20 +100,29 @@ afterEach(() => clearCookie());
 
 /** Opens the Add member popup from the Members header. */
 async function openAddMember() {
+  await openSettings("Members");
   fireEvent.click(await screen.findByRole("button", { name: "Add member" }));
   return screen.findByRole("dialog", { name: "Add member" });
+}
+
+async function selectMemberAction(name: string, action: string) {
+  await openSettings("Members");
+  const row = await screen.findByRole("row", { name });
+  openMenu(within(row).getByRole("button", { name: `Actions for ${name}` }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
 }
 
 describe("the members panel", () => {
   it("lists the members with their roles for any member, read-only for non-owners", async () => {
     renderApp(backend("viewer", [{ ...ADA_MEMBER, role: "viewer" }, { ...GRACE, role: "owner" }]), PATH);
 
+    await openSettings("Members");
     const grace = await screen.findByRole("row", { name: "Grace Hopper" });
     expect(grace).toHaveTextContent("grace@example.com");
     expect(grace).toHaveTextContent("Owner");
     expect(screen.getByRole("row", { name: "Ada Lovelace" })).toHaveTextContent("(you)");
     expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Change role" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Actions for/ })).not.toBeInTheDocument();
   });
 
   it("lets an owner add someone by email with a role", async () => {
@@ -197,8 +208,7 @@ describe("the members panel", () => {
       PATH,
     );
 
-    const grace = await screen.findByRole("row", { name: "Grace Hopper" });
-    fireEvent.click(within(grace).getByRole("button", { name: "Change role" }));
+    await selectMemberAction("Grace Hopper", "Change role");
     const dialog = await screen.findByRole("dialog", { name: "Change role of Grace Hopper" });
     fireEvent.change(within(dialog).getByLabelText("Role"), { target: { value: "editor" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -221,8 +231,7 @@ describe("the members panel", () => {
       PATH,
     );
 
-    const row = await screen.findByRole("row", { name: "Ada Lovelace" });
-    fireEvent.click(within(row).getByRole("button", { name: "Change role" }));
+    await selectMemberAction("Ada Lovelace", "Change role");
     const dialog = await screen.findByRole("dialog", { name: "Change role of Ada Lovelace" });
     fireEvent.change(within(dialog).getByLabelText("Role"), { target: { value: "viewer" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -244,8 +253,7 @@ describe("the members panel", () => {
       PATH,
     );
 
-    const grace = await screen.findByRole("row", { name: "Grace Hopper" });
-    fireEvent.click(within(grace).getByRole("button", { name: "Remove" }));
+    await selectMemberAction("Grace Hopper", "Remove");
     const dialog = await screen.findByRole("dialog", { name: "Remove Grace Hopper?" });
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
@@ -266,8 +274,7 @@ describe("the members panel", () => {
       PATH,
     );
 
-    const grace = await screen.findByRole("row", { name: "Grace Hopper" });
-    fireEvent.click(within(grace).getByRole("button", { name: "Transfer ownership" }));
+    await selectMemberAction("Grace Hopper", "Transfer ownership");
     const dialog = await screen.findByRole("dialog", { name: "Make Grace Hopper the owner?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Transfer ownership" }));
 
@@ -286,7 +293,8 @@ describe("the members panel", () => {
       PATH,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Leave Workspace" }));
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: "Leave Workspace" }));
     const dialog = await screen.findByRole("dialog", { name: "Leave this Workspace?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Leave Workspace" }));
 

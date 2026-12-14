@@ -24,6 +24,7 @@ export function ConfirmDialog({
   pending,
   error,
   confirmDisabled,
+  destructive = false,
   children,
 }: {
   open: boolean;
@@ -36,6 +37,7 @@ export function ConfirmDialog({
   error?: Error | null;
   /** Keeps Confirm off until e.g. a typed name matches. */
   confirmDisabled?: boolean;
+  destructive?: boolean;
   /** Extra content between the description and the buttons, e.g. a typed-name field. */
   children?: ReactNode;
 }) {
@@ -43,20 +45,29 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent onCloseAutoFocus={returnFocus}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+      <DialogContent
+        className={destructive ? "w-[min(30rem,calc(100%-2rem))] rounded-pill p-5" : undefined}
+        onCloseAutoFocus={returnFocus}
+      >
+        <DialogHeader className={destructive ? "gap-0.5" : undefined}>
+          <DialogTitle className={destructive ? "text-base" : undefined}>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {children}
         {error && <ErrorText>{error.message}</ErrorText>}
         <DialogFooter>
           <DialogClose asChild>
-            <Button type="button" variant="ghost">
+            <Button type="button" variant={destructive ? "secondary" : "ghost"}>
               Cancel
             </Button>
           </DialogClose>
-          <Button type="button" variant="primary" disabled={pending || confirmDisabled} onClick={onConfirm}>
+          <Button
+            type="button"
+            variant={destructive ? "destructive" : "primary"}
+            className={destructive ? "border-danger bg-danger text-background" : undefined}
+            disabled={pending || confirmDisabled}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </Button>
         </DialogFooter>

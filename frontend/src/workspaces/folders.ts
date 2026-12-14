@@ -9,6 +9,13 @@ export interface Folder {
   empty?: string;
 }
 
+/** Management pages share the folder URL parameter without belonging to the tree. */
+export const MANAGEMENT_FOLDERS = [
+  { id: "settings", label: "Settings" },
+  { id: "document-index", label: "Document index" },
+  { id: "audit", label: "Audit" },
+] as const;
+
 /** A Source System in the tree: what the folder needs of it. */
 export interface SystemFolderInfo {
   id: string;
@@ -109,13 +116,11 @@ function layer(
 /**
  * `dwSetUp`: whether the Data Warehouse has been set up (spec story 87). Until then its
  * folder holds only the setup step and KPIs. `systems` are the Workspace's Source Systems.
- * `canAudit`: the member may read the Audit page (owners only).
  */
 export function workspaceFolders(
   workspaceName: string,
   dwSetUp: boolean,
   systems: readonly SystemFolderInfo[] = [],
-  canAudit = false,
 ): Folder {
   return {
     id: "",
@@ -179,15 +184,6 @@ export function workspaceFolders(
             : []),
         ],
       },
-      {
-        id: "document-index",
-        label: "Document index",
-        children: [],
-        empty: "Indexing of uploaded documents will appear here.",
-      },
-      ...(canAudit
-        ? [{ id: "audit", label: "Audit", children: [], empty: "" }]
-        : []),
     ],
   };
 }

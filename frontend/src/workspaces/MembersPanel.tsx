@@ -1,14 +1,12 @@
 "use client";
 
-import { UserPlus } from "lucide-react";
+import { Crown, Pencil, UserMinus, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, type ComponentProps } from "react";
 
 import {
   useAddMember,
   useChangeMemberRole,
-  useLeaveWorkspace,
   useMembers,
   useRemoveMember,
   useTransferOwnership,
@@ -23,16 +21,14 @@ import {
 } from "../api/workspaces";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
-import { EntityTable, type EntityColumn } from "../components/entity/EntityTable";
+import { EntityRowMenu, EntityTable, type EntityColumn } from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import {
-  Actions,
   NativeSelect,
   OkText,
-  h3Classes,
   labelClasses,
   linkClasses,
 } from "./parts";
@@ -40,9 +36,9 @@ import {
 const ROLES: WorkspaceRole[] = ["owner", "editor", "viewer"];
 
 /**
- * Who belongs to the Workspace (stories 30-34). Every member sees the list and can
- * leave; owners also add people by email (or invite them), change roles, remove
- * members and transfer ownership. The server refuses leaving it without an owner.
+ * Who belongs to the Workspace (stories 30-34). Every member sees the list.
+ * Owners add people by email (or invite them), change roles, remove members
+ * and transfer ownership.
  */
 export function MembersPanel({ workspace }: { workspace: Workspace }) {
   const members = useMembers(workspace.id);
@@ -60,8 +56,8 @@ export function MembersPanel({ workspace }: { workspace: Workspace }) {
       cell: (member) => (
         <>
           {member.display_name}
-          {member.user_id === me.data?.id ? " (you)" : ""}
-          {!member.is_active && " — deactivated"}
+          {member.user_id === me.data?.id && <span className="font-normal text-subtle-foreground"> (you)</span>}
+          {!member.is_active && <span className="font-normal text-subtle-foreground"> — deactivated</span>}
         </>
       ),
     },
@@ -81,11 +77,14 @@ export function MembersPanel({ workspace }: { workspace: Workspace }) {
   return (
     <section aria-labelledby="members-title" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 id="members-title" className={h3Classes}>
-          Members
-        </h3>
+        <div className="flex-1">
+          <h3 id="members-title" className="text-sm font-semibold">Members</h3>
+          <p className="mt-0.5 text-muted-foreground">
+            Who can open this Workspace, and their role in it.
+          </p>
+        </div>
         {manages && (
-          <Button className="ml-auto" onClick={() => setAdding(true)}>
+          <Button variant="primary" onClick={() => setAdding(true)}>
             <UserPlus aria-hidden />
             Add member
           </Button>
@@ -122,10 +121,8 @@ export function MembersPanel({ workspace }: { workspace: Workspace }) {
         error={members.error}
         loadErrorPrefix="Could not load the members:"
         emptyMessage="No members."
+        count={members.data?.length === 1 ? "member" : "members"}
       />
-      {allows(workspace, "workspace.leave") && (
-        <LeaveWorkspace workspaceId={workspace.id} />
-      )}
       {manages && (
         <AddMemberDialog
           workspaceId={workspace.id}
@@ -239,20 +236,19 @@ function MemberActions({
 
   return (
     <>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => setChanging(true)}>
-          Change role
-        </Button>
-        {!isMe && (
-          <Button size="sm" onClick={() => setRemoving(true)}>
-            Remove
-          </Button>
-        )}
-        {!isMe && transfers && member.role !== "owner" && (
-          <Button size="sm" onClick={() => setTransferring(true)}>
-            Transfer ownership
-          </Button>
-        )}
+      <div className="flex justify-end">
+        <EntityRowMenu
+          name={member.display_name}
+          items={[
+            { label: "Change role", icon: Pencil, opensDialog: true, onSelect: () => setChanging(true) },
+            !isMe && transfers && member.role !== "owner" && {
+              label: "Transfer ownership", icon: Crown, opensDialog: true, onSelect: () => setTransferring(true),
+            },
+            !isMe && {
+              label: "Remove", icon: UserMinus, danger: true, opensDialog: true, onSelect: () => setRemoving(true),
+            },
+          ]}
+        />
       </div>
       <ChangeRoleDialog
         workspaceId={workspaceId}
@@ -338,33 +334,5 @@ function ChangeRoleDialog({
         <RoleSelect name="role" defaultValue={member.role} />
       </label>
     </EntityFormDialog>
-  );
-}
-
-function LeaveWorkspace({ workspaceId }: { workspaceId: string }) {
-  const leave = useLeaveWorkspace(workspaceId);
-  const router = useRouter();
-  const [asking, setAsking] = useState(false);
-  return (
-    <Actions>
-      <Button size="sm" disabled={leave.isPending} onClick={() => setAsking(true)}>
-        Leave Workspace
-      </Button>
-      <ConfirmDialog
-        open={asking}
-        onOpenChange={(next) => {
-          if (!next) leave.reset();
-          setAsking(next);
-        }}
-        title="Leave this Workspace?"
-        description="You lose access to it until an owner adds you again."
-        confirmLabel="Leave Workspace"
-        pending={leave.isPending}
-        error={leave.error}
-        onConfirm={() =>
-          leave.mutate(undefined, { onSuccess: () => router.push("/") })
-        }
-      />
-    </Actions>
   );
 }
