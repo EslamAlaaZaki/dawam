@@ -187,7 +187,7 @@ describe("the Systems folder", () => {
     expect(within(relationships).getByText("9")).toBeInTheDocument();
     expect(within(relationships).getByText("to review")).toBeInTheDocument();
     expect(relationships).toHaveTextContent("13 found · 4 reviewed");
-    expect(relationships).toHaveAttribute("href", `?folder=systems%2F${CBS.id}%2Fsource-schema&tab=relationships`);
+    expect(relationships).toHaveAttribute("href", `?folder=systems%2F${CBS.id}%2Fsource-schema&tab=relationships-current`);
     const pii = screen.getByRole("link", { name: "PII. Open PII" });
     expect(within(pii).getByText("3")).toBeInTheDocument();
     expect(within(pii).getByText("to review")).toBeInTheDocument();
@@ -215,7 +215,7 @@ describe("the Systems folder", () => {
 
     expect(await screen.findByText("1 with a schema snapshot · 1 without")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Relationships. Open Source schema" })).toHaveAttribute(
-      "href", `?folder=systems%2F${CBS.id}%2Fsource-schema&tab=relationships`,
+      "href", `?folder=systems%2F${CBS.id}%2Fsource-schema&tab=relationships-current`,
     );
     expect(screen.getByRole("link", { name: "PII. Open PII" })).toHaveAttribute("href", `?folder=systems%2F${CBS.id}%2Fpii`);
   });

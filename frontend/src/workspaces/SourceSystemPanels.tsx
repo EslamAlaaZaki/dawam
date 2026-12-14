@@ -32,7 +32,7 @@ import {
 } from "./parts";
 
 import {
-  PII, PROFILING, RELATIONSHIPS, ReviewCount, SOURCE_SCHEMA, SourceSummaries, sourceAttention,
+  CURRENT_RELATIONSHIPS, PII, PROFILING, ReviewCount, SOURCE_SCHEMA, SourceSummaries, sourceAttention,
   sourceDestination, toReview,
 } from "./sourceSummaryParts";
 import {
@@ -255,7 +255,7 @@ export function SystemsPanel({
                     <span className={summaryNoteClasses}>{countText(profiled)} of {countText(total)} tables</span>
                   </>}
                 </NumberCard>
-                <NumberCard title="Relationships" icon={Link2} to={relationshipSystem ? sourceDestination(relationshipSystem, RELATIONSHIPS, onOpenFolder) : systemsLink}>
+                <NumberCard title="Relationships" icon={Link2} to={relationshipSystem ? sourceDestination(relationshipSystem, CURRENT_RELATIONSHIPS, onOpenFolder) : systemsLink}>
                   <Big value={complete ? relationships : "—"} unit="to review" />
                   {complete && <span className={summaryNoteClasses}>{countText(relationshipsFound)} found · {countText(relationshipsReviewed)} reviewed</span>}
                 </NumberCard>
