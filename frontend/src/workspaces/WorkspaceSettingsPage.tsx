@@ -144,7 +144,7 @@ function WorkspaceDetails({
         }
       >
         {heading}
-        <div className="flex max-w-3xl flex-col gap-4 p-5 [&_input]:h-9">
+        <div className="flex flex-col gap-4 p-5 [&_input]:h-9">
           <DetailsFields initial={workspace} />
           {conflict ? (
             <div className="flex flex-col items-start gap-2 text-danger-strong" role="alert">
