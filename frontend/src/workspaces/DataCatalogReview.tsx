@@ -61,12 +61,14 @@ export function DataCatalogReview({
   workspace,
   systemId,
   tables,
+  initialStatus,
 }: {
   workspace: Workspace;
   systemId: string;
   tables: { id: string; db_schema: string; name: string }[];
+  initialStatus: CatalogStatus;
 }) {
-  const [status, setStatus] = useState<CatalogStatus>("pending");
+  const [status, setStatus] = useState(initialStatus);
   // The tables the filter keeps; empty keeps every table. Filtered here, not by the server.
   const [shownTables, setShownTables] = useState<ReadonlySet<string>>(new Set());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());

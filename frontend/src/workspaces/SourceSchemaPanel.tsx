@@ -19,6 +19,7 @@ import {
   useCatalogSuggestionJob,
   useCatalogSuggestions,
   useStartCatalogSuggestions,
+  type CatalogStatus,
 } from "../api/catalogSuggestions";
 import { dataDictionaryUrl, useSaveDataDictionary } from "../api/files";
 import { isActive, useJobs } from "../api/jobs";
@@ -148,8 +149,8 @@ function CatalogJobStrip({
  * relationships. The ER diagram links to Suggested (`?tab=relationships`), and the
  * Findings table links to Current (`?tab=relationships-current`).
  * Owners and editors who may ask the assistant also start the AI data catalog suggestions
- * (a background job); the Data catalog tab reviews them, and `?tab=data-catalog` (a finished
- * job's notification) opens it.
+ * (a background job). The Data catalog tab opens Current on a tab click and Suggested
+ * from a finished job's notification (`?tab=data-catalog`).
  */
 export function SourceSchemaPanel({
   workspace,
@@ -185,6 +186,9 @@ export function SourceSchemaPanel({
   // Open Suggested for review links and Current for the Findings link or a tab click.
   const [relView, setRelView] = useState<"current" | "suggested">(
     requestedTab === "relationships" ? "suggested" : "current",
+  );
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>(
+    requestedTab === "data-catalog" ? "pending" : "accepted",
   );
   const suggested = useRelationshipsByStatus(workspace.id, system.id, "suggested");
   const catalogJob = useCatalogSuggestionJob(
@@ -471,6 +475,7 @@ export function SourceSchemaPanel({
           value={tab}
           onValueChange={(value) => {
             setRelView("current");
+            setCatalogStatus("accepted");
             setTab(value);
           }}
           className="gap-5"
@@ -534,9 +539,11 @@ export function SourceSchemaPanel({
           {canReviewCatalog && (
             <TabsContent value="data-catalog">
               <DataCatalogReview
+                key={catalogStatus}
                 workspace={workspace}
                 systemId={system.id}
                 tables={present}
+                initialStatus={catalogStatus}
               />
             </TabsContent>
           )}

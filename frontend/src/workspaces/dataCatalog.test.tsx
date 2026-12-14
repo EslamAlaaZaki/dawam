@@ -343,7 +343,7 @@ describe("The Data catalog tab", () => {
     );
   });
 
-  it("opens from ?tab=data-catalog with the pending count", async () => {
+  it("opens Suggested from ?tab=data-catalog and returns to Current after switching tabs", async () => {
     renderApp(backend({ ws: OWNER }), `${FOLDER}&tab=data-catalog`);
 
     const tab = await screen.findByRole("tab", { name: /Data catalog/ });
@@ -355,13 +355,18 @@ describe("The Data catalog tab", () => {
     expect(within(list).getAllByText("(table)").length).toBeGreaterThan(0);
     expect(within(list).getByText("cust_no")).toBeInTheDocument();
     expect(within(list).getByText("The customer number")).toBeInTheDocument();
+
+    openTab("Tables and routines");
+    openTab(/^Data catalog/);
+    expect(screen.getByRole("tab", { name: /^Current/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Old text")).toBeInTheDocument();
   });
 
-  it("filters by state and by table, and says rejected ones will not come back", async () => {
-    renderApp(backend({ ws: OWNER }), `${FOLDER}&tab=data-catalog`);
-    await screen.findByRole("table", { name: "Data catalog suggestions" });
+  it("opens Current on a tab click and filters by state and by table", async () => {
+    renderApp(backend({ ws: OWNER }), FOLDER);
+    await screen.findByRole("tab", { name: /^Data catalog/ });
 
-    openTab(/^Current/);
+    openTab(/^Data catalog/);
     expect(await screen.findByText("Old text")).toBeInTheDocument();
     expect(screen.queryByText("The customer number")).not.toBeInTheDocument();
 
