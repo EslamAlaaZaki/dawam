@@ -48,10 +48,10 @@
   --tag-dq: var(--warning-strong);
   --tag-mapped: var(--success-strong);
   /* AI assistant only. */
-  --ai-from: #6e56cf;
-  --ai-to: #0ea5e9;
+  --ai-from: #0f766e;
+  --ai-to: #14b8a6;
   --ai-gradient: linear-gradient(135deg, var(--ai-from), var(--ai-to));
-  --ai-subtle: #f5f3ff;
+  --ai-subtle: var(--primary-subtle);
 
   /* A text field's edge needs 3:1 (WCAG 1.4.11); border-strong is only 1.5:1. */
   --control-edge: var(--subtle-foreground);
@@ -87,7 +87,7 @@
   --info: #38bdf8;
   --info-subtle: #10202b;
   --info-strong: var(--info);
-  --ai-subtle: #1a1630;
+  --ai-subtle: var(--primary-subtle);
   --toast-icon: #15803d;
   --shadow-color: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
   --overlay: rgb(0 0 0 / 0.55);
