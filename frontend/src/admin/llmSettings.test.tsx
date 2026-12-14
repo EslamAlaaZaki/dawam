@@ -11,6 +11,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -420,10 +421,11 @@ describe("AI roles, budgets and usage page", () => {
         dialog: await screen.findByRole("dialog", { name: "Replace big?" }),
       };
     };
-    const optionNames = (select: HTMLElement) =>
-      within(select)
-        .getAllByRole("option")
-        .map((o) => o.textContent);
+    const optionNames = (select: HTMLElement) => {
+      expect(select).toHaveTextContent("Choose a model");
+      fireEvent.click(select);
+      return screen.getAllByRole("option").map((o) => o.textContent);
+    };
 
     it("asks for a replacement per Workspace and role, then saves with it", async () => {
       const { requests, dialog } = await untick(false);
@@ -432,9 +434,9 @@ describe("AI roles, budgets and usage page", () => {
         name: "Replace and save roles",
       });
 
-      expect(optionNames(pick)).toEqual(["Choose a model", "other", "cloud"]);
       expect(confirm).toBeDisabled();
-      fireEvent.change(pick, { target: { value: OTHER.id } });
+      expect(optionNames(pick)).toEqual(["other", "cloud"]);
+      selectOption(pick, "other");
       fireEvent.click(confirm);
 
       await waitFor(() =>
@@ -458,7 +460,7 @@ describe("AI roles, budgets and usage page", () => {
 
       expect(
         optionNames(within(dialog).getByLabelText("Core: Agent model")),
-      ).toEqual(["Choose a model", "other"]);
+      ).toEqual(["other"]);
       expect(dialog).toHaveTextContent("internal models only");
     });
   });
@@ -485,9 +487,11 @@ describe("AI roles, budgets and usage page", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     fireEvent.click(within(panel).getByRole("button", { name: "Add Workspace limit" }));
     const tokenForm = within(await screen.findByRole("dialog", { name: "Add Workspace limit" }));
-    fireEvent.change(tokenForm.getByLabelText("Workspace"), {
-      target: { value: WORKSPACE },
-    });
+    const workspacePicker = tokenForm.getByLabelText("Workspace");
+    const form = workspacePicker.closest("form");
+    expect(form?.checkValidity()).toBe(false);
+    selectOption(workspacePicker, "Core");
+    expect(form?.checkValidity()).toBe(true);
     fireEvent.change(tokenForm.getByLabelText("Tokens per month"), {
       target: { value: "300" },
     });

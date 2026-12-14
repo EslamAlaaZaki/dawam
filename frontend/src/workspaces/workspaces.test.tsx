@@ -18,6 +18,7 @@ import type { NewWorkspaceModels } from "../api/workspaceAi";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
 import { currentLocation, setLocation } from "../test/navigation";
 import { TestApp } from "../test/TestApp";
+import { selectOption } from "../test/selectOption";
 
 const CSRF_TOKEN = "csrf-token-from-the-cookie";
 
@@ -387,20 +388,14 @@ describe("creating a Workspace", () => {
     );
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
     const agent = await within(dialog).findByLabelText("Default agent model");
-    expect(agent).toHaveValue(BIG);
-    expect(within(dialog).getByLabelText("Light model")).toHaveValue("");
-    expect(within(dialog).getByLabelText("Embedding model")).toHaveValue(
-      BGE_SMALL,
-    );
+    expect(agent).toHaveTextContent("big (Local)");
+    expect(within(dialog).getByLabelText("Light model")).toHaveTextContent("None: light tasks use the agent model");
+    expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
     expect(dialog).toHaveTextContent("only internal models are offered");
     fillIn(dialog, "Name", "Retail DW");
-    fireEvent.change(agent, { target: { value: SMALL } });
-    fireEvent.change(within(dialog).getByLabelText("Light model"), {
-      target: { value: SMALL },
-    });
-    fireEvent.change(within(dialog).getByLabelText("Embedding model"), {
-      target: { value: BGE_LARGE },
-    });
+    selectOption(agent, "small (Local)");
+    selectOption(within(dialog).getByLabelText("Light model"), "small (Local)");
+    selectOption(within(dialog).getByLabelText("Embedding model"), "bge-large (Local)");
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Create Workspace" }),
     );

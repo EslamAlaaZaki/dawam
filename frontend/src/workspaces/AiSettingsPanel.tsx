@@ -15,6 +15,7 @@ import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { toast } from "../components/ui/sonner";
 import { Switch } from "../components/ui/switch";
 import { Loading } from "../shell/Loading";
@@ -22,7 +23,6 @@ import { SettingsCardHeading, SettingsSaveBar } from "./SettingsCardParts";
 import {
   ErrorText,
   Hint,
-  NativeSelect,
   checkClasses,
   checkLabelClasses,
   labelClasses,
@@ -469,27 +469,26 @@ function ModelSelect({
   hint: string;
   markExternal?: boolean;
 }) {
-  const hintId = useId();
+  const id = useId();
+  const hintId = `${id}-hint`;
   return (
     <div className="flex flex-col gap-1">
-      <label className={labelClasses}>
-        {label}
-        <NativeSelect
-          className="h-9"
+      <div className={labelClasses}>
+        <label htmlFor={id}>{label}</label>
+        <FieldSelect
+          id={id}
           value={value}
           aria-describedby={hintId}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          <option value={NONE}>{none}</option>
-          {choices.map(({ model, stale }) => (
-            <option key={model.id} value={model.id}>
-              {model.name} ({model.provider_name})
-              {markExternal && !model.internal ? " (external)" : ""}
-              {stale ? " (no longer offered)" : ""}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+          onValueChange={onChange}
+          options={[
+            { value: NONE, label: none },
+            ...choices.map(({ model, stale }) => ({
+              value: model.id,
+              label: `${model.name} (${model.provider_name})${markExternal && !model.internal ? " (external)" : ""}${stale ? " (no longer offered)" : ""}`,
+            })),
+          ]}
+        />
+      </div>
       <Hint id={hintId} className="text-xs">{hint}</Hint>
     </div>
   );

@@ -2,7 +2,7 @@
 
 import { Crown, Pencil, UserMinus, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { useState, type ComponentProps } from "react";
+import { useId, useState } from "react";
 
 import {
   useAddMember,
@@ -24,10 +24,10 @@ import { EntityFormDialog } from "../components/entity/EntityFormDialog";
 import { EntityRowMenu, EntityTable, type EntityColumn } from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import {
-  NativeSelect,
   OkText,
   labelClasses,
   linkClasses,
@@ -190,24 +190,24 @@ function AddMemberDialog({
         Email
         <Input name="email" type="email" autoComplete="off" required />
       </label>
-      <label className={labelClasses}>
-        Role
-        <RoleSelect name="role" defaultValue="editor" />
-      </label>
+      <RoleSelect defaultValue="editor" />
     </EntityFormDialog>
   );
 }
 
-/** A select of the Workspace roles, by their labels. */
-function RoleSelect(props: ComponentProps<"select">) {
+/** A labeled field for choosing a Workspace role. */
+function RoleSelect({ defaultValue }: { defaultValue: WorkspaceRole }) {
+  const id = useId();
   return (
-    <NativeSelect {...props}>
-      {ROLES.map((role) => (
-        <option key={role} value={role}>
-          {ROLE_LABELS[role]}
-        </option>
-      ))}
-    </NativeSelect>
+    <div className={labelClasses}>
+      <label htmlFor={id}>Role</label>
+      <FieldSelect
+        id={id}
+        name="role"
+        defaultValue={defaultValue}
+        options={ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
+      />
+    </div>
   );
 }
 
@@ -329,10 +329,7 @@ function ChangeRoleDialog({
       pending={changeRole.isPending}
       error={changeRole.error}
     >
-      <label className={labelClasses}>
-        Role
-        <RoleSelect name="role" defaultValue={member.role} />
-      </label>
+      <RoleSelect defaultValue={member.role} />
     </EntityFormDialog>
   );
 }

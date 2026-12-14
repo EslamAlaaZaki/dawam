@@ -12,6 +12,7 @@ import {
   type ApiRequest,
 } from "../test/renderApp";
 import { currentLocation } from "../test/navigation";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -192,8 +193,8 @@ describe("changing a user", () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit user" });
     expect(within(dialog).getByLabelText("Email")).toHaveValue("grace@example.com");
     expect(within(dialog).getByLabelText("Display name")).toHaveValue("Grace Hopper");
-    expect(within(dialog).getByLabelText("System role")).toHaveValue("user");
-    fireEvent.change(within(dialog).getByLabelText("System role"), { target: { value: "admin" } });
+    expect(within(dialog).getByLabelText("System role")).toHaveTextContent("User");
+    selectOption(within(dialog).getByLabelText("System role"), "Admin");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -280,7 +281,7 @@ describe("creating a user", () => {
     fireEvent.change(within(dialog).getByLabelText("Display name"), {
       target: { value: "Grace Hopper" },
     });
-    fireEvent.change(within(dialog).getByLabelText("System role"), { target: { value: "admin" } });
+    selectOption(within(dialog).getByLabelText("System role"), "Admin");
     fireEvent.change(within(dialog).getByLabelText("Temporary password"), {
       target: { value: "temporary password 1" },
     });

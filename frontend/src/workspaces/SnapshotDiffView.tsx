@@ -7,10 +7,10 @@ import {
   type SnapshotSummary,
   useSnapshotDiff,
 } from "../api/snapshots";
+import { FieldSelect } from "../components/ui/field-select";
 import {
   EmptyState,
   ErrorText,
-  NativeSelect,
   Panel,
   h4Classes,
   labelClasses,
@@ -53,11 +53,7 @@ export function SnapshotDiffView({
   const diff = useSnapshotDiff(workspaceId, systemId, from || null, to || null);
   const label = (s: SnapshotSummary) =>
     `${new Date(s.taken_at).toLocaleString()}${s.is_latest ? " (latest)" : ""}`;
-  const options = snapshots.map((s) => (
-    <option key={s.id} value={s.id}>
-      {label(s)}
-    </option>
-  ));
+  const options = snapshots.map((s) => ({ value: s.id, label: label(s) }));
 
   if (snapshots.length < 2) {
     return null;
@@ -74,18 +70,14 @@ export function SnapshotDiffView({
         Compare Snapshots
       </h4>
       <div className="flex flex-wrap gap-4">
-        <label className={`${labelClasses} min-w-56`}>
-          From{" "}
-          <NativeSelect value={from} onChange={(e) => setFrom(e.target.value)}>
-            {options}
-          </NativeSelect>
-        </label>{" "}
-        <label className={`${labelClasses} min-w-56`}>
-          To{" "}
-          <NativeSelect value={to} onChange={(e) => setTo(e.target.value)}>
-            {options}
-          </NativeSelect>
-        </label>
+        <div className={`${labelClasses} min-w-56`}>
+          <label htmlFor="snapshot-compare-from">From</label>
+          <FieldSelect id="snapshot-compare-from" value={from} onValueChange={setFrom} options={options} />
+        </div>
+        <div className={`${labelClasses} min-w-56`}>
+          <label htmlFor="snapshot-compare-to">To</label>
+          <FieldSelect id="snapshot-compare-to" value={to} onValueChange={setTo} options={options} />
+        </div>
       </div>
       {diff.isPending && <Loading className="p-0" />}
       {diff.isError && (

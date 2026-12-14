@@ -14,13 +14,13 @@ import {
 } from "../api/dataWarehouse";
 import { allows, type Workspace } from "../api/workspaces";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import {
   Actions,
   ErrorText,
   Hint,
-  NativeSelect,
   checkClasses,
   checkLabelClasses,
   fieldsetClasses,
@@ -337,24 +337,21 @@ function SetupForm({
             defaultValue={endYear}
           />
         </label>
-        <label className={labelClasses}>
-          Fiscal year starts in
-          <NativeSelect
-            className="h-9"
+        <div className={labelClasses}>
+          <label htmlFor="dw-fiscal-year-start">Fiscal year starts in</label>
+          <FieldSelect
+            id="dw-fiscal-year-start"
             name="fiscal_year_start_month"
             // A new setup starts on January; a saved one keeps its choice, "none" included.
             defaultValue={
               dates ? String(dates.fiscal_year_start_month ?? "") : "1"
             }
-          >
-            <option value="">No fiscal calendar</option>
-            {MONTHS.map((month, i) => (
-              <option key={month} value={String(i + 1)}>
-                {month}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
+            options={[
+              { value: "", label: "No fiscal calendar" },
+              ...MONTHS.map((label, i) => ({ value: String(i + 1), label })),
+            ]}
+          />
+        </div>
       </div>
       <div className={labelClasses}>
         <span id="dw-weekend-label">Weekend days</span>
@@ -421,21 +418,16 @@ function SetupForm({
       )}
       {!canEdit && <Hint>Only editors and owners can change the setup.</Hint>}
       <fieldset disabled={!canEdit} className={`${fieldsetClasses} gap-4`}>
-        <label className={`${labelClasses} sm:max-w-xs`}>
-          Target platform
-          <NativeSelect
-            className="h-9"
+        <div className={`${labelClasses} sm:max-w-xs`}>
+          <label htmlFor="dw-target-platform">Target platform</label>
+          <FieldSelect
+            id="dw-target-platform"
             name="target_platform"
             defaultValue={warehouse.target_platform ?? "postgresql"}
             disabled={!canEdit || !canChangePlatform}
-          >
-            {PLATFORMS.map((platform) => (
-              <option key={platform} value={platform}>
-                {PLATFORM_LABELS[platform]}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
+            options={PLATFORMS.map((value) => ({ value, label: PLATFORM_LABELS[value] }))}
+          />
+        </div>
         {warehouse.platform_locked ? (
           <Hint>
             Locked: the Data Warehouse already has tables or KPI formulas.

@@ -25,6 +25,7 @@ import { EmptyState } from "../components/EmptyState";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,7 +39,7 @@ import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { DetailsFields, detailsFrom } from "./DetailsFields";
-import { ErrorText, Hint, NativeSelect, labelClasses } from "./parts";
+import { ErrorText, Hint, labelClasses } from "./parts";
 
 /** The Workspaces the signed-in user is a member of, with their role in each. */
 export function WorkspaceListPage() {
@@ -171,11 +172,7 @@ function CreateWorkspaceDialog({
  */
 function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
   const { agent, light, embedding } = offered.choices;
-  const option = (m: ModelChoice) => (
-    <option key={m.id} value={m.id}>
-      {m.name} ({m.provider_name})
-    </option>
-  );
+  const option = (m: ModelChoice) => ({ value: m.id, label: `${m.name} (${m.provider_name})` });
   return (
     <>
       {offered.internal_only && (
@@ -185,34 +182,34 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
         </Hint>
       )}
       {agent.length > 0 && (
-        <label className={labelClasses}>
-          Default agent model
-          <NativeSelect name="agent" required defaultValue={agent[0]?.id}>
-            {agent.map(option)}
-          </NativeSelect>
-        </label>
+        <div className={labelClasses}>
+          <label htmlFor="new-workspace-agent">Default agent model</label>
+          <FieldSelect id="new-workspace-agent" name="agent" required defaultValue={agent[0]?.id} options={agent.map(option)} />
+        </div>
       )}
       {light.length > 0 && (
-        <label className={labelClasses}>
-          Light model
-          <NativeSelect name="light" defaultValue="">
-            <option value="">None: light tasks use the agent model</option>
-            {light.map(option)}
-          </NativeSelect>
-        </label>
+        <div className={labelClasses}>
+          <label htmlFor="new-workspace-light">Light model</label>
+          <FieldSelect
+            id="new-workspace-light"
+            name="light"
+            defaultValue=""
+            options={[{ value: "", label: "None: light tasks use the agent model" }, ...light.map(option)]}
+          />
+        </div>
       )}
       {embedding.length > 0 ? (
         <>
-          <label className={labelClasses}>
-            Embedding model
-            <NativeSelect
+          <div className={labelClasses}>
+            <label htmlFor="new-workspace-embedding">Embedding model</label>
+            <FieldSelect
+              id="new-workspace-embedding"
               name="embedding"
               required
               defaultValue={embedding[0]?.id}
-            >
-              {embedding.map(option)}
-            </NativeSelect>
-          </label>
+              options={embedding.map(option)}
+            />
+          </div>
           <Hint>
             Used to search this workspace&apos;s documents. It can be changed
             until documents are indexed.

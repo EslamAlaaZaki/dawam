@@ -12,6 +12,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ADMIN: Me = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -138,9 +139,7 @@ describe("the admin Workspace list", () => {
     const form = await screen.findByRole("dialog", {
       name: "Reassign Orphaned DW",
     });
-    fireEvent.change(await within(form).findByLabelText("New owner"), {
-      target: { value: GRACE.id },
-    });
+    selectOption(await within(form).findByLabelText("New owner"), "Grace Hopper (grace@example.com)");
     fireEvent.click(within(form).getByRole("button", { name: "Make owner" }));
 
     await screen.findByRole("row", { name: "Orphaned DW" });
@@ -171,9 +170,7 @@ describe("the admin Workspace list", () => {
     const form = await screen.findByRole("dialog", {
       name: "Reassign Orphaned DW",
     });
-    fireEvent.change(await within(form).findByLabelText("New owner"), {
-      target: { value: GRACE.id },
-    });
+    selectOption(await within(form).findByLabelText("New owner"), "Grace Hopper (grace@example.com)");
     fireEvent.click(within(form).getByRole("button", { name: "Make owner" }));
 
     expect(await within(form).findByRole("alert")).toHaveTextContent(

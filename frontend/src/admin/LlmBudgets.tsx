@@ -22,7 +22,8 @@ import { Input } from "../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
-import { AdminFormDialog, ErrorText, h3Classes, labelClasses, NativeSelect, TableCard } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { AdminFormDialog, ErrorText, h3Classes, labelClasses, TableCard } from "./parts";
 
 type Limits = { tokens: number | null; cost: CostBudgetInput | null };
 type WorkspaceLimits = Limits & { id: string; name: string };
@@ -424,23 +425,23 @@ function LimitsDialog({
       onSubmit={onSubmit}
     >
       {editor.kind === "add" && (
-        <label className={labelClasses}>
-          Workspace
-          <NativeSelect
+        <div className={labelClasses}>
+          <label htmlFor="llm-budget-workspace">Workspace</label>
+          <FieldSelect
+            id="llm-budget-workspace"
             name="workspace"
             className="h-8"
             required
             value={selected}
-            onChange={(event) => {
-              setSelected(event.currentTarget.value);
+            onValueChange={(value) => {
+              setSelected(value);
               setBaseline(null);
               setError(null);
             }}
-          >
-            <option value="">Choose a Workspace</option>
-            {choices.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-          </NativeSelect>
-        </label>
+            placeholder="Choose a Workspace"
+            options={choices.map((workspace) => ({ value: workspace.id, label: workspace.name }))}
+          />
+        </div>
       )}
       {editor.kind === "add" && choicesError && <ErrorText>Could not load the Workspaces.</ErrorText>}
       <label className={labelClasses}>

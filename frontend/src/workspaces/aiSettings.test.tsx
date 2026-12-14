@@ -12,6 +12,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const PATH = `/workspaces/${WORKSPACE_ID}`;
@@ -227,9 +228,7 @@ describe("the Workspace AI settings card", () => {
     const lights = within(card).getByRole("group", { name: "Light models" });
     fireEvent.click(within(lights).getByRole("checkbox", { name: /^Small/ }));
     expect(lights).toHaveTextContent("the light-role features are off");
-    fireEvent.change(within(card).getByLabelText("Embedding model"), {
-      target: { value: "" },
-    });
+    selectOption(within(card).getByLabelText("Embedding model"), "None: document search matches text only");
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -254,11 +253,11 @@ describe("the Workspace AI settings card", () => {
     await openSettings("AI models");
     const card = await screen.findByRole("form", { name: "AI models" });
     const picker = within(card).getByLabelText("Vision model");
-    expect(picker).toHaveValue("");
+    expect(picker).toHaveTextContent("None: the self-hosted OCR engine reads scanned pages");
     expect(card).toHaveTextContent(
       "only when the Workspace shares documents",
     );
-    fireEvent.change(picker, { target: { value: VISION } });
+    selectOption(picker, "Qwen-VL (Local)");
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -276,8 +275,8 @@ describe("the Workspace AI settings card", () => {
     await openSettings("AI models");
     const card = await screen.findByRole("form", { name: "AI models" });
     const picker = within(card).getByLabelText("Rerank model");
-    expect(picker).toHaveValue("");
-    fireEvent.change(picker, { target: { value: RERANK } });
+    expect(picker).toHaveTextContent("None: search results keep their fused order");
+    selectOption(picker, "bge-reranker-v2-m3 (Local)");
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -340,7 +339,7 @@ describe("the Workspace AI settings card", () => {
     const card = await screen.findByRole("form", { name: "AI models" });
     const picker = within(card).getByLabelText("Embedding model");
     expect(picker).toBeEnabled();
-    expect(picker).toHaveValue(EMBED);
+    expect(picker).toHaveTextContent("Embed-1");
     expect(card).toHaveTextContent("being embedded again with this model");
   });
 
@@ -401,9 +400,7 @@ describe("the Workspace AI settings card", () => {
       const agents = within(card).getByRole("group", { name: "Agent models" });
       expect(within(agents).getByRole("checkbox")).toHaveAccessibleName("Local Local");
       fireEvent.click(within(agents).getByRole("checkbox", { name: /^Local/ }));
-      fireEvent.change(within(card).getByLabelText("Embedding model"), {
-        target: { value: "" },
-      });
+      selectOption(within(card).getByLabelText("Embedding model"), "None: document search matches text only");
       fireEvent.click(within(card).getByRole("button", { name: "Save" }));
 
       expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -506,7 +503,7 @@ describe("the Workspace AI settings card", () => {
       expect(
         within(agents).getByRole("checkbox", { name: /^Big/ }),
       ).toBeChecked();
-      expect(within(card).getByLabelText("Embedding model")).toHaveValue(EMBED);
+      expect(within(card).getByLabelText("Embedding model")).toHaveTextContent("Embed-1");
     });
 
     it("is read-only in an archived Workspace", async () => {

@@ -14,6 +14,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const PATH = `/workspaces/${WORKSPACE_ID}`;
@@ -427,9 +428,7 @@ describe("editing a table", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "amount" },
     });
-    fireEvent.change(within(form).getByLabelText("Data type"), {
-      target: { value: "decimal" },
-    });
+    selectOption(within(form).getByLabelText("Data type"), "decimal");
     fireEvent.change(within(form).getByLabelText("Precision"), {
       target: { value: "18" },
     });
@@ -469,9 +468,7 @@ describe("editing a table", () => {
       target: { value: "order_date_key" },
     });
     fireEvent.click(within(form).getByRole("radio", { name: "Foreign key" }));
-    fireEvent.change(within(form).getByLabelText("References"), {
-      target: { value: CUSTOMER.id },
-    });
+    selectOption(within(form).getByLabelText("References"), `${CUSTOMER.layer}.${CUSTOMER.name}`);
     fireEvent.change(within(form).getByLabelText(/^Role name/), {
       target: { value: "order_date" },
     });

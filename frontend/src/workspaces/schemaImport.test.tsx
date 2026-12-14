@@ -11,6 +11,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const SYSTEM_ID = "33333333-3333-4333-8333-333333333333";
@@ -95,9 +96,11 @@ describe("Schema Import downloads", () => {
     );
 
     // Engines DAWAM cannot connect to are there too.
-    fireEvent.change(screen.getByLabelText("Database engine"), { target: { value: "teradata" } });
-    expect(queries).toHaveAttribute("href", `${IMPORT}/helper-queries?engine=teradata`);
+    const engine = screen.getByLabelText("Database engine");
+    fireEvent.click(engine);
     expect(screen.getByRole("option", { name: "IBM Db2 (LUW)" })).toBeInTheDocument();
+    selectOption(engine, "Teradata");
+    expect(queries).toHaveAttribute("href", `${IMPORT}/helper-queries?engine=teradata`);
   });
 
   it("remembers the tab used last", async () => {

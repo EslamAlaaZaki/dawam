@@ -16,6 +16,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -256,9 +257,7 @@ describe("language models page", () => {
     fireEvent.change(within(dialog).getByLabelText("Name"), {
       target: { value: "Claude" },
     });
-    fireEvent.change(within(dialog).getByLabelText("Type"), {
-      target: { value: "anthropic" },
-    });
+    selectOption(within(dialog).getByLabelText("Type"), "Anthropic (Claude)");
     fireEvent.change(within(dialog).getByLabelText(/^Base URL/), {
       target: { value: "https://api.anthropic.com/v1" },
     });
@@ -778,7 +777,7 @@ describe("language models page", () => {
       const pick = await within(dialog).findByLabelText("Narrow: Agent model");
       expect(confirm).toBeDisabled();
 
-      fireEvent.change(pick, { target: { value: SPARE.id } });
+      selectOption(pick, "spare");
       fireEvent.click(confirm);
 
       await waitFor(() =>
@@ -796,22 +795,18 @@ describe("language models page", () => {
       const { dialog } = await open(inUse({ workspaces: [needing(true)] }));
 
       const pick = await within(dialog).findByLabelText("Narrow: Agent model");
-      expect(
-        within(pick)
-          .getAllByRole("option")
-          .map((o) => o.textContent),
-      ).toEqual(["Choose a model", "spare"]);
+      expect(pick).toHaveTextContent("Choose a model");
+      fireEvent.click(pick);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["spare"]);
     });
 
     it("offers any tested model with the role to other Workspaces, the removed one never", async () => {
       const { dialog } = await open(inUse());
 
       const pick = await within(dialog).findByLabelText("Narrow: Agent model");
-      expect(
-        within(pick)
-          .getAllByRole("option")
-          .map((o) => o.textContent),
-      ).toEqual(["Choose a model", "spare", "cloud-model"]);
+      expect(pick).toHaveTextContent("Choose a model");
+      fireEvent.click(pick);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["spare", "cloud-model"]);
     });
 
     it("removes at once when no Workspace depends on it", async () => {

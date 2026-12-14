@@ -16,7 +16,8 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import { Loading } from "../shell/Loading";
-import { ErrorText, NativeSelect, labelClasses } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { ErrorText, labelClasses } from "./parts";
 import { SettingsCard, SettingsPageHeading, SettingsSection } from "./SettingsSection";
 
 const SECURITY_OPTIONS: {
@@ -126,20 +127,16 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
               required
             />
           </label>
-          <label className={`${labelClasses} col-span-full`}>
-            Encryption
-            <NativeSelect
+          <div className={`${labelClasses} col-span-full`}>
+            <label htmlFor="smtp-security">Encryption</label>
+            <FieldSelect
+              id="smtp-security"
               name="security"
               className="h-8"
               defaultValue={saved?.security ?? "starttls"}
-            >
-              {SECURITY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+              options={SECURITY_OPTIONS}
+            />
+          </div>
           <div className={`${labelClasses} col-span-3`}>
             <label htmlFor="smtp-username">Username</label>
             <Input

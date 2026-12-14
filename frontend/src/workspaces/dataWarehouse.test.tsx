@@ -10,6 +10,7 @@ import type { Workspace, WorkspaceRole } from "../api/workspaces";
 import { Toaster, toast } from "../components/ui/sonner";
 import { setLocation } from "../test/navigation";
 import { TestApp } from "../test/TestApp";
+import { selectOption } from "../test/selectOption";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const CSRF_TOKEN = "csrf-token-from-the-cookie";
@@ -191,9 +192,7 @@ describe("the Data Warehouse folder before setup", () => {
     const sent: Sent[] = [];
     open("editor", NOT_SET_UP, "dw/setup", sent);
 
-    fireEvent.change(await screen.findByLabelText("Target platform"), {
-      target: { value: "snowflake" },
-    });
+    selectOption(await screen.findByLabelText("Target platform"), "Snowflake");
     fireEvent.change(screen.getByLabelText("Schema or dataset name: staging"), {
       target: { value: "raw" },
     });
@@ -246,7 +245,7 @@ describe("the Data Warehouse folder after setup", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit setup" }));
     const platform = await screen.findByLabelText("Target platform");
     expect(platform).toBeDisabled();
-    expect(platform).toHaveValue("oracle");
+    expect(platform).toHaveTextContent("Oracle");
     expect(
       screen.getByText("Only owners can change the platform after setup."),
     ).toBeInTheDocument();
@@ -258,7 +257,7 @@ describe("the Data Warehouse folder after setup", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit setup" }));
     const platform = await screen.findByLabelText("Target platform");
     expect(platform).toBeDisabled();
-    expect(platform).toHaveValue("oracle");
+    expect(platform).toHaveTextContent("Oracle");
     expect(
       screen.getByText(
         "Locked: the Data Warehouse already has tables or KPI formulas.",
@@ -271,9 +270,7 @@ describe("the Data Warehouse folder after setup", () => {
     open("owner", SET_UP, "dw", sent);
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit setup" }));
-    fireEvent.change(await screen.findByLabelText("Target platform"), {
-      target: { value: "bigquery" },
-    });
+    selectOption(await screen.findByLabelText("Target platform"), "BigQuery");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(sent).toHaveLength(1));

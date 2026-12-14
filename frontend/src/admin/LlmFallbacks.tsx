@@ -11,7 +11,8 @@ import {
 import type { LlmProvider } from "../api/llm";
 import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
-import { ErrorText, NativeSelect } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { ErrorText } from "./parts";
 
 const ROLES: { role: LlmFallbackRole; label: string }[] = [
   { role: "agent", label: "Agent" },
@@ -137,18 +138,13 @@ function RoleList({
         </ol>
       )}
       <div className="flex gap-2">
-        <NativeSelect
+        <FieldSelect
           aria-label={`Add ${label.toLowerCase()} fallback model`}
           value={adding}
-          onChange={(e) => setAdding(e.target.value)}
-        >
-          <option value="">Choose a tested model</option>
-          {candidates.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </NativeSelect>
+          onValueChange={setAdding}
+          placeholder="Choose a tested model"
+          options={candidates.map((model) => ({ value: model.id, label: model.name }))}
+        />
         <Button
           disabled={!adding || save.isPending}
           onClick={() => {

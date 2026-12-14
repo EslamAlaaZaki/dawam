@@ -31,6 +31,7 @@ import {
 } from "../api/dwModel";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import {
   Dialog,
   DialogClose,
@@ -47,7 +48,7 @@ import { typeText } from "../lib/typeText";
 import { cn } from "../lib/utils";
 import { DataTypeFields, readDataType } from "./DataTypeFields";
 import { DeleteImpact, EditImpactConfirm } from "./DeleteImpact";
-import { Callout, ErrorText, NativeSelect, checkClasses, monoClasses } from "./parts";
+import { Callout, ErrorText, checkClasses, monoClasses } from "./parts";
 
 export const LAYER_LABELS: Record<DwLayer, string> = {
   staging: "Staging",
@@ -763,24 +764,18 @@ function ColumnFields({
       {role === "fk" && (
         <div className={panelClasses}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className={fieldLabelClasses}>
-              References
-              <NativeSelect
+            <div className={fieldLabelClasses}>
+              <label htmlFor="model-references-table">References</label>
+              <FieldSelect
+                id="model-references-table"
                 name="references_table_id"
                 required
                 defaultValue={column?.references_table_id ?? ""}
-                className="font-mono"
-              >
-                <option value="" disabled>
-                  Choose a dimension…
-                </option>
-                {references.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.layer}.{r.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
+                mono
+                placeholder="Choose a dimension…"
+                options={references.map((r) => ({ value: r.id, label: `${r.layer}.${r.name}` }))}
+              />
+            </div>
             <label className={fieldLabelClasses}>
               <span>
                 Role name
@@ -1468,19 +1463,14 @@ function IndexForm({
           )}
         </ol>
         <div className="flex gap-2">
-          <NativeSelect
+          <FieldSelect
             aria-label="Column to add"
             value={pick}
-            onChange={(event) => setPick(event.target.value)}
-            className="font-mono"
-          >
-            <option value="">Add a column…</option>
-            {free.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </NativeSelect>
+            onValueChange={setPick}
+            mono
+            placeholder="Add a column…"
+            options={free.map((c) => ({ value: c.id, label: c.name }))}
+          />
           <Button
             type="button"
             disabled={pick === ""}

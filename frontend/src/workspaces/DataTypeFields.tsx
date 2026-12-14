@@ -1,6 +1,9 @@
+import { useId } from "react";
+
 import { NEUTRAL_TYPES, type DwColumn } from "../api/dwModel";
+import { FieldSelect } from "../components/ui/field-select";
 import { Input } from "../components/ui/input";
-import { NativeSelect, labelClasses } from "./parts";
+import { labelClasses } from "./parts";
 
 /** The types that take a length. */
 export const LENGTH_TYPES = ["char", "string", "binary"];
@@ -45,6 +48,7 @@ export function DataTypeFields({
   /** Lay the controls out in one row. */
   inline?: boolean;
 }) {
+  const id = useId();
   const types: readonly string[] = (
     NEUTRAL_TYPES as readonly string[]
   ).includes(type)
@@ -54,26 +58,22 @@ export function DataTypeFields({
     <div
       className={
         inline
-          ? "grid grid-cols-4 gap-2 [&>label:first-child]:col-span-2"
+          ? "grid grid-cols-4 gap-2 [&>:first-child]:col-span-2"
           : "contents"
       }
     >
-      <label className={labelClasses}>
-        Data type
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor={id}>Data type</label>
+        <FieldSelect
+          id={id}
           name="data_type"
           value={type}
           disabled={disabled}
-          onChange={(e) => onTypeChange(e.target.value)}
-          className="font-mono"
-        >
-          {types.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+          onValueChange={onTypeChange}
+          mono
+          options={types.map((value) => ({ value, label: value }))}
+        />
+      </div>
       {LENGTH_TYPES.includes(type) && (
         <label className={labelClasses}>
           Length

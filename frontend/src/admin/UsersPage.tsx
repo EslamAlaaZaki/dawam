@@ -24,7 +24,8 @@ import { toast } from "../components/ui/sonner";
 import { PageHeader } from "../components/PageHeader";
 import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/utils";
-import { ErrorText, NativeSelect, labelClasses } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { ErrorText, labelClasses } from "./parts";
 
 const ROLES = { admin: "Admin", user: "User" } as const;
 const ROLE_CHOICES = Object.entries(ROLES).map(([value, label]) => ({ value, label }));
@@ -315,13 +316,7 @@ function EditUserDialog({
         Display name
         <Input value={user.display_name} readOnly />
       </label>
-      <label className={labelClasses}>
-        System role
-        <NativeSelect name="system_role" defaultValue={user.system_role}>
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
-        </NativeSelect>
-      </label>
+      <SystemRoleField id="edit-user-role" defaultValue={user.system_role} />
     </EntityFormDialog>
   );
 }
@@ -379,13 +374,7 @@ function CreateUserDialog({
         Display name
         <Input name="display_name" autoComplete="off" maxLength={200} required />
       </label>
-      <label className={labelClasses}>
-        System role
-        <NativeSelect name="system_role" defaultValue="user">
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
-        </NativeSelect>
-      </label>
+      <SystemRoleField id="new-user-role" defaultValue="user" />
       <label className={labelClasses}>
         Temporary password
         <Input name="temporary_password" type="text" autoComplete="off" required />
@@ -395,5 +384,22 @@ function CreateUserDialog({
         channel you trust; they must replace it when they first sign in.
       </p>
     </EntityFormDialog>
+  );
+}
+
+function SystemRoleField({ id, defaultValue }: { id: string; defaultValue: string }) {
+  return (
+    <div className={labelClasses}>
+      <label htmlFor={id}>System role</label>
+      <FieldSelect
+        id={id}
+        name="system_role"
+        defaultValue={defaultValue}
+        options={[
+          { value: "user", label: "User" },
+          { value: "admin", label: "Admin" },
+        ]}
+      />
+    </div>
   );
 }

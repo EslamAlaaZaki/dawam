@@ -15,6 +15,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const PATH = `/workspaces/${WORKSPACE_ID}`;
@@ -142,7 +143,7 @@ describe("the members panel", () => {
     fireEvent.change(within(form).getByLabelText("Email"), {
       target: { value: "alan@example.com" },
     });
-    fireEvent.change(within(form).getByLabelText("Role"), { target: { value: "viewer" } });
+    selectOption(within(form).getByLabelText("Role"), "Viewer");
     fireEvent.click(within(form).getByRole("button", { name: "Add member" }));
 
     expect(await screen.findByText("Alan Turing is now a viewer.")).toBeInTheDocument();
@@ -210,7 +211,7 @@ describe("the members panel", () => {
 
     await selectMemberAction("Grace Hopper", "Change role");
     const dialog = await screen.findByRole("dialog", { name: "Change role of Grace Hopper" });
-    fireEvent.change(within(dialog).getByLabelText("Role"), { target: { value: "editor" } });
+    selectOption(within(dialog).getByLabelText("Role"), "Editor");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -233,7 +234,7 @@ describe("the members panel", () => {
 
     await selectMemberAction("Ada Lovelace", "Change role");
     const dialog = await screen.findByRole("dialog", { name: "Change role of Ada Lovelace" });
-    fireEvent.change(within(dialog).getByLabelText("Role"), { target: { value: "viewer" } });
+    selectOption(within(dialog).getByLabelText("Role"), "Viewer");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
