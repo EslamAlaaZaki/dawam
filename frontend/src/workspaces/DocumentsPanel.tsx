@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal, Upload } from "lucide-react";
+import { Download, MoreHorizontal, Upload } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 
@@ -62,11 +62,11 @@ import {
   Hint,
   TableCard,
   labelClasses,
-  linkClasses,
   monoClasses,
 } from "./parts";
 import { Loading } from "../shell/Loading";
 import { ORIGIN, formatSize, typeLabel } from "./fileLabels";
+import { FileName, FileTypeTile } from "./FileName";
 import { SuggestedFilesTab } from "./SuggestedFilesTab";
 
 const TEXT_STATUS: Record<string, string> = {
@@ -312,7 +312,7 @@ function FileRow({
   const [confirming, setConfirming] = useState(false);
   return (
     <TableRow>
-      <TableCell className={monoClasses}>
+      <TableCell className="py-2.5">
         <a
           href={fileDownloadUrl(
             workspaceId,
@@ -320,11 +320,22 @@ function FileRow({
             isMarkdown(file) ? "pdf" : undefined,
           )}
           download={isMarkdown(file) ? pdfName(file.name) : file.name}
-          className={`${linkClasses} block truncate`}
+          aria-label={file.name}
+          className="group/file-link flex min-w-0 items-center gap-2.5 no-underline"
         >
-          {file.name}
+          <FileTypeTile mime={file.mime} />
+          <FileName name={file.name} />
+          <Download
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-subtle-foreground opacity-0 group-hover/row:opacity-100 group-focus/file-link:opacity-100"
+            strokeWidth={1.75}
+          />
         </a>
-        {replace.isError && <ErrorText>{replace.error.message}</ErrorText>}
+        {replace.isError && (
+          <div className="ps-10.5">
+            <ErrorText>{replace.error.message}</ErrorText>
+          </div>
+        )}
       </TableCell>
       {showSource && (
         <TableCell className="truncate text-muted-foreground">
