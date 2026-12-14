@@ -430,6 +430,7 @@ function LimitsDialog({
           <FieldSelect
             id="llm-budget-workspace"
             name="workspace"
+            className="h-8"
             required
             value={selected}
             onValueChange={(value) => {

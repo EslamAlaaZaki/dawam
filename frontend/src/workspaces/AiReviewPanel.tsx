@@ -209,7 +209,7 @@ export function AiReviewPanel({
           {items.length > 0 && (
             <FieldSelect
               aria-label="History"
-              className="w-auto"
+              className="h-8 w-auto"
               value={review?.id ?? ""}
               onValueChange={(value) => reset(value === latest?.id ? null : value)}
               options={items.map((r, i) => ({

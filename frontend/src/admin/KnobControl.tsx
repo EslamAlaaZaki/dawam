@@ -77,7 +77,7 @@ export function KnobControl({
         {...fieldProps}
         aria-label={id ? undefined : label}
         value={String(value)}
-        className={id ? "w-auto max-w-full" : undefined}
+        className={id ? "h-8 w-auto max-w-full" : undefined}
         onValueChange={onChange}
         options={knob.choices.map((choice) => ({ value: choice, label: choice }))}
       />

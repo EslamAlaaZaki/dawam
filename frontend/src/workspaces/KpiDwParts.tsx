@@ -107,7 +107,7 @@ export function SystemFilterSelect({
       aria-label="Documented under"
       value={value}
       onValueChange={onChange}
-      className="w-auto"
+      className="h-7 w-auto"
       options={[
         { value: "all", label: "All systems" },
         { value: "dw", label: "Data Warehouse" },

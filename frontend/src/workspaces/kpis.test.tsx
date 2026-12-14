@@ -754,7 +754,7 @@ describe("documenting a KPI", () => {
     const form = await openAddKpi();
     const openChoices = (label: RegExp) => {
       const picker = within(form).getByLabelText(label);
-      expect(picker).toHaveTextContent("Choose…");
+      expect(picker).toHaveTextContent("Not set");
       fireEvent.click(picker);
       return screen.getByRole("listbox");
     };
@@ -764,6 +764,7 @@ describe("documenting a KPI", () => {
       return options;
     };
     expect(names(openChoices(/^Aggregation/))).toEqual([
+      "Not set",
       "Sum",
       "Average",
       "Count",
@@ -779,7 +780,8 @@ describe("documenting a KPI", () => {
     expect(within(unitChoices).getAllByRole("group")).toHaveLength(4);
     expect(within(unitChoices).getByRole("group", { name: "Currency" })).toHaveTextContent("SAR");
     const units = names(unitChoices);
-    expect(units.slice(0, 5)).toEqual([
+    expect(units.slice(0, 6)).toEqual([
+      "Not set",
       "SAR",
       "USD",
       "EUR",
@@ -788,6 +790,7 @@ describe("documenting a KPI", () => {
     ]);
     expect(units.at(-1)).toBe("Other…");
     expect(names(openChoices(/^Refresh frequency/))).toEqual([
+      "Not set",
       "Real time",
       "Hourly",
       "Daily",

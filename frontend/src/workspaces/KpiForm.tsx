@@ -134,7 +134,11 @@ function PickField({
         value={choice}
         onValueChange={setChoice}
         placeholder="Choose…"
-        options={[...choices, { value: OTHER, label: "Other…" }]}
+        options={[
+          { value: "", label: "Not set" },
+          ...choices,
+          { value: OTHER, label: "Other…" },
+        ]}
       />
       {choice === OTHER && (
         <Input
