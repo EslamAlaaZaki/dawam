@@ -59,6 +59,7 @@ import { StagingMappingsPanel } from "./StagingMappingsPanel";
 import { LayerOverviewPanel } from "./LayerOverviewPanel";
 import { StagingOverviewPanel } from "./StagingOverviewPanel";
 import { SourceSummaryPanel } from "./SourceSummaryPanel";
+import { WorkspaceOverviewPanel } from "./WorkspaceOverviewPanel";
 import { ModelPanel } from "./ModelPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
 import { AuditPanel } from "./AuditPanel";
@@ -371,8 +372,14 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             <ErrorText>
               Could not load the Data Warehouse: {warehouse.error.message}
             </ErrorText>
+          ) : wanted.startsWith("systems/") && systems.isPending ? (
+            <Loading />
           ) : folder.id === "" ? (
-            null
+            <WorkspaceOverviewPanel
+              key={workspace.data.id}
+              workspace={workspace.data}
+              onOpen={(id, tab) => select(id, undefined, { tab })}
+            />
           ) : folder.id === "settings" ? (
             <WorkspaceSettingsPage
               key={workspace.data.id}
@@ -403,6 +410,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               workspace={workspace.data}
               systems={systemList}
               onOpen={(system) => select(`systems/${system.id}`)}
+              onOpenFolder={(id, tab) => select(id, undefined, { tab })}
               reload={() => systems.refetch()}
             />
           ) : kpiSystem || folder.id === "dw/kpis" ? (
@@ -456,11 +464,13 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               workspace={workspace.data}
               layer={overviewLayer}
               onOpen={(child) => select(`dw/${overviewLayer}/${child}`)}
+              onOpenAiReview={() => select("dw/ai-review")}
             />
           ) : folder.id === "dw/staging" ? (
             <StagingOverviewPanel
               workspace={workspace.data}
               onOpen={(child) => select(`dw/staging/${child}`)}
+              onOpenAiReview={() => select("dw/ai-review")}
             />
           ) : folder.id === "dw/staging/mappings" ? (
             <StagingMappingsPanel
@@ -522,7 +532,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               workspace={workspace.data}
               system={openSystem}
               reload={() => systems.refetch()}
-              onOpen={(child) => select(`systems/${openSystem.id}/${child}`)}
+              onOpen={(id, tab) => select(id, undefined, { tab })}
             />
           ) : connectionSystem ? (
             <ConnectionPanel

@@ -140,9 +140,9 @@ describe("Source Systems in the folder tree", () => {
   });
 });
 
-/** Opens the Add system popup from the Systems folder. */
+/** Opens the Add Source System popup from the Systems folder. */
 async function openAddSystem() {
-  fireEvent.click(await screen.findByRole("button", { name: "Add system" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Source System" }));
   return screen.findByRole("dialog", { name: "Add Source System" });
 }
 
@@ -153,13 +153,31 @@ async function openEditSystem() {
 }
 
 describe("the Systems folder", () => {
-  it("lists the systems for a viewer, who cannot add one", async () => {
-    renderApp(backend("viewer", [CBS]), `${PATH}?folder=systems`);
+  it("aggregates source summaries for a viewer, who cannot add a system", async () => {
+    const crm = { ...CBS, id: "44444444-4444-4444-8444-444444444444", name: "CRM", code: "crm" };
+    const requests = renderApp(backend("viewer", [CBS, crm], (request) => {
+      if (request.path === `${SYSTEMS}/${crm.id}/summary`) return json({ has_snapshot: false });
+      if (request.path === `${SYSTEMS}/${CBS.id}/summary`) {
+        return json({
+          has_snapshot: true, table_count: 40, documented_tables: 10, profiled_tables: 30,
+          profiled_pct: 75, relationships_to_review: 7, pii_to_review: 3,
+        });
+      }
+    }), `${PATH}?folder=systems`);
 
     const row = await screen.findByRole("row", { name: /Core Banking/ });
     expect(row).toHaveTextContent("cbs");
     expect(row).toHaveTextContent("Head of Retail");
-    expect(screen.queryByRole("button", { name: "Add system" })).not.toBeInTheDocument();
+    expect(await within(row).findByText("75%")).toBeInTheDocument();
+    expect(within(row).getAllByRole("cell").slice(-3).map((cell) => cell.textContent)).toEqual(["40", "75%", "10"]);
+    expect(within(row).getByRole("link", { name: "Core Banking" })).toHaveAttribute("href", `?folder=systems%2F${CBS.id}`);
+    expect(await screen.findByText("1 with a schema snapshot · 1 without")).toBeInTheDocument();
+    expect(screen.getByText("10 of 40 documented")).toBeInTheDocument();
+    expect(screen.getByText("30 of 40 tables")).toBeInTheDocument();
+    expect(screen.getByText("7 relationships · 3 PII")).toBeInTheDocument();
+    expect(screen.getByText(/No schema snapshot yet/)).toBeInTheDocument();
+    expect(requests.filter((request) => request.path.endsWith("/summary")).map((request) => request.method)).toEqual(["GET", "GET"]);
+    expect(screen.queryByRole("button", { name: "Add Source System" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and editors can add Source Systems.")).toBeInTheDocument();
   });
@@ -226,7 +244,6 @@ describe("a Source System's details", () => {
 
     expect(await screen.findByRole("heading", { name: /Core Banking/ })).toBeInTheDocument();
     expect(screen.getByText("DBA team")).toBeInTheDocument();
-    expect(screen.getByText("Only owners and editors can edit a Source System.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
   });
