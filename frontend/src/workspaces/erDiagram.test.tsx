@@ -515,9 +515,12 @@ describe("Relationship review", () => {
     expect(await screen.findByRole("tab", { name: /^Current/, selected: true })).toBeInTheDocument();
   });
 
-  it("opens on Suggested from the ER diagram's review link", async () => {
-    renderApp(review(EDITOR).handler, `${SCHEMA_FOLDER}&tab=relationships`);
-    expect(await screen.findByRole("tab", { name: /^Suggested/, selected: true })).toBeInTheDocument();
+  it.each([
+    { link: "ER diagram", tab: "relationships", view: /^Suggested/ },
+    { link: "Findings", tab: "relationships-current", view: /^Current/ },
+  ])("opens the expected view from the $link link", async ({ tab, view }) => {
+    renderApp(review(EDITOR).handler, `${SCHEMA_FOLDER}&tab=${tab}`);
+    expect(await screen.findByRole("tab", { name: view, selected: true })).toBeInTheDocument();
   });
 
   it("Find relationships starts the job and the list refills when it finishes", async () => {
