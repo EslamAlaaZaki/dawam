@@ -736,7 +736,7 @@ describe("a Workspace's page", () => {
     expect(screen.getByLabelText(`Your role: ${label}`)).toBeInTheDocument();
     const page = await openSettings();
     expect(
-      within(page).queryByRole("button", { name: "Archive Workspace" }),
+      screen.queryByRole("button", { name: "Archive Workspace" }),
     ).not.toBeInTheDocument();
     expect(within(page).getByText("The retail bank's warehouse")).toBeInTheDocument();
     expect(within(page).getByText("Retail banking")).toBeInTheDocument();
@@ -759,13 +759,17 @@ describe("a Workspace's page", () => {
       `/workspaces/${RETAIL.id}`,
     );
 
-    expect(await screen.findByRole("button", { name: "Assistant" })).toBeInTheDocument();
+    const assistant = await screen.findByRole("button", { name: "Assistant" });
+    expect(screen.queryByRole("button", { name: "Archive Workspace" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Workspace settings" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Members" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Deleted" })).not.toBeInTheDocument();
 
     const page = await openSettings();
+    expect(assistant.parentElement).toContainElement(
+      screen.getByRole("button", { name: "Archive Workspace" }),
+    );
     expect(currentLocation()).toBe(`/workspaces/${RETAIL.id}?folder=settings`);
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("treeitem", { selected: true })).not.toBeInTheDocument();

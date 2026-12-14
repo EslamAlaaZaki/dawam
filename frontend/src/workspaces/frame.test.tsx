@@ -90,10 +90,10 @@ describe("the Workspace frame", () => {
     fireEvent.click(trigger);
     const other = await screen.findByRole("link", { name: "Risk DW Viewer Archived" });
     expect(other).toHaveAttribute("href", `/workspaces/${OTHER_ID}`);
-    expect(screen.getByRole("link", { name: "Retail DW Editor" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    const current = screen.getByRole("link", { name: "Retail DW Editor" });
+    expect(current).toHaveAttribute("aria-current", "page");
+    fireEvent.click(current);
+    expect(screen.queryByRole("dialog", { name: "Workspaces" })).not.toBeInTheDocument();
   });
 
   it("selects a folder through the sidebar tree and the folder URL parameter", async () => {

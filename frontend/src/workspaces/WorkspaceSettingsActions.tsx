@@ -25,15 +25,8 @@ export function WorkspaceSettingsActions({ workspace }: { workspace: Workspace }
   const error = archive.error ?? unarchive.error;
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 id="workspace-settings-title" className="text-base font-semibold">Settings</h2>
-          <p className="mt-0.5 text-muted-foreground">
-            This Workspace&apos;s details, its members, the AI models it uses, what they
-            may see, and how its documents are searched.
-          </p>
-        </div>
+    <div className="flex max-w-xs flex-col items-end gap-2 self-start">
+      <div className="flex items-center gap-2">
         {allows(workspace, "workspace.leave") && <LeaveWorkspace workspaceId={workspace.id} />}
         {allows(workspace, "workspace.archive") && (
           <ActionButton label="Archive Workspace" icon={Archive} disabled={archive.isPending} onClick={() => archive.mutate()} />
