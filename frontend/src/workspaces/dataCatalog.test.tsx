@@ -361,7 +361,7 @@ describe("The Data catalog tab", () => {
     renderApp(backend({ ws: OWNER }), `${FOLDER}&tab=data-catalog`);
     await screen.findByRole("table", { name: "Data catalog suggestions" });
 
-    openTab(/^Accepted/);
+    openTab(/^Current/);
     expect(await screen.findByText("Old text")).toBeInTheDocument();
     expect(screen.queryByText("The customer number")).not.toBeInTheDocument();
 
@@ -369,7 +369,7 @@ describe("The Data catalog tab", () => {
     expect(await screen.findByText(/Won't be suggested again/)).toBeInTheDocument();
     expect(await screen.findByText("Rejected by Ada Lovelace")).toBeInTheDocument();
 
-    openTab(/^Pending/);
+    openTab(/^Suggested/);
     await screen.findByText("Posted entries");
     pickTables("core.ledger");
     expect(screen.getByRole("button", { name: "Tables shown: core.ledger" })).toBeInTheDocument();
@@ -404,7 +404,7 @@ describe("The Data catalog tab", () => {
     renderApp(backend({ ws: OWNER }, writes), `${FOLDER}&tab=data-catalog`);
     await screen.findByText("Posted entries");
 
-    const all = screen.getByRole("button", { name: "Accept all pending" });
+    const all = screen.getByRole("button", { name: "Accept all suggestions" });
     await waitFor(() => expect(all).toBeEnabled());
     fireEvent.click(all);
     await waitFor(() =>
@@ -420,7 +420,7 @@ describe("The Data catalog tab", () => {
     pickTables("core.ledger");
     const list = screen.getByRole("table", { name: "Data catalog suggestions" });
     expect(within(list).queryByText("customers")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Accept all pending" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept all suggestions" }));
     await waitFor(() =>
       expect(bodyOf(writes, "/catalog-suggestions/accept")).toEqual({ ids: ["s4"] }),
     );
@@ -452,7 +452,7 @@ describe("The Data catalog tab", () => {
     expect(screen.getByRole("button", { name: "Accept selected (4)" })).toBeEnabled();
 
     pickTables("All tables in core");
-    const all = screen.getByRole("button", { name: "Accept all pending" });
+    const all = screen.getByRole("button", { name: "Accept all suggestions" });
     await waitFor(() => expect(all).toBeEnabled());
     fireEvent.click(all);
     await waitFor(() =>
