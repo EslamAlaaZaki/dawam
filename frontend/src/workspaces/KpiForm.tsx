@@ -1,15 +1,16 @@
 "use client";
 
-import { ChevronDown, Database, Plus, Server, X } from "lucide-react";
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { Database, Plus, Server, X } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 
 import type { Kpi, KpiTarget } from "../api/kpis";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { cn } from "../lib/utils";
-import { NativeSelect, labelClasses, monoClasses } from "./parts";
+import { labelClasses, monoClasses } from "./parts";
 
 const AGGREGATIONS = [
   "Sum",
@@ -77,21 +78,6 @@ export function DocumentedUnder({ name }: { name: string }) {
   );
 }
 
-/** A native select with a chevron, as the prototype draws it. */
-export function KpiSelect({ className, children, ...props }: ComponentProps<"select">) {
-  return (
-    <span className="relative block">
-      <NativeSelect className={cn("h-9 appearance-none pe-8", className)} {...props}>
-        {children}
-      </NativeSelect>
-      <ChevronDown
-        className="pointer-events-none absolute end-2.5 top-2.5 size-4 text-subtle-foreground"
-        aria-hidden
-      />
-    </span>
-  );
-}
-
 /** The label above a control, with "(optional)" on the optional ones. */
 function FieldLabel({
   htmlFor,
@@ -134,34 +120,22 @@ function PickField({
   const known = groups ? groups.flatMap(([, list]) => list) : (options ?? []);
   const [choice, setChoice] = useState(value === "" ? "" : known.includes(value) ? value : OTHER);
   const lower = label.toLowerCase();
+  const option = (item: string) => ({ value: item, label: item });
+  const choices = groups
+    ? groups.map(([label, list]) => ({ label, options: list.map(option) }))
+    : known.map(option);
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <KpiSelect
+      <FieldSelect
         id={id}
         name={`${name}_choice`}
         value={choice}
-        onChange={(event) => setChoice(event.target.value)}
-      >
-        <option value="">Choose…</option>
-        {groups
-          ? groups.map(([group, list]) => (
-              <optgroup key={group} label={group}>
-                {list.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </optgroup>
-            ))
-          : options?.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-        <option value={OTHER}>Other…</option>
-      </KpiSelect>
+        onValueChange={setChoice}
+        placeholder="Choose…"
+        options={[...choices, { value: OTHER, label: "Other…" }]}
+      />
       {choice === OTHER && (
         <Input
           name={`${name}_other`}

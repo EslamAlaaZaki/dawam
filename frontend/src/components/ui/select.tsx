@@ -30,14 +30,17 @@ function SelectTrigger({
       data-slot="select-trigger"
       className={cn(
         fieldClasses,
-        "flex h-9 items-center justify-between gap-2 text-left whitespace-nowrap data-[placeholder]:text-subtle-foreground [&>span]:truncate",
+        "group/select flex h-9 min-w-0 items-center justify-between gap-2 text-left text-sm font-normal whitespace-nowrap data-[placeholder]:text-subtle-foreground data-[state=open]:border-primary data-[state=open]:outline-2 data-[state=open]:outline-offset-0 data-[state=open]:outline-primary [&>span]:truncate",
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground transition-transform duration-120 group-data-[state=open]/select:rotate-180 motion-reduce:transition-none"
+          aria-hidden
+        />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -47,6 +50,7 @@ function SelectContent({
   className,
   children,
   position = "popper",
+  sideOffset = 4,
   ...props
 }: ComponentProps<typeof SelectPrimitive.Content>) {
   return (
@@ -54,10 +58,11 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         position={position}
+        sideOffset={sideOffset}
         className={cn(
           surfaceClasses,
-          "relative z-30 max-h-(--radix-select-content-available-height) min-w-32 overflow-hidden rounded-lg",
-          position === "popper" && "w-full min-w-(--radix-select-trigger-width) translate-y-1",
+          "relative z-30 max-h-(--radix-select-content-available-height) overflow-hidden rounded-lg text-sm",
+          position === "popper" && "w-(--radix-select-trigger-width)",
           className,
         )}
         {...props}
@@ -79,12 +84,12 @@ function SelectItem({ className, children, ...props }: ComponentProps<typeof Sel
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center rounded-md py-1.5 pr-8 pl-2 outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-60 data-[highlighted]:bg-muted",
+        "relative flex w-full cursor-default items-center rounded-md py-1.5 ps-2 pe-8 outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-60 data-[highlighted]:bg-muted",
         className,
       )}
       {...props}
     >
-      <span className="absolute right-2 flex size-4 items-center justify-center">
+      <span className="absolute end-2 flex size-4 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-4 text-primary" aria-hidden />
         </SelectPrimitive.ItemIndicator>

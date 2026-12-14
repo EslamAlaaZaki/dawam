@@ -13,6 +13,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 import { ModelTableDetails } from "./ModelTableDetails";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -274,9 +275,9 @@ describe("the index form", () => {
     fireEvent.click(within(await indexes()).getByRole("button", { name: "Add index" }));
     const form = await screen.findByRole("form", { name: "Add an index" });
     const pick = within(form).getByRole("combobox", { name: "Column to add" });
-    fireEvent.change(pick, { target: { value: DAY.id } });
+    selectOption(pick, DAY.name);
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
-    fireEvent.change(pick, { target: { value: BRANCH.id } });
+    selectOption(pick, BRANCH.name);
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
     expect(form).toHaveTextContent("ix_fact_sales_date_key_branch_key");
     fireEvent.click(within(form).getByRole("button", { name: "Move branch_key up" }));
@@ -306,9 +307,7 @@ describe("the index form", () => {
 
     fireEvent.click(within(await indexes()).getByRole("button", { name: "Add index" }));
     const form = await screen.findByRole("form", { name: "Add an index" });
-    fireEvent.change(within(form).getByRole("combobox", { name: "Column to add" }), {
-      target: { value: CUSTOMER.id },
-    });
+    selectOption(within(form).getByRole("combobox", { name: "Column to add" }), CUSTOMER.name);
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
     fireEvent.click(within(form).getByRole("button", { name: "Add index" }));
 

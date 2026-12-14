@@ -17,7 +17,7 @@ import { allows, type Workspace } from "../api/workspaces";
 import { PageHeader } from "../components/PageHeader";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { fieldClasses } from "../components/ui/input";
+import { FieldSelect } from "../components/ui/field-select";
 import { Label } from "../components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Textarea } from "../components/ui/textarea";
@@ -207,21 +207,16 @@ export function AiReviewPanel({
       actions={
         <>
           {items.length > 0 && (
-            <select
+            <FieldSelect
               aria-label="History"
-              className={cn(fieldClasses, "h-8 w-auto text-sm")}
+              className="w-auto"
               value={review?.id ?? ""}
-              onChange={(event) =>
-                reset(event.target.value === latest?.id ? null : event.target.value)
-              }
-            >
-              {items.map((r, i) => (
-                <option key={r.id} value={r.id}>
-                  {i === 0 ? "Latest · " : ""}
-                  {dateTime(r.created_at)}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => reset(value === latest?.id ? null : value)}
+              options={items.map((r, i) => ({
+                value: r.id,
+                label: `${i === 0 ? "Latest · " : ""}${dateTime(r.created_at)}`,
+              }))}
+            />
           )}
           {canEdit && runButton()}
         </>

@@ -26,6 +26,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const PATH = `/workspaces/${WORKSPACE_ID}`;
@@ -309,11 +310,11 @@ describe("the KPIs folders", () => {
     ).not.toBeInTheDocument();
     expect(lists[0]!.query.rule_suggestions).toBeUndefined();
     const filter = screen.getByRole("combobox", { name: "Documented under" });
-    fireEvent.change(filter, { target: { value: "dw" } });
+    selectOption(filter, "Data Warehouse");
     expect(
       screen.queryByRole("row", { name: /Net interest margin/ }),
     ).not.toBeInTheDocument();
-    fireEvent.change(filter, { target: { value: CBS.id } });
+    selectOption(filter, CBS.name);
     expect(
       screen.getByRole("row", { name: /Net interest margin/ }),
     ).toBeInTheDocument();
@@ -335,12 +336,7 @@ describe("the KPIs folders", () => {
     );
 
     await screen.findByRole("row", { name: /Net interest margin/ });
-    fireEvent.change(
-      screen.getByRole("combobox", { name: "Documented under" }),
-      {
-        target: { value: "dw" },
-      },
-    );
+    selectOption(screen.getByRole("combobox", { name: "Documented under" }), "Data Warehouse");
     fireEvent.click(screen.getByRole("button", { name: "AI" }));
     expect(
       screen.getByRole("row", { name: /Cross-sell ratio/ }),
@@ -637,9 +633,7 @@ describe("documenting a KPI", () => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Net interest margin" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Unit/), {
-      target: { value: "%" },
-    });
+    selectOption(within(form).getByLabelText(/^Unit/), "%");
     fireEvent.change(within(form).getByLabelText("Target label"), {
       target: { value: "FY2027" },
     });
@@ -758,12 +752,18 @@ describe("documenting a KPI", () => {
     renderApp(backend("editor", { system: [], dw: [] }), SYSTEM_FOLDER);
 
     const form = await openAddKpi();
-    const names = (label: RegExp) =>
-      within(within(form).getByLabelText(label))
-        .getAllByRole("option")
-        .map((o) => o.textContent);
-    expect(names(/^Aggregation/)).toEqual([
-      "Choose…",
+    const openChoices = (label: RegExp) => {
+      const picker = within(form).getByLabelText(label);
+      expect(picker).toHaveTextContent("Choose…");
+      fireEvent.click(picker);
+      return screen.getByRole("listbox");
+    };
+    const names = (list: HTMLElement) => {
+      const options = within(list).getAllByRole("option").map((option) => option.textContent);
+      fireEvent.keyDown(list, { key: "Escape" });
+      return options;
+    };
+    expect(names(openChoices(/^Aggregation/))).toEqual([
       "Sum",
       "Average",
       "Count",
@@ -775,17 +775,19 @@ describe("documenting a KPI", () => {
       "Growth (period over period)",
       "Other…",
     ]);
-    expect(names(/^Unit/).slice(0, 6)).toEqual([
-      "Choose…",
+    const unitChoices = openChoices(/^Unit/);
+    expect(within(unitChoices).getAllByRole("group")).toHaveLength(4);
+    expect(within(unitChoices).getByRole("group", { name: "Currency" })).toHaveTextContent("SAR");
+    const units = names(unitChoices);
+    expect(units.slice(0, 5)).toEqual([
       "SAR",
       "USD",
       "EUR",
       "EGP",
       "%",
     ]);
-    expect(names(/^Unit/).at(-1)).toBe("Other…");
-    expect(names(/^Refresh frequency/)).toEqual([
-      "Choose…",
+    expect(units.at(-1)).toBe("Other…");
+    expect(names(openChoices(/^Refresh frequency/))).toEqual([
       "Real time",
       "Hourly",
       "Daily",
@@ -813,9 +815,7 @@ describe("documenting a KPI", () => {
     expect(
       within(form).queryByLabelText("Other aggregation"),
     ).not.toBeInTheDocument();
-    fireEvent.change(within(form).getByLabelText(/^Aggregation/), {
-      target: { value: "__other" },
-    });
+    selectOption(within(form).getByLabelText(/^Aggregation/), "Other…");
     fireEvent.click(within(form).getByRole("button", { name: "Add KPI" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(
       "Type the aggregation, or choose one from the list.",
@@ -890,11 +890,11 @@ describe("editing a KPI", () => {
 
     const form = await openEditKpi();
     // NIM stores "ratio" and "monthly", which are not the list's exact spellings.
-    expect(within(form).getByLabelText(/^Aggregation/)).toHaveValue("__other");
+    expect(within(form).getByLabelText(/^Aggregation/)).toHaveTextContent("Other…");
     expect(within(form).getByLabelText("Other aggregation")).toHaveValue(
       "ratio",
     );
-    expect(within(form).getByLabelText(/^Unit/)).toHaveValue("%");
+    expect(within(form).getByLabelText(/^Unit/)).toHaveTextContent("%");
     expect(within(form).getByLabelText("Other refresh frequency")).toHaveValue(
       "monthly",
     );

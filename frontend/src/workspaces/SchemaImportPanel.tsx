@@ -24,13 +24,13 @@ import {
 import type { SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { toast } from "../components/ui/sonner";
 import { cn } from "../lib/utils";
 import {
   Callout,
   ErrorText,
   Hint,
-  NativeSelect,
   checkClasses,
   checkLabelClasses,
   labelClasses,
@@ -122,21 +122,15 @@ export function SchemaImportPanel({
     <section aria-label="Import from template" className="flex flex-col gap-4">
       <ol className="flex flex-col">
         <Step number={1} title="Run the helper queries">
-          <label className={cn(labelClasses, "max-w-60")}>
-            Database engine
-            <NativeSelect
+          <div className={cn(labelClasses, "max-w-60")}>
+            <label htmlFor="schema-import-engine">Database engine</label>
+            <FieldSelect
+              id="schema-import-engine"
               value={engine}
-              onChange={(event) =>
-                setChosen(event.target.value as HelperEngine)
-              }
-            >
-              {HELPER_ENGINES.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+              onValueChange={(value) => setChosen(value as HelperEngine)}
+              options={HELPER_ENGINES.map(({ id, label }) => ({ value: id, label }))}
+            />
+          </div>
           <div>
             <Button asChild>
               <a

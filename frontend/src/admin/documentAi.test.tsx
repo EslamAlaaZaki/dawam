@@ -10,6 +10,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -97,7 +98,7 @@ describe("the Document AI settings page", () => {
     expect(
       await screen.findByRole("heading", { name: "Document AI" }),
     ).toBeInTheDocument();
-    expect(await screen.findByLabelText("Chunking strategy")).toHaveValue(
+    expect(await screen.findByLabelText("Chunking strategy")).toHaveTextContent(
       "headings",
     );
 
@@ -175,9 +176,7 @@ describe("the Document AI settings page", () => {
       }),
       "/admin/llm/document-ai",
     );
-    fireEvent.change(await screen.findByLabelText("Chunking strategy"), {
-      target: { value: "recursive" },
-    });
+    selectOption(await screen.findByLabelText("Chunking strategy"), "recursive");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText(/Re-index every Workspace's documents/);
     return { requests, REINDEX };

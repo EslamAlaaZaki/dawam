@@ -30,6 +30,7 @@ import type { SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { Input } from "../components/ui/input";
 import {
   Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
@@ -42,7 +43,6 @@ import {
   Callout,
   ErrorText,
   Hint,
-  NativeSelect,
   labelClasses,
   monoClasses,
 } from "./parts";
@@ -424,20 +424,16 @@ function ConnectionForm({
           className="m-0 min-w-0 border-0 p-0"
         >
           <FormGroup title="Server">
-            <label className={cn(labelClasses, "max-w-60")}>
-              Engine
-              <NativeSelect
+            <div className={cn(labelClasses, "max-w-60")}>
+              <label htmlFor="connection-engine">Engine</label>
+              <FieldSelect
+                id="connection-engine"
                 name="engine"
                 value={engine}
-                onChange={(event) => chooseEngine(event.target.value as Engine)}
-              >
-                {(Object.keys(ENGINES) as Engine[]).map((key) => (
-                  <option key={key} value={key}>
-                    {ENGINES[key].label}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
+                onValueChange={(value) => chooseEngine(value as Engine)}
+                options={Object.entries(ENGINES).map(([value, { label }]) => ({ value, label }))}
+              />
+            </div>
             <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-3">
               <label className={labelClasses}>
                 Host

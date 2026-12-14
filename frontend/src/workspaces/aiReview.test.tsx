@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { json, renderApp, setCsrfCookie, type ApiRequest } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
@@ -194,10 +195,12 @@ describe("the AI review page: the latest review", () => {
     expect(await heading()).toHaveTextContent(/^AI review\s*✦$/);
     expect(runButton()).toBeEnabled();
     const history = screen.getByRole("combobox", { name: "History" });
-    expect(within(history).getAllByRole("option").map((o) => o.textContent)).toEqual([
+    fireEvent.click(history);
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([
       `Latest · ${at(LATEST.created_at)}`,
       at(EARLIER.created_at),
     ]);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     expect(
       screen.getByText(/^Reviewed/),
     ).toHaveTextContent(
@@ -288,9 +291,7 @@ describe("the AI review page: the latest review", () => {
     renderApp(backend({ items: [LATEST, EARLIER] }), PAGE);
     await heading();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "History" }), {
-      target: { value: EARLIER.id },
-    });
+    selectOption(screen.getByRole("combobox", { name: "History" }), at(EARLIER.created_at));
 
     expect(
       screen.getByText(/You're looking at an earlier review/),
@@ -499,9 +500,7 @@ describe("the AI review page: dismissing findings", () => {
     renderApp(backend({ items: [LATEST, { ...GRAIN_DISMISSED, id: "r3" }] }), PAGE);
     await heading();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "History" }), {
-      target: { value: "r3" },
-    });
+    selectOption(screen.getByRole("combobox", { name: "History" }), at(GRAIN_DISMISSED.created_at));
 
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
     fireEvent.mouseDown(tab("Dismissed"));

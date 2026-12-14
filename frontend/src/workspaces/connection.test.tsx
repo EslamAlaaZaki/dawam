@@ -13,6 +13,7 @@ import {
   type ApiRequest,
 } from "../test/renderApp";
 import { currentLocation } from "../test/navigation";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const SYSTEM_ID = "33333333-3333-4333-8333-333333333333";
@@ -173,7 +174,7 @@ describe("a Source System's Connection", () => {
     );
 
     const form = await screen.findByRole("form", { name: "Connection" });
-    fireEvent.change(within(form).getByLabelText("Engine"), { target: { value: "sqlserver" } });
+    selectOption(within(form).getByLabelText("Engine"), "SQL Server");
     expect(within(form).getByLabelText("Port")).toHaveValue(1433);
     expect(within(form).getByRole("button", { name: "Remove dbo" })).toBeVisible();
     fireEvent.change(within(form).getByLabelText("Host"), { target: { value: "db.internal" } });
@@ -200,7 +201,7 @@ describe("a Source System's Connection", () => {
     );
 
     const form = await screen.findByRole("form", { name: "Connection" });
-    fireEvent.change(within(form).getByLabelText("Engine"), { target: { value: "mysql" } });
+    selectOption(within(form).getByLabelText("Engine"), "MySQL / MariaDB");
     expect(within(form).getByLabelText("Port")).toHaveValue(3306);
     fireEvent.change(within(form).getByLabelText("Host"), { target: { value: "db.internal" } });
     fireEvent.change(within(form).getByLabelText("Database"), { target: { value: "core" } });

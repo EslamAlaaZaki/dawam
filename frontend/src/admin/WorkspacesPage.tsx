@@ -25,7 +25,8 @@ import { toast } from "../components/ui/sonner";
 import { PageHeader } from "../components/PageHeader";
 import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/utils";
-import { NativeSelect, labelClasses } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { labelClasses } from "./parts";
 
 const WORKSPACE_COLUMNS: EntityColumn<AdminWorkspace>[] = [
   {
@@ -348,19 +349,15 @@ function ReassignDialog({
       pending={reassign.isPending}
       error={reassign.error}
     >
-      <label className={labelClasses}>
-        New owner
-        <NativeSelect name="user" defaultValue="">
-          <option value="" disabled>
-            Choose a user
-          </option>
-          {candidates.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.display_name} ({user.email})
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+      <div className={labelClasses}>
+        <label htmlFor="workspace-new-owner">New owner</label>
+        <FieldSelect
+          id="workspace-new-owner"
+          name="user"
+          placeholder="Choose a user"
+          options={candidates.map((user) => ({ value: user.id, label: `${user.display_name} (${user.email})` }))}
+        />
+      </div>
     </EntityFormDialog>
   );
 }

@@ -1,4 +1,4 @@
-import type { ComponentProps, FormEventHandler, ReactNode } from "react";
+import type { FormEventHandler, ReactNode } from "react";
 
 export { EmptyState } from "../components/EmptyState";
 import { useReturnFocus } from "../components/entity/useReturnFocus";
@@ -12,8 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { fieldClasses } from "../components/ui/input";
-import { cn } from "../lib/utils";
 
 /** The page title with its one-line description and the page's main actions. */
 export function PageHead({
@@ -35,16 +33,6 @@ export function PageHead({
       </div>
       {actions && <div className="ms-auto flex flex-wrap gap-2">{actions}</div>}
     </div>
-  );
-}
-
-/** A native select in the text-field look (the pages' forms and tests drive it as a plain select). */
-export function NativeSelect({
-  className,
-  ...props
-}: ComponentProps<"select">) {
-  return (
-    <select className={cn(fieldClasses, "h-[34px]", className)} {...props} />
   );
 }
 

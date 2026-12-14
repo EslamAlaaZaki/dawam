@@ -16,9 +16,9 @@ import {
 } from "../api/catalogSuggestions";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
-import { NativeSelect } from "./parts";
 
 /** The dashed mark of a pending AI suggestion: neutral, never the Assistant's gradient or star mark. */
 export function SuggestedTag() {
@@ -67,21 +67,20 @@ export function CatalogInput({
     },
   };
   return field === "classification" ? (
-    <NativeSelect
+    <FieldSelect
       aria-label={label}
       className="w-auto min-w-36"
       autoFocus
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-      {...keys}
-    >
-      {allowEmpty && <option value="">Not classified</option>}
-      {CLASSIFICATIONS.map((c) => (
-        <option key={c} value={c}>
-          {c}
-        </option>
-      ))}
-    </NativeSelect>
+      onValueChange={onChange}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onEscape();
+      }}
+      options={[
+        ...(allowEmpty ? [{ value: "", label: "Not classified" }] : []),
+        ...CLASSIFICATIONS.map((value) => ({ value, label: value })),
+      ]}
+    />
   ) : (
     <Input
       aria-label={label}

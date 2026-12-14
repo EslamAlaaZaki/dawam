@@ -22,7 +22,8 @@ import { toast } from "../components/ui/sonner";
 import { Switch } from "../components/ui/switch";
 import { relativeTime } from "../lib/relativeTime";
 import { Loading } from "../shell/Loading";
-import { AdminFormDialog, ErrorText, h3Classes, labelClasses, NativeSelect } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { AdminFormDialog, ErrorText, h3Classes, labelClasses } from "./parts";
 import { SettingsCard, SettingsPageHeading } from "./SettingsSection";
 
 const LABELS: Record<WebProviderKind, string> = {
@@ -120,26 +121,37 @@ function WebSwitchForm({ saved }: { saved: WebSettings }) {
               <label htmlFor="web-normal-provider" className="font-medium">Search for Workspaces</label>
               <p id="web-normal-description" className="mt-0.5 text-sm text-muted-foreground">Used by every Workspace that is not internal-only.</p>
             </div>
-            <NativeSelect id="web-normal-provider" aria-describedby="web-normal-description" name="normal_provider" className="h-8 w-65" defaultValue={saved.normal_provider ?? ""}>
-              <option value="">None: no web search</option>
-              {saved.providers.map((provider) => (
-                <option key={provider.kind} value={provider.kind}>
-                  {provider.label} ({provider.internal ? "internal" : "external"})
-                </option>
-              ))}
-            </NativeSelect>
+            <FieldSelect
+              id="web-normal-provider"
+              aria-describedby="web-normal-description"
+              name="normal_provider"
+              className="h-8 w-65"
+              defaultValue={saved.normal_provider ?? ""}
+              options={[
+                { value: "", label: "None: no web search" },
+                ...saved.providers.map((provider) => ({
+                  value: provider.kind,
+                  label: `${provider.label} (${provider.internal ? "internal" : "external"})`,
+                })),
+              ]}
+            />
           </div>
           <div className="flex items-center gap-6 px-5 py-4">
             <div className="flex-1">
               <label htmlFor="web-internal-provider" className="font-medium">Search for internal-only Workspaces</label>
               <p id="web-internal-description" className="mt-0.5 text-sm text-muted-foreground">Only internal providers can be picked.</p>
             </div>
-            <NativeSelect id="web-internal-provider" aria-describedby="web-internal-description" name="internal_provider" className="h-8 w-65" defaultValue={saved.internal_provider ?? ""}>
-              <option value="">None: no web access</option>
-              {internal.map((provider) => (
-                <option key={provider.kind} value={provider.kind}>{provider.label} (internal)</option>
-              ))}
-            </NativeSelect>
+            <FieldSelect
+              id="web-internal-provider"
+              aria-describedby="web-internal-description"
+              name="internal_provider"
+              className="h-8 w-65"
+              defaultValue={saved.internal_provider ?? ""}
+              options={[
+                { value: "", label: "None: no web access" },
+                ...internal.map((provider) => ({ value: provider.kind, label: `${provider.label} (internal)` })),
+              ]}
+            />
           </div>
         </div>
         {save.isError && <div className="px-5 pb-4"><ErrorText>{save.error.message}</ErrorText></div>}

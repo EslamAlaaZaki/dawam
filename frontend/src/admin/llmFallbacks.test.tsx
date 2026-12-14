@@ -9,6 +9,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -113,10 +114,10 @@ describe("fallback models", () => {
       await within(section).findByLabelText("Fallback 1: backup-a"),
     ).toBeInTheDocument();
     const picker = within(section).getByLabelText("Add agent fallback model");
-    const options = within(picker)
-      .getAllByRole("option")
-      .map((o) => o.textContent);
-    expect(options).toEqual(["Choose a tested model", "primary", "backup-b"]);
+    expect(picker).toHaveTextContent("Choose a tested model");
+    fireEvent.click(picker);
+    const options = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["primary", "backup-b"]);
   });
 
   it("adds, reorders and removes models by saving the whole list", async () => {
@@ -128,12 +129,7 @@ describe("fallback models", () => {
     });
     await within(section).findByLabelText("Fallback 1: backup-a");
 
-    fireEvent.change(
-      within(section).getByLabelText("Add agent fallback model"),
-      {
-        target: { value: "m3" },
-      },
-    );
+    selectOption(within(section).getByLabelText("Add agent fallback model"), "backup-b");
     fireEvent.click(
       within(section).getByRole("button", { name: "Add fallback" }),
     );

@@ -10,6 +10,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -176,16 +177,16 @@ describe("web access admin page", () => {
     const internalOnly = within(form).getByLabelText(
       "Search for internal-only Workspaces",
     );
-    // Internal-only Workspaces are offered internal providers only.
-    expect(
-      within(internalOnly).queryByRole("option", { name: /LangSearch/ }),
-    ).toBeNull();
     fireEvent.click(within(form).getByRole("switch"));
-    fireEvent.change(
-      within(form).getByLabelText("Search for Workspaces"),
-      { target: { value: "langsearch" } },
-    );
-    fireEvent.change(internalOnly, { target: { value: "searxng" } });
+    // Internal-only Workspaces are offered internal providers only.
+    fireEvent.click(internalOnly);
+    expect(screen.queryByRole("option", { name: /LangSearch/ })).toBeNull();
+    selectOption(internalOnly, "SearXNG (internal)");
+    const normal = within(form).getByLabelText("Search for Workspaces");
+    selectOption(normal, "LangSearch (external)");
+    selectOption(normal, "None: no web search");
+    expect(new FormData(form as HTMLFormElement).get("normal_provider")).toBe("");
+    selectOption(normal, "LangSearch (external)");
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

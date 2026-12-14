@@ -52,7 +52,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs"
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { LlmFallbacks } from "./LlmFallbacks";
-import { EmptyState, ErrorText, NativeSelect, TableCard, WarningNote, labelClasses } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { EmptyState, ErrorText, TableCard, WarningNote, labelClasses } from "./parts";
 import {
   ROLE_COLUMNS,
   ROLE_LABELS,
@@ -280,21 +281,21 @@ function ProviderFields({ provider }: { provider?: LlmProvider }) {
         Name
         <Input name="name" defaultValue={provider?.name ?? ""} required />
       </label>
-      <label className={labelClasses}>
-        Type
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor="llm-provider-type">Type</label>
+        <FieldSelect
+          id="llm-provider-type"
           name="adapter"
           defaultValue={provider?.adapter ?? "openai_compatible"}
-        >
-          <option value="openai_compatible">
-            OpenAI-compatible (vLLM, Ollama, OpenAI, ...)
-          </option>
-          <option value="anthropic">Anthropic (Claude)</option>
-          <option value="azure_openai">Azure OpenAI</option>
-          <option value="gemini">Google Gemini (API or Vertex AI)</option>
-          <option value="bedrock">AWS Bedrock</option>
-        </NativeSelect>
-      </label>
+          options={[
+            { value: "openai_compatible", label: "OpenAI-compatible (vLLM, Ollama, OpenAI, ...)" },
+            { value: "anthropic", label: "Anthropic (Claude)" },
+            { value: "azure_openai", label: "Azure OpenAI" },
+            { value: "gemini", label: "Google Gemini (API or Vertex AI)" },
+            { value: "bedrock", label: "AWS Bedrock" },
+          ]}
+        />
+      </div>
       <label className={labelClasses}>
         Base URL (with its version prefix, e.g. http://vllm:8000/v1 or
         https://api.anthropic.com/v1)
@@ -316,16 +317,18 @@ function ProviderFields({ provider }: { provider?: LlmProvider }) {
           }
         />
       </label>
-      <label className={labelClasses}>
-        Where it runs
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor="llm-provider-location">Where it runs</label>
+        <FieldSelect
+          id="llm-provider-location"
           name="internal"
           defaultValue={provider?.internal === false ? "false" : "true"}
-        >
-          <option value="true">Internal: inside your own infrastructure</option>
-          <option value="false">External: a third-party service</option>
-        </NativeSelect>
-      </label>
+          options={[
+            { value: "true", label: "Internal: inside your own infrastructure" },
+            { value: "false", label: "External: a third-party service" },
+          ]}
+        />
+      </div>
       <label className={labelClasses}>
         Timeout (seconds)
         <Input
@@ -769,22 +772,18 @@ function AddModelDialog({
       pending={add.isPending}
       error={add.error}
     >
-      <label className={labelClasses}>
-        Provider
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor="llm-model-provider">Provider</label>
+        <FieldSelect
+          id="llm-model-provider"
           value={chosen}
-          onChange={(event) => {
-            setProviderId(event.target.value);
+          onValueChange={(value) => {
+            setProviderId(value);
             setName("");
           }}
-        >
-          {providers.map((provider) => (
-            <option key={provider.id} value={provider.id}>
-              {provider.name}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+          options={providers.map((provider) => ({ value: provider.id, label: provider.name }))}
+        />
+      </div>
       <ModelNamePicker
         key={chosen}
         providerId={chosen}

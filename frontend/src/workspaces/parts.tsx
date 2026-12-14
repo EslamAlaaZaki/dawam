@@ -12,7 +12,6 @@ export {
   formCardClasses,
   h3Classes,
   ErrorText,
-  NativeSelect,
   PageHead,
   TableCard,
   labelClasses,

@@ -8,6 +8,7 @@ import type { SourceSystem } from "../api/systems";
 import type { Workspace } from "../api/workspaces";
 import { Dialog } from "../components/ui/dialog";
 import { json, renderApp, setCsrfCookie, type ApiRequest } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 import { ErTableDetails } from "./ErTableDetails";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -596,7 +597,7 @@ describe("Editing by hand", () => {
     const page = await openSaved(OWNER, writes);
 
     fireEvent.click(within(page).getByRole("button", { name: "Edit core.customers classification" }));
-    fireEvent.change(within(page).getByLabelText("Classification"), { target: { value: "master" } });
+    selectOption(within(page).getByLabelText("Classification"), "master");
     fireEvent.click(within(page).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(bodyOf(writes, "/tables/t1")).toEqual({ version: 2, classification: "master" }),
