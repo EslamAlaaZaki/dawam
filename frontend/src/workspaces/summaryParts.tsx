@@ -66,9 +66,11 @@ export function SummaryLink({
   );
 }
 
-export function SummaryGrid({ children, columns = 4 }: { children: ReactNode; columns?: 3 | 4 }) {
+const SUMMARY_COLUMNS = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4", 5: "lg:grid-cols-5" };
+
+export function SummaryGrid({ children, columns = 4 }: { children: ReactNode; columns?: 3 | 4 | 5 }) {
   return (
-    <div className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2", columns === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4")}>
+    <div className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2", SUMMARY_COLUMNS[columns])}>
       {children}
     </div>
   );

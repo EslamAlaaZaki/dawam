@@ -1,6 +1,6 @@
 "use client";
 
-import { Lock, MoreHorizontal, Pencil, Plug, Plus, ShieldAlert, Table2, Trash2, Waves } from "lucide-react";
+import { Link2, Lock, MoreHorizontal, Pencil, Plug, Plus, ShieldAlert, Table2, Trash2, Waves } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -32,7 +32,7 @@ import {
 } from "./parts";
 
 import {
-  PII, PROFILING, ReviewCount, SOURCE_SCHEMA, SourceSummaries, sourceAttention,
+  PII, PROFILING, RELATIONSHIPS, ReviewCount, SOURCE_SCHEMA, SourceSummaries, sourceAttention,
   sourceDestination, toReview,
 } from "./sourceSummaryParts";
 import {
@@ -195,12 +195,17 @@ export function SystemsPanel({
           const documented = known.reduce((sum, row) => sum + (row.summary?.documented_tables ?? 0), 0);
           const profiled = known.reduce((sum, row) => sum + (row.summary?.profiled_tables ?? 0), 0);
           const relationships = known.reduce((sum, row) => sum + (row.summary?.relationships_to_review ?? 0), 0);
+          const relationshipsFound = known.reduce((sum, row) => sum + (row.summary?.relationships_found ?? 0), 0);
+          const relationshipsReviewed = known.reduce((sum, row) => sum + (row.summary?.relationships_accepted ?? 0), 0);
           const pii = known.reduce((sum, row) => sum + (row.summary?.pii_to_review ?? 0), 0);
+          const piiFound = known.reduce((sum, row) => sum + (row.summary?.pii_found ?? 0), 0);
+          const piiReviewed = known.reduce((sum, row) => sum + (row.summary?.pii_accepted ?? 0), 0);
           const percentage = (count: number) => total === 0 ? 0 : Math.round((100 * count) / total);
           const systemsLink = { folder: "systems", label: "Systems", onOpen: () => onOpenFolder("systems") };
-          // These folders exist per system. Prefer a system with numbers, or with PII to review.
-          const firstSystem = known[0]?.system ?? systems[0];
-          const piiSystem = known.find(({ summary }) => (summary?.pii_to_review ?? 0) > 0)?.system ?? firstSystem;
+          const firstSnapshotSystem = known[0]?.system;
+          const firstSystem = firstSnapshotSystem ?? systems[0];
+          const relationshipSystem = known.find(({ summary }) => (summary?.relationships_to_review ?? 0) > 0)?.system ?? firstSnapshotSystem;
+          const piiSystem = known.find(({ summary }) => (summary?.pii_to_review ?? 0) > 0)?.system ?? firstSnapshotSystem;
           const columns: EntityColumn<(typeof rows)[number]>[] = [
             {
               header: "Name",
@@ -231,7 +236,7 @@ export function SystemsPanel({
           ];
           return (
             <>
-              <SummaryGrid>
+              <SummaryGrid columns={5}>
                 <NumberCard title="Source Systems" icon={Plug} to={systemsLink}>
                   <Big value={systems.length} unit="Source Systems" />
                   {complete && <span className={summaryNoteClasses}>{countText(known.length)} with a schema snapshot · {countText(without)} without</span>}
@@ -250,9 +255,13 @@ export function SystemsPanel({
                     <span className={summaryNoteClasses}>{countText(profiled)} of {countText(total)} tables</span>
                   </>}
                 </NumberCard>
-                <NumberCard title="To review" icon={ShieldAlert} to={piiSystem ? sourceDestination(piiSystem, PII, onOpenFolder) : systemsLink}>
-                  <Big value={complete ? relationships + pii : "—"} unit="findings" />
-                  {complete && <span className={summaryNoteClasses}>{countText(relationships)} relationships · {countText(pii)} PII</span>}
+                <NumberCard title="Relationships" icon={Link2} to={relationshipSystem ? sourceDestination(relationshipSystem, RELATIONSHIPS, onOpenFolder) : systemsLink}>
+                  <Big value={complete ? relationships : "—"} unit="to review" />
+                  {complete && <span className={summaryNoteClasses}>{countText(relationshipsFound)} found · {countText(relationshipsReviewed)} reviewed</span>}
+                </NumberCard>
+                <NumberCard title="PII" icon={ShieldAlert} to={piiSystem ? sourceDestination(piiSystem, PII, onOpenFolder) : systemsLink}>
+                  <Big value={complete ? pii : "—"} unit="to review" />
+                  {complete && <span className={summaryNoteClasses}>{countText(piiFound)} found · {countText(piiReviewed)} reviewed</span>}
                 </NumberCard>
               </SummaryGrid>
               <Section id="systems-title" title="Source Systems">
