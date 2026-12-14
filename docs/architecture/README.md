@@ -71,3 +71,7 @@ node <archify>/bin/archify.mjs finalize <type> <folder>/candidate.json <folder>/
 `finalize` runs validation, delivery, the source-evidence check against the pinned commit and a
 real-browser check. When the code changes, update `meta.repository.revision` and the cited
 line ranges in the candidate.
+
+After rendering, run `python scripts/apply_diagram_theme.py <folder>/<name>.html` from the
+repository root to apply the DAWAM palette and embed the Geist fonts from the frontend
+dependencies. Omit the path to update all Archify diagrams.
