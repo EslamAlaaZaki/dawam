@@ -60,7 +60,8 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { toast } from "../components/ui/sonner";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { relativeTime } from "../lib/relativeTime";
 import { typeText } from "../lib/typeText";
@@ -76,6 +77,7 @@ import {
 } from "./DwSuggestedTab";
 import { LayerStrip, MappingsExplorer, StateDot } from "./mappingParts";
 import { ModelDiagram } from "./ModelDiagram";
+import { ModelTableKeys } from "./ModelTableKeys";
 import { ROLES } from "./modelRoles";
 import {
   AddColumnDialog,
@@ -87,7 +89,7 @@ import {
   LAYER_LABELS,
   type Reference,
 } from "./ModelDialogs";
-import { EmptyState, ErrorText, Hint, InfoTip, h3Classes, monoClasses } from "./parts";
+import { EmptyState, ErrorText, Hint, InfoTip, h3Classes, h5Classes, monoClasses, TableCard } from "./parts";
 import { TreeGroup, TreeLeaf } from "./SchemaBrowser";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -158,9 +160,6 @@ const DETAILS_TIP: readonly [ReactNode, string][] = [
 const gridCols =
   "grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_8rem_minmax(0,1.7fr)_2rem] items-center gap-3";
 
-/** The Name | Columns, in order | Edit grid of a table's indexes. */
-const indexCols = "grid grid-cols-[minmax(0,1.6fr)_minmax(0,2fr)_4.5rem] items-center gap-3";
-
 const DESCRIPTION: Record<ModelLayer, string> = {
   core:
     "Kimball facts and dimensions built on the Staging Layer. Generate asks the AI for a design of this Layer; what it proposes waits in Suggested until you accept it. Everything you accept stays editable.",
@@ -205,11 +204,14 @@ export function ModelPanel({
   workspace,
   layer,
   onOpenMappings,
+  onOpenModel,
 }: {
   workspace: Workspace;
   layer: ModelLayer;
   /** Opens the Layer's Mappings page with this table selected. */
   onOpenMappings: (tableId: string) => void;
+  /** Opens a related table on another Layer's Model page. */
+  onOpenModel: (target: Reference) => void;
 }) {
   const params = useSearchParams();
   const tables = useDwTables(workspace.id, layer);
@@ -647,6 +649,14 @@ export function ModelPanel({
           }
           platform={targetPlatform}
           onOpenMappings={onOpenMappings}
+          onOpenRelatedTable={(target) => {
+            if (target.layer === layer) {
+              setSearch("");
+              setChosen(target.id);
+            } else {
+              onOpenModel(target);
+            }
+          }}
           onShowSuggested={(only) => {
             setSuggestedSearch(selected.name);
             setFilter(only ?? "all");
@@ -947,6 +957,7 @@ function TableDetail({
   waitingIndexes,
   platform,
   onOpenMappings,
+  onOpenRelatedTable,
   onShowSuggested,
   onDeleted,
 }: {
@@ -965,6 +976,7 @@ function TableDetail({
   /** The target platform; indexes exist only on PostgreSQL, SQL Server and Oracle. */
   platform: string | undefined;
   onOpenMappings: (tableId: string) => void;
+  onOpenRelatedTable: (target: Reference) => void;
   /** Opens Suggested for this table, showing only its index suggestions with `"index"`. */
   onShowSuggested: (only?: "index") => void;
   onDeleted: () => void;
@@ -1127,172 +1139,198 @@ function TableDetail({
           ))}
         </ul>
       )}
-      <div className="overflow-x-auto">
-        <div role="table" aria-label={`Columns of ${t.name}`} className="min-w-160">
-          <div
-            role="row"
-            className={cn(gridCols, "border-b border-border px-5 py-2.5 text-xs font-medium text-muted-foreground")}
-          >
-            <span role="columnheader">Column</span>
-            <span role="columnheader">Type</span>
-            <span role="columnheader" className="inline-flex items-center">
-              Role
-              <InfoTip
-                label="Role"
-                ariaLabel="What are the roles?"
-                contentClassName="max-w-xs font-normal"
-              >
-                <p className="m-0">
-                  <span className="font-semibold">Role</span>: what the column does in the table.
-                </p>
-                <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-                  {ROLE_TIP.map(([label, variant, text]) => (
-                    <li key={label}>
-                      <Badge variant={variant} className="me-1.5">
-                        {label}
-                      </Badge>
-                      {text}
-                    </li>
-                  ))}
-                </ul>
-              </InfoTip>
+      <Tabs defaultValue="columns" className="min-w-0">
+        <TabsList aria-label="Table details" className="flex-wrap px-5">
+          <TabsTrigger value="columns" className="text-sm">
+            Columns{" "}
+            <span className="ms-1 font-normal text-subtle-foreground tabular-nums">
+              {t.columns.length}
             </span>
-            <span role="columnheader" className="inline-flex items-center">
-              Details
-              <InfoTip
-                label="Details"
-                ariaLabel="What are the details?"
-                contentClassName="max-w-xs font-normal"
-              >
-                <p className="m-0">
-                  <span className="font-semibold">Details</span>: more about the column, when
-                  there is any.
-                </p>
-                <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-                  {DETAILS_TIP.map(([shown, text], i) => (
-                    <li key={i}>
-                      <span className="me-1.5 font-medium">{shown}</span>
-                      {text}
-                    </li>
-                  ))}
-                </ul>
-              </InfoTip>
-            </span>
-            <span role="columnheader">
-              <span className="sr-only">Edit</span>
-            </span>
-          </div>
-          {t.columns.map((column) => {
-            const [roleLabel, roleVariant] = ROLES[column.role];
-            const reference = column.references_table_id
-              ? (names.get(column.references_table_id) ?? "another table")
-              : null;
-            const details = [
-              column.additivity && ADDITIVITY_LABELS[column.additivity],
-              reference && (
-                <span key="ref">
-                  → <span className={monoClasses}>{reference}</span>
-                  {column.role_name ? ` (${column.role_name})` : ""}
-                </span>
-              ),
-              column.lookup && (
-                <button
-                  key="lookup"
-                  type="button"
-                  className="cursor-pointer text-start hover:text-foreground hover:underline"
-                  title="Edit it in Core › Mappings"
-                  onClick={() => onOpenMappings(t.id)}
-                >
-                  lookup on{" "}
-                  <span className={monoClasses}>{column.lookup.nk_inputs.join(", ")}</span>
-                  {column.lookup.as_of_input && (
-                    <>
-                      {" "}
-                      as of{" "}
-                      <span className={monoClasses}>
-                        {column.lookup.as_of_input.split(".").pop()}
-                      </span>
-                    </>
-                  )}
-                </button>
-              ),
-              column.scd_type_override != null && `SCD ${column.scd_type_override}`,
-              column.is_system && "DAWAM",
-            ].filter(Boolean);
-            return (
+          </TabsTrigger>
+          <TabsTrigger value="keys" className="text-sm">
+            Keys and relationships{" "}
+            {waitingIndexes > 0 && (
+              <Badge variant="warning" className="ms-1.5 rounded-full tabular-nums">
+                {waitingIndexes} suggested
+              </Badge>
+            )}
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="columns">
+          <div className="overflow-x-auto">
+            <div role="table" aria-label={`Columns of ${t.name}`} className="min-w-160">
               <div
                 role="row"
-                key={column.id}
-                className={cn(
-                  gridCols,
-                  "min-h-10 border-b border-muted px-5 py-1 text-sm last:border-b-0",
-                  column.is_system && "text-muted-foreground",
-                )}
+                className={cn(gridCols, "border-b border-border px-5 py-2.5 text-xs font-medium text-muted-foreground")}
               >
-                <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className={cn(monoClasses, "break-all", !column.is_system && "font-medium")}>
-                    {column.name}
-                  </span>
-                  {(column.edited_fields ?? []).length > 0 && editedBadge}
-                  {column.naming_violations.map((v) => (
-                    <Badge key={v.code} variant="warning" role="status">
-                      {v.message}
-                    </Badge>
-                  ))}
-                </span>
-                <span role="cell" className={cn(monoClasses, "break-all text-muted-foreground")}>
-                  {typeText(column.data_type)}
-                  {column.is_nullable ? "" : " not null"}
-                </span>
-                <span role="cell">
-                  <Badge variant={roleVariant}>{roleLabel}</Badge>
-                </span>
-                <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground">
-                  {details.length === 0
-                    ? "—"
-                    : details.map((part, i) => (
-                        <span key={i}>
-                          {i > 0 && " · "}
-                          {part}
-                        </span>
+                <span role="columnheader">Column</span>
+                <span role="columnheader">Type</span>
+                <span role="columnheader" className="inline-flex items-center">
+                  Role
+                  <InfoTip
+                    label="Role"
+                    ariaLabel="What are the roles?"
+                    contentClassName="max-w-xs font-normal"
+                  >
+                    <p className="m-0">
+                      <span className="font-semibold">Role</span>: what the column does in the table.
+                    </p>
+                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                      {ROLE_TIP.map(([label, variant, text]) => (
+                        <li key={label}>
+                          <Badge variant={variant} className="me-1.5">
+                            {label}
+                          </Badge>
+                          {text}
+                        </li>
                       ))}
+                    </ul>
+                  </InfoTip>
                 </span>
-                <span role="cell" className="flex">
-                  {editable && !column.is_system && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Edit ${column.name}`}
-                      title="Edit column"
-                      onClick={() => setEditingColumn(column.id)}
-                    >
-                      <Pencil aria-hidden />
-                    </Button>
-                  )}
+                <span role="columnheader" className="inline-flex items-center">
+                  Details
+                  <InfoTip
+                    label="Details"
+                    ariaLabel="What are the details?"
+                    contentClassName="max-w-xs font-normal"
+                  >
+                    <p className="m-0">
+                      <span className="font-semibold">Details</span>: more about the column, when
+                      there is any.
+                    </p>
+                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                      {DETAILS_TIP.map(([shown, text], i) => (
+                        <li key={i}>
+                          <span className="me-1.5 font-medium">{shown}</span>
+                          {text}
+                        </li>
+                      ))}
+                    </ul>
+                  </InfoTip>
+                </span>
+                <span role="columnheader">
+                  <span className="sr-only">Edit</span>
                 </span>
               </div>
-            );
-          })}
-        </div>
-      </div>
-      {editable && (
-        <div className="border-t border-border px-5 py-2.5">
-          <Button type="button" variant="ghost" size="sm" onClick={() => setDialog("column")}>
-            <Plus aria-hidden />
-            Add column
-          </Button>
-        </div>
-      )}
-      <IndexSection
-        table={t}
-        platform={platform}
-        editable={editable}
-        waiting={waitingIndexes}
-        onShowSuggested={() => onShowSuggested("index")}
-        onAdd={() => setDialog("index")}
-        onEdit={setEditingIndex}
-      />
+              {t.columns.map((column) => {
+                const [roleLabel, roleVariant] = ROLES[column.role];
+                const reference = column.references_table_id
+                  ? (names.get(column.references_table_id) ?? "another table")
+                  : null;
+                const details = [
+                  column.additivity && ADDITIVITY_LABELS[column.additivity],
+                  reference && (
+                    <span key="ref">
+                      → <span className={monoClasses}>{reference}</span>
+                      {column.role_name ? ` (${column.role_name})` : ""}
+                    </span>
+                  ),
+                  column.lookup && (
+                    <button
+                      key="lookup"
+                      type="button"
+                      className="cursor-pointer text-start hover:text-foreground hover:underline"
+                      title="Edit it in Core › Mappings"
+                      onClick={() => onOpenMappings(t.id)}
+                    >
+                      lookup on{" "}
+                      <span className={monoClasses}>{column.lookup.nk_inputs.join(", ")}</span>
+                      {column.lookup.as_of_input && (
+                        <>
+                          {" "}
+                          as of{" "}
+                          <span className={monoClasses}>
+                            {column.lookup.as_of_input.split(".").pop()}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  ),
+                  column.scd_type_override != null && `SCD ${column.scd_type_override}`,
+                  column.is_system && "DAWAM",
+                ].filter(Boolean);
+                return (
+                  <div
+                    role="row"
+                    key={column.id}
+                    className={cn(
+                      gridCols,
+                      "min-h-10 border-b border-muted px-5 py-1 text-sm last:border-b-0",
+                      column.is_system && "text-muted-foreground",
+                    )}
+                  >
+                    <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className={cn(monoClasses, "break-all", !column.is_system && "font-medium")}>
+                        {column.name}
+                      </span>
+                      {(column.edited_fields ?? []).length > 0 && editedBadge}
+                      {column.naming_violations.map((v) => (
+                        <Badge key={v.code} variant="warning" role="status">
+                          {v.message}
+                        </Badge>
+                      ))}
+                    </span>
+                    <span role="cell" className={cn(monoClasses, "break-all text-muted-foreground")}>
+                      {typeText(column.data_type)}
+                      {column.is_nullable ? "" : " not null"}
+                    </span>
+                    <span role="cell">
+                      <Badge variant={roleVariant}>{roleLabel}</Badge>
+                    </span>
+                    <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground">
+                      {details.length === 0
+                        ? "—"
+                        : details.map((part, i) => (
+                            <span key={i}>
+                              {i > 0 && " · "}
+                              {part}
+                            </span>
+                          ))}
+                    </span>
+                    <span role="cell" className="flex">
+                      {editable && !column.is_system && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${column.name}`}
+                          title="Edit column"
+                          onClick={() => setEditingColumn(column.id)}
+                        >
+                          <Pencil aria-hidden />
+                        </Button>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {editable && (
+            <div className="border-t border-border px-5 py-2.5">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setDialog("column")}>
+                <Plus aria-hidden />
+                Add column
+              </Button>
+            </div>
+          )}
+        </TabsContent>
+        <TabsContent
+          value="keys"
+          className="flex min-w-0 flex-col gap-5 px-5 py-4 data-[state=inactive]:hidden"
+        >
+          <ModelTableKeys workspaceId={workspace.id} table={t} onOpenTable={onOpenRelatedTable} />
+          <IndexSection
+            table={t}
+            platform={platform}
+            editable={editable}
+            waiting={waitingIndexes}
+            onShowSuggested={() => onShowSuggested("index")}
+            onAdd={() => setDialog("index")}
+            onEdit={setEditingIndex}
+          />
+        </TabsContent>
+      </Tabs>
       {editable && (
         <>
           <EditTableDialog
@@ -1349,7 +1387,7 @@ function TableDetail({
   );
 }
 
-/** A table's indexes, under its columns: DAWAM's name, the columns in order, and an edit. */
+/** A table's indexes in the Keys and relationships tab, with their columns in order. */
 function IndexSection({
   table,
   platform,
@@ -1367,16 +1405,15 @@ function IndexSection({
   onAdd: () => void;
   onEdit: (indexId: string) => void;
 }) {
-  const heading = <h6 className="m-0 text-sm font-medium">Indexes</h6>;
   if (platform === undefined) {
     return null;
   }
   if (!hasIndexes(platform)) {
     const label = PLATFORM_LABELS[platform as keyof typeof PLATFORM_LABELS] ?? platform;
     return (
-      <section aria-label={`Indexes of ${table.name}`} className="border-t border-border">
-        <div className="flex items-center gap-2 px-5 pt-3 pb-2">{heading}</div>
-        <p className="m-0 px-5 pb-3.5 text-sm text-muted-foreground">
+      <section aria-label={`Indexes of ${table.name}`} className="flex flex-col gap-2">
+        <h6 className={h5Classes}>Indexes</h6>
+        <p className="m-0 text-sm text-muted-foreground">
           {label} has no indexes, so DAWAM suggests and creates none for this Data Warehouse.
         </p>
       </section>
@@ -1384,10 +1421,12 @@ function IndexSection({
   }
   const indexes = table.indexes ?? [];
   return (
-    <section aria-label={`Indexes of ${table.name}`} className="border-t border-border">
-      <div className="flex flex-wrap items-center gap-2 px-5 pt-3 pb-2">
-        {heading}
-        <Count>{indexes.length}</Count>
+    <section aria-label={`Indexes of ${table.name}`} className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h6 className={h5Classes}>
+          Indexes{" "}
+          <span className="font-normal text-subtle-foreground tabular-nums">{indexes.length}</span>
+        </h6>
         {waiting > 0 && (
           <button type="button" className="cursor-pointer rounded-md" onClick={onShowSuggested}>
             <Badge variant="warning">{waiting} suggested</Badge>
@@ -1404,60 +1443,58 @@ function IndexSection({
         </span>
       </div>
       {indexes.length === 0 ? (
-        <p className="m-0 px-5 pb-3.5 text-sm text-subtle-foreground">
+        <p className="m-0 text-sm text-subtle-foreground">
           No indexes yet. Generate suggests them, or add one.
         </p>
       ) : (
-        <div role="table" aria-label={`Indexes of ${table.name}`}>
-          <div
-            role="row"
-            className={cn(
-              indexCols,
-              "border-t border-border px-5 py-2 text-xs font-medium text-muted-foreground",
-            )}
-          >
-            <span role="columnheader">Name</span>
-            <span role="columnheader">Columns, in order</span>
-            <span role="columnheader">
-              <span className="sr-only">Edit</span>
-            </span>
-          </div>
-          {indexes.map((index) => (
-            <div
-              role="row"
-              key={index.id}
-              className={cn(indexCols, "min-h-10 border-t border-muted px-5 py-1 text-sm")}
-            >
-              <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className={cn(monoClasses, "break-all")}>{index.name}</span>
-                {(index.edited_fields ?? []).length > 0 && (
-                  <Badge variant="accent" title="Your edit: a later run never changes it on its own">
-                    Edited
-                  </Badge>
-                )}
-              </span>
-              <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1">
-                {index.columns.map((column, i) => (
-                  <ColumnChip key={column.id} n={i + 1} name={column.name} />
-                ))}
-              </span>
-              <span role="cell" className="flex justify-end">
-                {editable && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Edit ${index.name}`}
-                    title="Edit index"
-                    onClick={() => onEdit(index.id)}
-                  >
-                    <Pencil aria-hidden />
-                  </Button>
-                )}
-              </span>
-            </div>
-          ))}
-        </div>
+        <TableCard>
+          <Table aria-label={`Indexes of ${table.name}`}>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[44%]">Name</TableHead>
+                <TableHead className="w-[48%]">Columns, in order</TableHead>
+                <TableHead><span className="sr-only">Edit</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {indexes.map((index) => (
+                <TableRow key={index.id}>
+                  <TableCell className="whitespace-normal">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className={cn(monoClasses, "break-all")}>{index.name}</span>
+                      {(index.edited_fields ?? []).length > 0 && (
+                        <Badge variant="accent" title="Your edit: a later run never changes it on its own">
+                          Edited
+                        </Badge>
+                      )}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex flex-wrap items-center gap-1">
+                      {index.columns.map((column, i) => (
+                        <ColumnChip key={column.id} n={i + 1} name={column.name} />
+                      ))}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-end">
+                    {editable && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Edit ${index.name}`}
+                        title="Edit index"
+                        onClick={() => onEdit(index.id)}
+                      >
+                        <Pencil aria-hidden />
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableCard>
       )}
     </section>
   );

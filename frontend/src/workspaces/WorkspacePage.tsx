@@ -445,13 +445,14 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             />
           ) : modelLayer ? (
             <ModelPanel
-              // Another Layer starts with no table open.
+              // Another Layer starts from its own table link.
               key={folder.id}
               workspace={workspace.data}
               layer={modelLayer}
               onOpenMappings={(tableId) =>
                 select(`dw/${modelLayer}/mappings`, tableId)
               }
+              onOpenModel={(target) => select(`dw/${target.layer}/model`, target.id)}
             />
           ) : overviewLayer ? (
             <LayerOverviewPanel
