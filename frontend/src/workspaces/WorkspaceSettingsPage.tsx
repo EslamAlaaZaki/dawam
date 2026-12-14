@@ -33,7 +33,7 @@ export function WorkspaceSettingsPage({
   reload: () => void;
 }) {
   return (
-    <section aria-labelledby="workspace-settings-title" className="flex max-w-3xl flex-col gap-5">
+    <section aria-labelledby="workspace-settings-title" className="flex flex-col gap-5">
       <div>
         <h2 id="workspace-settings-title" className="text-base font-semibold">Settings</h2>
         <p className="mt-0.5 text-muted-foreground">
@@ -42,7 +42,10 @@ export function WorkspaceSettingsPage({
         </p>
       </div>
       <Tabs defaultValue="general" className="gap-5">
-        <TabsList aria-label="Settings sections" className="flex-wrap gap-x-5 gap-y-0 px-0">
+        <TabsList
+          aria-label="Settings sections"
+          className="w-full flex-wrap justify-start gap-x-5 gap-y-0 px-0"
+        >
           {sections.map(([id, label]) => (
             <TabsTrigger
               key={id}
@@ -141,7 +144,7 @@ function WorkspaceDetails({
         }
       >
         {heading}
-        <div className="flex flex-col gap-4 p-5 [&_input]:h-9">
+        <div className="flex max-w-3xl flex-col gap-4 p-5 [&_input]:h-9">
           <DetailsFields initial={workspace} />
           {conflict ? (
             <div className="flex flex-col items-start gap-2 text-danger-strong" role="alert">

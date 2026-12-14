@@ -56,7 +56,7 @@ Dark values (light values are in the tables below):
 | `--warning` | `#FBBF24` |
 | `--danger` | `#F87171` |
 | `--info` | `#38BDF8` |
-| `--ai-subtle` | `#1A1630` |
+| `--ai-subtle` | `#0E2826` (same as `--primary-subtle`) |
 
 `--ai-from` and `--ai-to` are the same in both themes.
 
@@ -110,10 +110,10 @@ Each semantic color also has a `-subtle` background (about 10% tint) for badges.
 
 | Token | Value |
 |---|---|
-| `--ai-from` | `#6E56CF` (violet) |
-| `--ai-to` | `#0EA5E9` (sky) |
+| `--ai-from` | `#0F766E` (teal) |
+| `--ai-to` | `#14B8A6` (light teal) |
 | `--ai-gradient` | `linear-gradient(135deg, var(--ai-from), var(--ai-to))` |
-| `--ai-subtle` | `#F5F3FF` |
+| `--ai-subtle` | `#E6F3F1` (same as `--primary-subtle`) |
 
 ## 3. Typography
 
