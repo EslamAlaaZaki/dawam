@@ -147,7 +147,7 @@ describe("the Source System dashboard", () => {
     }
     const findings = within(dashboard).getByRole("table", { name: "Findings" });
     expect(within(findings).getByRole("link", { name: "Source schema" })).toHaveAttribute(
-      "href", "?" + new URLSearchParams({ folder: prefix + "source-schema", tab: "relationships" }),
+      "href", "?" + new URLSearchParams({ folder: prefix + "source-schema", tab: "relationships-current" }),
     );
     expect(within(findings).getByRole("link", { name: "PII" })).toHaveAttribute(
       "href", "?" + new URLSearchParams({ folder: prefix + "pii" }),

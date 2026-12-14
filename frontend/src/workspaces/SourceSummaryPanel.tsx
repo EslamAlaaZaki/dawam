@@ -12,7 +12,7 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "../compo
 import { Loading } from "../shell/Loading";
 import { ErrorText, monoClasses } from "./parts";
 import { SystemActions } from "./SourceSystemPanels";
-import { PII, PROFILING, RELATIONSHIPS, ReviewCount, SOURCE_SCHEMA, sourceAttention, sourceDestination } from "./sourceSummaryParts";
+import { CURRENT_RELATIONSHIPS, PII, PROFILING, ReviewCount, SOURCE_SCHEMA, sourceAttention, sourceDestination } from "./sourceSummaryParts";
 import {
   Bar, Big, KpiCard, NeedsAttention, NumberCard, Section, SplitBar, SummaryGrid,
   SummaryLink, SummaryTable, SummaryTitle, countText, summaryNoteClasses,
@@ -93,7 +93,7 @@ export function SourceSummaryPanel({
                 </TableHeader>
                 <TableBody>
                   {[
-                    { name: "Relationships", found: data.relationships_found, pending: data.relationships_to_review, to: to(RELATIONSHIPS) },
+                    { name: "Relationships", found: data.relationships_found, pending: data.relationships_to_review, to: to(CURRENT_RELATIONSHIPS) },
                     { name: "PII", found: data.pii_found, pending: data.pii_to_review, to: to(PII) },
                   ].map((row) => {
                     const reviewed = row.found - row.pending;

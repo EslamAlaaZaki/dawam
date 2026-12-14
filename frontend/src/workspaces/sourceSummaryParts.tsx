@@ -20,6 +20,7 @@ export function sourceDestination(
 
 export const SOURCE_SCHEMA = { slug: "source-schema", label: "Source schema" };
 export const RELATIONSHIPS = { ...SOURCE_SCHEMA, tab: "relationships" };
+export const CURRENT_RELATIONSHIPS = { ...SOURCE_SCHEMA, tab: "relationships-current" };
 export const PII = { slug: "pii", label: "PII" };
 export const PROFILING = { slug: "profiling", label: "Profiling" };
 

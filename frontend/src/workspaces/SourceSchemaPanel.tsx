@@ -145,7 +145,8 @@ function CatalogJobStrip({
  * Snapshot, and the diff between Snapshots. Owners and editors extract metadata from the
  * Connection, profile every table and view and find relationships, each as a background
  * job; the page refreshes once a job finishes. The Relationships tab reviews the inferred
- * relationships (`?tab=relationships` opens it, as the ER diagram's link does).
+ * relationships. The ER diagram links to Suggested (`?tab=relationships`), and the
+ * Findings table links to Current (`?tab=relationships-current`).
  * Owners and editors who may ask the assistant also start the AI data catalog suggestions
  * (a background job); the Data catalog tab reviews them, and `?tab=data-catalog` (a finished
  * job's notification) opens it.
@@ -170,21 +171,20 @@ export function SourceSchemaPanel({
   const jobs = useJobs(workspace.id);
   const queryClient = useQueryClient();
   const [showSnapshots, setShowSnapshots] = useState(false);
-  const searchParams = useSearchParams();
+  const requestedTab = useSearchParams().get("tab");
   const canReviewCatalog =
     workspace.status !== "archived" && allows(workspace, "source_schema.enhance");
   const canSuggestCatalog = canReviewCatalog && allows(workspace, "assistant.ask");
   const [tab, setTab] = useState(
-    searchParams.get("tab") === "relationships"
+    requestedTab === "relationships" || requestedTab === "relationships-current"
       ? "relationships"
-      : searchParams.get("tab") === "data-catalog" && canReviewCatalog
+      : requestedTab === "data-catalog" && canReviewCatalog
         ? "data-catalog"
         : "browse",
   );
-  // The review opens on Suggested when the visit is to review (the ER diagram's link, Find
-  // relationships), and on Current when the tab is simply opened.
+  // Open Suggested for review links and Current for the Findings link or a tab click.
   const [relView, setRelView] = useState<"current" | "suggested">(
-    searchParams.get("tab") === "relationships" ? "suggested" : "current",
+    requestedTab === "relationships" ? "suggested" : "current",
   );
   const suggested = useRelationshipsByStatus(workspace.id, system.id, "suggested");
   const catalogJob = useCatalogSuggestionJob(
