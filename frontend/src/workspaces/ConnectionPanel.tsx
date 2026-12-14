@@ -234,11 +234,11 @@ export function ConnectionPanel({
               </TabsTrigger>
             )}
           </TabsList>
-          <TabsContent value="connection" forceMount hidden={tab !== "connection"} className="flex min-h-0 flex-1 flex-col">
+          <TabsContent value="connection" forceMount hidden={tab !== "connection"} className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
             <ConnectionSection workspace={workspace} system={system} connection={connection} />
           </TabsContent>
           {canImport && (
-            <TabsContent value="import" forceMount hidden={tab !== "import"} className="flex min-h-0 flex-1 flex-col">
+            <TabsContent value="import" forceMount hidden={tab !== "import"} className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
               <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
                 <Hint>
                   For databases DAWAM can&apos;t reach: run our queries, fill the template, upload it. DAWAM reads nothing from the database.
