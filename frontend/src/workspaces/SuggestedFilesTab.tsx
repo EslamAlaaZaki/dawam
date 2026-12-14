@@ -27,9 +27,10 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
-import { EmptyState, ErrorText, Hint, TableCard, monoClasses } from "./parts";
+import { EmptyState, ErrorText, Hint, TableCard } from "./parts";
 import { Loading } from "../shell/Loading";
 import { formatSize, originLabel, typeLabel } from "./fileLabels";
+import { FileName, FileTypeTile } from "./FileName";
 
 const ACTION: Record<
   string,
@@ -87,15 +88,16 @@ function SuggestionRow({
       <TableCell>
         <Badge variant={action.variant}>{action.label}</Badge>
       </TableCell>
-      <TableCell>
-        <div className="flex flex-col gap-0.5">
-          <span className={`${monoClasses} truncate font-medium`}>
-            {suggestion.name}
-          </span>
-          <span className="text-xs text-subtle-foreground">
-            {note(suggestion)}
-          </span>
-          {failure && <ErrorText>{failure.message}</ErrorText>}
+      <TableCell className="py-2.5">
+        <div className="flex items-center gap-2.5">
+          <FileTypeTile mime={suggestion.mime} />
+          <div className="flex min-w-0 flex-col gap-0.5 whitespace-normal">
+            <FileName name={suggestion.name} />
+            <span className="text-xs text-subtle-foreground">
+              {note(suggestion)}
+            </span>
+            {failure && <ErrorText>{failure.message}</ErrorText>}
+          </div>
         </div>
       </TableCell>
       {showSource && (
