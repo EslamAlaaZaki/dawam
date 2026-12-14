@@ -1,6 +1,6 @@
 "use client";
 
-import { Lock, MoreHorizontal, Pencil, Plug, Plus, ShieldAlert, Table2, Waves } from "lucide-react";
+import { Lock, MoreHorizontal, Pencil, Plug, Plus, ShieldAlert, Table2, Trash2, Waves } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -13,7 +13,7 @@ import {
 import { allows, type Workspace } from "../api/workspaces";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
-import { EntityTable, type EntityColumn } from "../components/entity/EntityTable";
+import { EntityRowMenu, EntityTable, type EntityColumn } from "../components/entity/EntityTable";
 import { Button } from "../components/ui/button";
 import {
   DropdownMenu,
@@ -261,7 +261,9 @@ export function SystemsPanel({
                   rowKey={({ system }) => system.id}
                   rowLabel={({ system }) => system.name}
                   columns={columns}
-                  actions={canAct ? ({ system }) => <SystemActions workspace={workspace} system={system} reload={reload} /> : undefined}
+                  actions={canAct ? ({ system }) => (
+                    <SystemActions workspace={workspace} system={system} reload={reload} rowMenu />
+                  ) : undefined}
                   emptyMessage="No Source Systems yet. Each Source System you add will get its own folder here."
                 />
                 {error && <ErrorText>Could not load the source summaries: {error.message}</ErrorText>}
@@ -334,13 +336,13 @@ export function SystemActions({
   workspace,
   system,
   reload,
-  menu = false,
+  rowMenu = false,
 }: {
   workspace: Workspace;
   system: SourceSystem;
   reload: () => void;
-  /** The details page's layout: Edit, then Delete in a "More actions" menu. */
-  menu?: boolean;
+  /** Use a single actions menu in the Systems table. */
+  rowMenu?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -348,7 +350,21 @@ export function SystemActions({
 
   return (
     <>
-      {menu ? (
+      {rowMenu ? (
+        <div className="flex justify-end">
+          <EntityRowMenu
+            name={system.name}
+            items={[
+              allows(workspace, "source_system.edit") && {
+                label: "Edit", icon: Pencil, opensDialog: true, onSelect: () => setEditing(true),
+              },
+              allows(workspace, "objects.delete") && {
+                label: "Delete", icon: Trash2, danger: true, opensDialog: true, onSelect: () => setDeleting(true),
+              },
+            ]}
+          />
+        </div>
+      ) : (
         <div className="flex items-center gap-2">
           {allows(workspace, "source_system.edit") && (
             <Button onClick={() => setEditing(true)}>
@@ -374,23 +390,6 @@ export function SystemActions({
             </DropdownMenu>
           )}
         </div>
-      ) : (
-      <div className="flex flex-wrap gap-2">
-        {allows(workspace, "source_system.edit") && (
-          <Button size="sm" onClick={() => setEditing(true)}>
-            Edit
-          </Button>
-        )}
-        {allows(workspace, "objects.delete") && (
-          <Button
-            size="sm"
-            className="text-danger-strong"
-            onClick={() => setDeleting(true)}
-          >
-            Delete
-          </Button>
-        )}
-      </div>
       )}
       <EditSystemDialog
         workspace={workspace}

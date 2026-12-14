@@ -146,7 +146,7 @@ async function openAddSystem() {
   return screen.findByRole("dialog", { name: "Add Source System" });
 }
 
-/** Opens the Edit popup from the one system's row (or details). */
+/** Opens the Edit popup from the system's details. */
 async function openEditSystem() {
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   return screen.findByRole("dialog", { name: "Edit Source System" });
@@ -178,7 +178,7 @@ describe("the Systems folder", () => {
     expect(screen.getByText(/No schema snapshot yet/)).toBeInTheDocument();
     expect(requests.filter((request) => request.path.endsWith("/summary")).map((request) => request.method)).toEqual(["GET", "GET"]);
     expect(screen.queryByRole("button", { name: "Add Source System" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Actions for Core Banking" })).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and editors can add Source Systems.")).toBeInTheDocument();
   });
 
@@ -323,7 +323,10 @@ describe("a Source System's details", () => {
       `${PATH}?folder=systems`,
     );
 
-    const dialog = await openEditSystem();
+    const row = await screen.findByRole("row", { name: "Core Banking" });
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Actions for Core Banking" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Source System" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Core Banking 2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
@@ -337,8 +340,9 @@ describe("a Source System's details", () => {
   it("deletes a system from its row only after confirming", async () => {
     const requests = renderApp(backend("owner", [CBS]), `${PATH}?folder=systems`);
 
-    const row = await screen.findByRole("row", { name: /Core Banking/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    const row = await screen.findByRole("row", { name: "Core Banking" });
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Actions for Core Banking" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Core Banking?" });
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete Source System" }));

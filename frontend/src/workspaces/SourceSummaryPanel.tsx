@@ -42,7 +42,7 @@ export function SourceSummaryPanel({
       <SummaryTitle
         title={<><span>{system.name}</span><span className={`${monoClasses} font-normal text-muted-foreground`}>{system.code}</span></>}
         description={system.description}
-        actions={canAct && <SystemActions workspace={workspace} system={system} reload={reload} menu />}
+        actions={canAct && <SystemActions workspace={workspace} system={system} reload={reload} />}
       />
       <dl className="-mt-2 flex flex-wrap gap-x-8 gap-y-1 text-sm [&>div]:flex [&>div]:gap-2 [&_dt]:text-muted-foreground">
         <div><dt>Business owner</dt><dd>{system.business_owner || "—"}</dd></div>
