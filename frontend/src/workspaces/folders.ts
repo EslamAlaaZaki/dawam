@@ -25,11 +25,6 @@ export interface SystemFolderInfo {
 
 const SYSTEM_FOLDERS = [
   [
-    "connection",
-    "Connection",
-    "How this system's metadata gets in will appear here.",
-  ],
-  [
     "source-schema",
     "Source schema",
     "The Source Schema will appear here once metadata is loaded.",

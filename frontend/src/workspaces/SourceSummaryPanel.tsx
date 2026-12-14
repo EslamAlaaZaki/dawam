@@ -1,15 +1,19 @@
 "use client";
 
-import { ArrowRight, Database, FileText, Table2, Waves } from "lucide-react";
+import { ArrowRight, Database, FileText, Plug, Table2, Waves } from "lucide-react";
+import { useRef, useState, type MouseEvent } from "react";
 
+import { useConnection } from "../api/connections";
 import { useAreaFiles } from "../api/files";
 import { useKpiList } from "../api/kpis";
+import { useImportStatus } from "../api/profiling";
 import { useSourceSummary } from "../api/sourceSummary";
 import type { SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
-import { buttonVariants } from "../components/ui/button";
+import { Button, buttonVariants } from "../components/ui/button";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { Loading } from "../shell/Loading";
+import { ConnectionPanel, ConnectionRow } from "./ConnectionPanel";
 import { ErrorText, monoClasses } from "./parts";
 import { SystemActions } from "./SourceSystemPanels";
 import { CURRENT_RELATIONSHIPS, PII, PROFILING, ReviewCount, SOURCE_SCHEMA, sourceAttention, sourceDestination } from "./sourceSummaryParts";
@@ -22,11 +26,15 @@ import {
 export function SourceSummaryPanel({
   workspace,
   system,
+  connectionLinked,
+  onCloseConnection,
   reload,
   onOpen,
 }: {
   workspace: Workspace;
   system: SourceSystem;
+  connectionLinked: boolean;
+  onCloseConnection: () => void;
   reload: () => void;
   onOpen: (folder: string, tab?: string) => void;
 }) {
@@ -36,6 +44,24 @@ export function SourceSummaryPanel({
   const to = (page: Parameters<typeof sourceDestination>[1]) => sourceDestination(system, page, onOpen);
   const count = files.data?.length;
   const canAct = allows(workspace, "source_system.edit") || allows(workspace, "objects.delete");
+  const canViewConnection = allows(workspace, "connection.view");
+  const canImport = allows(workspace, "source_system.extract");
+  const canOpenConnection = canViewConnection || canImport;
+  const connection = useConnection(workspace.id, system.id, canViewConnection);
+  const importStatus = useImportStatus(workspace.id, system.id);
+  const saved = canViewConnection ? connection.data : null;
+  const method = saved || importStatus.data?.has_connection
+    ? "connection"
+    : importStatus.data?.imported
+      ? "import"
+      : null;
+  const [connectionOpen, setConnectionOpen] = useState(false);
+  const connectionOpener = useRef<HTMLButtonElement>(null);
+
+  function openConnection(event: MouseEvent<HTMLButtonElement>) {
+    connectionOpener.current = event.currentTarget;
+    setConnectionOpen(true);
+  }
 
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
@@ -48,6 +74,27 @@ export function SourceSummaryPanel({
         <div><dt>Business owner</dt><dd>{system.business_owner || "—"}</dd></div>
         <div><dt>Technical owner</dt><dd>{system.technical_owner || "—"}</dd></div>
       </dl>
+      <ConnectionRow
+        method={method}
+        saved={saved}
+        onOpen={canOpenConnection ? openConnection : undefined}
+      />
+      <ConnectionPanel
+        workspace={workspace}
+        system={system}
+        connection={connection}
+        hasConnection={importStatus.data?.has_connection}
+        method={method}
+        open={connectionOpen || connectionLinked}
+        onClose={() => {
+          setConnectionOpen(false);
+          onCloseConnection();
+        }}
+        restoreFocus={() => {
+          connectionOpener.current?.focus();
+          connectionOpener.current = null;
+        }}
+      />
       <div role="region" aria-label="Source summary" className="flex flex-col gap-6">
         {summary.isPending && <Loading className="p-0" />}
         {summary.isError && <ErrorText>Could not load the source summary: {summary.error.message}</ErrorText>}
@@ -122,11 +169,20 @@ export function SourceSummaryPanel({
             </span>
             <h3 className="text-base font-medium text-foreground">No snapshot yet</h3>
             <p className="max-w-prose text-sm text-muted-foreground">
-              No Snapshot yet. Extract the schema or import one to see this system&apos;s numbers.
+              Extract the schema or import one to see this system&apos;s numbers.
             </p>
-            <SummaryLink to={to(SOURCE_SCHEMA)} className={buttonVariants()}>
-              Go to Source Schema <ArrowRight aria-hidden />
-            </SummaryLink>
+            <div className="flex flex-wrap justify-center gap-2">
+              {canOpenConnection && (
+                <Button type="button" aria-haspopup="dialog" onClick={openConnection}>
+                  <Plug aria-hidden /> Set up connection
+                </Button>
+              )}
+              {(!canOpenConnection || method) && (
+                <SummaryLink to={to(SOURCE_SCHEMA)} className={buttonVariants()}>
+                  Go to Source Schema <ArrowRight aria-hidden />
+                </SummaryLink>
+              )}
+            </div>
           </div>
         )}
       </div>

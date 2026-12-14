@@ -5,6 +5,7 @@ import type { Me } from "../api/queries";
 import type { SourceSummary } from "../api/sourceSummary";
 import type { SourceSystem } from "../api/systems";
 import type { Workspace } from "../api/workspaces";
+import { currentLocation } from "../test/navigation";
 import { apiError, json, renderApp, setCsrfCookie, type ApiRequest } from "../test/renderApp";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -62,19 +63,21 @@ const SUMMARY: SourceSummary = {
   pii_to_review: 3,
 };
 
-function backend(summary: () => Response) {
+function backend(summary: () => Response, workspace = VIEWER, hasConnection = false) {
   return (r: ApiRequest) => {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/v1/me":
         return json(ADA);
       case `GET ${API}`:
-        return json(VIEWER);
+        return json(workspace);
       case `GET ${API}/members`:
         return json({ items: [] });
       case `GET ${API}/systems`:
         return json({ items: [CBS], next_cursor: null });
       case `GET ${API}/systems/${CBS.id}/summary`:
         return summary();
+      case `GET ${API}/systems/${CBS.id}/import`:
+        return json({ has_connection: hasConnection, imported: false });
       case `GET ${API}/data-warehouse`:
         return json({ set_up: false });
       case `GET ${API}/kpis`:
@@ -103,7 +106,14 @@ const FOLDER = `/workspaces/${WORKSPACE_ID}?folder=systems/${CBS.id}`;
 
 describe("the Source System dashboard", () => {
   it("shows the table count with its documented share, the documents, profiling, relationships and PII", async () => {
-    const requests = renderApp(backend(() => json(SUMMARY)), FOLDER);
+    const requests = renderApp(backend(() => json(SUMMARY), VIEWER, true), FOLDER);
+
+    const connection = within(await screen.findByRole("region", { name: "Connection" }));
+    expect(await connection.findByText("Connected")).toBeVisible();
+    expect(connection.getByText("Live connection")).toBeVisible();
+    expect(connection.queryByText(/^user /)).toBeNull();
+    expect(connection.queryByRole("button")).toBeNull();
+    expect(requests.some((request) => request.path.endsWith("/connection"))).toBe(false);
 
     const dashboard = await screen.findByRole("region", { name: "Source summary" });
     const tile = (name: string) => within(dashboard).findByRole("link", { name });
@@ -171,18 +181,26 @@ describe("the Source System dashboard", () => {
     expect(requests.some((request) => request.path.endsWith("/summary"))).toBe(true);
   });
 
-  it("says so before the first Snapshot", async () => {
+  it("offers connection setup before the first Snapshot", async () => {
     renderApp(
-      backend(() => json({ ...SUMMARY, has_snapshot: false, table_count: 0 })),
+      backend(() => json({ ...SUMMARY, has_snapshot: false, table_count: 0 }), {
+        ...VIEWER,
+        role: "editor",
+        permissions: ["workspace.view", "source_system.extract"],
+      }),
       FOLDER,
     );
 
     const dashboard = await screen.findByRole("region", { name: "Source summary" });
 
-    expect(
-      await within(dashboard).findByText(/No Snapshot yet/),
-    ).toBeInTheDocument();
-    expect(within(dashboard).getByRole("link", { name: "Go to Source Schema" })).toBeInTheDocument();
+    expect(await within(dashboard).findByRole("heading", { name: "No snapshot yet" })).toBeVisible();
+    const setup = within(dashboard).getByRole("button", { name: "Set up connection" });
+    fireEvent.click(setup);
+    const sheet = await screen.findByRole("dialog", { name: "Connection" });
+    fireEvent.mouseDown(within(sheet).getByRole("tab", { name: "Import from template" }), { button: 0 });
+    fireEvent.click(within(sheet).getAllByRole("button", { name: "Close" })[1]!);
+    expect(screen.queryByRole("dialog", { name: "Connection" })).toBeNull();
+    expect(currentLocation()).toBe(FOLDER);
   });
 
   it("reports a failure to load", async () => {

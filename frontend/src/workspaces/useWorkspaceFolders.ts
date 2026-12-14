@@ -31,6 +31,8 @@ export function useWorkspaceFolders(
   const canAudit = workspace.data ? allows(workspace.data, "audit.view") : false;
   const management = MANAGEMENT_FOLDERS.filter(({ id }) => id !== "audit" || canAudit);
   const requested = searchParams.get("folder") ?? "";
+  // Bookmarks and owner notifications open the sheet on the System page.
+  const connectionFolder = /^(systems\/[^/]+)\/connection$/.exec(requested)?.[1];
   // The setup step becomes the Data Warehouse folder itself once it is done, so a
   // link (or the page right after saving) to it still lands in the Data Warehouse.
   // Staging's Model page was merged into its Mappings page: old links open that.
@@ -39,7 +41,7 @@ export function useWorkspaceFolders(
       ? "dw"
       : requested === "dw/staging/model"
         ? "dw/staging/mappings"
-        : requested;
+        : connectionFolder ?? requested;
   const managementPage = management.find(({ id }) => id === wanted);
   const folder: Folder = managementPage
     ? { ...managementPage, children: [] }
@@ -84,12 +86,20 @@ export function useWorkspaceFolders(
     );
   }
 
+  function closeConnection() {
+    if (connectionFolder) {
+      router.replace(`${pathname}?${new URLSearchParams({ folder: connectionFolder })}`);
+    }
+  }
+
   return {
     root,
     folder,
     management,
     managementPage,
     wanted,
+    connectionFolder,
+    closeConnection,
     table,
     column,
     rename,

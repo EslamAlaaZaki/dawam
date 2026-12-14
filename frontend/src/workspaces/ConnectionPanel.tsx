@@ -5,6 +5,7 @@ import {
   CircleX,
   FileSpreadsheet,
   Lock,
+  Pencil,
   Plug,
   Plus,
   TriangleAlert,
@@ -14,22 +15,26 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 
 import {
-  useConnection,
+  type useConnection,
   useSaveConnection,
   useTestConnection,
   type Connection,
   type ConnectionRequest,
 } from "../api/connections";
-import { useImportStatus } from "../api/profiling";
 import type { SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import {
+  Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
+} from "../components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/sonner";
 import { cn } from "../lib/utils";
 import { SchemaImportPanel } from "./SchemaImportPanel";
@@ -41,6 +46,7 @@ import {
   labelClasses,
   monoClasses,
 } from "./parts";
+import { Section } from "./summaryParts";
 import { Loading } from "../shell/Loading";
 
 function parseSchemas(text: string): string[] {
@@ -82,195 +88,225 @@ const ENGINES: Record<Engine, { label: string; port: number; schema: string }> =
     oracle: { label: "Oracle", port: 1521, schema: "" },
   };
 
+/** Shows the active method and, for members who can view it, the saved live settings. */
+export function ConnectionRow({
+  method,
+  saved,
+  onOpen,
+}: {
+  method: Tab | null;
+  saved: Connection | null | undefined;
+  onOpen?: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <Section id="connection-title" title="Connection">
+      <div className={cn(
+        "grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-3 rounded-pill border bg-surface-raised px-4 py-3.5 sm:grid-cols-[2.25rem_minmax(0,1fr)_auto]",
+        method ? "border-border" : "border-dashed border-border-strong",
+      )}>
+        <span className="grid size-9 place-items-center rounded-lg bg-muted text-muted-foreground">
+          <Plug aria-hidden className="size-4" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">
+              {method === "connection" ? "Live connection" : method === "import" ? "Import from template" : "No connection"}
+            </span>
+            {method === "connection" ? (
+              <Badge variant="success" dot>Connected</Badge>
+            ) : method === "import" ? (
+              <Badge variant="warning" dot>Schema Import</Badge>
+            ) : (
+              <Badge dot>Not set up</Badge>
+            )}
+          </div>
+          {saved && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+              <span className={cn(monoClasses, "min-w-0 truncate text-foreground")} title={`${saved.host}:${saved.port}/${saved.database}`}>
+                {ENGINES[saved.engine].label} · {saved.host}:{saved.port}/{saved.database}
+              </span>
+              <span className="min-w-0 truncate" title={saved.username}>
+                user <span className={cn(monoClasses, "text-foreground")}>{saved.username}</span>
+              </span>
+              {saved.allowed_schemas.length > 0 && (
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+                  schemas
+                  {saved.allowed_schemas.map((name) => (
+                    <span key={name} title={name} className={cn(monoClasses, "max-w-full truncate rounded-md bg-muted px-2 py-0.5")}>
+                      {name}
+                    </span>
+                  ))}
+                </span>
+              )}
+            </div>
+          )}
+          {!method && (
+            <p className="text-sm text-muted-foreground">
+              Connect to the database, or import its schema from a template.
+            </p>
+          )}
+        </div>
+        {onOpen && (
+          <Button
+            type="button"
+            variant={method ? "secondary" : "primary"}
+            className="col-start-2 justify-self-start sm:col-start-auto sm:justify-self-end"
+            aria-haspopup="dialog"
+            onClick={onOpen}
+          >
+            {method ? <><Pencil aria-hidden /> Edit connection</> : <><Plug aria-hidden /> Set up connection</>}
+          </Button>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+const footerClasses = "flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-6 py-3";
+const tabClasses = "inline-flex h-9 items-center gap-2 px-0.5 py-0 [&_svg]:size-4";
+
 /**
- * A Source System's live database Connection (spec stories 40-43) and its Schema Import,
- * as two methods to choose from. Owners enter the settings, test them before saving,
- * choose the Database Schemas DAWAM may read, and are warned when the database user can
- * write. The saved password is never shown. In an archived Workspace owners can still see
- * the Connection, read-only. The method used last is remembered.
+ * The Source System's live connection and Schema Import share a sheet. Both tabs stay
+ * mounted so an unsaved form or selected template survives switching methods.
  */
 export function ConnectionPanel({
   workspace,
   system,
+  connection,
+  hasConnection,
+  method,
+  open,
+  onClose,
+  restoreFocus,
 }: {
   workspace: Workspace;
   system: SourceSystem;
+  connection: ReturnType<typeof useConnection>;
+  hasConnection: boolean | undefined;
+  method: Tab | null;
+  open: boolean;
+  onClose: () => void;
+  restoreFocus: () => void;
 }) {
   const canImport = allows(workspace, "source_system.extract");
-  const canView = allows(workspace, "connection.view");
   const [stored, setStored] = useState<Tab>(lastTab);
-  const tab: Tab = stored === "import" && canImport ? "import" : "connection";
-  const connection = useConnection(workspace.id, system.id, canView);
-  const importStatus = useImportStatus(workspace.id, system.id);
-  const saved = canView ? connection.data : null;
-  const hasConnection = canView
-    ? Boolean(saved)
-    : importStatus.data?.has_connection === true;
-  const inUse: Tab | null = hasConnection
-    ? "connection"
-    : importStatus.data?.imported
-      ? "import"
-      : null;
+  const tab = stored === "import" && canImport ? "import" : "connection";
 
-  function choose(next: Tab) {
-    setStored(next);
-    rememberTab(next);
+  function choose(next: string) {
+    const selected = next === "import" ? "import" : "connection";
+    setStored(selected);
+    rememberTab(selected);
   }
 
   return (
-    <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-      <header className="flex flex-col gap-2 border-b border-border pb-5">
-        <h1
-          id="folder-title"
-          className="sr-only"
-        >
-          Connection
-        </h1>
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          {inUse === "connection" ? (
-            <>
-              <Badge variant="success" dot>
-                Live connection
-              </Badge>
-              {saved && (
-                <>
-                  <span className={monoClasses}>
-                    {ENGINES[saved.engine].label} · {saved.host}:{saved.port}/
-                    {saved.database}
-                  </span>
-                  <span>
-                    · user <span className={monoClasses}>{saved.username}</span>
-                  </span>
-                </>
-              )}
-            </>
-          ) : inUse === "import" ? (
-            <Badge variant="warning" dot>
-              Schema Import
-            </Badge>
-          ) : (
-            <Badge dot>Not set up</Badge>
+    <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <SheetContent
+        side="right"
+        className="max-w-150 overflow-hidden bg-background"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
+      >
+        <header className="flex shrink-0 items-start gap-3 px-6 pt-5 pb-4">
+          <div className="min-w-0 flex-1">
+            <SheetTitle className="text-lg font-semibold">Connection</SheetTitle>
+            <SheetDescription className="mt-0.5 text-muted-foreground">
+              How DAWAM gets <span className="text-foreground">{system.name}</span>&apos;s metadata.
+            </SheetDescription>
+          </div>
+          <SheetClose asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label="Close">
+              <X aria-hidden />
+            </Button>
+          </SheetClose>
+        </header>
+        <Tabs value={tab} onValueChange={choose} className="min-h-0 flex-1">
+          <TabsList aria-label="Connection methods" className="shrink-0 gap-5 px-6">
+            <TabsTrigger value="connection" className={tabClasses}>
+              <Plug aria-hidden /> Live connection
+              {method === "connection" && <InUseDot />}
+            </TabsTrigger>
+            {canImport && (
+              <TabsTrigger value="import" className={tabClasses}>
+                <FileSpreadsheet aria-hidden /> Import from template
+                {method === "import" && <InUseDot />}
+              </TabsTrigger>
+            )}
+          </TabsList>
+          <TabsContent value="connection" forceMount hidden={tab !== "connection"} className="flex min-h-0 flex-1 flex-col">
+            <ConnectionSection workspace={workspace} system={system} connection={connection} />
+          </TabsContent>
+          {canImport && (
+            <TabsContent value="import" forceMount hidden={tab !== "import"} className="flex min-h-0 flex-1 flex-col">
+              <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+                <Hint>
+                  For databases DAWAM can&apos;t reach: run our queries, fill the template, upload it. DAWAM reads nothing from the database.
+                </Hint>
+                <SchemaImportPanel
+                  workspace={workspace}
+                  system={system}
+                  sourceEngine={allows(workspace, "connection.view") ? connection.data?.engine : undefined}
+                  hasConnection={hasConnection}
+                />
+              </div>
+              <footer className={cn(footerClasses, "justify-end")}>
+                <SheetClose asChild>
+                  <Button type="button">Close</Button>
+                </SheetClose>
+              </footer>
+            </TabsContent>
           )}
-        </div>
-      </header>
-      {canImport && (
-        <div
-          role="group"
-          aria-label="How DAWAM gets this system's metadata"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-        >
-          <MethodCard
-            selected={tab === "connection"}
-            inUse={inUse === "connection"}
-            icon={<Plug aria-hidden />}
-            title="Live connection"
-            onClick={() => choose("connection")}
-          >
-            DAWAM reads the database directly with a read-only user.
-          </MethodCard>
-          <MethodCard
-            selected={tab === "import"}
-            inUse={inUse === "import"}
-            icon={<FileSpreadsheet aria-hidden />}
-            title="Import from template"
-            onClick={() => choose("import")}
-          >
-            For databases DAWAM can&apos;t reach: run our queries, fill the
-            template, upload it.
-          </MethodCard>
-        </div>
-      )}
-      {/* Both stay mounted so a half-filled form survives a switch. */}
-      <div hidden={tab !== "connection"}>
-        <ConnectionSection workspace={workspace} system={system} />
-      </div>
-      {canImport && (
-        <div hidden={tab !== "import"}>
-          <SchemaImportPanel workspace={workspace} system={system} />
-        </div>
-      )}
-    </section>
+        </Tabs>
+      </SheetContent>
+    </Sheet>
   );
 }
 
-function MethodCard({
-  selected,
-  inUse,
-  icon,
-  title,
-  onClick,
-  children,
-}: {
-  selected: boolean;
-  inUse: boolean;
-  icon: ReactNode;
-  title: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
+function InUseDot() {
   return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-pill border p-4 text-left transition-colors",
-        selected
-          ? "border-primary bg-primary-subtle"
-          : "border-border bg-surface-raised hover:border-border-strong",
-      )}
-    >
-      <span
-        className={cn(
-          "grid size-8 shrink-0 place-items-center rounded-md [&_svg]:size-4",
-          selected
-            ? "bg-surface-raised text-primary"
-            : "bg-muted text-muted-foreground",
-        )}
-      >
-        {icon}
-      </span>
-      <span className="flex min-w-0 flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
-          {title}
-          {inUse && <Badge variant="success">In use</Badge>}
-        </span>
-        <span className="text-sm text-muted-foreground">{children}</span>
-      </span>
-    </button>
+    <span title="In use" className="inline-flex">
+      <span aria-hidden className="size-1.5 rounded-full bg-success" />
+      <span className="sr-only">In use</span>
+    </span>
   );
 }
 
 function ConnectionSection({
   workspace,
   system,
+  connection,
 }: {
   workspace: Workspace;
   system: SourceSystem;
+  connection: ReturnType<typeof useConnection>;
 }) {
   const canView = allows(workspace, "connection.view");
   const canManage = allows(workspace, "connection.manage");
-  const connection = useConnection(workspace.id, system.id, canView);
 
   if (!canView) {
     return (
-      <Callout icon={<Lock aria-hidden />}>
-        <Hint>
-          Only owners can see or change a Source System&apos;s Connection.
-        </Hint>
-      </Callout>
+      <div className="overflow-y-auto px-6 py-5">
+        <Callout icon={<Lock aria-hidden />}>
+          <Hint>
+            Only owners can see or change a Source System&apos;s Connection.
+          </Hint>
+        </Callout>
+      </div>
     );
   }
   if (connection.isPending) {
     return (
-      <Loading label="Loading the Connection…" className="p-0" />
+      <Loading label="Loading the Connection…" className="px-6 py-5" />
     );
   }
   if (connection.isError) {
     return (
-      <ErrorText>
-        Could not load the Connection: {connection.error.message}
-      </ErrorText>
+      <div className="overflow-y-auto px-6 py-5">
+        <ErrorText>
+          Could not load the Connection: {connection.error.message}
+        </ErrorText>
+      </div>
     );
   }
   return (
@@ -370,32 +406,29 @@ function ConnectionForm({
 
   return (
     <form
-      className="flex flex-col rounded-pill border border-border bg-surface-raised"
+      className="flex min-h-0 flex-1 flex-col"
       onSubmit={onSubmit}
       aria-label="Connection"
     >
-      <div className="flex flex-col gap-4 p-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         {readOnly && (
           <Callout icon={<Lock aria-hidden />} role="status">
             This Workspace is archived: its Connection is read-only.
           </Callout>
         )}
-        <Hint className="max-w-prose">
-          Use this when DAWAM can reach the database: a live, read-only
-          connection to a {ENGINES[engine].label} database. Give it a read-only
-          user: DAWAM never writes.
+        <Hint className={cn("mb-5", readOnly && "mt-4")}>
+          DAWAM reads the database directly. Give it a read-only user: DAWAM never writes.
         </Hint>
         <fieldset
           disabled={readOnly}
-          className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+          className="m-0 min-w-0 border-0 p-0"
         >
-          <div className="flex max-w-xs flex-col gap-1.5">
-            <label className={labelClasses}>
+          <FormGroup title="Server">
+            <label className={cn(labelClasses, "max-w-60")}>
               Engine
               <NativeSelect
                 name="engine"
                 value={engine}
-                aria-describedby="engine-hint"
                 onChange={(event) => chooseEngine(event.target.value as Engine)}
               >
                 {(Object.keys(ENGINES) as Engine[]).map((key) => (
@@ -405,86 +438,80 @@ function ConnectionForm({
                 ))}
               </NativeSelect>
             </label>
-            <p id="engine-hint" className="text-xs text-subtle-foreground">
-              Picking an engine fills in its default port.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_7.5rem]">
-            <label className={labelClasses}>
-              Host
-              <Input
-                name="host"
-                required
-                maxLength={253}
-                defaultValue={saved?.host}
-                className={monoClasses}
-              />
-            </label>
-            <label className={labelClasses}>
-              Port
-              <Input
-                name="port"
-                className={monoClasses}
-                type="number"
-                min={1}
-                max={65535}
-                required
-                value={port}
-                onChange={(event) => setPort(event.target.value)}
-              />
-            </label>
-          </div>
-          <label className={labelClasses}>
-            Database
-            <Input
-              name="database"
-              required
-              maxLength={128}
-              defaultValue={saved?.database}
-              className={monoClasses}
-            />
-          </label>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className={labelClasses}>
-              Username
-              <Input
-                name="username"
-                required
-                maxLength={128}
-                autoComplete="off"
-                defaultValue={saved?.username}
-                className={monoClasses}
-              />
-            </label>
-            <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-3">
               <label className={labelClasses}>
-                Password
+                Host
                 <Input
-                  name="password"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={
-                    saved?.has_password ? "Saved. Leave blank to keep it." : ""
-                  }
-                  aria-describedby="password-hint"
+                  name="host"
+                  required
+                  maxLength={253}
+                  defaultValue={saved?.host}
+                  className={monoClasses}
                 />
               </label>
-              {saved?.has_password && (
-                <p
-                  id="password-hint"
-                  className="text-xs text-subtle-foreground"
-                >
-                  The saved password is only used with the saved host, port,
-                  database and username. Change any of them and enter the
-                  password again.
-                </p>
-              )}
+              <label className={labelClasses}>
+                Port
+                <Input
+                  name="port"
+                  className={monoClasses}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  required
+                  value={port}
+                  onChange={(event) => setPort(event.target.value)}
+                />
+              </label>
             </div>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span id="allowed-schemas-label" className="text-sm font-medium">
-              Allowed Database Schemas
-            </span>
+            <label className={labelClasses}>
+              Database
+              <Input
+                name="database"
+                required
+                maxLength={128}
+                defaultValue={saved?.database}
+                className={monoClasses}
+              />
+            </label>
+          </FormGroup>
+          <FormGroup title="Credentials">
+            <div className="grid grid-cols-2 gap-3">
+              <label className={labelClasses}>
+                Username
+                <Input
+                  name="username"
+                  required
+                  maxLength={128}
+                  autoComplete="off"
+                  defaultValue={saved?.username}
+                  className={monoClasses}
+                />
+              </label>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <label className={labelClasses}>
+                  Password
+                  <Input
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={
+                      saved?.has_password ? "Saved. Leave blank to keep it." : ""
+                    }
+                    aria-describedby={saved?.has_password ? "password-hint" : undefined}
+                  />
+                </label>
+                {saved?.has_password && (
+                  <p
+                    id="password-hint"
+                    className="text-xs text-subtle-foreground"
+                  >
+                    Change the host, port, database or user and enter it again.
+                  </p>
+                )}
+              </div>
+            </div>
+          </FormGroup>
+          <FormGroup title="Allowed schemas" id="allowed-schemas-label">
             <div
               role="group"
               aria-labelledby="allowed-schemas-label"
@@ -494,7 +521,7 @@ function ConnectionForm({
               {schemas.map((name) => (
                 <span
                   key={name}
-                  className="inline-flex h-6 items-center gap-1 rounded-md bg-muted pr-1 pl-2 font-mono text-mono"
+                  className={cn(monoClasses, "inline-flex h-6 items-center gap-1 rounded-md bg-muted pe-1 ps-2")}
                 >
                   {name}
                   <button
@@ -519,76 +546,77 @@ function ConnectionForm({
                 }}
                 placeholder="Add a schema, press Enter"
                 aria-label="Add a Database Schema"
-                className="h-6 min-w-32 flex-1 bg-transparent font-mono text-mono outline-none placeholder:text-subtle-foreground disabled:cursor-not-allowed"
+                className={cn(monoClasses, "h-6 min-w-32 flex-1 bg-transparent outline-none placeholder:text-subtle-foreground disabled:cursor-not-allowed")}
               />
             </div>
-            <input type="hidden" name="allowed_schemas" value={schemas.join(", ")} />
             <p
               id="allowed-schemas-hint"
               className="text-xs text-subtle-foreground"
             >
               Nothing outside this list is ever read.
             </p>
-          </div>
+          </FormGroup>
         </fieldset>
 
-        {test.isError && <ErrorText>{test.error.message}</ErrorText>}
-        {result && !result.ok && (
-          <Callout tone="danger" icon={<CircleX aria-hidden />}>
-            <p role="alert" className="text-danger-strong">
-              Connection failed: {result.error}
-            </p>
-          </Callout>
-        )}
-        {result?.ok && (
-          <Callout tone="success" icon={<CircleCheck aria-hidden />} role="status">
-            <span className="font-medium">
-              Connection works ({ENGINES[engine].label} {result.server_version}).
-            </span>
-            {notAllowed.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span>Also found on the server:</span>
-                {notAllowed.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    disabled={readOnly}
-                    aria-label={`Allow ${name}`}
-                    onClick={() => setSchemas([...schemas, name])}
-                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-dashed border-border-strong px-2 font-mono text-mono text-muted-foreground hover:border-primary hover:text-primary disabled:cursor-not-allowed [&_svg]:size-3"
-                  >
-                    <Plus aria-hidden />
-                    {name}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              result.available_schemas.length > 0 && (
-                <span>All schemas found on the server are allowed.</span>
-              )
+        {(result || test.isError || writeWarning === true) && (
+          <section aria-labelledby="connection-test-title" className="overflow-hidden rounded-pill border border-border">
+            <h4 id="connection-test-title" className="bg-surface px-3.5 py-2.5 text-xs font-medium text-muted-foreground">
+              Test result
+            </h4>
+            {test.isError && (
+              <TestFinding icon={CircleX} tone="danger" role="alert">
+                Connection failed: {test.error.message}
+              </TestFinding>
             )}
-          </Callout>
-        )}
-        {result?.ok && result.missing_schemas.length > 0 && (
-          <ErrorText>
-            These Database Schemas were not found:{" "}
-            {result.missing_schemas.join(", ")}.
-          </ErrorText>
-        )}
-        {writeWarning === true && (
-          <Callout
-            tone="warning"
-            icon={<TriangleAlert aria-hidden />}
-            role="status"
-          >
-            Warning: this database user can write to the source. DAWAM only
-            reads from it, so give it a read-only user.
-          </Callout>
+            {result && !result.ok && (
+              <TestFinding icon={CircleX} tone="danger" role="alert">
+                Connection failed: {result.error}
+              </TestFinding>
+            )}
+            {result?.ok && (
+              <TestFinding icon={CircleCheck} tone="success" role="status">
+                <span className="font-medium">
+                  Connection works ({ENGINES[engine].label} {result.server_version})
+                </span>
+                {notAllowed.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                    <span>Also on the server:</span>
+                    {notAllowed.map((name) => (
+                      <Button
+                        key={name}
+                        type="button"
+                        variant="ghost"
+                        disabled={readOnly}
+                        aria-label={`Allow ${name}`}
+                        onClick={() => setSchemas([...schemas, name])}
+                        className={cn(monoClasses, "h-6 gap-1 border-dashed border-border-strong px-2 hover:border-primary hover:text-primary [&_svg]:size-3")}
+                      >
+                        <Plus aria-hidden />
+                        {name}
+                      </Button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-sm text-muted-foreground">All schemas found on the server are allowed.</span>
+                )}
+              </TestFinding>
+            )}
+            {result?.ok && result.missing_schemas.length > 0 && (
+              <TestFinding icon={CircleX} tone="danger" role="alert">
+                <span>Not found on the server: <span className={monoClasses}>{result.missing_schemas.join(", ")}</span></span>
+              </TestFinding>
+            )}
+            {writeWarning === true && (
+              <TestFinding icon={TriangleAlert} tone="warning" role="status">
+                This user can write to the source. DAWAM only reads: use a read-only user.
+              </TestFinding>
+            )}
+          </section>
         )}
         {save.isError && <ErrorText>{save.error.message}</ErrorText>}
       </div>
       {!readOnly && (
-        <div className="flex flex-wrap justify-end gap-2 rounded-b-pill border-t border-border bg-surface px-5 py-3">
+        <footer className={footerClasses}>
           <Button
             type="button"
             disabled={test.isPending}
@@ -602,11 +630,49 @@ function ConnectionForm({
             <Plug aria-hidden />
             Test connection
           </Button>
+          <SheetClose asChild>
+            <Button type="button" className="ms-auto">Cancel</Button>
+          </SheetClose>
           <Button type="submit" variant="primary" disabled={save.isPending}>
             Save connection
           </Button>
-        </div>
+        </footer>
       )}
     </form>
+  );
+}
+
+function FormGroup({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 border-t border-border py-5">
+      <h4 id={id} className="text-base font-semibold">{title}</h4>
+      {children}
+    </div>
+  );
+}
+
+function TestFinding({
+  icon: Icon,
+  tone,
+  role,
+  children,
+}: {
+  icon: typeof CircleCheck;
+  tone: "success" | "danger" | "warning";
+  role: "status" | "alert";
+  children: ReactNode;
+}) {
+  return (
+    <div role={role} className={cn(
+      "flex items-start gap-2.5 border-t border-border px-3.5 py-2.5",
+      tone === "warning" && "bg-warning-subtle",
+      tone === "danger" && "text-danger-strong",
+    )}>
+      <Icon aria-hidden className={cn(
+        "mt-0.5 size-4 shrink-0",
+        tone === "success" ? "text-success-strong" : tone === "warning" ? "text-warning-strong" : "text-danger-strong",
+      )} />
+      <div className="flex min-w-0 flex-col gap-1.5 break-words">{children}</div>
+    </div>
   );
 }
