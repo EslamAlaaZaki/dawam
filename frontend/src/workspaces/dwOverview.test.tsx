@@ -13,7 +13,8 @@ import {
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
-const PATH = `/workspaces/${WORKSPACE_ID}?folder=dw`;
+const ROOT_PATH = `/workspaces/${WORKSPACE_ID}`;
+const PATH = `${ROOT_PATH}?folder=dw`;
 
 const ADA: Me = {
   id: "8d6f1c1e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -167,6 +168,32 @@ function kpi(n: number, review_state: string) {
   };
 }
 
+const FINDING = {
+  id: "finding-core",
+  title: "Grain mixes daily and per-line rows",
+  area: "core",
+  table: "core.fct_sales",
+  severity: "high",
+  dismissed: null,
+};
+const REVIEWS = {
+  items: [{
+    score: 71,
+    grade: "C",
+    created_at: "2026-01-05T09:00:00Z",
+    findings: [
+      FINDING,
+      { ...FINDING, id: "finding-dismissed", title: "Dismissed finding", dismissed: {} },
+      { ...FINDING, id: "finding-mart", title: "Missing description", area: "mart", severity: "low" },
+    ],
+  }, {
+    score: 100,
+    grade: "A",
+    created_at: "2026-01-01T09:00:00Z",
+    findings: [],
+  }],
+};
+
 function backend(warehouse: object = WAREHOUSE) {
   return (r: ApiRequest) => {
     switch (`${r.method} ${r.path}`) {
@@ -180,6 +207,10 @@ function backend(warehouse: object = WAREHOUSE) {
         return json(warehouse);
       case `GET ${API}/data-warehouse/tables`:
         return json({ items: TABLES[String(r.query.layer)] ?? [] });
+      case `GET ${API}/systems`:
+        return json({ items: [], next_cursor: null });
+      case `GET ${API}/data-warehouse/evaluations`:
+        return json(REVIEWS);
       case `GET ${API}/data-warehouse/score`:
         return json(SCORE);
       case `GET ${API}/data-warehouse/coverage`:
@@ -225,16 +256,15 @@ const cells = (row: HTMLElement) =>
     .map((c) => c.textContent);
 
 describe("the Data Warehouse overview", () => {
-  it("shows the header with only the title", async () => {
+  it("shows the title, description and warehouse actions", async () => {
     renderApp(backend(), PATH);
 
     expect(
       await screen.findByRole("heading", { name: "Data Warehouse" }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText(/The target model for every Source System/),
-    ).toBeNull();
-    expect(screen.queryByText(/3 Layers ·/)).toBeNull();
+    expect(screen.getByText("Three Layers, built from the Source Systems: Staging, Core and Mart.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Lineage" })).toHaveAttribute("href", "?folder=dw%2Flineage");
+    expect(screen.getByRole("link", { name: "DDL" })).toHaveAttribute("href", "?folder=dw%2Fddl");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -261,11 +291,6 @@ describe("the Data Warehouse overview", () => {
     const card = await screen.findByRole("region", { name: "Checks score" });
     expect(within(card).getByText("84")).toBeInTheDocument();
     expect(within(card).getByText("Grade B")).toBeInTheDocument();
-    expect(
-      within(card).getByText(
-        "The average of the four areas below. Each opens its Checks page.",
-      ),
-    ).toBeInTheDocument();
     const rows = within(card)
       .getAllByRole("link")
       .map((l) => [l.getAttribute("href"), l.textContent]);
@@ -275,11 +300,7 @@ describe("the Data Warehouse overview", () => {
       ["?folder=dw%2Fcore%2Fchecks", "Core81 · B"],
       ["?folder=dw%2Fmart%2Fchecks", "Mart90 · A"],
     ]);
-    // Every area's failures count, Staging's included.
-    expect(within(card).getByText("2 errors")).toBeInTheDocument();
-    expect(within(card).getByText("2 warnings")).toBeInTheDocument();
-    expect(within(card).getByText("1 info")).toBeInTheDocument();
-    expect(card).not.toHaveTextContent("Staging is scored apart");
+
   });
 
   it("shows the setup read-only", async () => {
@@ -336,26 +357,47 @@ describe("the Data Warehouse overview", () => {
     ).toBeInTheDocument();
   });
 
-  it("counts KPIs and files in the link tiles", async () => {
-    renderApp(backend(), PATH);
+  it("counts KPIs and documents in the cards and keeps the DDL link", async () => {
+    const requests = renderApp(backend(), PATH);
 
-    const kpis = await screen.findByRole("link", {
-      name: /KPIs(?! checks score)/,
-    });
+    const kpis = await screen.findByRole("link", { name: "KPIs. Open KPIs" });
     expect(kpis).toHaveAttribute("href", "?folder=dw%2Fkpis");
-    expect(
-      await within(kpis).findByText("2 accepted · 3 suggested"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Lineage/ })).toHaveTextContent(
-      "Trace any column to its source",
-    );
-    expect(
-      await screen.findByRole("link", { name: /Documents/ }),
-    ).toHaveTextContent("1 file");
-    expect(
-      await screen.findByRole("link", { name: /DDL.*2 files for PostgreSQL/ }),
-    ).toBeInTheDocument();
+    expect(await within(kpis).findByText("3 suggested")).toBeInTheDocument();
+    expect(kpis).toHaveTextContent("2accepted");
+    const documents = await screen.findByRole("link", { name: "Documents. Open Documents" });
+    expect(await within(documents).findByText("1")).toBeInTheDocument();
+    expect(await screen.findByTitle("2 files for PostgreSQL")).toHaveAccessibleName("DDL");
+    expect(requests.find((request) => request.path.endsWith("/kpis"))?.query).toMatchObject({
+      review: "all",
+      rule_suggestions: "true",
+    });
   });
+
+  it.each([PATH, ROOT_PATH])("shows the latest AI review and orders open findings with the checks at %s", async (path) => {
+    const requests = renderApp(backend(), path);
+
+    const review = await screen.findByRole("link", { name: "AI review. Open AI review" });
+    expect(review).toHaveAttribute("href", "?folder=dw%2Fai-review");
+    expect(await within(review).findByText("Grade C")).toBeInTheDocument();
+    expect(within(review).getByText("2 open findings")).toBeInTheDocument();
+    expect(within(review).getByText("1 high")).toBeInTheDocument();
+    expect(review).toHaveTextContent("Last review 5 Jan 2026");
+
+    const attention = screen.getByRole("region", { name: "Needs attention" });
+    const items = within(attention).getAllByRole("listitem");
+    expect(items).toHaveLength(7);
+    expect(items.slice(0, 6).map((item) => item.firstChild?.textContent)).toEqual([
+      "Error", "Error", "High", "Warning", "Warning", "Info",
+    ]);
+    expect(items.at(-1)).toHaveTextContent("+1 more");
+    expect(items[2]).toHaveTextContent("AI review \u00b7 Core");
+    expect(within(attention).getByText("core.fct_sales")).toHaveClass("font-mono");
+    expect(within(attention).getByRole("link", { name: "Open AI review" })).toHaveAttribute("href", "?folder=dw%2Fai-review");
+    expect(within(attention).queryByText("Dismissed finding")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run AI review/ })).not.toBeInTheDocument();
+    expect(requests.filter((request) => request.path.endsWith("/evaluations")).map((request) => request.method)).toEqual(["GET"]);
+  });
+
 });
 
 describe("the Download menu", () => {

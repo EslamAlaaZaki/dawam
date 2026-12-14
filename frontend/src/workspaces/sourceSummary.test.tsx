@@ -75,6 +75,13 @@ function backend(summary: () => Response) {
         return json({ items: [CBS], next_cursor: null });
       case `GET ${API}/systems/${CBS.id}/summary`:
         return summary();
+      case `GET ${API}/data-warehouse`:
+        return json({ set_up: false });
+      case `GET ${API}/kpis`:
+        return json({
+          items: [{ review_state: "live" }, { review_state: "accepted" }],
+          rule_suggestions: [], rejected_rule_suggestions: [], next_cursor: null,
+        });
       case `GET ${API}/systems/${CBS.id}/files`:
         return json({
           items: [{ id: "f1", index_status: "indexed" }, { id: "f2", index_status: "indexed" }],
@@ -96,51 +103,72 @@ const FOLDER = `/workspaces/${WORKSPACE_ID}?folder=systems/${CBS.id}`;
 
 describe("the Source System dashboard", () => {
   it("shows the table count with its documented share, the documents, profiling, relationships and PII", async () => {
-    renderApp(backend(() => json(SUMMARY)), FOLDER);
+    const requests = renderApp(backend(() => json(SUMMARY)), FOLDER);
 
     const dashboard = await screen.findByRole("region", { name: "Source summary" });
-    const tile = (name: RegExp) => within(dashboard).findByRole("link", { name });
+    const tile = (name: string) => within(dashboard).findByRole("link", { name });
 
-    expect(await tile(/^Tables: 40, 10 of 40 documented/)).toHaveTextContent(
-      "40tables and views10 of 40 tables documented",
-    );
-    expect(await tile(/^Documents: 2/)).toHaveTextContent("2documents");
-    expect(await tile(/^Profiled: 75%, 30 of 40 tables/)).toHaveTextContent("75%");
-    expect(await tile(/^Relationships found: 12 found, 7 to review/)).toHaveTextContent(
-      "7 to review5 reviewed",
-    );
-    expect(await tile(/^PII found: 4 found, 3 to review/)).toHaveTextContent("3 to review1 reviewed");
+    expect(await tile("Tables. Open Source schema")).toHaveTextContent("40tables and views10 of 40 documented");
+    expect(await within(await tile("Documents. Open Documents")).findByText("2")).toBeInTheDocument();
+    expect(await tile("Profiled. Open Profiling")).toHaveTextContent("75%30 of 40 tables");
+    expect(await within(await tile("KPIs. Open KPIs")).findByText("2")).toBeInTheDocument();
+    expect(requests.find((request) => request.path === `${API}/kpis`)?.query).toMatchObject({
+      source_system_id: CBS.id,
+      review: "catalog",
+    });
+
+    const findings = within(dashboard).getByRole("table", { name: "Findings" });
+    const counts = (name: RegExp) => within(within(findings).getByRole("row", { name }))
+      .getAllByRole("cell").slice(1, 4).map((cell) => cell.textContent);
+    expect(counts(/^Relationships/)).toEqual(["12", "5", "7"]);
+    expect(counts(/^PII/)).toEqual(["4", "1", "3"]);
+
+    const attention = within(dashboard).getByRole("region", { name: "Needs attention" });
+    expect(within(attention).getByText("7 relationships found, not reviewed yet")).toBeInTheDocument();
+    expect(within(attention).getByText("3 PII columns found, not reviewed yet")).toBeInTheDocument();
+    expect(within(attention).getByText("10 tables not profiled yet")).toBeInTheDocument();
+    expect(within(attention).getByText("30 tables without a description")).toBeInTheDocument();
   });
 
-  it("opens each tile's folder", async () => {
+  it("opens each card's folder and links findings to their pages", async () => {
     renderApp(backend(() => json(SUMMARY)), FOLDER);
     const dashboard = await screen.findByRole("region", { name: "Source summary" });
-    const cases: [RegExp, string, string][] = [
-      [/^Tables:/, "systems/" + CBS.id + "/source-schema", "Source schema"],
-      [/^Documents:/, "systems/" + CBS.id + "/documents", "Documents"],
-      [/^Profiled:/, "systems/" + CBS.id + "/profiling", "Profiling"],
-      [/^PII found:/, "systems/" + CBS.id + "/pii", "PII"],
+    const cases = [
+      ["Tables. Open Source schema", "source-schema"],
+      ["Documents. Open Documents", "documents"],
+      ["Profiled. Open Profiling", "profiling"],
+      ["KPIs. Open KPIs", "kpis"],
     ];
-    for (const [name, folder] of cases) {
+    const prefix = `systems/${CBS.id}/`;
+    for (const [name, child] of cases) {
       expect(await within(dashboard).findByRole("link", { name })).toHaveAttribute(
-        "href",
-        "?" + new URLSearchParams({ folder }),
+        "href", "?" + new URLSearchParams({ folder: prefix + child }),
       );
     }
-    expect(
-      await within(dashboard).findByRole("link", { name: /^Relationships found:/ }),
-    ).toHaveAttribute(
-      "href",
-      "?" +
-        new URLSearchParams({
-          folder: "systems/" + CBS.id + "/source-schema",
-          tab: "relationships",
-        }),
+    const findings = within(dashboard).getByRole("table", { name: "Findings" });
+    expect(within(findings).getByRole("link", { name: "Source schema" })).toHaveAttribute(
+      "href", "?" + new URLSearchParams({ folder: prefix + "source-schema", tab: "relationships" }),
+    );
+    expect(within(findings).getByRole("link", { name: "PII" })).toHaveAttribute(
+      "href", "?" + new URLSearchParams({ folder: prefix + "pii" }),
     );
 
-    fireEvent.click(await within(dashboard).findByRole("link", { name: /^Profiled:/ }));
-
+    fireEvent.click(within(dashboard).getByRole("link", { name: "Profiled. Open Profiling" }));
     expect(await screen.findByRole("heading", { name: "Profiling" })).toBeInTheDocument();
+  });
+
+  it("shows the Workspace Overview using the same Source System summary before warehouse setup", async () => {
+    const requests = renderApp(backend(() => json(SUMMARY)), `/workspaces/${WORKSPACE_ID}`);
+
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    const systems = screen.getByRole("table", { name: "Source Systems" });
+    expect(await within(systems).findByText("75%")).toBeInTheDocument();
+    expect(within(systems).getByText("40")).toBeInTheDocument();
+    expect(within(systems).getByText("10")).toBeInTheDocument();
+    expect(await screen.findByText("Not set up")).toBeInTheDocument();
+    expect(screen.getByText("No AI review yet")).toBeInTheDocument();
+    expect(requests.some((request) => request.path.endsWith("/evaluations"))).toBe(false);
+    expect(requests.some((request) => request.path.endsWith("/summary"))).toBe(true);
   });
 
   it("says so before the first Snapshot", async () => {

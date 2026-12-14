@@ -148,7 +148,7 @@ const SCORE = {
     failed("warning", "core", "dim_product", "No current-row flag."),
     failed("warning", "core", "promotion_dim", "Name breaks the prefix rule."),
     failed("warning", "core", "dim_supplier.vat_no", "No description."),
-    failed("info", "core", "dim_store", "Fifth check, left out of the top four."),
+    failed("info", "core", "dim_store", "A description is missing."),
     failed("warning", "mart", "fct_sales_daily", "Table has no description."),
     failed("error", "staging", "stg_x", "Not a Core check."),
   ],
@@ -234,30 +234,21 @@ const cells = (row: HTMLElement) =>
 const all = { core: CORE_TABLES, mart: MART_TABLES };
 
 describe("the Core overview", () => {
-  it("shows only the title in the header", async () => {
+  it("shows the Core title and description", async () => {
     renderApp(backend(all), CORE);
 
     const heading = await screen.findByRole("heading", { name: /Core Layer/ });
     expect(heading).toBeInTheDocument();
-    await screen.findByRole("link", { name: /^Model: 5 tables/ });
-    expect(screen.queryByText(/The integrated model/)).toBeNull();
-    expect(screen.queryByText(/77 columns · schema/)).toBeNull();
+    await screen.findByRole("link", { name: "Model. Open Model" });
+    expect(screen.getByText("Dimensions and facts modelled from Staging.")).toBeInTheDocument();
   });
 
   it("shows the Model card with the kind split and naming issues", async () => {
     renderApp(backend(all), CORE);
 
-    const model = await screen.findByRole("link", { name: /^Model: 5 tables/ });
+    const model = await screen.findByRole("link", { name: "Model. Open Model" });
     expect(model).toHaveAttribute("href", "?folder=dw%2Fcore%2Fmodel");
-    expect(within(model).getByText(/dimensions/)).toHaveTextContent(
-      "2 dimensions",
-    );
-    expect(within(model).getByText(/facts?$/)).toHaveTextContent("1 fact");
-    expect(within(model).getByText(/bridge/)).toHaveTextContent("1 bridge");
-    expect(within(model).getByText(/generated/)).toHaveTextContent(
-      "1 generated",
-    );
-    expect(within(model).queryByText(/aggregate/)).not.toBeInTheDocument();
+    expect(model).toHaveTextContent("2 dimensions · 1 fact · 1 bridge · 1 generated");
     expect(within(model).getByText("1 with naming issues")).toBeInTheDocument();
   });
 
@@ -265,7 +256,7 @@ describe("the Core overview", () => {
     renderApp(backend(all), CORE);
 
     const mappings = await screen.findByRole("link", {
-      name: /^Mappings: 82% mapped/,
+      name: "Mappings. Open Mappings",
     });
     expect(mappings).toHaveAttribute("href", "?folder=dw%2Fcore%2Fmappings");
     expect(within(mappings).getByText("82%")).toBeInTheDocument();
@@ -278,7 +269,7 @@ describe("the Core overview", () => {
     renderApp(backend(all), CORE);
 
     const checks = await screen.findByRole("link", {
-      name: /^Checks score 81/,
+      name: "Checks score. Open Checks",
     });
     expect(checks).toHaveAttribute(
       "href",
@@ -334,29 +325,29 @@ describe("the Core overview", () => {
     ).toEqual(["bridge_customer_segment", "Bridge", "-", "5", "-"]);
   });
 
-  it("shows the top four failed checks of the Layer", async () => {
+  it("shows the Layer failures in severity order", async () => {
     renderApp(backend(all), CORE);
 
     const section = (
-      await screen.findByRole("heading", { name: "Top failed checks" })
+      await screen.findByRole("heading", { name: "Needs attention" })
     ).closest("section") as HTMLElement;
     const items = within(section).getAllByRole("listitem");
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(5);
     expect(items[0]).toHaveTextContent(
-      "Errorfct_sales.store_keyForeign key has no match.",
+      "ErrorForeign key has no match: fct_sales.store_keyChecksChecks",
     );
-    expect(within(section).queryByText(/Fifth check/)).not.toBeInTheDocument();
+    expect(items[4]).toHaveTextContent("Info");
     expect(within(section).queryByText(/stg_x/)).not.toBeInTheDocument();
     expect(
-      within(section).getByRole("link", { name: "All in Checks" }),
+      within(section).getByRole("link", { name: "All Core checks" }),
     ).toHaveAttribute("href", "?folder=dw%2Fcore%2Fchecks");
   });
 
-  it("puts the top failed checks below the facts, full width", async () => {
+  it("puts Needs attention below the facts", async () => {
     renderApp(backend(all), CORE);
 
     const checks = await screen.findByRole("heading", {
-      name: "Top failed checks",
+      name: "Needs attention",
     });
     const facts = screen.getByRole("heading", { name: "Facts and bridges" });
     expect(
@@ -368,7 +359,7 @@ describe("the Core overview", () => {
     renderApp(backend(all), CORE);
 
     fireEvent.click(
-      await screen.findByRole("link", { name: /^Model: 5 tables/ }),
+      await screen.findByRole("link", { name: "Model. Open Model" }),
     );
     expect(await screen.findByText("Core model")).toBeInTheDocument();
   });
@@ -390,21 +381,18 @@ describe("the Mart overview", () => {
     expect(
       await screen.findByRole("heading", { name: /Mart Layer/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Facts and aggregates shaped/)).toBeNull();
+    expect(screen.getByText(/Facts and aggregates shaped/)).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Dimensions" })).toBeNull();
 
-    const model = await screen.findByRole("link", { name: /^Model: 2 tables/ });
-    expect(within(model).getByText(/facts/)).toHaveTextContent("2 facts");
-    expect(within(model).getByText(/aggregate/)).toHaveTextContent(
-      "1 aggregate",
-    );
+    const model = await screen.findByRole("link", { name: "Model. Open Model" });
+    expect(model).toHaveTextContent("2 facts · 1 aggregate");
 
     const mappings = await screen.findByRole("link", { name: /^Mappings/ });
     expect(
       within(mappings).getByText("42 of 44 columns · 2 system columns"),
     ).toBeInTheDocument();
     const checks = await screen.findByRole("link", {
-      name: /^Checks: not scored/,
+      name: "Checks score. Open Checks",
     });
     expect(within(checks).getByText("Not scored")).toBeInTheDocument();
     expect(within(checks).getByText("1 warning")).toBeInTheDocument();
@@ -414,7 +402,7 @@ describe("the Mart overview", () => {
       cells(within(facts).getByRole("row", { name: /fct_sales_daily/ })),
     ).toEqual(["fct_sales_dailyAggregate", "Periodic snapshot", "-", "11", "-"]);
     expect(
-      await screen.findByText("Table has no description."),
+      await screen.findByText(/Table has no description:/),
     ).toBeInTheDocument();
   });
 

@@ -203,17 +203,16 @@ describe("the Staging overview", () => {
       await screen.findByRole("heading", { name: /Staging Layer/ }),
     ).toBeInTheDocument();
     const mappings = await screen.findByRole("link", {
-      name: /^Mappings: 4 Staging Tables, 18 columns/,
+      name: "Staging Tables. Open Mappings",
     });
-    expect(
-      within(mappings).getByText("1 with naming issues"),
-    ).toBeInTheDocument();
+    const naming = screen.getByRole("link", { name: "Naming issues. Open Mappings" });
+    expect(within(naming).getByText("1")).toBeInTheDocument();
+    expect(naming).toHaveAttribute("href", "?folder=dw%2Fstaging%2Fmappings");
     expect(
       within(mappings).getByText("18 columns, generated 1:1 from the source"),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Tables:/ })).toBeNull();
     const checks = await screen.findByRole("link", {
-      name: /^Checks score 72/,
+      name: "Checks score. Open Checks",
     });
     expect(within(checks).getByText("Grade C")).toBeInTheDocument();
     // Only the staging checks count, not the core one.
@@ -222,17 +221,18 @@ describe("the Staging overview", () => {
     expect(within(checks).queryByText(/Not part of/)).not.toBeInTheDocument();
   });
 
-  it("hides the naming badge without issues and says Not scored without a score", async () => {
+  it("shows zero naming issues and says Not scored without a score", async () => {
     renderApp(
       backend([stagingTable(1, "stg_cbs_banking_customers")], null),
       PATH,
     );
 
     const checks = await screen.findByRole("link", {
-      name: /^Checks: not scored/,
+      name: "Checks score. Open Checks",
     });
     expect(within(checks).getByText("Not scored")).toBeInTheDocument();
-    expect(screen.queryByText(/with naming issues/)).not.toBeInTheDocument();
+    const naming = screen.getByRole("link", { name: "Naming issues. Open Mappings" });
+    expect(within(naming).getByText("0")).toBeInTheDocument();
   });
 
   it("lists the tables per Source System, with the rest under Other", async () => {
@@ -254,7 +254,7 @@ describe("the Staging overview", () => {
     expect(cells(/Other/)).toEqual(["Other", "-", "1", "4", "0"]);
   });
 
-  it("lists the top failed checks below By Source System, with a link to Checks", async () => {
+  it("lists six failures below By Source System and links to Checks", async () => {
     const failures = Array.from({ length: 6 }, () => check("warning", "staging"));
     renderApp(
       backend(TABLES, { ...SCORE, failed_checks: [...failures, check("error", "core")] }),
@@ -262,25 +262,22 @@ describe("the Staging overview", () => {
     );
 
     const checks = await screen.findByRole("heading", {
-      name: "Top failed checks",
+      name: "Needs attention",
     });
     const systems = screen.getByRole("heading", { name: "By Source System" });
     expect(
       systems.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     const section = checks.closest("section") as HTMLElement;
-    expect(within(section).getAllByRole("listitem")).toHaveLength(4);
-    fireEvent.click(within(section).getByRole("link", { name: "All in Checks" }));
+    expect(within(section).getAllByRole("listitem")).toHaveLength(6);
+    fireEvent.click(within(section).getByRole("link", { name: "All Staging checks" }));
     expect(await screen.findByText("Staging checks")).toBeInTheDocument();
   });
 
-  it("hides the top failed checks when nothing fails", async () => {
+  it("says when nothing needs attention", async () => {
     renderApp(backend(TABLES, { ...SCORE, failed_checks: [] }), PATH);
 
-    await screen.findByRole("heading", { name: "By Source System" });
-    expect(
-      screen.queryByRole("heading", { name: "Top failed checks" }),
-    ).not.toBeInTheDocument();
+    expect(await screen.findByText("Nothing needs attention.")).toBeInTheDocument();
   });
 
   it("groups a renamed Staging Table by its mapping's source, not Other", async () => {
@@ -306,7 +303,7 @@ describe("the Staging overview", () => {
     renderApp(backend(TABLES), PATH);
 
     fireEvent.click(
-      await screen.findByRole("link", { name: /^Mappings: 4 Staging Tables/ }),
+      await screen.findByRole("link", { name: "Staging Tables. Open Mappings" }),
     );
     expect(await screen.findByText("Staging mappings")).toBeInTheDocument();
   });
