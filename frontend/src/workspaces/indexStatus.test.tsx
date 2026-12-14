@@ -103,7 +103,12 @@ afterEach(() => clearCookie());
 
 describe("the document index page", () => {
   it("shows each file's status, passages, coverage, stale vectors and error", async () => {
-    renderApp(backend("viewer"), FOLDER);
+    renderApp(backend("viewer"), `/workspaces/${WORKSPACE_ID}`);
+    const management = await screen.findByRole("navigation", { name: "Workspace management" });
+    const index = within(management).getByRole("link", { name: "Document index" });
+    fireEvent.click(index);
+    expect(index).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("banner")).toHaveTextContent(/Retail DW\s*\/\s*Document index/);
 
     const ok = await screen.findByRole("row", { name: /sad\.md/ });
     expect(ok).toHaveTextContent("Indexed");

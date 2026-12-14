@@ -144,26 +144,23 @@ function backend(role: WorkspaceRole, entries: AuditEntry[] = ENTRIES) {
   };
 }
 
-function treeItems(): string[] {
-  return screen
-    .getAllByRole("treeitem", { hidden: true })
-    .map((node) => node.getAttribute("aria-label") ?? node.textContent ?? "");
-}
-
 let clearCookie: () => void;
 beforeEach(() => {
   clearCookie = setCsrfCookie();
 });
 afterEach(() => clearCookie());
 
-describe("the Audit tree entry", () => {
+describe("the Audit management link", () => {
   it("comes after Document index for an owner", async () => {
     renderApp(backend("owner"), `/workspaces/${WORKSPACE_ID}`);
 
-    await screen.findByRole("treeitem", { name: "Audit", hidden: true });
-    const items = treeItems();
-    expect(items.at(-1)).toMatch(/Audit/);
-    expect(items.at(-2)).toMatch(/Document index/);
+    const management = await screen.findByRole("navigation", { name: "Workspace management" });
+    const links = within(management).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual(["Settings", "Document index", "Audit"]);
+    const audit = within(management).getByRole("link", { name: "Audit" });
+    fireEvent.click(audit);
+    expect(audit).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("banner")).toHaveTextContent(/Retail DW\s*\/\s*Audit/);
   });
 
   it.each(["editor", "viewer"] as const)(
@@ -171,12 +168,9 @@ describe("the Audit tree entry", () => {
     async (role) => {
       renderApp(backend(role), `/workspaces/${WORKSPACE_ID}`);
 
-      await screen.findByRole("treeitem", {
-        name: "Document index",
-        hidden: true,
-      });
+      const management = await screen.findByRole("navigation", { name: "Workspace management" });
       expect(
-        screen.queryByRole("treeitem", { name: "Audit", hidden: true }),
+        within(management).queryByRole("link", { name: "Audit" }),
       ).not.toBeInTheDocument();
     },
   );

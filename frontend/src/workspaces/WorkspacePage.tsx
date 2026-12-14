@@ -44,7 +44,6 @@ import { AssistantPanel } from "./AssistantPanel";
 import { type AssistantRequest } from "./assistantRequests";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { DdlPanel } from "./DdlPanel";
-import { DeletedObjectsPanel } from "./DeletedObjectsPanel";
 import { LineagePanel } from "./LineagePanel";
 import { KpiChecksPanel } from "./KpiChecksPanel";
 import { KpiCatalog } from "./KpiPanels";
@@ -60,13 +59,12 @@ import { StagingMappingsPanel } from "./StagingMappingsPanel";
 import { LayerOverviewPanel } from "./LayerOverviewPanel";
 import { StagingOverviewPanel } from "./StagingOverviewPanel";
 import { SourceSummaryPanel } from "./SourceSummaryPanel";
-import { MembersPanel } from "./MembersPanel";
 import { ModelPanel } from "./ModelPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
 import { AuditPanel } from "./AuditPanel";
 import { IndexStatusPanel } from "./IndexStatusPanel";
 import { SystemsPanel } from "./SourceSystemPanels";
-import { WorkspaceSettingsDialog } from "./WorkspaceSettingsDialog";
+import { WorkspaceSettingsPage } from "./WorkspaceSettingsPage";
 import { WorkspaceNotFound } from "./WorkspaceNotFound";
 
 const CHAT_MIN_WIDTH = 360;
@@ -307,34 +305,28 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
           title={workspace.data.name}
           description={<RoleBadge role={workspace.data.role} />}
           actions={
-            <>
-              <Button
-                ref={toggleRef}
-                aria-label="Assistant"
-                aria-expanded={assistantOpen}
-                aria-controls="assistant-panel"
-                onClick={() => {
-                  if (assistantOpen) {
-                    closeAssistant();
-                  } else {
-                    setAssistantUsed(true);
-                    setChatOpen(true);
-                  }
-                }}
+            <Button
+              ref={toggleRef}
+              aria-label="Assistant"
+              aria-expanded={assistantOpen}
+              aria-controls="assistant-panel"
+              onClick={() => {
+                if (assistantOpen) {
+                  closeAssistant();
+                } else {
+                  setAssistantUsed(true);
+                  setChatOpen(true);
+                }
+              }}
+            >
+              <span
+                aria-hidden
+                className="bg-ai-gradient bg-clip-text text-transparent"
               >
-                <span
-                  aria-hidden
-                  className="bg-ai-gradient bg-clip-text text-transparent"
-                >
-                  ✦
-                </span>
-                Assistant
-              </Button>
-              <WorkspaceSettingsDialog
-                workspace={workspace.data}
-                reload={() => workspace.refetch()}
-              />
-            </>
+                ✦
+              </span>
+              Assistant
+            </Button>
           }
         />
         {workspace.data.status === "archived" && (
@@ -378,10 +370,13 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               Could not load the Data Warehouse: {warehouse.error.message}
             </ErrorText>
           ) : folder.id === "" ? (
-            <>
-              <MembersPanel workspace={workspace.data} />
-              <DeletedObjectsPanel workspace={workspace.data} />
-            </>
+            null
+          ) : folder.id === "settings" ? (
+            <WorkspaceSettingsPage
+              key={workspace.data.id}
+              workspace={workspace.data}
+              reload={() => workspace.refetch()}
+            />
           ) : folder.id === "dw" && warehouse.data?.set_up ? (
             <DataWarehouseOverviewPanel
               workspace={workspace.data}

@@ -734,12 +734,12 @@ describe("a Workspace's page", () => {
       await screen.findByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(`Your role: ${label}`)).toBeInTheDocument();
-    const dialog = await openSettings();
+    const page = await openSettings();
     expect(
-      within(dialog).queryByRole("tab", { name: "Archive & delete" }),
+      within(page).queryByRole("button", { name: "Archive Workspace" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("The retail bank's warehouse")).toBeInTheDocument();
-    expect(screen.getByText("Retail banking")).toBeInTheDocument();
+    expect(within(page).getByText("The retail bank's warehouse")).toBeInTheDocument();
+    expect(within(page).getByText("Retail banking")).toBeInTheDocument();
     expect(
       screen.getByText("Only owners can edit these details."),
     ).toBeInTheDocument();
@@ -749,7 +749,7 @@ describe("a Workspace's page", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the settings panels off the page, behind a button beside Assistant", async () => {
+  it("opens Settings from Workspace management and keeps the root page clear", async () => {
     const archivable = {
       ...RETAIL,
       permissions: [...PERMISSIONS.owner, "workspace.archive"],
@@ -759,21 +759,25 @@ describe("a Workspace's page", () => {
       `/workspaces/${RETAIL.id}`,
     );
 
-    await screen.findByRole("button", { name: "Workspace settings" });
-    expect(screen.getByRole("button", { name: "Assistant" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Assistant" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Workspace settings" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
-    expect(screen.queryByText("AI settings")).not.toBeInTheDocument();
-    expect(screen.queryByText("Archive and delete")).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Members" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Members" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Deleted" })).not.toBeInTheDocument();
 
-    const dialog = await openSettings();
-    expect(within(dialog).getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      "Details",
-      "AI",
+    const page = await openSettings();
+    expect(currentLocation()).toBe(`/workspaces/${RETAIL.id}?folder=settings`);
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("treeitem", { selected: true })).not.toBeInTheDocument();
+    expect(screen.getByRole("banner")).toHaveTextContent(/Retail DW\s*\/\s*Settings/);
+    expect(within(page).getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "General",
+      "Members",
+      "AI models",
       "AI privacy",
       "RAG settings",
-      "Archive & delete",
     ]);
+    expect(within(page).getByRole("tab", { name: "General", selected: true })).toBeInTheDocument();
   });
 
   it("shows a not-found page for a Workspace the API does not show the user", async () => {

@@ -64,8 +64,8 @@ function Label({ children }: { children: string }) {
   return <p className={labelClasses}>{children}</p>;
 }
 
-/** Labels joined by "›": parents subtle, the last (current) level in the foreground. */
-function Trail({ labels }: { labels: string[] }) {
+/** Trail labels with subtle parents and the last (current) level in the foreground. */
+function Trail({ labels, separator = "›" }: { labels: string[]; separator?: string }) {
   const parents = labels.slice(0, -1);
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-sm whitespace-nowrap text-subtle-foreground">
@@ -73,7 +73,7 @@ function Trail({ labels }: { labels: string[] }) {
         // Below 640px only the current level shows.
         <span key={index} className="hidden min-w-0 items-center gap-1.5 sm:flex">
           <span className="max-w-40 truncate">{label}</span>
-          <span aria-hidden>›</span>
+          <span aria-hidden>{separator}</span>
         </span>
       ))}
       <span className="min-w-0 truncate font-medium text-foreground">
@@ -84,8 +84,8 @@ function Trail({ labels }: { labels: string[] }) {
 }
 
 function WorkspaceTrail({ workspaceId }: { workspaceId: string }) {
-  const labels = useWorkspaceTrail(workspaceId);
-  return labels.length > 0 ? <Trail labels={labels} /> : null;
+  const { labels, separator } = useWorkspaceTrail(workspaceId);
+  return labels.length > 0 ? <Trail labels={labels} separator={separator} /> : null;
 }
 
 /**

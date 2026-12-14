@@ -1,24 +1,18 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 
-/** Opens the Workspace settings dialog, on `tab` when given, and returns the dialog. */
+/** Opens the Workspace Settings page and selects the requested tab, when given. */
 export async function openSettings(
-  tab?:
-    | "Details"
-    | "AI"
-    | "AI privacy"
-    | "RAG settings"
-    | "Archive & delete",
+  tab?: "General" | "Members" | "AI models" | "AI privacy" | "RAG settings",
 ) {
+  const management = await screen.findByRole("navigation", { name: "Workspace management" });
   fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace settings" }),
+    within(management).getByRole("link", { name: "Settings" }),
   );
-  const dialog = await screen.findByRole("dialog", {
-    name: "Workspace settings",
-  });
+  const settings = await screen.findByRole("region", { name: "Settings" });
   if (tab) {
-    const trigger = await within(dialog).findByRole("tab", { name: tab });
+    const trigger = within(settings).getByRole("tab", { name: tab });
     // Radix tabs activate on mouse down, not click.
     fireEvent.mouseDown(trigger, { button: 0, ctrlKey: false });
   }
-  return dialog;
+  return settings;
 }
