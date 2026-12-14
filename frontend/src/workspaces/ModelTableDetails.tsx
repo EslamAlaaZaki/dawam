@@ -16,6 +16,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { typeText } from "../lib/typeText";
+import { tableRelationships } from "./modelRelationships";
 import { ROLES } from "./modelRoles";
 import { Hint, TableCard, h5Classes, linkButtonClasses } from "./parts";
 
@@ -109,14 +110,7 @@ function Details({
       <span>another table</span>
     );
   };
-  const out = table.columns.filter((c) => c.role === "fk" && c.references_table_id);
-  const incoming = [...tables.values()].flatMap((t) =>
-    t.id === table.id
-      ? []
-      : t.columns
-          .filter((c) => c.role === "fk" && c.references_table_id === table.id)
-          .map((c) => ({ from: t, column: c })),
-  );
+  const { out, incoming } = tableRelationships(table, tables.values());
   const description = table.description;
 
   return (

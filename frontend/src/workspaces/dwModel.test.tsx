@@ -275,6 +275,125 @@ describe("the model folders", () => {
   });
 });
 
+describe("model table keys and relationships", () => {
+  const geography: DwTable = {
+    ...CUSTOMER,
+    id: "geography",
+    name: "dim_geography",
+    columns: [{ ...KEY, id: "geography-key", table_id: "geography", name: "geography_sk" }],
+  };
+  const customer: DwTable = {
+    ...CUSTOMER,
+    columns: [
+      KEY,
+      { ...KEY, id: "country", name: "country_code", ordinal: 2, role: "nk" },
+      { ...KEY, id: "number", name: "customer_number", ordinal: 3, role: "nk" },
+      {
+        ...KEY,
+        id: "customer-geography",
+        name: "shipping_geography_sk",
+        ordinal: 4,
+        role: "fk",
+        references_table_id: geography.id,
+        role_name: "shipping",
+      },
+    ],
+  };
+  const martSales: DwTable = {
+    ...SALES,
+    id: "mart-sales",
+    layer: "mart",
+    name: "fact_sales_monthly",
+    columns: [{
+      ...KEY,
+      id: "sales-customer",
+      table_id: "mart-sales",
+      name: "buyer_sk",
+      role: "fk",
+      references_table_id: customer.id,
+      role_name: null,
+    }],
+  };
+
+  async function openKeys() {
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Keys and relationships" }), {
+      button: 0,
+    });
+  }
+
+  it("groups model roles into keys and resolves the foreign key to its target surrogate key", async () => {
+    let finishGeography: () => void = () => {};
+    const geographyReady = new Promise<void>((resolve) => { finishGeography = resolve; });
+    const respond = backend("viewer", [customer, geography, martSales]);
+    const requests = renderApp(
+      (request) => {
+        if (request.path === `${TABLES}/${geography.id}`) {
+          return geographyReady.then(() => json(geography));
+        }
+        if (request.path === `${TABLES}/${martSales.id}`) {
+          return apiError(500, "internal_error", "Mart table unavailable");
+        }
+        return respond(request);
+      },
+      `${PATH}?folder=dw/core/model&table=${customer.id}`,
+    );
+
+    expect(await screen.findByRole("tab", { name: "Columns 4" })).toHaveAttribute("aria-selected", "true");
+    expect(requests.filter((r) => r.path.startsWith(`${TABLES}/`)).map((r) => r.path))
+      .toEqual([`${TABLES}/${customer.id}`]);
+    await openKeys();
+
+    const keys = screen.getByRole("table", { name: "Keys" });
+    expect(within(keys).getByRole("row", { name: "Surrogate key dim_customer_key" })).toBeInTheDocument();
+    const naturalKey = within(keys).getByRole("row", { name: /^Natural key/ });
+    expect(within(naturalKey).getAllByText(/^(country_code|customer_number)$/).map((chip) => chip.textContent))
+      .toEqual(["country_code", "customer_number"]);
+    expect(within(keys).getByRole("row", { name: "Foreign key shipping_geography_sk → core.dim_geography" }))
+      .toBeInTheDocument();
+    const relationships = screen.getByRole("table", { name: "Table relationships" });
+    expect(within(relationships).getByRole("row", { name: /many → one.*shipping_geography_sk.*core.dim_geography.*shipping/ }))
+      .toBeInTheDocument();
+    expect(await screen.findByText(/Could not load all relationships/)).toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+
+    finishGeography();
+    expect(await within(keys).findByRole("row", { name: /Foreign key.*core.dim_geography.*\(geography_sk\)/ }))
+      .toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+
+    fireEvent.click(within(relationships).getByRole("button", { name: "core.dim_geography" }));
+    expect(await screen.findByRole("region", { name: "Table dim_geography" })).toBeInTheDocument();
+    expect(new URLSearchParams(currentLocation().split("?")[1]).get("folder")).toBe("dw/core/model");
+    expect(screen.getByRole("tab", { name: "Columns 1" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens a Mart fact from its incoming Core relationship and follows the outgoing link back", async () => {
+    renderApp(backend("viewer", [customer, martSales]), `${PATH}?folder=dw/core/model&table=${customer.id}`);
+
+    await openKeys();
+    const incoming = await screen.findByRole("row", { name: "one ← many buyer_sk ← mart.fact_sales_monthly —" });
+    fireEvent.click(within(incoming).getByRole("button", { name: "mart.fact_sales_monthly" }));
+    expect(await screen.findByRole("region", { name: "Table fact_sales_monthly" })).toBeInTheDocument();
+    expect(new URLSearchParams(currentLocation().split("?")[1]).get("table")).toBe(martSales.id);
+    expect(new URLSearchParams(currentLocation().split("?")[1]).get("folder")).toBe("dw/mart/model");
+
+    await openKeys();
+    const outgoing = await screen.findByRole("row", { name: "many → one buyer_sk → core.dim_customer —" });
+    fireEvent.click(within(outgoing).getByRole("button", { name: "core.dim_customer" }));
+    expect(await screen.findByRole("region", { name: "Table dim_customer" })).toBeInTheDocument();
+    expect(new URLSearchParams(currentLocation().split("?")[1]).get("table")).toBe(CUSTOMER.id);
+    expect(new URLSearchParams(currentLocation().split("?")[1]).get("folder")).toBe("dw/core/model");
+  });
+
+  it("shows empty states for a table without keys or relationships", async () => {
+    renderApp(backend("viewer", [SALES]), `${PATH}?folder=dw/core/model`);
+
+    await openKeys();
+    expect(screen.getByText("No keys.")).toBeInTheDocument();
+    expect(await screen.findByText("No relationships.")).toBeInTheDocument();
+  });
+});
+
 describe("naming violations", () => {
   const VIOLATION = {
     code: "prefix",

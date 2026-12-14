@@ -114,7 +114,7 @@ function Stat({
 }
 
 /** Column names as small muted chips. */
-function ColumnChips({ columns }: { columns: string[] }) {
+export function ColumnChips({ columns }: { columns: string[] }) {
   return (
     <span className={`${monoClasses} inline-flex flex-wrap gap-1`}>
       {columns.map((c) => (
