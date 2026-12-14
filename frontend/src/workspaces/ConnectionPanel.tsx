@@ -202,7 +202,7 @@ export function ConnectionPanel({
     <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <SheetContent
         side="right"
-        className="max-w-[600px] overflow-hidden bg-background"
+        className="max-w-150 overflow-hidden bg-background"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           restoreFocus();
