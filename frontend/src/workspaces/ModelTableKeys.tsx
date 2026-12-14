@@ -58,8 +58,8 @@ export function ModelTableKeys({
             <Table aria-label="Keys">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[22%]">Type</TableHead>
-                  <TableHead className="w-[30%]">Column</TableHead>
+                  <TableHead className="w-1/5">Type</TableHead>
+                  <TableHead className="w-1/3">Column</TableHead>
                   <TableHead>References</TableHead>
                 </TableRow>
               </TableHeader>
@@ -101,9 +101,9 @@ export function ModelTableKeys({
             <Table aria-label="Table relationships">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[18%]">Cardinality</TableHead>
-                  <TableHead className="w-[30%]">Column</TableHead>
-                  <TableHead className="w-[32%]">Table</TableHead>
+                  <TableHead className="w-1/6">Cardinality</TableHead>
+                  <TableHead className="w-1/3">Column</TableHead>
+                  <TableHead className="w-1/3">Table</TableHead>
                   <TableHead>Role</TableHead>
                 </TableRow>
               </TableHeader>
@@ -115,7 +115,7 @@ export function ModelTableKeys({
                     <TableCell>
                       {outgoing ? "→" : "←"}{" "}
                       {target ? (
-                        <button type="button" className={linkButtonClasses} onClick={() => onOpenTable(target)}>
+                        <button type="button" className={`${linkButtonClasses} font-mono`} onClick={() => onOpenTable(target)}>
                           {target.layer}.{target.name}
                         </button>
                       ) : "another table"}

@@ -1451,8 +1451,8 @@ function IndexSection({
           <Table aria-label={`Indexes of ${table.name}`}>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[44%]">Name</TableHead>
-                <TableHead className="w-[48%]">Columns, in order</TableHead>
+                <TableHead className="w-2/5">Name</TableHead>
+                <TableHead className="w-1/2">Columns, in order</TableHead>
                 <TableHead><span className="sr-only">Edit</span></TableHead>
               </TableRow>
             </TableHeader>
