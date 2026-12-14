@@ -14,7 +14,6 @@ import { DetailsFields, readDetails } from "./DetailsFields";
 import { DocumentAiPanel } from "./DocumentAiPanel";
 import { MembersPanel } from "./MembersPanel";
 import { SettingsCardHeading } from "./SettingsCardParts";
-import { WorkspaceSettingsActions } from "./WorkspaceSettingsActions";
 import { DetailList, ErrorText, Hint } from "./parts";
 
 const sections = [
@@ -25,7 +24,7 @@ const sections = [
   ["rag", "RAG settings"],
 ] as const;
 
-/** Every member can open Settings; actions and editing follow the Workspace permissions. */
+/** Every member can open Settings; editing follows the Workspace permissions. */
 export function WorkspaceSettingsPage({
   workspace,
   reload,
@@ -35,7 +34,13 @@ export function WorkspaceSettingsPage({
 }) {
   return (
     <section aria-labelledby="workspace-settings-title" className="flex max-w-3xl flex-col gap-5">
-      <WorkspaceSettingsActions workspace={workspace} />
+      <div>
+        <h2 id="workspace-settings-title" className="text-base font-semibold">Settings</h2>
+        <p className="mt-0.5 text-muted-foreground">
+          This Workspace&apos;s details, its members, the AI models it uses, what they
+          may see, and how its documents are searched.
+        </p>
+      </div>
       <Tabs defaultValue="general" className="gap-5">
         <TabsList aria-label="Settings sections" className="flex-wrap gap-x-5 gap-y-0 px-0">
           {sections.map(([id, label]) => (

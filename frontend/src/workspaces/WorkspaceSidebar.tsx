@@ -2,6 +2,7 @@
 
 import { Check, ChevronsUpDown, FileSearch, History, LayoutGrid, Settings } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { ROLE_LABELS, useWorkspace, useWorkspaces } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
@@ -60,7 +61,7 @@ function initials(name: string): string {
 }
 
 /** The Workspaces to switch to; fetched only once the switcher is open. */
-function SwitcherList({ currentId }: { currentId: string }) {
+function SwitcherList({ currentId, onSelect }: { currentId: string; onSelect: () => void }) {
   const workspaces = useWorkspaces();
   const items = workspaces.data?.pages.flatMap((page) => page.items) ?? [];
   return (
@@ -83,6 +84,7 @@ function SwitcherList({ currentId }: { currentId: string }) {
             <li key={workspace.id}>
               <Link
                 href={`/workspaces/${workspace.id}`}
+                onClick={onSelect}
                 aria-current={current ? "page" : undefined}
                 className="flex items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors duration-120 hover:bg-muted aria-[current=page]:bg-primary-subtle"
               >
@@ -111,6 +113,7 @@ function SwitcherList({ currentId }: { currentId: string }) {
       <div className="mt-1.5 border-t border-border pt-1.5">
         <Link
           href="/"
+          onClick={onSelect}
           className="flex h-8 items-center gap-2 rounded-md px-2 text-muted-foreground transition-colors duration-120 hover:bg-muted hover:text-foreground"
         >
           <LayoutGrid aria-hidden className="size-4" />
@@ -131,10 +134,11 @@ export function WorkspaceSidebar({ workspaceId }: { workspaceId: string }) {
   const role = workspace.data ? ROLE_LABELS[workspace.data.role] : "";
   const domain = workspace.data?.domain;
   const { root, folder, select, management } = useWorkspaceFolders(workspaceId, name);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
 
   return (
     <>
-      <Popover>
+      <Popover open={switcherOpen} onOpenChange={setSwitcherOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -164,7 +168,7 @@ export function WorkspaceSidebar({ workspaceId }: { workspaceId: string }) {
           className="w-70 rounded-pill p-1.5"
           aria-label="Workspaces"
         >
-          <SwitcherList currentId={workspaceId} />
+          <SwitcherList currentId={workspaceId} onSelect={() => setSwitcherOpen(false)} />
         </PopoverContent>
       </Popover>
       {workspace.data && (

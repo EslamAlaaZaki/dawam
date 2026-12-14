@@ -64,6 +64,7 @@ import { DocumentsPanel } from "./DocumentsPanel";
 import { AuditPanel } from "./AuditPanel";
 import { IndexStatusPanel } from "./IndexStatusPanel";
 import { SystemsPanel } from "./SourceSystemPanels";
+import { WorkspaceSettingsActions } from "./WorkspaceSettingsActions";
 import { WorkspaceSettingsPage } from "./WorkspaceSettingsPage";
 import { WorkspaceNotFound } from "./WorkspaceNotFound";
 
@@ -305,28 +306,29 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
           title={workspace.data.name}
           description={<RoleBadge role={workspace.data.role} />}
           actions={
-            <Button
-              ref={toggleRef}
-              aria-label="Assistant"
-              aria-expanded={assistantOpen}
-              aria-controls="assistant-panel"
-              onClick={() => {
-                if (assistantOpen) {
-                  closeAssistant();
-                } else {
-                  setAssistantUsed(true);
-                  setChatOpen(true);
-                }
-              }}
-            >
-              <span
-                aria-hidden
-                className="bg-ai-gradient bg-clip-text text-transparent"
+            <>
+              {folder.id === "settings" && (
+                <WorkspaceSettingsActions key={workspace.data.id} workspace={workspace.data} />
+              )}
+              <Button
+                ref={toggleRef}
+                className="self-start"
+                aria-label="Assistant"
+                aria-expanded={assistantOpen}
+                aria-controls="assistant-panel"
+                onClick={() => {
+                  if (assistantOpen) {
+                    closeAssistant();
+                  } else {
+                    setAssistantUsed(true);
+                    setChatOpen(true);
+                  }
+                }}
               >
-                ✦
-              </span>
-              Assistant
-            </Button>
+                <span aria-hidden className="text-primary">✦</span>
+                Assistant
+              </Button>
+            </>
           }
         />
         {workspace.data.status === "archived" && (
