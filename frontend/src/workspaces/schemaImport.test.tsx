@@ -85,9 +85,9 @@ describe("Schema Import downloads", () => {
   it("offers an editor the template and the helper queries of each engine", async () => {
     renderApp(backend("editor"), FOLDER);
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Import from template/ }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Import from template/ }), { button: 0 });
     const queries = await screen.findByRole("link", { name: /Download helper queries/ });
-    expect(screen.getByText(/Use this when DAWAM cannot reach the database/)).toBeVisible();
+    expect(screen.getByText(/DAWAM reads nothing from the database/)).toBeVisible();
     expect(queries).toHaveAttribute("href", `${IMPORT}/helper-queries?engine=postgresql`);
     expect(screen.getByRole("link", { name: /Download template/ })).toHaveAttribute(
       "href",
@@ -102,11 +102,11 @@ describe("Schema Import downloads", () => {
 
   it("remembers the tab used last", async () => {
     renderApp(backend("editor"), FOLDER);
-    expect(await screen.findByRole("button", { name: /^Live connection/ })).toHaveAttribute(
-      "aria-pressed",
+    expect(await screen.findByRole("tab", { name: /^Live connection/ })).toHaveAttribute(
+      "aria-selected",
       "true",
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Import from template/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Import from template/ }), { button: 0 });
     expect(localStorage.getItem("dawam.connection-tab")).toBe("import");
   });
 
@@ -114,8 +114,8 @@ describe("Schema Import downloads", () => {
     localStorage.setItem("dawam.connection-tab", "import");
     renderApp(backend("editor"), FOLDER);
 
-    expect(await screen.findByRole("button", { name: /^Import from template/ })).toHaveAttribute(
-      "aria-pressed",
+    expect(await screen.findByRole("tab", { name: /^Import from template/ })).toHaveAttribute(
+      "aria-selected",
       "true",
     );
     expect(screen.getByRole("link", { name: /Download template/ })).toBeVisible();
@@ -129,7 +129,7 @@ describe("Schema Import downloads", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
     renderApp(backend("editor"), FOLDER);
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Import from template/ }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Import from template/ }), { button: 0 });
     expect(await screen.findByRole("link", { name: /Download template/ })).toBeVisible();
     vi.restoreAllMocks();
   });
@@ -138,6 +138,7 @@ describe("Schema Import downloads", () => {
     renderApp(backend("viewer"), FOLDER);
 
     expect(await screen.findByText(/Only owners can see/)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Import from template" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Download helper queries/ })).not.toBeInTheDocument();
   });
 });
@@ -184,6 +185,9 @@ describe("Schema Import upload", () => {
     );
 
     expect(await screen.findByText("schema.xlsx")).toBeVisible();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Live connection" }), { button: 0 });
+    expect(screen.getByText("schema.xlsx")).not.toBeVisible();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Import from template" }), { button: 0 });
     fireEvent.click(screen.getByRole("button", { name: "Check file" }));
     expect(await screen.findByText("0 errors · 0 warnings")).toBeVisible();
     expect(screen.getByText("412")).toBeVisible();

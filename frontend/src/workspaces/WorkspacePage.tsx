@@ -42,7 +42,6 @@ import { DataWarehouseSetup } from "./DataWarehouseSetup";
 import { AiReviewPanel } from "./AiReviewPanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { type AssistantRequest } from "./assistantRequests";
-import { ConnectionPanel } from "./ConnectionPanel";
 import { DdlPanel } from "./DdlPanel";
 import { LineagePanel } from "./LineagePanel";
 import { KpiChecksPanel } from "./KpiChecksPanel";
@@ -151,7 +150,7 @@ function ChatResizer({
  */
 export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const workspace = useWorkspace(workspaceId);
-  const { folder, wanted, table, column, rename, select, openKpi, openLinkSuggestions, warehouse, systems, systemList } =
+  const { folder, wanted, table, column, rename, select, openKpi, openLinkSuggestions, warehouse, systems, systemList, connectionFolder, closeConnection } =
     useWorkspaceFolders(workspaceId, workspace.data?.name ?? "");
   const router = useRouter();
   const pathname = usePathname();
@@ -245,10 +244,6 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const kpiSystem = systemList.find(
     (system) => folder.id === `systems/${system.id}/kpis`,
   );
-  const connectionSystem = systemList.find(
-    (system) => folder.id === `systems/${system.id}/connection`,
-  );
-
   // `systems/<id>/source-schema`: a Source System's extracted Snapshots.
   const schemaSystem = systemList.find(
     (system) => folder.id === `systems/${system.id}/source-schema`,
@@ -529,15 +524,13 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             <DdlPanel workspace={workspace.data} />
           ) : openSystem ? (
             <SourceSummaryPanel
+              key={openSystem.id}
               workspace={workspace.data}
               system={openSystem}
+              connectionLinked={connectionFolder === folder.id}
+              onCloseConnection={closeConnection}
               reload={() => systems.refetch()}
               onOpen={(id, tab) => select(id, undefined, { tab })}
-            />
-          ) : connectionSystem ? (
-            <ConnectionPanel
-              workspace={workspace.data}
-              system={connectionSystem}
             />
           ) : schemaSystem ? (
             <SourceSchemaPanel

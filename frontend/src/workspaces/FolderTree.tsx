@@ -15,7 +15,6 @@ import {
   GitBranch,
   Layers,
   Network,
-  Plug,
   Server,
   Sparkle,
   ShieldAlert,
@@ -32,7 +31,6 @@ import type { Folder } from "./folders";
 /** Each kind of folder's icon, by the last part of its id (a Source System by its place). */
 const ICONS: Record<string, LucideIcon> = {
   systems: Server,
-  connection: Plug,
   "source-schema": Table2,
   "er-diagram": Network,
   profiling: BarChart3,
