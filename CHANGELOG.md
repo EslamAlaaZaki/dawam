@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.2 — 2026-12-15
+- **License:** from this release DAWAM is licensed under the GNU AGPLv3 (`AGPL-3.0-only`). Releases up to 1.7.1 stay under Apache 2.0. Contributions are accepted under a Contributor License Agreement (`CLA.md`), and the app links to its source code.
+- A new look across the app: a deep teal accent and the Dal (د) logo.
+- The Workspaces home shows each Workspace as a card, with its actions in a "⋯" menu.
+- The admin pages share one layout and filter bar. In the sidebar, the AI, Email and Security pages sit in their own groups, renamed **Sign-up**, **Email server** and **AI runs**.
+- Workspace management: Settings is one tabbed page that also holds Members. **Document index** and **Audit** open from the Workspace menu. Leave, Archive and Delete are icon buttons, and the Workspace switcher is redesigned.
+- The overview pages (Workspace, Systems, a Source System, Data Warehouse, Staging, Core and Mart) share one layout: number cards, the main table, and **Needs attention**, which includes AI review findings.
+- Connection settings moved from the tree to the Source System page: **Set up connection** opens a side sheet with **Live connection** and **Import from template**.
+- Documents tables show a file-type icon, the name with its extension greyed out, and a download button on hover.
+- Every dropdown uses the same styled select.
+- Core and Mart tables have a **Keys and relationships** tab, as Source tables do, listing keys, relationships in both directions (with links to the related tables) and indexes.
+- The architecture diagrams and the database ERD use the DAWAM look, and their light and dark modes follow your system.
+- The docs, the sample scenarios and the website now match the app, including the Checks and AI review pages and Suggested tabs.
+
 ## 1.7.1 — 2026-12-13
 - Every notification now opens the page it is about. A finished or failed job opens where its result is shown: KPI suggestions, KPI link suggestions, AI review, a system's Profiling, PII, ER diagram or Source schema, the DDL, or the Document index.
 - A job waiting for your answer, and a finished Assistant task, open the Assistant on that job, where you can answer it, follow its progress or cancel it.
