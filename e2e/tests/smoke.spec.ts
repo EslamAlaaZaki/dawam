@@ -4,8 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 // LLM provider and the seeded PostgreSQL source (compose.e2e.yaml):
 //   sign in -> create Workspace -> add member -> extract -> generate staging ->
 //   generate core (accept its suggestions) -> map -> view lineage.
-// Steps that have no screen yet (the admin's model setup, staging generation) go through
-// the API with the browser's own session.
+// Admin fixtures are set up through the API with the browser's own session.
 
 const ADMIN = { email: "admin@example.com", password: "e2e-admin-Passw0rd-2026" };
 const MEMBER = { email: "member@example.com", password: "e2e-member-Passw0rd-2026" };
@@ -29,13 +28,13 @@ test("the main path: sign in to lineage", async ({ page }) => {
 
   await test.step("sign in as the first admin", async () => {
     await page.goto("/login");
-    await page.getByLabel("Email").fill(ADMIN.email);
-    await page.getByLabel("Password").fill(ADMIN.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("heading", { name: "Workspaces" })).toBeVisible();
+    await page.getByLabel("Email", { exact: true }).fill(ADMIN.email);
+    await page.getByLabel("Password", { exact: true }).fill(ADMIN.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Workspaces", exact: true })).toBeVisible();
   });
 
-  await test.step("set up the fake model and a colleague (admin tasks with no screen here)", async () => {
+  await test.step("set up the fake model and a colleague through the API", async () => {
     const provider = await api(page, "POST", "/admin/llm/providers", {
       name: "Fake",
       base_url: "http://llm.test/v1",
@@ -56,81 +55,91 @@ test("the main path: sign in to lineage", async ({ page }) => {
 
   await test.step("create a Workspace", async () => {
     await page.goto("/");
-    await page.getByRole("button", { name: "New workspace" }).first().click();
-    const dialog = page.getByRole("dialog", { name: "New workspace" });
-    await dialog.getByLabel("Name").fill("Smoke Shop");
-    await dialog.getByLabel("Business domain").fill("Retail");
+    await page.getByRole("button", { name: "New workspace", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New workspace", exact: true });
+    await dialog.getByLabel("Name", { exact: true }).fill("Smoke Shop");
+    await dialog.getByLabel("Business domain", { exact: true }).fill("Retail");
     // The only agent model is pre-selected as the Workspace's default.
-    await expect(dialog.getByLabel("Default agent model")).toHaveValue(/[0-9a-f-]{36}/);
-    await dialog.getByRole("button", { name: "Create Workspace" }).click();
+    await expect(dialog.getByRole("combobox", { name: "Default agent model", exact: true }))
+      .toHaveText("fake-model (Fake)");
+    await dialog.getByRole("button", { name: "Create Workspace", exact: true }).click();
     await page.waitForURL(/\/workspaces\/[0-9a-f-]{36}$/);
     workspaceId = page.url().split("/").pop() ?? "";
-    await expect(page.getByRole("heading", { name: "Smoke Shop" })).toBeVisible();
-    await expect(page.getByLabel("Your role: Owner")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Smoke Shop", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Your role: Owner", { exact: true })).toBeVisible();
   });
 
   await test.step("add a member", async () => {
-    await page.getByRole("button", { name: "Add member" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add member" });
-    await dialog.getByLabel("Email").fill(MEMBER.email);
-    await dialog.getByRole("button", { name: "Add member" }).click();
-    await expect(page.getByText("Mona Member is now")).toBeVisible();
-    await expect(page.getByRole("row", { name: "Mona Member" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Workspace management", exact: true })
+      .getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Members", exact: true }).click();
+    const members = page.getByRole("tabpanel", { name: "Members", exact: true });
+    await members.getByRole("button", { name: "Add member", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Add member", exact: true });
+    await dialog.getByLabel("Email", { exact: true }).fill(MEMBER.email);
+    await dialog.getByRole("button", { name: "Add member", exact: true }).click();
+    await expect(page.getByText("Mona Member is now an editor.", { exact: true })).toBeVisible();
+    await expect(members.getByRole("row", { name: "Mona Member", exact: true })).toBeVisible();
   });
 
   await test.step("set up the Data Warehouse", async () => {
     await page.goto(`/workspaces/${workspaceId}?folder=dw/setup`);
-    const setup = page.getByRole("dialog");
-    await setup.getByRole("button", { name: "Set up Data Warehouse" }).click();
-    await expect(setup.getByRole("heading", { name: "Data Warehouse setup" })).toBeVisible();
+    const setup = page.getByRole("dialog", { name: "Data Warehouse", exact: true });
+    await setup.getByRole("button", { name: "Set up Data Warehouse", exact: true }).click();
+    await expect(setup.getByRole("heading", { name: "Data Warehouse setup", exact: true })).toBeVisible();
   });
 
   await test.step("add the Source System and its Connection to the seeded database", async () => {
     await page.goto(`/workspaces/${workspaceId}?folder=systems`);
-    await page.getByRole("button", { name: "Add system" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add Source System" });
-    await dialog.getByLabel("Name").fill("Shop");
-    await dialog.getByLabel("System Code").fill("shop");
-    await dialog.getByRole("button", { name: "Add Source System" }).click();
+    await page.getByRole("button", { name: "Add Source System", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Add Source System", exact: true });
+    await dialog.getByLabel("Name", { exact: true }).fill("Shop");
+    await dialog.getByLabel("System Code", { exact: true }).fill("shop");
+    await dialog.getByRole("button", { name: "Add Source System", exact: true }).click();
     await page.waitForURL(/folder=systems%2F/);
-    const systemFolder = new URL(page.url()).searchParams.get("folder");
 
-    await page.goto(`/workspaces/${workspaceId}?folder=${systemFolder}/connection`);
-    const connection = page.getByRole("form", { name: "Connection" });
-    await connection.getByLabel("Host").fill("source-db");
+    const summary = page.getByRole("region", { name: "Source summary", exact: true });
+    await summary.getByRole("button", { name: "Set up connection", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "Connection", exact: true });
+    await sheet.getByRole("tab", { name: "Live connection", exact: true }).click();
+    const connection = sheet.getByRole("form", { name: "Connection", exact: true });
+    await connection.getByLabel("Host", { exact: true }).fill("source-db");
     await connection.getByLabel("Database", { exact: true }).fill("shop");
-    await connection.getByLabel("Username").fill("reader");
-    await connection.getByLabel("Password").fill("reader");
+    await connection.getByLabel("Username", { exact: true }).fill("reader");
+    await connection.getByLabel("Password", { exact: true }).fill("reader");
     // Allowed Database Schemas are chips: type a name, press Enter.
-    await connection.getByLabel("Add a Database Schema").fill("sales");
-    await connection.getByLabel("Add a Database Schema").press("Enter");
-    await connection.getByRole("button", { name: "Test connection" }).click();
-    await expect(page.getByText(/Connection works/)).toBeVisible();
-    await connection.getByRole("button", { name: "Save connection" }).click();
-    await expect(page.getByText("Connection saved.")).toBeVisible();
+    const schema = connection.getByLabel("Add a Database Schema", { exact: true });
+    await schema.fill("sales");
+    await schema.press("Enter");
+    await connection.getByRole("button", { name: "Test connection", exact: true }).click();
+    await expect(connection.getByText(/^Connection works \(PostgreSQL /)).toBeVisible();
+    await connection.getByRole("button", { name: "Save connection", exact: true }).click();
+    await expect(page.getByText("Connection saved.", { exact: true })).toBeVisible();
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
 
     await test.step("extract its metadata", async () => {
-      await page.goto(`/workspaces/${workspaceId}?folder=${systemFolder}/source-schema`);
-      await page.getByRole("button", { name: "Extract metadata" }).click();
+      await summary.getByRole("link", { name: "Go to Source Schema", exact: true }).click();
+      const sourceSchema = page.getByRole("region", { name: "Source schema", exact: true });
+      await sourceSchema.getByRole("button", { name: "Extract metadata", exact: true }).click();
       // A background job on the worker; the latest-Snapshot line under the heading
       // refreshes with its counts when it finishes.
-      await expect(page.getByText("2 tables and views").first()).toBeVisible({
+      await expect(sourceSchema.getByText("2 tables and views", { exact: true })).toBeVisible({
         timeout: 90_000,
       });
     });
   });
 
   await test.step("generate the staging layer", async () => {
-    // No screen starts this yet: the API does, as the same signed-in owner.
-    await api(page, "POST", `/workspaces/${workspaceId}/data-warehouse/staging/generate`);
     await page.goto(`/workspaces/${workspaceId}?folder=dw/staging/mappings`);
-    await expect(page.getByRole("button", { name: STAGING_CUSTOMERS, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "stg_shop_sales_orders", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Generate Staging Layer", exact: true }).click();
+    const tables = page.getByRole("list", { name: "Staging tables by Source System", exact: true });
+    await expect(tables.getByRole("button", { name: STAGING_CUSTOMERS, exact: true })).toBeVisible();
+    await expect(tables.getByRole("button", { name: "stg_shop_sales_orders", exact: true })).toBeVisible();
   });
 
   await test.step("generate the core layer and accept its suggestions", async () => {
     await page.goto(`/workspaces/${workspaceId}?folder=dw/core/model`);
-    await page.getByRole("button", { name: "Generate Core layer" }).click();
+    await page.getByRole("button", { name: "Generate Core layer", exact: true }).click();
 
     // A background job on the worker; its design lands in Core > Model > Suggested (the fake
     // model designs a customer dimension and a sales fact, with the built-in date dimension).
@@ -140,11 +149,11 @@ test("the main path: sign in to lineage", async ({ page }) => {
     await expect.poll(pending, { timeout: 120_000, intervals: [2_000] }).toBeGreaterThan(0);
 
     await page.goto(`/workspaces/${workspaceId}?folder=dw/core/model&tab=suggested`);
-    const table = page.getByRole("table", { name: "Suggested changes" });
+    const table = page.getByRole("table", { name: "Suggested changes", exact: true });
     await expect(table).toBeVisible();
     // Accept what can be accepted (dimensions before the facts that need them) until none waits.
     for (let left = await pending(); left > 0; left = await pending()) {
-      const accept = table.locator('button:not([aria-disabled="true"])', { hasText: "Accept" });
+      const accept = table.getByRole("button", { name: /^Accept(?: all \d+)?$/, disabled: false });
       const accepted = page.waitForResponse(
         (r) => /\/suggestions\/[^/]+\/accept$/.test(r.url()) && r.request().method() === "POST",
       );
@@ -152,25 +161,28 @@ test("the main path: sign in to lineage", async ({ page }) => {
       expect((await accepted).ok()).toBeTruthy();
       await expect.poll(pending).toBeLessThan(left);
     }
-    await expect(page.getByText("No suggestions waiting")).toBeVisible();
+    await expect(page.getByText("No suggestions waiting", { exact: true })).toBeVisible();
 
     await page.goto(`/workspaces/${workspaceId}?folder=dw/core/model`);
-    await expect(page.getByRole("button", { name: "dim_customer", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "fact_sales", exact: true })).toBeVisible();
+    const tables = page.getByRole("list", { name: "Core tables by kind", exact: true });
+    await expect(tables.getByRole("button", { name: "dim_customer", exact: true })).toBeVisible();
+    await expect(tables.getByRole("button", { name: "fact_sales", exact: true })).toBeVisible();
   });
 
   await test.step("map a core column to staging", async () => {
     await page.goto(`/workspaces/${workspaceId}?folder=dw/core/mappings`);
-    await page.getByRole("list", { name: "Core tables" }).getByRole("button", { name: /dim_customer/ }).click();
+    await page.getByRole("list", { name: "Core tables", exact: true })
+      .getByRole("button", { name: "dim_customer", exact: true }).click();
     await page.getByRole("button", { name: "Edit mapping of name", exact: true }).click();
     const form = page.getByRole("form", { name: "Mapping of name", exact: true });
     await form.getByRole("radio", { name: "Direct", exact: true }).click();
-    await form.getByLabel("SQL expression").fill(`${STAGING_CUSTOMERS}.name`);
+    await form.getByLabel("SQL expression", { exact: true }).fill(`${STAGING_CUSTOMERS}.name`);
     await form.getByRole("button", { name: "Save mapping", exact: true }).click();
     // The dialog closes and the row shows the saved SQL.
     await expect(form).toBeHidden();
     await expect(
-      page.getByRole("list", { name: "Column mappings" }).getByText(`${STAGING_CUSTOMERS}.name`),
+      page.getByRole("list", { name: "Column mappings", exact: true })
+        .getByText(`${STAGING_CUSTOMERS}.name`, { exact: true }),
     ).toBeVisible();
   });
 
@@ -181,9 +193,9 @@ test("the main path: sign in to lineage", async ({ page }) => {
     const column = detail.columns.find((c: { name: string }) => c.name === "name");
 
     await page.goto(`/workspaces/${workspaceId}?folder=dw/lineage&node=${column.id}`);
-    await expect(page.getByRole("heading", { name: "Lineage", exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("heading", { name: "Lineage", exact: true })).toBeVisible();
     // The staging table the column is mapped from shows as a card on the graph.
-    await expect(page.getByRole("group", { name: "Lineage canvas" })).toContainText(
+    await expect(page.getByRole("group", { name: "Lineage canvas", exact: true })).toContainText(
       STAGING_CUSTOMERS,
     );
   });
