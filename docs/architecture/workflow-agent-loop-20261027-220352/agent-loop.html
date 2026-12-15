@@ -4786,7 +4786,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>completed: a turn with no tool calls.</li>
-          <li>tool_limit: after 25 counted calls tools are withdrawn, so the next turn must answer.</li>
+          <li>tool_limit: after the configured number of calls, tools are withdrawn and the next turn must answer (default 100 in chat, 150 in Assistant jobs).</li>
           <li>cancelled: the member pressed stop (checked between calls and while streaming).</li>
           <li>failed: provider/LLM error, an API refusal (no model, budget, internal-only) or a context window too small.</li>
           <li>Asked (jobs only): ask_member saves a checkpoint and pauses the job until the member answers.</li>
@@ -4800,8 +4800,8 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>Structured answer: after suggest_kpis, one more model call restates the answer as validated JSON cards (structured.py).</li>
-          <li>Verify (jobs): after a write tool, run_validation checks the proposals; with errors the loop is asked to fix them, up to verify.max_rounds.</li>
-          <li>Tool search: with more than 30 tools only core tools plus find_tools are offered.</li>
+          <li>Verify (Assistant jobs): run_validation and get_checks record a baseline at the end. Generation and mapping jobs validate what they suggest separately.</li>
+          <li>Tool search: with more than 50 tools, the model starts with core tools and can find the rest with find_tools.</li>
         </ul>
       </div>
 

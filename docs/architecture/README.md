@@ -1,16 +1,15 @@
 # Architecture diagrams
 
 Interactive, source-grounded diagrams of DAWAM, made with [Archify](https://github.com/tt-a1i/archify).
-Each one is a standalone HTML file: open it in a browser, no server needed. Every box links to
-the source lines it is based on, pinned to commit `6d8a783`. Each diagram has an "Uncertain" or
-"Simplified" card that separates what was verified in code from what is inferred or left out.
+Each one is a standalone HTML file you can open in a browser. Source evidence links cite
+specific revisions. The notes alongside the diagrams describe what they cover.
 
 ## System architecture
 
 | Diagram | What it answers | Type |
 |---------|-----------------|------|
 | [System overview](architecture-system-overview-20261027-211619/system-overview.html) | Which services, stores and external systems exist, and how a request flows through them | architecture |
-| [Domain module dependencies](architecture-domain-modules-20261027-213256/domain-modules.html) | How the 22 backend modules import each other, plus the runtime hooks the composition roots wire | architecture |
+| [Domain module dependencies](architecture-domain-modules-20261027-213256/domain-modules.html) | Backend module imports and the runtime hooks the composition roots wire, as recorded in the pinned source | architecture |
 | [Background job lifecycle](lifecycle-background-jobs-20261027-213256/background-jobs.html) | How a job is queued, claimed, paused, retried, failed or cancelled | lifecycle |
 | [Source database access paths](architecture-source-db-flows-20261027-213256/source-db-flows.html) | Every path that opens a connection to a source database, and the guards on model-written SQL | architecture |
 
@@ -28,9 +27,9 @@ with `python tools/generate_erd.py` in `backend/` whenever the schema changes.
 
 | Diagram | What it answers | Type |
 |---------|-----------------|------|
-| [Main flow](workflow-main-flow-20261027-223614/main-flow.html) | The whole product in six steps (connect, documents, understand, KPIs, design, evaluate) and what the AI assistant does at each | workflow |
+| [Main flow](workflow-main-flow-20261027-223614/main-flow.html) | Connect, add documents, understand the sources, define KPIs, design the warehouse and check it | workflow |
 | [Use case: understand a source system](workflow-uc-source-analysis-20261027-220352/uc-source-analysis.html) | Connect or import → extract → Snapshot → analysis jobs → review, with error paths | workflow |
-| [Use case: design the data warehouse](workflow-uc-dw-design-20261027-220352/uc-dw-design.html) | Staging → AI Core/Mart as suggestions → mappings → score → DDL | workflow |
+| [Use case: design the data warehouse](workflow-uc-dw-design-20261027-220352/uc-dw-design.html) | Staging → Core and Mart suggestions → mappings → Checks and AI review → DDL | workflow |
 
 The use cases also rely on
 [Source database access paths](architecture-source-db-flows-20261027-213256/source-db-flows.html) and the

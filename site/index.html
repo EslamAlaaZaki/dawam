@@ -189,7 +189,7 @@
     <div class="chips">
       <span class="chip">PostgreSQL · SQL Server · MySQL · Oracle</span>
       <span class="chip">Kimball modeling</span>
-      <span class="chip">Any LLM, even air-gapped</span>
+      <span class="chip">Local or hosted models</span>
     </div>
   </div>
 </div>
@@ -199,17 +199,17 @@
     <div class="wrap">
       <div class="section-head">
         <div class="kicker">How it works</div>
-        <h2>From source systems to an approved warehouse</h2>
-        <p>DAWAM follows the stages of a warehouse project. Every change, from a person, the AI or a
-          schema sync, arrives as a reviewable Change Set.</p>
+        <h2>From source systems to a warehouse design</h2>
+        <p>DAWAM links source metadata, KPIs and warehouse models. Review AI proposals in Suggested tabs.
+          Manual edits apply directly. DAWAM shows the impact before you confirm a removal in Source changes.</p>
       </div>
       <div class="flow">
         <div class="step"><h3>Connect</h3><p>Live connections or a schema file, kept as versioned Snapshots.</p></div>
-        <div class="step"><h3>Documents</h3><p>Upload SDAs, specs and ERD images; DAWAM indexes them.</p></div>
+        <div class="step"><h3>Documents</h3><p>Upload source documents, specs and ERD images for DAWAM to index.</p></div>
         <div class="step"><h3>Understand</h3><p>ER diagrams, profiles, PII scans and inferred relationships.</p></div>
         <div class="step"><h3>KPIs</h3><p>A KPI catalog linked to real source columns.</p></div>
-        <div class="step"><h3>Design</h3><p>Generated staging, Core and Mart, validated mappings with lineage.</p></div>
-        <div class="step"><h3>Evaluate</h3><p>Quality score, approval gate, then DDL and documentation.</p></div>
+        <div class="step"><h3>Design</h3><p>Generate Staging and design Core and Mart with mappings and lineage.</p></div>
+        <div class="step"><h3>Checks</h3><p>Run rule-based Checks or a separate AI review. Export DDL and documentation from the Data Warehouse.</p></div>
       </div>
     </div>
   </section>
@@ -222,15 +222,15 @@
       </div>
       <div class="grid3">
         <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div>
-          <h3>Understand undocumented sources</h3><p>Profile data, find undeclared relationships and let the AI draft descriptions and a gaps report.</p></div>
+          <h3>Understand undocumented sources</h3><p>Profile data, find undeclared relationships and review AI-suggested descriptions.</p></div>
         <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 4.4 3.4 8 8 9 4.6-1 8-4.6 8-9V6l-8-3Z"/></svg></div>
           <h3>Find personal data early</h3><p>Arabic and English PII rules on names and sampled values, followed through lineage into the warehouse.</p></div>
         <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.5 6h3a3 3 0 0 1 3 3v.5M8.5 18h3a3 3 0 0 0 3-3v-.5"/></svg></div>
           <h3>Answer "where does this number come from?"</h3><p>Column-level lineage from any KPI or warehouse column back to its source columns.</p></div>
         <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z"/></svg></div>
-          <h3>Design a Kimball warehouse</h3><p>Staging generated automatically; Core and Mart with grain, SCD types and validated mappings.</p></div>
+          <h3>Design a Kimball warehouse</h3><p>Generate Staging from source metadata and model Core and Mart with grain, SCD types and validated mappings.</p></div>
         <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg></div>
-          <h3>Absorb schema changes safely</h3><p>Re-sync a source, see every affected asset, accept the propagated fixes in full or in part.</p></div>
+          <h3>Absorb schema changes safely</h3><p>Extract a new Snapshot and review changes in Staging → Mappings → Source changes.</p></div>
         <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
           <h3>Run anywhere, even air-gapped</h3><p>Self-hosted with Docker Compose; use local models (Ollama, vLLM, SGLang) so nothing leaves your network.</p></div>
       </div>
@@ -244,16 +244,16 @@
           <div class="kicker">AI assistant</div>
           <h2><span class="spark">✦</span> An agent that works on real data</h2>
           <ul>
-            <li>Explores sources through tools that read the real schema, statistics and data, not guesses.</li>
-            <li>Searches your uploaded documents (full-text and vector search) and cites the passages.</li>
-            <li>Acts with the user's permissions; everything it changes arrives as a Change Set to review.</li>
-            <li>Runs on any model: OpenAI-compatible servers, Anthropic, Azure OpenAI, Gemini or AWS Bedrock.</li>
+            <li>Explores sources through tools that read schema, profiles and live data.</li>
+            <li>Searches your uploaded documents and cites the passages. Configure embeddings to add vector search.</li>
+            <li>Uses your workspace permissions to start jobs and save proposals for review.</li>
+            <li>Runs with OpenAI-compatible servers, Anthropic, Azure OpenAI, Gemini or AWS Bedrock.</li>
           </ul>
         </div>
         <div class="tools mono" aria-label="Some of the assistant's tools">
-          <span>search_documents</span><span>get_profile</span><span>run_source_query</span><span>get_lineage</span>
-          <span>suggest_kpis</span><span>generate_dw_schema</span><span>draft_mappings</span><span>evaluate_dw</span>
-          <span>render_diagram</span><span>propose_changes</span><span>describe_image</span><span>start_job</span>
+          <span>search_documents</span><span>get_profile</span><span>run_source_query</span><span>explore_graph</span>
+          <span>suggest_kpis</span><span>generate_dw_schema</span><span>draft_core_mappings</span><span>evaluate_dw</span>
+          <span>render_diagram</span><span>generate_file</span><span>describe_image</span><span>start_job</span>
         </div>
       </div></div>
     </div>
@@ -264,7 +264,7 @@
       <div class="section-head">
         <div class="kicker">Architecture</div>
         <h2>Interactive diagrams</h2>
-        <p>Every box links to the source code it is based on. Zoom, follow a route, or switch to dark mode inside each diagram.</p>
+        <p>Explore the flows and follow source links inside the diagrams. Zoom, follow a route, or switch to dark mode.</p>
       </div>
       <div class="grid2">
         <a class="diag" href="architecture/main-flow.html">

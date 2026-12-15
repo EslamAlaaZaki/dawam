@@ -92,7 +92,7 @@ curl http://localhost:8000/readyz
 
 There is no rotation tool today. Stored values are sealed with a single `v1` format and the one key in `DAWAM_ENCRYPTION_KEY`; they cannot be re-encrypted automatically.
 
-**What is encrypted:** Connection passwords, LLM provider API keys, web search provider API keys (Admin > Web access), and the mail module's SMTP password and undelivered link URLs.
+**What is encrypted:** Connection passwords, LLM provider API keys, web search provider API keys (Admin > AI > Web access), and the mail module's SMTP password and undelivered link URLs.
 
 **Changing the key makes all of these unreadable.** Procedure that works today:
 
@@ -121,7 +121,7 @@ curl http://localhost:8000/readyz
 
 ### Logs
 
-Logs are JSON lines on stdout. View them with:
+The API and worker write JSON logs to stdout. Use Compose to read those logs and the edge proxy's logs:
 
 ```bash
 docker compose logs -f app
@@ -249,7 +249,7 @@ Check the LLM provider configuration in the Admin console. Verify:
 - The model name is correct (e.g., `qwen2.5:1.5b` for Ollama).
 - API key (if needed) is set.
 
-Or use **Test connection** on the model in Admin > Language models. Test connectivity from the app container (the image has Python but no `curl`):
+Or use **Test connection** on the model in Admin > AI > Language models. Test connectivity from the app container (the image has Python but no `curl`):
 
 ```bash
 docker compose exec app python -c "import urllib.request; print(urllib.request.urlopen('http://ollama:11434/v1/models', timeout=5).read()[:500])"

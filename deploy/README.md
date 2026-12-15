@@ -7,10 +7,10 @@ backups, upgrades and key rotation in [`docs/operations.md`](../docs/operations.
 
 | Method | Use it for | Needs |
 |--------|-----------|-------|
-| [1. Docker Compose](#1-docker-compose) | The usual way: evaluation, or a single server | Docker + Compose v2.24+ |
+| [1. Docker Compose](#1-docker-compose) | Trying DAWAM or running it on one server | Docker + Compose v2.24+ |
 | [2. All-in-one Compose file](#2-all-in-one-compose-file) | Everything in one go: DAWAM, a local LLM, a mail catcher and a demo source database | Docker + Compose v2.24+, ~10 GB disk and 8 GB RAM for the default models |
-| [3. Local development](#3-local-development) | Working on the code (hot reload) | Python 3.12, Node.js 22.12+, Docker (for PostgreSQL) |
-| [4. Local run without Docker](#4-local-run-without-docker) | Running the built app on your machine | Python 3.12, Node.js 22.12+, PostgreSQL 16 + pgvector, nginx |
+| [3. Local development](#3-local-development) | Working on the code (hot reload) | Python 3.12, Node.js 22.12+, Docker (for PostgreSQL and Redis) |
+| [4. Local run without Docker](#4-local-run-without-docker) | Running the built app on your machine | Python 3.12, Node.js 22.12+, PostgreSQL 16 + pgvector, Redis 6.2+, nginx |
 | [5. Linux server without Docker](#5-linux-server-without-docker-systemd) | Hosts where containers are not allowed | Same as 4, plus systemd |
 
 For the Docker Compose commands of each setup (CPU or GPU, with or without Ollama),
@@ -79,11 +79,11 @@ flowchart LR
 | **redis** | Redis: the Assistant's live answer events and the heartbeats of running answers ([ADR 0015](../docs/adr/0015-redis-for-assistant-live-events.md)). Nothing in it needs a backup: every answer is saved in `db`. Reached by `app` only; set `DAWAM_REDIS_URL` for an external server. | `redis:7-alpine` | Yes |
 | **file storage** | Uploaded files and documents. A directory (`file-data` volume) or an S3-compatible bucket (`DAWAM_STORAGE_BACKEND=s3`, image built with the `s3` extra). | Volume or bucket | Yes |
 | **ollama** | Optional local LLM server, started with `--profile ollama`. | `ollama/ollama` | No |
-| **searxng** | Web search for the assistant's `web_search`, used once an admin adds it in Admin > Web access (base URL `http://searxng:8080`). Reached on the Compose network only; config in `searxng/settings.yml`, secret key `SEARXNG_SECRET`. | `searxng/searxng` | No |
+| **searxng** | Web search for the assistant's `web_search`, used once an admin adds it in Admin > AI > Web access (base URL `http://searxng:8080`). Reached on the Compose network only; config in `deploy/searxng/settings.yml`, secret key `SEARXNG_SECRET`. | `searxng/searxng` | No |
 | **crawl4ai** | Optional browser for pages web fetch can't read, started with `--profile crawl4ai`, with its `egress-filter` and `crawl4ai-dns` sidecars. On a locked-down network; see [Crawl4AI](#crawl4ai-a-browser-for-pages-web-fetch-cant-read). | `unclecode/crawl4ai`, `ubuntu/squid`, `coredns/coredns` | No |
 | **LLM providers** | The models behind AI features. Types: OpenAI-compatible (Ollama, vLLM, SGLang, OpenAI and others), Anthropic, Azure OpenAI, Gemini, AWS Bedrock. Added by an admin. | External | For AI features |
 | **Source databases** | The systems you analyse, reached through Connections with credentials encrypted by `DAWAM_ENCRYPTION_KEY`. Live connections: PostgreSQL, SQL Server, MySQL/MariaDB, Oracle. Schema Import from files needs no connection, with helper queries for those engines plus IBM Db2 and Teradata. | External | For live connections |
-| **SMTP server** | Sends invitations, password resets and notifications. Set in Admin > Email. Until then, links are shown to admins to share. | External | No |
+| **SMTP server** | Sends invitations, password resets and notifications. Set in Admin > Email > Email server. Until then, links are shown to admins to share. | External | No |
 
 Network access the installation needs:
 
@@ -106,7 +106,7 @@ Files in this folder:
 | Path | Used by |
 |------|---------|
 | `nginx/` | The `edge` image (methods 1–2) |
-| `searxng/settings.yml` | Methods 1–2: the `searxng` service's settings (JSON output on, no limiter) |
+| `deploy/searxng/settings.yml` | Methods 1–2: the `searxng` service's settings (JSON output on, no limiter) |
 | `crawl4ai/` | Methods 1–2: the `crawl4ai` profile's settings (server, egress filter, resolver) and its by-hand check |
 | `docker-compose.yaml` | Method 2: every component in one Compose file, HTTPS disabled |
 | `docker-compose.gpu.yaml` | Methods 1–2: added after either Compose file to run document AI on an NVIDIA GPU |
@@ -139,8 +139,8 @@ NVIDIA GPU:
 
 | Setup | Compose file | LLM | Document AI runs on |
 |-------|--------------|-----|---------------------|
-| 1. CPU, without Ollama | `compose.yaml` | An external provider you add in Admin > Language models | CPU |
-| 2. GPU, without Ollama | `compose.yaml` + `deploy/docker-compose.gpu.yaml` | An external provider you add in Admin > Language models | GPU |
+| 1. CPU, without Ollama | `compose.yaml` | An external provider you add in Admin > AI > Language models | CPU |
+| 2. GPU, without Ollama | `compose.yaml` + `deploy/docker-compose.gpu.yaml` | An external provider you add in Admin > AI > Language models | GPU |
 | 3. CPU, all-in-one | `deploy/docker-compose.yaml` | Ollama, models pulled on first start | CPU |
 | 4. GPU, all-in-one | `deploy/docker-compose.yaml` + `deploy/docker-compose.gpu.yaml` | Ollama, models pulled on first start (on the GPU if you enable it) | GPU |
 
@@ -182,8 +182,8 @@ After starting:
 
 - Wait until `app`, `web` and `edge` are `healthy` in `docker compose ... ps`, then open
   `http://localhost:8000`.
-- **Setups 3 and 4:** add the Ollama provider and its models in Admin > Language models,
-  and give the models their roles in Admin > Roles, budgets & usage
+- **Setups 3 and 4:** add the Ollama provider and its models in Admin > AI > Language models,
+  and give the models their roles in Admin > AI > Roles, budgets & usage
   ([method 2](#2-all-in-one-compose-file), step 3).
 - **Setups 2 and 4:** check that the worker sees the GPU
   ([Document AI: CPU vs GPU](#document-ai-cpu-vs-gpu)).
@@ -233,7 +233,7 @@ curl http://localhost:8000/readyz  # 200 once the database is migrated
 Open `http://localhost:8000` (or your `DAWAM_PORT`) and sign in.
 
 **Web search:** to let the assistant search the web through the bundled `searxng`
-service, go to **Admin > Web access**, add a SearXNG provider with base URL
+service, go to **Admin > AI > Web access**, add a SearXNG provider with base URL
 `http://searxng:8080`, test it, and pick it as the provider. It counts as internal,
 so internal-only Workspaces can use it too.
 
@@ -313,17 +313,17 @@ proxy):
    components. They can't be wired up automatically, because they are stored
    (encrypted) by the app:
 
-   - **Admin > Language models:** add a provider of type *OpenAI-compatible*, base URL
+   - **Admin > AI > Language models:** add a provider of type *OpenAI-compatible*, base URL
      `http://ollama:11434/v1`, no API key, then add the models `qwen2.5:7b` and
      `nomic-embed-text` on it. For `qwen2.5:7b`, enter the same value as
      `OLLAMA_CONTEXT_LENGTH` (32768 by default) as its context window: Ollama doesn't
      report it, and without it the agent never trims long conversations. Then click
      **Test connection** on each model.
-   - **Admin > Roles, budgets & usage:** give `qwen2.5:7b` the `agent` (and `light`)
+   - **Admin > AI > Roles, budgets & usage:** give `qwen2.5:7b` the `agent` (and `light`)
      role and `nomic-embed-text` the `embedding` role.
    - **Admin > Email:** host `mailpit`, port `1025`, no TLS, no login. Emails appear
      at `http://localhost:8025`. For real delivery, enter your own SMTP server instead.
-   - **Admin > Web access:** add a SearXNG provider with base URL
+   - **Admin > AI > Web access:** add a SearXNG provider with base URL
      `http://searxng:8080`, test it, and pick it as the provider. It counts as
      internal, so internal-only Workspaces can use it too.
    - **Demo source** (with `--profile demo`): in a Workspace, add a PostgreSQL
@@ -352,7 +352,7 @@ To enable it:
    DAWAM_CRAWL4AI_API_TOKEN=<openssl rand -hex 32>
    ```
 
-2. Start it, adding `--profile crawl4ai` to the command you use, for example `docker compose --profile crawl4ai up -d --build`. Use the same flag on every later command. No admin setting is involved: web access in **Admin > Web access** still has to be on.
+2. Start it, adding `--profile crawl4ai` to the command you use, for example `docker compose --profile crawl4ai up -d --build`. Use the same flag on every later command. No admin setting is involved: web access in **Admin > AI > Web access** still has to be on.
 
 The chat then shows "Read a web page (Crawl4AI)" for a page read this way. With `DAWAM_CRAWL4AI_URL` unset, nothing calls it. If `172.30.127.0/24` clashes with a network on your host, see the comment on `crawl4ai-internal` in the Compose file.
 
@@ -549,8 +549,9 @@ Method 4 made permanent. The three services run under systemd as an unprivileged
 `dawam` user and listen on `127.0.0.1` only. nginx is the only part others can reach.
 The commands are for Debian/Ubuntu; adapt package names for other distributions.
 
-1. **Packages:** PostgreSQL 16 + pgvector, Python 3.12 (with `venv`), Node.js 22.12+
-   and nginx. Prepare the database as in method 4, step 1, with a strong password.
+1. **Packages:** PostgreSQL 16 + pgvector, Redis 6.2+, Python 3.12 (with `venv`),
+   Node.js 22.12+ and nginx. Prepare PostgreSQL and Redis as in method 4, step 1.
+   Set a strong PostgreSQL password.
 
 2. **User and directories:**
 

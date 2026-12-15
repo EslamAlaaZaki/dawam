@@ -4754,7 +4754,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>What each handler does on cancel mid-run depends on how often it checks ctx.cancelled; not traced per handler.</li>
-          <li>Which handlers raise JobPausedError was not traced; the assistant task is the likely one (it asks the creator), unverified.</li>
+          <li>An Assistant task can pause to ask its creator a question or confirm an expensive tool call. The creator’s answer queues it again.</li>
         </ul>
       </div>
     </div>

@@ -79,7 +79,7 @@ The result of DW Modeling: the warehouse's facts, dimensions, attributes and rel
 _Avoid_: DW Model, target model, target schema
 
 **Layer**:
-A tier of the Data Warehouse: `staging`, `core` or `mart`. Each Layer has its own part of the DW Schema, its own mappings from the Layer below, and its own evaluation.
+A tier of the Data Warehouse: `staging`, `core` or `mart`. Each Layer has its own part of the DW Schema, its own mappings from its inputs, and its own Checks page.
 _Avoid_: Target schema, zone
 
 **Staging Table**:

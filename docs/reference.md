@@ -79,7 +79,7 @@ on every log line for that request.
   admin, and every password change. The list ships with DAWAM, so it works offline: it
   is zxcvbn's list of 47,000 common passwords, under the MIT licence
   (`backend/src/dawam/modules/auth/internal/common_passwords.LICENSE.txt`).
-- **Self-registration** is off until an admin turns it on (Admin settings, or
+- **Self-registration** is off until an admin turns it on (**Admin > Security > Sign-up**, or
   `PUT /api/v1/admin/settings`), optionally only for some email domains (exact
   matches; list subdomains separately). While it is off the login page shows no
   sign-up link and `POST /api/v1/auth/register` answers `403 registration_closed`; an
@@ -114,7 +114,7 @@ on every log line for that request.
 
 ## Email
 
-An admin sets up SMTP in the web UI (**Email settings**, `GET|PUT|DELETE
+An admin sets up SMTP in the web UI (**Admin > Email > Email server**, `GET|PUT|DELETE
 /api/v1/admin/smtp`): host, port, `none` / `starttls` / `tls` (certificates are
 always verified), optional username and password, and the From address. **Send test
 email** (`POST /api/v1/admin/smtp/test`) sends one right away and shows the server's
@@ -149,12 +149,13 @@ client last saw, and a stale one gets `409 version_conflict`. List endpoints are
 paged with `limit` and an opaque `cursor` (the previous page's `next_cursor`).
 
 - Endpoints: `GET|POST /api/v1/workspaces`, `GET|PATCH /api/v1/workspaces/{workspace_id}`.
-- A Workspace opens as a folder tree: Systems (each Source System with Connection, Source
-  schema, ER diagram, Profiling, PII, Documents and KPIs); Data Warehouse (before it
+- A Workspace opens as a folder tree: Systems (each Source System with Source schema,
+  ER diagram, Profiling, PII, Documents and KPIs); Data Warehouse (before it
   is set up, Set up Data Warehouse and KPIs; once it is set up, KPIs with its Checks page,
   Staging with Mappings and Checks, Core and Mart each with Model, Mappings and Checks, then
-  Lineage, Score, Documents and DDL); and Document index.
-  Staging has no Model page: its tables are generated and edited on Mappings. The selected
+  AI review, Lineage, Documents and DDL). **Document index** is in the Workspace menu.
+  On a Source System page, **Set up connection** opens a sheet with **Live connection** and
+  **Import from template**. Staging tables are generated and edited on Mappings. The selected
   folder is the `folder` URL parameter, so it can be linked and reloaded.
 - Members: every member sees who belongs (`GET .../members`, not paged: a team's worth
   of members, by display name) and can leave (`POST
