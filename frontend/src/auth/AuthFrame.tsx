@@ -40,7 +40,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
             <span aria-hidden className="mx-1.5 text-border-strong">
               ·
             </span>
-            Apache-2.0
+            AGPLv3
           </p>
         </footer>
       </div>

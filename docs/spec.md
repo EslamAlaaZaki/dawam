@@ -4,7 +4,7 @@
 |---|---|
 | Name | **DAWAM**: Data Analysis & Warehouse Architecture Modeler (دوام, "continuity") |
 | Status | Living document: what the product does now |
-| License | Open source (recommended: Apache-2.0) |
+| License | AGPL-3.0-only |
 | Distribution | Self-hosted (Docker Compose), not sold |
 | Audience | The open-source community: data engineers, system analysts and data analysts, weighted equally |
 | Glossary | [`CONTEXT.md`](../CONTEXT.md) is the single source of terms |

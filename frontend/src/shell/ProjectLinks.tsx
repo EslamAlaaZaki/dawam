@@ -9,6 +9,7 @@ import {
 
 export const GITHUB_URL = "https://github.com/EslamAlaaZaki/dawam";
 export const WEBSITE_URL = "https://eslamalaazaki.github.io/dawam/";
+const SOURCE_LABEL = "Source code (AGPLv3)";
 
 /** GitHub's mark; lucide no longer ships brand icons. */
 function GithubMark({ className }: { className?: string }) {
@@ -58,7 +59,7 @@ function IconLink({
 export function ProjectIconLinks() {
   return (
     <span className="flex shrink-0 gap-0.5">
-      <IconLink href={GITHUB_URL} label="Source on GitHub">
+      <IconLink href={GITHUB_URL} label={SOURCE_LABEL}>
         <GithubMark />
       </IconLink>
       <IconLink href={WEBSITE_URL} label="DAWAM website">
@@ -81,7 +82,7 @@ export function ProjectTextLinks() {
         rel="noopener noreferrer"
         className={textLinkClasses}
       >
-        GitHub
+        {SOURCE_LABEL}
       </a>
       <span aria-hidden className="mx-1.5 text-border-strong">
         ·
