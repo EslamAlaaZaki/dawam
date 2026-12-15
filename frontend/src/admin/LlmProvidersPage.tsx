@@ -12,7 +12,6 @@ import {
   useLlmProviderModels,
   useLlmProviders,
   useRemoveLlmModelWithReplacements,
-  useLlmSetup,
   useTestLlmModel,
   useUpdateLlmModel,
   useUpdateLlmProvider,
@@ -193,7 +192,6 @@ function ModelWarnings({ warnings }: { warnings: string[] }) {
 
 export function LlmProvidersPage() {
   const providers = useLlmProviders();
-  const setup = useLlmSetup();
   const [tab, setTab] = useState("models");
   const [addingProvider, setAddingProvider] = useState(false);
   const [addingModel, setAddingModel] = useState(false);
@@ -224,15 +222,6 @@ export function LlmProvidersPage() {
           </>
         }
       />
-      {setup.data?.complete && !setup.data.has_internal_agent_model && (
-        <p
-          role="status"
-          className="rounded-pill border border-warning/40 bg-warning-subtle px-3 py-2.5 text-warning-strong"
-        >
-          No internal agent model is registered: new Workspaces will default to
-          not internal-only.
-        </p>
-      )}
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList aria-label="Language models" className="gap-5 px-0">
           <TabsTrigger value="models" className="h-9 py-0">
