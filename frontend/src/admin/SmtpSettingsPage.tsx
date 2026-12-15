@@ -1,5 +1,6 @@
 "use client";
 
+import { Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -15,14 +16,9 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import { Loading } from "../shell/Loading";
-import {
-  ErrorText,
-  NativeSelect,
-  PageHead,
-  formCardClasses,
-  h3Classes,
-  labelClasses,
-} from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { ErrorText, labelClasses } from "./parts";
+import { SettingsCard, SettingsPageHeading, SettingsSection } from "./SettingsSection";
 
 const SECURITY_OPTIONS: {
   value: SmtpSettingsInput["security"];
@@ -46,9 +42,10 @@ export function SmtpSettingsPage() {
     );
   }
   return (
-    <section className="flex flex-col gap-6">
-      <PageHead
-        title="Email settings"
+    <section className="flex max-w-238 flex-col gap-6">
+      <SettingsPageHeading
+        title="Email server"
+        enabled={Boolean(settings.data)}
         description={
           settings.data
             ? "DAWAM sends email through this SMTP server."
@@ -93,82 +90,92 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="SMTP settings">
-      <section aria-label="SMTP server" className={formCardClasses}>
-        <div>
-          <h3 className={h3Classes}>SMTP server</h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            DAWAM sends its email through this server.
-          </p>
-        </div>
-      <label className={labelClasses}>
-        SMTP host
-        <Input name="host" className="font-mono" defaultValue={saved?.host ?? ""} required />
-      </label>
-      <label className={labelClasses}>
-        Port
-        <Input
-          name="port"
-          type="number"
-          min={1}
-          max={65535}
-          defaultValue={saved?.port ?? 587}
-          required
-        />
-      </label>
-      <label className={labelClasses}>
-        Encryption
-        <NativeSelect
-          name="security"
-          defaultValue={saved?.security ?? "starttls"}
-        >
-          {SECURITY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <label className={labelClasses}>
-        Username (empty if the server needs no sign-in)
-        <Input
-          name="username"
-          autoComplete="off"
-          defaultValue={saved?.username ?? ""}
-        />
-      </label>
-      <label className={labelClasses}>
-        Password
-        <Input
-          name="password"
-          type="password"
-          autoComplete="new-password"
-          placeholder={
-            saved?.has_password ? "Saved: leave empty to keep it" : ""
-          }
-        />
-      </label>
-      <label className={labelClasses}>
-        From address
-        <Input
-          name="sender"
-          type="email"
-          defaultValue={saved?.sender ?? ""}
-          required
-        />
-      </label>
-      {save.isError && <ErrorText>{save.error.message}</ErrorText>}
-        <div className="flex items-center gap-2">
-          <Button type="submit" variant="primary" disabled={save.isPending}>
-            Save
-          </Button>
-          {saved && (
-            <Button type="button" onClick={() => setTurningOff(true)}>
-              Turn SMTP off
+    <SettingsSection onSubmit={onSubmit} formLabel="SMTP settings">
+      <SettingsCard
+        footer={
+          <>
+            {saved && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="text-danger-strong"
+                onClick={() => setTurningOff(true)}
+              >
+                Turn SMTP off
+              </Button>
+            )}
+            <Button type="submit" variant="primary" className="ms-auto" disabled={save.isPending}>
+              Save
             </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-6 gap-4 p-5">
+          <label className={`${labelClasses} col-span-4`}>
+            SMTP host
+            <Input name="host" className="h-8 font-mono" defaultValue={saved?.host ?? ""} required />
+          </label>
+          <label className={`${labelClasses} col-span-2`}>
+            Port
+            <Input
+              name="port"
+              type="number"
+              className="h-8"
+              min={1}
+              max={65535}
+              defaultValue={saved?.port ?? 587}
+              required
+            />
+          </label>
+          <div className={`${labelClasses} col-span-full`}>
+            <label htmlFor="smtp-security">Encryption</label>
+            <FieldSelect
+              id="smtp-security"
+              name="security"
+              className="h-8"
+              defaultValue={saved?.security ?? "starttls"}
+              options={SECURITY_OPTIONS}
+            />
+          </div>
+          <div className={`${labelClasses} col-span-3`}>
+            <label htmlFor="smtp-username">Username</label>
+            <Input
+              id="smtp-username"
+              name="username"
+              aria-describedby="smtp-username-help"
+              className="h-8"
+              autoComplete="off"
+              defaultValue={saved?.username ?? ""}
+            />
+            <p id="smtp-username-help" className="font-normal text-muted-foreground">
+              Empty if the server needs no sign-in.
+            </p>
+          </div>
+          <label className={`${labelClasses} col-span-3`}>
+            Password
+            <Input
+              name="password"
+              type="password"
+              className="h-8"
+              autoComplete="new-password"
+              placeholder={saved?.has_password ? "Saved: leave empty to keep it" : ""}
+            />
+          </label>
+          <label className={`${labelClasses} col-span-full`}>
+            From address
+            <Input
+              name="sender"
+              type="email"
+              className="h-8"
+              defaultValue={saved?.sender ?? ""}
+              required
+            />
+          </label>
+          {save.isError && (
+            <div className="col-span-full"><ErrorText>{save.error.message}</ErrorText></div>
           )}
         </div>
-      </section>
+      </SettingsCard>
       <ConfirmDialog
         open={turningOff}
         onOpenChange={(next) => {
@@ -182,7 +189,7 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
         error={clear.error}
         onConfirm={() => clear.mutate(undefined, { onSuccess: () => setTurningOff(false) })}
       />
-    </form>
+    </SettingsSection>
   );
 }
 
@@ -198,25 +205,34 @@ function TestEmail() {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Test email">
-      <section aria-label="Send a test email" className={formCardClasses}>
-        <h3 className={h3Classes}>Send a test email</h3>
-      <label className={labelClasses}>
-        Recipient (empty: your own address)
-        <Input
-          name="to"
-          type="email"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-        />
-      </label>
-      {send.isError && <ErrorText>{send.error.message}</ErrorText>}
-        <div className="flex items-center gap-2">
-          <Button type="submit" disabled={send.isPending}>
-            Send test email
-          </Button>
+    <SettingsSection
+      title="Send a test email"
+      description="Check the saved settings work."
+      onSubmit={onSubmit}
+      formLabel="Test email"
+    >
+      <SettingsCard>
+        <div className="flex flex-col gap-2 p-5">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className={`${labelClasses} flex-[1_1_240px]`}>
+              Send to
+              <Input
+                name="to"
+                type="email"
+                className="h-8"
+                placeholder="Your own address"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </label>
+            <Button type="submit" variant="secondary" disabled={send.isPending}>
+              <Send aria-hidden="true" />
+              Send test
+            </Button>
+          </div>
+          {send.isError && <ErrorText>{send.error.message}</ErrorText>}
         </div>
-      </section>
-    </form>
+      </SettingsCard>
+    </SettingsSection>
   );
 }

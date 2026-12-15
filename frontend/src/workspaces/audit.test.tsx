@@ -144,26 +144,23 @@ function backend(role: WorkspaceRole, entries: AuditEntry[] = ENTRIES) {
   };
 }
 
-function treeItems(): string[] {
-  return screen
-    .getAllByRole("treeitem", { hidden: true })
-    .map((node) => node.getAttribute("aria-label") ?? node.textContent ?? "");
-}
-
 let clearCookie: () => void;
 beforeEach(() => {
   clearCookie = setCsrfCookie();
 });
 afterEach(() => clearCookie());
 
-describe("the Audit tree entry", () => {
+describe("the Audit management link", () => {
   it("comes after Document index for an owner", async () => {
     renderApp(backend("owner"), `/workspaces/${WORKSPACE_ID}`);
 
-    await screen.findByRole("treeitem", { name: "Audit", hidden: true });
-    const items = treeItems();
-    expect(items.at(-1)).toMatch(/Audit/);
-    expect(items.at(-2)).toMatch(/Document index/);
+    const management = await screen.findByRole("navigation", { name: "Workspace management" });
+    const links = within(management).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual(["Settings", "Document index", "Audit"]);
+    const audit = within(management).getByRole("link", { name: "Audit" });
+    fireEvent.click(audit);
+    expect(audit).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("banner")).toHaveTextContent(/Retail DW\s*\/\s*Audit/);
   });
 
   it.each(["editor", "viewer"] as const)(
@@ -171,12 +168,9 @@ describe("the Audit tree entry", () => {
     async (role) => {
       renderApp(backend(role), `/workspaces/${WORKSPACE_ID}`);
 
-      await screen.findByRole("treeitem", {
-        name: "Document index",
-        hidden: true,
-      });
+      const management = await screen.findByRole("navigation", { name: "Workspace management" });
       expect(
-        screen.queryByRole("treeitem", { name: "Audit", hidden: true }),
+        within(management).queryByRole("link", { name: "Audit" }),
       ).not.toBeInTheDocument();
     },
   );
@@ -239,17 +233,18 @@ describe("the Audit page", () => {
       screen.queryByRole("button", { name: "Clear filters" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Change type"), {
-      target: { value: "edit" },
-    });
-    const who = screen.getByLabelText("Who");
-    await within(who).findByRole("option", {
+    fireEvent.click(screen.getByRole("button", { name: "Change type" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Who" }));
+    await screen.findByRole("button", {
       name: "Laila Hassan (former member)",
     });
-    fireEvent.change(who, { target: { value: "system" } });
+    fireEvent.click(screen.getByRole("button", { name: "System" }));
+    fireEvent.click(screen.getByRole("button", { name: "Date" }));
     fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "2026-12-01" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
 
     await waitFor(() => {
       const last = requests.filter((r) => r.path === BASE).at(-1)!;
@@ -268,9 +263,11 @@ describe("the Audit page", () => {
     const requests = renderApp(backend("owner"), FOLDER);
     await screen.findByRole("row", { name: "Edited KPI: Net revenue" });
 
+    fireEvent.click(screen.getByRole("button", { name: "Date" }));
     fireEvent.change(screen.getByLabelText("To"), {
       target: { value: "2026-12-10" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
 
     await waitFor(() => {
       const last = requests.filter((r) => r.path === BASE).at(-1)!;

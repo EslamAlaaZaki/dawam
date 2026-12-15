@@ -868,7 +868,8 @@ describe("the assistant's chat panel", () => {
 
     await ask("Hello?");
 
-    const alert = await screen.findByRole("alert");
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    const alert = await within(conversation).findByRole("alert");
     expect(alert).toHaveTextContent("The assistant could not answer");
     expect(alert).toHaveTextContent("monthly AI token budget is used up");
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   useAiJob,
@@ -10,9 +10,8 @@ import {
   type AiJobFilters,
 } from "../api/adminAiJobs";
 import { useAdminWorkspaces } from "../api/adminWorkspaces";
+import { FilterBar, type FilterDateRange } from "../components/FilterBar";
 import { Badge } from "../components/ui/badge";
-import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import { Sheet, SheetContent } from "../components/ui/sheet";
 import {
   Table,
@@ -23,7 +22,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { Loading } from "../shell/Loading";
-import { EmptyState, ErrorText, NativeSelect, TableCard, labelClasses } from "./parts";
+import { EmptyState, ErrorText, TableCard } from "./parts";
 import {
   Cost,
   Details,
@@ -52,7 +51,12 @@ const FEATURES: [string, string][] = [
   ["search", "Document search"],
   ["unknown", "Unknown"],
 ];
-const STATUSES = ["completed", "partial", "failed", "running"];
+const STATUSES = [
+  { value: "completed", label: "Completed" },
+  { value: "partial", label: "Partial" },
+  { value: "failed", label: "Failed" },
+  { value: "running", label: "Running" },
+];
 
 function featureName(feature: string): string {
   return FEATURES.find(([value]) => value === feature)?.[1] ?? feature;
@@ -99,27 +103,20 @@ function summarise(jobs: AiJob[]): Stat[] {
 
 /** Model calls made outside the assistant; a row opens the job's calls per model in a side sheet. */
 export function JobsAndSearch() {
-  const [filters, setFilters] = useState<AiJobFilters>({});
+  const [workspace, setWorkspace] = useState("");
+  const [feature, setFeature] = useState("");
+  const [status, setStatus] = useState("");
+  const [date, setDate] = useState<FilterDateRange | null>(null);
+  const filters: AiJobFilters = {
+    ...(workspace && { workspace_id: workspace }),
+    ...(feature && { feature }),
+    ...(status && { status }),
+    ...(date?.from && { started_from: startOfDay(date.from) }),
+    ...(date?.to && { started_to: startOfDay(date.to, 1) }), // the whole of the "To" day
+  };
   const sheet = useRowSheet();
   const jobs = useAiJobs(filters);
   const workspaces = useAdminWorkspaces();
-
-  function onFilter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const workspace = String(form.get("workspace_id") ?? "");
-    const feature = String(form.get("feature") ?? "");
-    const status = String(form.get("status") ?? "");
-    const from = String(form.get("from") ?? "");
-    const to = String(form.get("to") ?? "");
-    setFilters({
-      ...(workspace && { workspace_id: workspace }),
-      ...(feature && { feature }),
-      ...(status && { status }),
-      ...(from && { started_from: startOfDay(from) }),
-      ...(to && { started_to: startOfDay(to, 1) }), // the whole of the "To" day
-    });
-  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -131,54 +128,35 @@ export function JobsAndSearch() {
         <RefreshButton fetching={jobs.isFetching} onClick={() => void jobs.refetch()} />
       </div>
       {jobs.data && <SummaryStats stats={summarise(jobs.data)} />}
-      <form className="flex flex-wrap items-end gap-3" aria-label="Filter jobs" onSubmit={onFilter}>
-        <label className={labelClasses}>
-          Workspace
-          <NativeSelect name="workspace_id" defaultValue="">
-            <option value="">Any Workspace</option>
-            {workspaces.data?.pages
-              .flatMap((page) => page.items)
-              .map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          Feature
-          <NativeSelect name="feature" defaultValue="">
-            <option value="">Any feature</option>
-            {FEATURES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          Status
-          <NativeSelect name="status" defaultValue="">
-            <option value="">Any status</option>
-            {STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label className={labelClasses}>
-          From
-          <Input name="from" type="date" />
-        </label>
-        <label className={labelClasses}>
-          To
-          <Input name="to" type="date" />
-        </label>
-        <Button type="submit" size="lg">
-          Filter
-        </Button>
-      </form>
+      <FilterBar
+        label="Filter jobs"
+        filters={[
+          {
+            name: "Workspace",
+            anyLabel: "Any Workspace",
+            findPlaceholder: "Find a Workspace",
+            choices: workspaces.data?.pages.flatMap((page) =>
+              page.items.map((w) => ({ value: w.id, label: w.name }))) ?? [],
+            value: workspace,
+            onChange: setWorkspace,
+          },
+          {
+            name: "Feature",
+            anyLabel: "Any feature",
+            choices: FEATURES.map(([value, label]) => ({ value, label })),
+            value: feature,
+            onChange: setFeature,
+          },
+          { name: "Status", anyLabel: "Any status", choices: STATUSES, value: status, onChange: setStatus },
+        ]}
+        date={{ value: date, onChange: setDate }}
+        onClear={() => {
+          setWorkspace("");
+          setFeature("");
+          setStatus("");
+          setDate(null);
+        }}
+      />
       {jobs.isPending ? (
         <Loading />
       ) : jobs.isError ? (

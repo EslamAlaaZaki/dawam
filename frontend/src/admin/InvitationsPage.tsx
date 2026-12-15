@@ -13,21 +13,35 @@ import {
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
 import { EntityTable, type EntityColumn } from "../components/entity/EntityTable";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import { PageHeader } from "../components/PageHeader";
+import { relativeTime } from "../lib/relativeTime";
 import { labelClasses } from "./parts";
 
-function when(iso: string): string {
-  return new Date(iso).toLocaleString();
+function InvitationTime({ iso, expires = false }: { iso: string; expires?: boolean }) {
+  const now = new Date();
+  const date = new Date(iso);
+  const remaining = date.getTime() - now.getTime();
+  const soon = expires && remaining > 0 && remaining < 24 * 60 * 60 * 1000;
+  const label = soon && date.toDateString() !== now.toDateString()
+    ? "Tomorrow"
+    : relativeTime(iso, now.getTime());
+
+  return (
+    <time dateTime={iso} title={date.toLocaleString()}>
+      {soon ? <Badge variant="warning" dot>{label}</Badge> : label}
+    </time>
+  );
 }
 
 const INVITATION_COLUMNS: EntityColumn<PendingInvitation>[] = [
-  { header: "Email", cell: (invitation) => invitation.email },
-  { header: "Invited by", cell: (invitation) => invitation.invited_by.display_name },
-  { header: "Sent", className: "text-muted-foreground", cell: (invitation) => when(invitation.created_at) },
-  { header: "Expires", className: "text-muted-foreground", cell: (invitation) => when(invitation.expires_at) },
+  { header: "Email", className: "font-medium", cell: (invitation) => invitation.email },
+  { header: "Invited by", className: "text-muted-foreground", cell: (invitation) => invitation.invited_by.display_name },
+  { header: "Sent", className: "text-muted-foreground", cell: (invitation) => <InvitationTime iso={invitation.created_at} /> },
+  { header: "Expires", className: "text-muted-foreground", cell: (invitation) => <InvitationTime iso={invitation.expires_at} expires /> },
 ];
 
 /** Invite people by email, and see and revoke the invitations still pending (stories 10, 15). */
@@ -38,15 +52,15 @@ export function InvitationsPage() {
   const inviteButton = (
     <Button variant="primary" onClick={() => setInviting(true)}>
       <MailPlus aria-hidden />
-      Invite
+      Invite user
     </Button>
   );
 
   return (
-    <section className="flex flex-col gap-5">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Invitations"
-        description="An invitation lets someone join while self-registration is off: they get a link, valid 7 days, to choose a display name and password."
+        description="People you invited who have not joined yet. Each link works for 7 days."
         actions={inviteButton}
       />
       {unsent && (
@@ -131,9 +145,11 @@ function InvitationActions({ invitation }: { invitation: PendingInvitation }) {
   const [revoking, setRevoking] = useState(false);
   return (
     <>
-      <Button size="sm" onClick={() => setRevoking(true)}>
-        Revoke
-      </Button>
+      <div className="flex justify-end">
+        <Button variant="ghost" size="sm" className="text-sm" onClick={() => setRevoking(true)}>
+          Revoke
+        </Button>
+      </div>
       <ConfirmDialog
         open={revoking}
         onOpenChange={(next) => {

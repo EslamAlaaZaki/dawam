@@ -103,10 +103,10 @@ describe("archiving a Workspace", () => {
   it("lets an owner archive it, after which it says it is read-only", async () => {
     const requests = renderApp(backend({ archived: false }), PATH);
 
-    await openSettings("Archive & delete");
+    await openSettings();
     fireEvent.click(await screen.findByRole("button", { name: "Archive Workspace" }));
 
-    expect(await screen.findByRole("status", { hidden: true })).toHaveTextContent("archived and read-only");
+    expect(await screen.findByRole("status")).toHaveTextContent("archived and read-only");
     expect(requests.find((r) => r.method === "POST" && r.path === `${API}/archive`)).toMatchObject(
       { csrf: CSRF_TOKEN },
     );
@@ -118,7 +118,7 @@ describe("archiving a Workspace", () => {
 
   it("lets an owner unarchive it", async () => {
     renderApp(backend({ archived: true }), PATH);
-    await openSettings("Archive & delete");
+    await openSettings();
 
     fireEvent.click(await screen.findByRole("button", { name: "Unarchive Workspace" }));
 
@@ -130,27 +130,29 @@ describe("archiving a Workspace", () => {
     renderApp(backend({ archived: false, permissions: ["workspace.view"] }), PATH);
 
     await screen.findByRole("heading", { name: "Retail DW" });
-    const dialog = await openSettings();
-
-    expect(within(dialog).queryByRole("tab", { name: "Archive & delete" })).not.toBeInTheDocument();
+    await openSettings();
     expect(screen.queryByRole("button", { name: /rchive Workspace/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("form", { name: "Delete Workspace" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete Workspace" })).not.toBeInTheDocument();
   });
 });
 
 describe("deleting a Workspace", () => {
   it("needs the name typed, then deletes it and goes home", async () => {
     const requests = renderApp(backend({ archived: false }), PATH);
-    await openSettings("Archive & delete");
-    const form = await screen.findByRole("form", { name: "Delete Workspace" });
-    const submit = screen.getByRole("button", { name: "Delete Workspace" });
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Workspace" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Retail DW?" });
+    const submit = within(dialog).getByRole("button", { name: "Delete Workspace" });
+    const name = within(dialog).getByLabelText("Workspace name");
     expect(submit).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "Retail" } });
+    fireEvent.change(name, { target: { value: "Retail" } });
     expect(submit).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "Retail DW" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.change(name, { target: { value: "Retail DW" } });
     expect(submit).toBeEnabled();
-    fireEvent.submit(form);
+    fireEvent.keyDown(name, { key: "Enter" });
 
     await waitFor(() => expect(currentLocation()).toBe("/"));
     expect(requests.find((r) => r.method === "DELETE")).toMatchObject({

@@ -116,22 +116,22 @@ beforeEach(() => {
 });
 afterEach(() => clearCookie());
 
-describe("the Workspace's Document AI settings", () => {
+describe("the Workspace's RAG settings", () => {
   it("shows the effective values read-only to non-owners", async () => {
     renderApp(
       backend("viewer", () => undefined),
       PATH,
     );
 
-    const dialog = await openSettings("RAG settings");
+    const page = await openSettings("RAG settings");
 
-    expect(await within(dialog).findByText("Chunk size")).toBeInTheDocument();
-    expect(within(dialog).getByText("250")).toBeInTheDocument();
-    expect(within(dialog).getByText("(this Workspace)")).toBeInTheDocument();
+    expect(await within(page).findByText("Chunk size")).toBeInTheDocument();
+    expect(within(page).getByText("250")).toBeInTheDocument();
+    expect(within(page).getByText("This Workspace")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("Only owners can override these settings."),
+      within(page).getByText("Only owners can override these settings."),
     ).toBeInTheDocument();
-    expect(within(dialog).queryByRole("button", { name: /Save/ })).toBeNull();
+    expect(within(page).queryByRole("button", { name: /Save/ })).toBeNull();
   });
 
   it("lets owners override a knob and inherit another, with the version they read", async () => {
@@ -150,36 +150,36 @@ describe("the Workspace's Document AI settings", () => {
       PATH,
     );
 
-    const dialog = await openSettings("RAG settings");
-    const size = await within(dialog).findByLabelText("Chunk size");
+    const page = await openSettings("RAG settings");
+    const size = await within(page).findByLabelText("Chunk size");
     expect(size).toBeDisabled();
     expect(size).toHaveValue(250);
     expect(
-      within(dialog).getByText("Installation value: 250"),
+      within(page).getByText("250", { selector: "span.font-mono" }),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/Allowed: 100 to 400\./),
+      within(page).getByText(/Allowed: 100 to 400/),
     ).toBeInTheDocument();
-    expect(within(dialog).getByLabelText("Results")).toHaveValue(5);
+    expect(within(page).getByLabelText("Results")).toHaveValue(5);
 
-    fireEvent.click(within(dialog).getByLabelText("Override Chunk size"));
-    fireEvent.change(within(dialog).getByLabelText("Chunk size"), {
+    fireEvent.click(within(page).getByLabelText("Override Chunk size"));
+    fireEvent.change(within(page).getByLabelText("Chunk size"), {
       target: { value: "300" },
     });
-    fireEvent.click(within(dialog).getByLabelText("Override Results"));
+    fireEvent.click(within(page).getByLabelText("Override Results"));
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Save Document AI settings" }),
+      within(page).getByRole("button", { name: "Save RAG settings" }),
     );
 
     expect(
-      await screen.findByText("Document AI settings saved."),
+      await screen.findByText("RAG settings saved."),
     ).toBeInTheDocument();
     expect(requests.find((r) => r.method === "PUT")?.body).toEqual({
       version: 2,
       overrides: { chunk_size: 300 },
     });
     expect(
-      await within(dialog).findByText(/Re-index the Workspace's documents/),
+      await within(page).findByText(/Re-index the Workspace's documents/),
     ).toBeInTheDocument();
   });
 
@@ -205,24 +205,24 @@ describe("the Workspace's Document AI settings", () => {
       }),
       PATH,
     );
-    const dialog = await openSettings("RAG settings");
+    const page = await openSettings("RAG settings");
     fireEvent.click(
-      await within(dialog).findByLabelText("Override Chunk size"),
+      await within(page).findByLabelText("Override Chunk size"),
     );
-    fireEvent.change(within(dialog).getByLabelText("Chunk size"), {
+    fireEvent.change(within(page).getByLabelText("Chunk size"), {
       target: { value: "300" },
     });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Save Document AI settings" }),
+      within(page).getByRole("button", { name: "Save RAG settings" }),
     );
-    await within(dialog).findByText(/Re-index the Workspace's documents/);
-    return { requests, dialog };
+    await within(page).findByText(/Re-index the Workspace's documents/);
+    return { requests, page };
   }
 
   it("queues a re-index when the owner accepts the prompt", async () => {
-    const { requests, dialog } = await saveChunkSize("owner");
+    const { requests, page } = await saveChunkSize("owner");
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Re-index now" }),
+      within(page).getByRole("button", { name: "Re-index now" }),
     );
     expect(
       await screen.findByText("Re-indexing all documents."),
@@ -233,10 +233,10 @@ describe("the Workspace's Document AI settings", () => {
   });
 
   it("leaves the index as is when the owner declines", async () => {
-    const { requests, dialog } = await saveChunkSize("owner");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
+    const { requests, page } = await saveChunkSize("owner");
+    fireEvent.click(within(page).getByRole("button", { name: "Not now" }));
     expect(
-      within(dialog).queryByText(/Re-index the Workspace's documents/),
+      within(page).queryByText(/Re-index the Workspace's documents/),
     ).not.toBeInTheDocument();
     expect(requests.some((r) => r.path.endsWith("/documents/reindex"))).toBe(
       false,
@@ -257,15 +257,15 @@ describe("the Workspace's Document AI settings", () => {
       PATH,
     );
 
-    const dialog = await openSettings("RAG settings");
-    fireEvent.change(await within(dialog).findByLabelText("Results"), {
+    const page = await openSettings("RAG settings");
+    fireEvent.change(await within(page).findByLabelText("Results"), {
       target: { value: "15" },
     });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Save Document AI settings" }),
+      within(page).getByRole("button", { name: "Save RAG settings" }),
     );
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    expect(await within(page).findByRole("alert")).toHaveTextContent(
       "Someone changed these settings meanwhile.",
     );
   });

@@ -70,14 +70,15 @@ git clone https://github.com/EslamAlaaZaki/dawam.git
 cd dawam
 ```
 
-### 2. Start a development database
+### 2. Start the development database and Redis
 
 ```sh
 docker run -d --name dawam-dev-db -p 5432:5432 \
   -e POSTGRES_USER=dawam -e POSTGRES_PASSWORD=dawam pgvector/pgvector:pg16
+docker run -d --name dawam-dev-redis -p 6379:6379 redis:7-alpine
 ```
 
-Use `docker start dawam-dev-db` to start it again later.
+Use `docker start dawam-dev-db dawam-dev-redis` to start them again later. Redis carries the Assistant's live responses.
 
 ### 3. Set up the backend
 
@@ -122,9 +123,10 @@ development, Next.js forwards `/api`, `/healthz` and `/readyz` to the API at
 ### 5. Optional: a model for AI features
 
 The quickest option is Ollama: `docker run -d -p 11434:11434 --name ollama ollama/ollama`,
-then `docker exec ollama ollama pull qwen2.5:1.5b`. Add it in **Admin > Language models**
+then `docker exec ollama ollama pull qwen2.5:1.5b`. Add it in **Admin > AI > Language models**
 as an OpenAI-compatible provider at `http://localhost:11434/v1`, add the model, and give it
-the `agent` role in **Admin > Roles, budgets & usage**. See
+the `agent` role in **Admin > AI > Roles, budgets & usage**. Choose it in the Workspace's
+**Settings > AI models**. See
 [`docs/install.md`](docs/install.md#local-llm-models) for other servers.
 
 To run the full stack in containers instead, see
@@ -362,5 +364,8 @@ The full backend suite can take close to an hour. If a job fails with Docker Hub
 
 ## License
 
-DAWAM is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution
-you agree that it is licensed under the same terms (section 5 of the license).
+DAWAM is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
+Contributions are accepted under the [Contributor License Agreement](CLA.md). You keep your copyright
+and grant the maintainer a copyright and patent license that allows the maintainer to use, modify,
+sublicense, and relicense your contribution under any terms, including proprietary and commercial
+licenses. To accept the agreement, tick the checkbox in your pull request.

@@ -11,6 +11,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -115,9 +116,9 @@ const BUDGETS: LlmBudgets = {
 };
 
 const TOTALS = {
-  prompt_tokens: 80,
-  completion_tokens: 20,
-  total_tokens: 100,
+  prompt_tokens: 3_000_000,
+  completion_tokens: 400_000,
+  total_tokens: 3_400_000,
   calls: 2,
   estimated_calls: 0,
   cost: { amounts: [], unpriced_calls: 2 },
@@ -126,13 +127,13 @@ const TOTALS = {
 const USAGE: LlmUsage = {
   month: "2026-01",
   totals: TOTALS,
-  installation_monthly_token_budget: 1000,
+  installation_monthly_token_budget: 5_000_000,
   workspaces: [
     {
       workspace_id: WORKSPACE,
       workspace_name: "Core",
       totals: TOTALS,
-      tokens_by_role: { agent: 100 },
+      tokens_by_role: { agent: TOTALS.total_tokens },
       monthly_token_budget: 500,
     },
   ],
@@ -142,7 +143,7 @@ const USAGE: LlmUsage = {
       email: ROOT.email,
       display_name: "Root Admin",
       totals: TOTALS,
-      tokens_by_role: { agent: 100 },
+      tokens_by_role: { agent: TOTALS.total_tokens },
     },
   ],
 };
@@ -162,7 +163,8 @@ function api(extra?: (r: ApiRequest) => Response | undefined) {
       return json({ items: [PROVIDER, EXTERNAL] });
     if (r.path === "/api/v1/admin/llm/budgets") return json(BUDGETS);
     if (r.path === "/api/v1/admin/llm/usage") return json(USAGE);
-    if (r.path === "/api/v1/admin/llm/prices") return json({ prices: [PRICE] });
+    if (r.path === "/api/v1/admin/llm/prices" && r.method === "GET")
+      return json({ prices: [PRICE] });
     if (r.path === "/api/v1/admin/workspaces") {
       return json({
         items: [{ id: WORKSPACE, name: "Core" }],
@@ -198,7 +200,7 @@ describe("AI roles, budgets and usage page", () => {
     expect(screen.queryByLabelText(/^Agent model/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Embedding model")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Save roles" }),
+      screen.queryByRole("button", { name: /^Save roles of / }),
     ).not.toBeInTheDocument();
   });
 
@@ -419,10 +421,11 @@ describe("AI roles, budgets and usage page", () => {
         dialog: await screen.findByRole("dialog", { name: "Replace big?" }),
       };
     };
-    const optionNames = (select: HTMLElement) =>
-      within(select)
-        .getAllByRole("option")
-        .map((o) => o.textContent);
+    const optionNames = (select: HTMLElement) => {
+      expect(select).toHaveTextContent("Choose a model");
+      fireEvent.click(select);
+      return screen.getAllByRole("option").map((o) => o.textContent);
+    };
 
     it("asks for a replacement per Workspace and role, then saves with it", async () => {
       const { requests, dialog } = await untick(false);
@@ -431,9 +434,9 @@ describe("AI roles, budgets and usage page", () => {
         name: "Replace and save roles",
       });
 
-      expect(optionNames(pick)).toEqual(["Choose a model", "other", "cloud"]);
       expect(confirm).toBeDisabled();
-      fireEvent.change(pick, { target: { value: OTHER.id } });
+      expect(optionNames(pick)).toEqual(["other", "cloud"]);
+      selectOption(pick, "other");
       fireEvent.click(confirm);
 
       await waitFor(() =>
@@ -457,7 +460,7 @@ describe("AI roles, budgets and usage page", () => {
 
       expect(
         optionNames(within(dialog).getByLabelText("Core: Agent model")),
-      ).toEqual(["Choose a model", "other"]);
+      ).toEqual(["other"]);
       expect(dialog).toHaveTextContent("internal models only");
     });
   });
@@ -468,19 +471,12 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Budget settings" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Budget settings",
-    });
-    const installation = await within(dialog).findByLabelText(
-      /^Installation \(tokens/,
-    );
-    fireEvent.change(installation, { target: { value: "2000" } });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Save installation budget" }),
-    );
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Budgets" }), { button: 0 });
+    const panel = await screen.findByRole("tabpanel", { name: "Budgets" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit limits" }));
+    const installation = within(await screen.findByRole("dialog", { name: "Edit limits" }));
+    fireEvent.change(installation.getByLabelText("Tokens per month"), { target: { value: "2000" } });
+    fireEvent.click(installation.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(requests.some((r) => r.method === "PUT")).toBe(true),
     );
@@ -488,18 +484,18 @@ describe("AI roles, budgets and usage page", () => {
       monthly_token_budget: 2000,
     });
 
-    const tokenForm = within(
-      within(dialog).getByRole("form", { name: "Workspace budget" }),
-    );
-    fireEvent.change(tokenForm.getByLabelText("Workspace"), {
-      target: { value: WORKSPACE },
-    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(within(panel).getByRole("button", { name: "Add Workspace limit" }));
+    const tokenForm = within(await screen.findByRole("dialog", { name: "Add Workspace limit" }));
+    const workspacePicker = tokenForm.getByLabelText("Workspace");
+    const form = workspacePicker.closest("form");
+    expect(form?.checkValidity()).toBe(false);
+    selectOption(workspacePicker, "Core");
+    expect(form?.checkValidity()).toBe(true);
     fireEvent.change(tokenForm.getByLabelText("Tokens per month"), {
       target: { value: "300" },
     });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Set Workspace budget" }),
-    );
+    fireEvent.click(tokenForm.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         requests.some((r) =>
@@ -517,28 +513,17 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Budget settings" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Budget settings",
-    });
-    const installation = within(
-      await within(dialog).findByRole("form", {
-        name: "Installation currency budget",
-      }),
-    );
-    fireEvent.change(installation.getByLabelText("Currency (ISO code)"), {
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Budgets" }), { button: 0 });
+    const panel = await screen.findByRole("tabpanel", { name: "Budgets" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit limits" }));
+    const installation = within(await screen.findByRole("dialog", { name: "Edit limits" }));
+    fireEvent.change(installation.getByLabelText("Currency"), {
       target: { value: "eur" },
     });
-    fireEvent.change(installation.getByLabelText("Amount per month"), {
+    fireEvent.change(installation.getByLabelText("Amount"), {
       target: { value: "50" },
     });
-    fireEvent.click(
-      installation.getByRole("button", {
-        name: "Save installation currency budget",
-      }),
-    );
+    fireEvent.click(installation.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         requests.find((r) => r.path.endsWith("/budgets/installation/cost"))
@@ -546,18 +531,15 @@ describe("AI roles, budgets and usage page", () => {
       ).toEqual({ currency: "EUR", amount: "50" }),
     );
 
-    const workspace = within(
-      within(dialog).getByRole("form", { name: "Workspace currency budget" }),
-    );
-    fireEvent.change(workspace.getByLabelText("Workspace"), {
-      target: { value: WORKSPACE },
-    });
-    fireEvent.change(workspace.getByLabelText("Amount per month"), {
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const menu = within(panel).getByRole("button", { name: "Actions for Core" });
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit limits" }));
+    const workspace = within(await screen.findByRole("dialog", { name: "Edit limits" }));
+    fireEvent.change(workspace.getByLabelText("Amount"), {
       target: { value: "7.5" },
     });
-    fireEvent.click(
-      workspace.getByRole("button", { name: "Set Workspace currency budget" }),
-    );
+    fireEvent.click(workspace.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         requests.find(
@@ -568,25 +550,31 @@ describe("AI roles, budgets and usage page", () => {
       ).toEqual({ currency: "USD", amount: "7.5" }),
     );
 
-    fireEvent.click(
-      within(dialog).getByRole("button", {
-        name: "Remove currency budget for Core",
-      }),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove limits" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Remove the limits for Core?" }));
+    fireEvent.click(confirm.getByRole("button", { name: "Remove limits" }));
     await waitFor(() =>
-      expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+      expect(requests.some((r) => r.method === "DELETE" && r.path.endsWith("/cost"))).toBe(true),
     );
   });
 
   it("shows usage per Workspace and per user and filters by month", async () => {
     const requests = renderApp(api(), "/admin/llm/settings");
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Usage" }), { button: 0 });
     const perWorkspace = await screen.findByRole("table", {
       name: "Usage per Workspace",
     });
     expect(within(perWorkspace).getByText("Core")).toBeInTheDocument();
     const perUser = screen.getByRole("table", { name: "Usage per user" });
     expect(within(perUser).getByText("Root Admin")).toBeInTheDocument();
+    expect(screen.getAllByTitle("3,000,000 tokens")).toHaveLength(3);
+    expect(screen.getAllByTitle("400,000 tokens")).toHaveLength(3);
+    expect(screen.getAllByText("3M")).toHaveLength(3);
+    expect(screen.getAllByText("400K")).toHaveLength(3);
+    expect(screen.getByText("68% of the 5M budget")).toHaveAttribute("title", "5,000,000 tokens");
 
     fireEvent.change(screen.getByLabelText("Month"), {
       target: { value: "2025-12" },
@@ -599,6 +587,7 @@ describe("AI roles, budgets and usage page", () => {
   it("shows cost as unknown, not zero, for a model without a price", async () => {
     renderApp(api(), "/admin/llm/settings");
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Usage" }), { button: 0 });
     const perWorkspace = await screen.findByRole("table", {
       name: "Usage per Workspace",
     });
@@ -623,6 +612,7 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Usage" }), { button: 0 });
     const perWorkspace = await screen.findByRole("table", {
       name: "Usage per Workspace",
     });
@@ -641,23 +631,25 @@ describe("AI roles, budgets and usage page", () => {
       "/admin/llm/settings",
     );
 
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Prices" }), { button: 0 });
     const table = await screen.findByRole("table", { name: "Model prices" });
     expect(within(table).getByText("big")).toBeInTheDocument();
 
-    const form = screen.getByRole("form", { name: "Model price" });
-    fireEvent.change(within(form).getByLabelText("Model name"), {
+    fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+    const form = within(await screen.findByRole("dialog", { name: "Set price" }));
+    fireEvent.change(form.getByLabelText("Model"), {
       target: { value: "small" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Input price/), {
+    fireEvent.change(form.getByLabelText("Input"), {
       target: { value: "1" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Output price/), {
+    fireEvent.change(form.getByLabelText("Output"), {
       target: { value: "2" },
     });
-    fireEvent.change(within(form).getByLabelText(/^Cached input price/), {
+    fireEvent.change(form.getByLabelText("Cached input"), {
       target: { value: "0.5" },
     });
-    fireEvent.click(within(form).getByRole("button", { name: "Save price" }));
+    fireEvent.click(form.getByRole("button", { name: "Save price" }));
     await waitFor(() =>
       expect(
         requests.some(
@@ -669,9 +661,9 @@ describe("AI roles, budgets and usage page", () => {
       ).toBe(true),
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Remove price of big" }),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.keyDown(within(table).getByRole("button", { name: "Actions for big" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove price" }));
     await waitFor(() =>
       expect(
         requests.some(

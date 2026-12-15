@@ -64,8 +64,8 @@ function Label({ children }: { children: string }) {
   return <p className={labelClasses}>{children}</p>;
 }
 
-/** Labels joined by "›": parents subtle, the last (current) level in the foreground. */
-function Trail({ labels }: { labels: string[] }) {
+/** Trail labels with subtle parents and the last (current) level in the foreground. */
+function Trail({ labels, separator = "›" }: { labels: string[]; separator?: string }) {
   const parents = labels.slice(0, -1);
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-sm whitespace-nowrap text-subtle-foreground">
@@ -73,7 +73,7 @@ function Trail({ labels }: { labels: string[] }) {
         // Below 640px only the current level shows.
         <span key={index} className="hidden min-w-0 items-center gap-1.5 sm:flex">
           <span className="max-w-40 truncate">{label}</span>
-          <span aria-hidden>›</span>
+          <span aria-hidden>{separator}</span>
         </span>
       ))}
       <span className="min-w-0 truncate font-medium text-foreground">
@@ -84,8 +84,8 @@ function Trail({ labels }: { labels: string[] }) {
 }
 
 function WorkspaceTrail({ workspaceId }: { workspaceId: string }) {
-  const labels = useWorkspaceTrail(workspaceId);
-  return labels.length > 0 ? <Trail labels={labels} /> : null;
+  const { labels, separator } = useWorkspaceTrail(workspaceId);
+  return labels.length > 0 ? <Trail labels={labels} separator={separator} /> : null;
 }
 
 /**
@@ -110,9 +110,6 @@ export function LocationTrail() {
       .sort((a, b) => b.href.length - a.href.length)[0];
     return <Trail labels={page ? ["Admin", page.name] : ["Admin"]} />;
   }
-  if (WORKSPACE_LIST_PATHS.has(pathname)) {
-    return <Trail labels={["Workspaces"]} />;
-  }
   return null;
 }
 
@@ -136,13 +133,13 @@ const ADMIN_GROUPS: {
     label: "Security",
     links: [
       { href: "/admin/security-events", icon: Shield, name: "Security events" },
-      { href: "/admin/settings", icon: Settings, name: "Admin settings" },
+      { href: "/admin/settings", icon: Settings, name: "Sign-up" },
     ],
   },
   {
     label: "Email",
     links: [
-      { href: "/admin/email", icon: Mail, name: "Settings" },
+      { href: "/admin/email", icon: Mail, name: "Email server" },
       { href: "/admin/email/links", icon: Link2, name: "Links to share" },
     ],
   },
@@ -157,7 +154,7 @@ const ADMIN_GROUPS: {
       },
       { href: "/admin/llm/document-ai", icon: FileSearch, name: "Document AI" },
       { href: "/admin/web", icon: Globe, name: "Web access" },
-      { href: "/admin/ai-runs", icon: ListTree, name: "Assistant runs" },
+      { href: "/admin/ai-runs", icon: ListTree, name: "AI runs" },
     ],
   },
 ];

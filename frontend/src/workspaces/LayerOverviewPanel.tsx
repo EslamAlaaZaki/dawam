@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowLeftRight, ArrowRight, CircleCheck } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowLeftRight, ArrowRight, Database } from "lucide-react";
 
+import { useAiReviews } from "../api/aiReview";
 import {
   FACT_TYPE_LABELS,
   useDwTables,
@@ -16,41 +16,26 @@ import {
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "../components/ui/table";
-import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
-import { Section, TopFailedChecks } from "./checksParts";
-import { Big, Card } from "./overviewParts";
+import { plural } from "./checksParts";
+import { EmptyState, ErrorText, monoClasses } from "./parts";
 import {
-  EmptyState,
-  ErrorText,
-  h3Classes,
-  monoClasses,
-} from "./parts";
+  AREA_NAMES, Bar, Big, ChecksCard, NeedsAttention, NumberCard, Section, SummaryGrid,
+  SummaryTable, SummaryTitle, countText, layerScore, summaryNoteClasses, warehouseAttention,
+} from "./summaryParts";
 
 type Layer = "core" | "mart";
 
-const LAYER_NAMES: Record<Layer, string> = { core: "Core", mart: "Mart" };
-
-const GRADE_VARIANTS = {
-  A: "success",
-  B: "success",
-  C: "warning",
-  D: "danger",
-  F: "danger",
-} as const;
-
-const SEVERITIES = [
-  { severity: "error", one: "error", many: "errors", variant: "danger" },
-  { severity: "warning", one: "warning", many: "warnings", variant: "warning" },
-  { severity: "info", one: "info", many: "info", variant: "neutral" },
-] as const;
+const DESCRIPTIONS = {
+  core: "Dimensions and facts modelled from Staging.",
+  mart: "Facts and aggregates shaped for reporting, on top of Core.",
+};
 
 const KINDS = [
   { kind: "dimension", one: "dimension", many: "dimensions" },
@@ -58,9 +43,6 @@ const KINDS = [
   { kind: "bridge", one: "bridge", many: "bridges" },
   { kind: "generated", one: "generated", many: "generated" },
 ] as const;
-
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
 
 /**
  * A Core or Mart Layer's root page: what the Layer holds, in three cards that open its Model,
@@ -71,28 +53,20 @@ export function LayerOverviewPanel({
   workspace,
   layer,
   onOpen,
+  onOpenAiReview,
 }: {
   workspace: Workspace;
   layer: Layer;
   onOpen: (folder: string) => void;
+  onOpenAiReview: () => void;
 }) {
-  const name = LAYER_NAMES[layer];
+  const name = AREA_NAMES[layer];
   const tables = useDwTables(workspace.id, layer);
   const score = useScore(workspace.id);
   const coverage = useCoverage(workspace.id);
 
-  const header = () => (
-    <header className="flex flex-col gap-2 border-b border-border pb-5 sm:flex-row sm:items-start">
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <h3
-          id="folder-title"
-          className={cn(h3Classes, "flex flex-wrap items-center gap-x-2 gap-y-1")}
-        >
-          {name} Layer
-        </h3>
-      </div>
-    </header>
-  );
+  const reviews = useAiReviews(workspace.id);
+  const header = <SummaryTitle title={`${name} Layer`} description={DESCRIPTIONS[layer]} />;
 
   if (tables.isPending) {
     return <Loading />;
@@ -100,7 +74,7 @@ export function LayerOverviewPanel({
   if (tables.isError && !tables.data) {
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-        {header()}
+        {header}
         <ErrorText>
           Could not load the {name} Layer: {tables.error.message}
         </ErrorText>
@@ -112,7 +86,7 @@ export function LayerOverviewPanel({
   if (tableData.length === 0) {
     return (
       <section aria-labelledby="folder-title" className="flex flex-col gap-5">
-        {header()}
+        {header}
         <EmptyState title={`No ${name} tables yet`}>
           Build the {name} Layer on the Model page. Its mappings and checks
           show here once it exists.
@@ -144,12 +118,11 @@ export function LayerOverviewPanel({
     (score.data?.tables ?? []).map((t) => [t.table_id, t.score]),
   );
 
-  const layerScore = score.data?.layers.find((l) => l.layer === layer);
-  const scored =
-    layerScore?.scored && layerScore.score != null ? layerScore : null;
-  const failed = (score.data?.failed_checks ?? []).filter(
-    (c) => c.layer === layer,
-  );
+  const failed = (score.data?.failed_checks ?? []).filter((check) => check.layer === layer);
+  const to = (child: string, label: string) => ({
+    folder: `dw/${layer}/${child}`, label, onOpen: () => onOpen(child),
+  });
+  const checks = to("checks", "Checks");
 
   const dimensions = tableData.filter(
     (t) => t.kind === "dimension" || t.kind === "generated",
@@ -165,119 +138,42 @@ export function LayerOverviewPanel({
       : `${Math.round(percent)}%`;
   };
 
+  const modelBreakdown = KINDS.flatMap(({ kind, one, many }) => {
+    const count = tableData.filter((table) => table.kind === kind).length;
+    return count > 0 ? [plural(count, one, many)] : [];
+  });
+  if (aggregates > 0) modelBreakdown.push(plural(aggregates, "aggregate", "aggregates"));
+
   return (
     <section aria-labelledby="folder-title" className="flex flex-col gap-6">
-      {header()}
+      {header}
       {tables.isError && (
         <ErrorText>
           Could not refresh the {name} Layer: {tables.error.message}
         </ErrorText>
       )}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <Card
-          name="Model"
-          label={`Model: ${plural(tableData.length, "table", "tables")}`}
-          folder={`dw/${layer}/model`}
-          onOpen={() => onOpen("model")}
-        >
+      <SummaryGrid columns={3}>
+        <NumberCard title="Model" icon={Database} to={to("model", "Model")}>
           <Big value={tableData.length} unit="tables" />
-          <span className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
-            {KINDS.map(({ kind, one, many }) => {
-              const n = tableData.filter((t) => t.kind === kind).length;
-              return n > 0 ? (
-                <span key={kind}>
-                  <b className="font-medium text-foreground">{n}</b>{" "}
-                  {n === 1 ? one : many}
-                </span>
-              ) : null;
-            })}
-            {aggregates > 0 && (
-              <span>
-                <b className="font-medium text-foreground">{aggregates}</b>{" "}
-                {aggregates === 1 ? "aggregate" : "aggregates"}
-              </span>
-            )}
-          </span>
-          {withIssues > 0 && (
-            <Badge variant="warning" dot className="self-start">
-              {withIssues} with naming issues
-            </Badge>
-          )}
-        </Card>
-        <Card
-          name="Mappings"
-          label={
-            mapped
-              ? `Mappings: ${Math.round(mapped.percent)}% mapped`
-              : "Mappings: not available"
-          }
-          folder={`dw/${layer}/mappings`}
-          icon={ArrowLeftRight}
-          onOpen={() => onOpen("mappings")}
-        >
+          <span className={summaryNoteClasses}>{modelBreakdown.join(" · ")}</span>
+          {withIssues > 0 && <Badge variant="warning" dot className="self-start">{countText(withIssues)} with naming issues</Badge>}
+        </NumberCard>
+        <NumberCard title="Mappings" icon={ArrowLeftRight} to={to("mappings", "Mappings")}>
           {mapped ? (
             <>
               <Big value={`${Math.round(mapped.percent)}%`} unit="mapped" />
-              <span
-                role="presentation"
-                className="block h-1.5 overflow-hidden rounded-pill bg-muted"
-              >
-                <span
-                  className="block h-full rounded-pill bg-primary"
-                  style={{ width: `${mapped.percent}%` }}
-                />
-              </span>
-              <span className="text-sm text-muted-foreground tabular-nums">
-                {mapped.covered} of {mapped.total} columns · {mapped.system}{" "}
-                system columns
+              <Bar percent={mapped.percent} />
+              <span className={summaryNoteClasses}>
+                {countText(mapped.covered)} of {countText(mapped.total)} columns · {countText(mapped.system)} system columns
               </span>
             </>
-          ) : (
-            <span className="text-md font-medium text-muted-foreground">
-              Not available
-            </span>
-          )}
-        </Card>
-        <Card
-          name="Checks"
-          label={
-            scored
-              ? `Checks score ${Math.floor(scored.score ?? 0)}`
-              : "Checks: not scored"
-          }
-          folder={`dw/${layer}/checks`}
-          icon={CircleCheck}
-          onOpen={() => onOpen("checks")}
-        >
-          {scored ? (
-            <span className="flex items-center gap-4">
-              <Big value={Math.floor(scored.score ?? 0)} unit="/ 100" />
-              {scored.grade && (
-                <Badge variant={GRADE_VARIANTS[scored.grade]}>
-                  Grade {scored.grade}
-                </Badge>
-              )}
-            </span>
-          ) : (
-            <span className="text-md font-medium text-muted-foreground">
-              Not scored
-            </span>
-          )}
-          <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            {SEVERITIES.map(({ severity, one, many, variant }) => {
-              const n = failed.filter((c) => c.severity === severity).length;
-              return n > 0 ? (
-                <Badge key={severity} variant={variant} dot>
-                  {plural(n, one, many)}
-                </Badge>
-              ) : null;
-            })}
-          </span>
-        </Card>
-      </div>
+          ) : <span className="text-md font-medium text-muted-foreground">Not available</span>}
+        </NumberCard>
+        <ChecksCard to={checks} score={layerScore(score.data, layer)} failed={failed} />
+      </SummaryGrid>
       {dimensions.length > 0 && (
         <Section id="dimensions-title" title="Dimensions">
-          <TableBox labelledBy="dimensions-title">
+          <SummaryTable labelledBy="dimensions-title">
             <TableHeader>
               <TableRow>
                 <TableHead>Table</TableHead>
@@ -317,13 +213,13 @@ export function LayerOverviewPanel({
                       )}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
-                      {t.column_count}
+                      {countText(t.column_count)}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
                       {mappedCell(t)}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
-                      {t.naming_violation_count}
+                      {countText(t.naming_violation_count)}
                     </TableCell>
                     <TableCell className="text-end tabular-nums">
                       {tableScore === undefined ? "-" : Math.floor(tableScore)}
@@ -332,15 +228,15 @@ export function LayerOverviewPanel({
                 );
               })}
             </TableBody>
-          </TableBox>
+          </SummaryTable>
         </Section>
       )}
-        {facts.length > 0 && (
+      {facts.length > 0 && (
         <Section
           id="facts-title"
           title={layer === "core" ? "Facts and bridges" : "Facts"}
         >
-          <TableBox labelledBy="facts-title">
+          <SummaryTable labelledBy="facts-title">
             <TableHeader>
               <TableRow>
                 <TableHead>Table</TableHead>
@@ -368,7 +264,7 @@ export function LayerOverviewPanel({
                     {t.grain || "-"}
                   </TableCell>
                   <TableCell className="text-end tabular-nums">
-                    {t.column_count}
+                    {countText(t.column_count)}
                   </TableCell>
                   <TableCell className="text-end tabular-nums">
                     {mappedCell(t)}
@@ -376,30 +272,17 @@ export function LayerOverviewPanel({
                 </TableRow>
               ))}
             </TableBody>
-          </TableBox>
+          </SummaryTable>
         </Section>
-        )}
-      {failed.length > 0 && (
-        <TopFailedChecks
-          layer={layer}
-          failed={failed}
-          onOpen={() => onOpen("checks")}
-        />
       )}
+      <NeedsAttention
+        items={warehouseAttention(failed, reviews.data?.items[0], (folder) => {
+          if (folder === checks.folder) checks.onOpen();
+          else onOpenAiReview();
+        }, layer)}
+        all={{ ...checks, label: `All ${name} checks` }}
+        pending={score.isPending || reviews.isPending}
+      />
     </section>
-  );
-}
-
-function TableBox({
-  labelledBy,
-  children,
-}: {
-  labelledBy: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="overflow-hidden rounded-pill border border-border">
-      <Table aria-labelledby={labelledBy}>{children}</Table>
-    </div>
   );
 }

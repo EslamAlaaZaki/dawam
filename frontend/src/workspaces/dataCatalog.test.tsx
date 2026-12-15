@@ -8,6 +8,7 @@ import type { SourceSystem } from "../api/systems";
 import type { Workspace } from "../api/workspaces";
 import { Dialog } from "../components/ui/dialog";
 import { json, renderApp, setCsrfCookie, type ApiRequest } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 import { ErTableDetails } from "./ErTableDetails";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -343,7 +344,7 @@ describe("The Data catalog tab", () => {
     );
   });
 
-  it("opens from ?tab=data-catalog with the pending count", async () => {
+  it("opens Suggested from ?tab=data-catalog and returns to Current after switching tabs", async () => {
     renderApp(backend({ ws: OWNER }), `${FOLDER}&tab=data-catalog`);
 
     const tab = await screen.findByRole("tab", { name: /Data catalog/ });
@@ -355,13 +356,18 @@ describe("The Data catalog tab", () => {
     expect(within(list).getAllByText("(table)").length).toBeGreaterThan(0);
     expect(within(list).getByText("cust_no")).toBeInTheDocument();
     expect(within(list).getByText("The customer number")).toBeInTheDocument();
+
+    openTab("Tables and routines");
+    openTab(/^Data catalog/);
+    expect(screen.getByRole("tab", { name: /^Current/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Old text")).toBeInTheDocument();
   });
 
-  it("filters by state and by table, and says rejected ones will not come back", async () => {
-    renderApp(backend({ ws: OWNER }), `${FOLDER}&tab=data-catalog`);
-    await screen.findByRole("table", { name: "Data catalog suggestions" });
+  it("opens Current on a tab click and filters by state and by table", async () => {
+    renderApp(backend({ ws: OWNER }), FOLDER);
+    await screen.findByRole("tab", { name: /^Data catalog/ });
 
-    openTab(/^Accepted/);
+    openTab(/^Data catalog/);
     expect(await screen.findByText("Old text")).toBeInTheDocument();
     expect(screen.queryByText("The customer number")).not.toBeInTheDocument();
 
@@ -369,7 +375,7 @@ describe("The Data catalog tab", () => {
     expect(await screen.findByText(/Won't be suggested again/)).toBeInTheDocument();
     expect(await screen.findByText("Rejected by Ada Lovelace")).toBeInTheDocument();
 
-    openTab(/^Pending/);
+    openTab(/^Suggested/);
     await screen.findByText("Posted entries");
     pickTables("core.ledger");
     expect(screen.getByRole("button", { name: "Tables shown: core.ledger" })).toBeInTheDocument();
@@ -404,7 +410,7 @@ describe("The Data catalog tab", () => {
     renderApp(backend({ ws: OWNER }, writes), `${FOLDER}&tab=data-catalog`);
     await screen.findByText("Posted entries");
 
-    const all = screen.getByRole("button", { name: "Accept all pending" });
+    const all = screen.getByRole("button", { name: "Accept all suggestions" });
     await waitFor(() => expect(all).toBeEnabled());
     fireEvent.click(all);
     await waitFor(() =>
@@ -420,7 +426,7 @@ describe("The Data catalog tab", () => {
     pickTables("core.ledger");
     const list = screen.getByRole("table", { name: "Data catalog suggestions" });
     expect(within(list).queryByText("customers")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Accept all pending" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept all suggestions" }));
     await waitFor(() =>
       expect(bodyOf(writes, "/catalog-suggestions/accept")).toEqual({ ids: ["s4"] }),
     );
@@ -452,7 +458,7 @@ describe("The Data catalog tab", () => {
     expect(screen.getByRole("button", { name: "Accept selected (4)" })).toBeEnabled();
 
     pickTables("All tables in core");
-    const all = screen.getByRole("button", { name: "Accept all pending" });
+    const all = screen.getByRole("button", { name: "Accept all suggestions" });
     await waitFor(() => expect(all).toBeEnabled());
     fireEvent.click(all);
     await waitFor(() =>
@@ -591,7 +597,7 @@ describe("Editing by hand", () => {
     const page = await openSaved(OWNER, writes);
 
     fireEvent.click(within(page).getByRole("button", { name: "Edit core.customers classification" }));
-    fireEvent.change(within(page).getByLabelText("Classification"), { target: { value: "master" } });
+    selectOption(within(page).getByLabelText("Classification"), "master");
     fireEvent.click(within(page).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(bodyOf(writes, "/tables/t1")).toEqual({ version: 2, classification: "master" }),

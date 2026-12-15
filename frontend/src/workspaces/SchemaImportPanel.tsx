@@ -11,8 +11,6 @@ import {
 } from "lucide-react";
 import { useState, type DragEvent, type ReactNode } from "react";
 
-import { useConnection } from "../api/connections";
-import { useImportStatus } from "../api/profiling";
 import {
   HELPER_ENGINES,
   helperQueriesUrl,
@@ -26,13 +24,13 @@ import {
 import type { SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
 import { Button } from "../components/ui/button";
+import { FieldSelect } from "../components/ui/field-select";
 import { toast } from "../components/ui/sonner";
 import { cn } from "../lib/utils";
 import {
   Callout,
   ErrorText,
   Hint,
-  NativeSelect,
   checkClasses,
   checkLabelClasses,
   labelClasses,
@@ -47,17 +45,14 @@ import {
 export function SchemaImportPanel({
   workspace,
   system,
+  sourceEngine,
+  hasConnection,
 }: {
   workspace: Workspace;
   system: SourceSystem;
+  sourceEngine: HelperEngine | undefined;
+  hasConnection: boolean | undefined;
 }) {
-  // The Source System's own engine, when the user may see its Connection (owners).
-  const connection = useConnection(
-    workspace.id,
-    system.id,
-    allows(workspace, "connection.view"),
-  );
-  const importStatus = useImportStatus(workspace.id, system.id);
   const validate = useValidateSchemaImport(workspace.id, system.id);
   const upload = useUploadSchemaImport(workspace.id, system.id);
   const requestConnection = useRequestConnection(workspace.id, system.id);
@@ -66,15 +61,15 @@ export function SchemaImportPanel({
   const [report, setReport] = useState<ImportReport | null>(null);
   const [accept, setAccept] = useState(false);
   const [unchanged, setUnchanged] = useState(false);
-  const engine: HelperEngine =
-    chosen ?? connection.data?.engine ?? "postgresql";
+  // The System page supplies the saved engine only to members who may view it.
+  const engine = chosen ?? sourceEngine ?? "postgresql";
   if (!allows(workspace, "source_system.extract")) {
     return null;
   }
 
   const canAsk =
     !allows(workspace, "connection.manage") &&
-    importStatus.data?.has_connection === false;
+    hasConnection === false;
   const blocked =
     report !== null &&
     (report.errors.length > 0 || (report.warnings.length > 0 && !accept));
@@ -124,175 +119,159 @@ export function SchemaImportPanel({
   }
 
   return (
-    <section
-      aria-label="Import from template"
-      className="flex flex-col rounded-pill border border-border bg-surface-raised"
-    >
-      <div className="flex flex-col gap-4 p-5">
-        <Hint className="max-w-prose">
-          Use this when DAWAM cannot reach the database, with filled-in template
-          files. Nothing is read from the database by DAWAM: you run the
-          queries and upload the results.
-        </Hint>
-        <ol className="flex flex-col">
-          <Step number={1} title="Run the helper queries">
-            <label className={cn(labelClasses, "max-w-xs")}>
-              Database engine
-              <NativeSelect
-                value={engine}
-                onChange={(event) =>
-                  setChosen(event.target.value as HelperEngine)
-                }
+    <section aria-label="Import from template" className="flex flex-col gap-4">
+      <ol className="flex flex-col">
+        <Step number={1} title="Run the helper queries">
+          <div className={cn(labelClasses, "max-w-60")}>
+            <label htmlFor="schema-import-engine">Database engine</label>
+            <FieldSelect
+              id="schema-import-engine"
+              value={engine}
+              onValueChange={(value) => setChosen(value as HelperEngine)}
+              options={HELPER_ENGINES.map(({ id, label }) => ({ value: id, label }))}
+            />
+          </div>
+          <div>
+            <Button asChild>
+              <a
+                href={helperQueriesUrl(workspace.id, system.id, engine)}
+                download
               >
-                {HELPER_ENGINES.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </NativeSelect>
+                <Download aria-hidden />
+                Download helper queries (SQL)
+              </a>
+            </Button>
+          </div>
+        </Step>
+        <Step number={2} title="Fill the template">
+          <Hint>
+            Paste each query result into the sheet with the same
+            name. The README sheet explains every column.
+          </Hint>
+          <div>
+            <Button asChild>
+              <a
+                href={schemaImportTemplateUrl(workspace.id, system.id)}
+                download
+              >
+                <Download aria-hidden />
+                Download template (XLSX)
+              </a>
+            </Button>
+          </div>
+        </Step>
+        <Step number={3} title="Upload and import" last>
+          {files.length === 0 ? (
+            <label
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={onDrop}
+              className="flex cursor-pointer flex-col items-center gap-2 rounded-pill border border-dashed border-border-strong bg-surface p-5 text-center text-sm text-muted-foreground focus-within:outline-2 focus-within:outline-primary"
+            >
+              <Upload aria-hidden className="size-6 text-subtle-foreground" />
+              <span>
+                <span className="font-medium text-foreground">
+                  Drop the filled template here
+                </span>{" "}
+                or click to choose
+              </span>
+              <span className="text-xs text-subtle-foreground">
+                One .xlsx, or one CSV per sheet named like the sheet
+              </span>
+              <input
+                type="file"
+                multiple
+                accept=".xlsx,.csv"
+                className="sr-only"
+                onChange={(event) => {
+                  const picked = Array.from(event.target.files ?? []);
+                  if (picked.length > 0) choose(picked);
+                }}
+              />
             </label>
-            <div>
-              <Button asChild>
-                <a
-                  href={helperQueriesUrl(workspace.id, system.id, engine)}
-                  download
-                >
-                  <Download aria-hidden />
-                  Download helper queries (SQL)
-                </a>
-              </Button>
-            </div>
-          </Step>
-          <Step number={2} title="Fill the template">
-            <Hint>
-              Paste or export each query result into the sheet with the same
-              name. The README sheet explains every column.
-            </Hint>
-            <div>
-              <Button asChild>
-                <a
-                  href={schemaImportTemplateUrl(workspace.id, system.id)}
-                  download
-                >
-                  <Download aria-hidden />
-                  Download template (XLSX)
-                </a>
-              </Button>
-            </div>
-          </Step>
-          <Step number={3} title="Upload and import" last>
-            {files.length === 0 ? (
-              <label
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={onDrop}
-                className="flex cursor-pointer flex-col items-center gap-2 rounded-pill border border-dashed border-border-strong bg-surface p-5 text-center text-sm text-muted-foreground focus-within:outline-2 focus-within:outline-primary"
-              >
-                <Upload aria-hidden className="size-6 text-subtle-foreground" />
-                <span>
-                  <span className="font-medium text-foreground">
-                    Drop the filled template here
-                  </span>{" "}
-                  or click to choose
-                </span>
-                <span className="text-xs text-subtle-foreground">
-                  One .xlsx, or one CSV per sheet named like the sheet
-                </span>
-                <input
-                  type="file"
-                  multiple
-                  accept=".xlsx,.csv"
-                  className="sr-only"
-                  onChange={(event) => {
-                    const picked = Array.from(event.target.files ?? []);
-                    if (picked.length > 0) choose(picked);
-                  }}
+          ) : (
+            <>
+              <ul className="flex flex-col gap-1.5">
+                {files.map((file) => (
+                  <li
+                    key={file.name}
+                    className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                  >
+                    <FileSpreadsheet
+                      aria-hidden
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1 truncate font-mono text-mono">
+                      {file.name}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {report && (
+                <ReportBox
+                  report={report}
+                  accept={accept}
+                  onAccept={setAccept}
                 />
-              </label>
-            ) : (
-              <>
-                <ul className="flex flex-col gap-1.5">
-                  {files.map((file) => (
-                    <li
-                      key={file.name}
-                      className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
-                    >
-                      <FileSpreadsheet
-                        aria-hidden
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                      <span className="min-w-0 flex-1 truncate font-mono text-mono">
-                        {file.name}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {report && (
-                  <ReportBox
-                    report={report}
-                    accept={accept}
-                    onAccept={setAccept}
-                  />
-                )}
-                {unchanged && (
-                  <Callout
-                    tone="success"
-                    icon={<CircleCheck aria-hidden />}
-                    role="status"
-                  >
-                    No differences from the latest Snapshot; nothing new was
-                    saved.
-                  </Callout>
-                )}
-                {validate.isError && (
-                  <ErrorText>{validate.error.message}</ErrorText>
-                )}
-                {upload.isError && <ErrorText>{upload.error.message}</ErrorText>}
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" disabled={busy} onClick={check}>
-                    Check file
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    disabled={busy || blocked}
-                    onClick={runImport}
-                  >
-                    Import
-                  </Button>
-                  <Button type="button" disabled={busy} onClick={() => choose([])}>
-                    Remove
-                  </Button>
-                </div>
-              </>
-            )}
-          </Step>
-        </ol>
-        {canAsk && (
-          <Callout icon={<Bell aria-hidden />}>
-            <span>
-              Can DAWAM reach this database after all? Ask an owner to add a
-              live connection.
-            </span>
-            <div>
-              <Button
-                type="button"
-                disabled={requestConnection.isPending}
-                onClick={() =>
-                  requestConnection.mutate(undefined, {
-                    onSuccess: (count) =>
-                      toast.success(`${count} owners notified.`),
-                  })
-                }
-              >
-                Ask owners to add a live connection
-              </Button>
-            </div>
-            {requestConnection.isError && (
-              <ErrorText>{requestConnection.error.message}</ErrorText>
-            )}
-          </Callout>
-        )}
-      </div>
+              )}
+              {unchanged && (
+                <Callout
+                  tone="success"
+                  icon={<CircleCheck aria-hidden />}
+                  role="status"
+                >
+                  No differences from the latest Snapshot; nothing new was
+                  saved.
+                </Callout>
+              )}
+              {validate.isError && (
+                <ErrorText>{validate.error.message}</ErrorText>
+              )}
+              {upload.isError && <ErrorText>{upload.error.message}</ErrorText>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" disabled={busy} onClick={check}>
+                  Check file
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={busy || blocked}
+                  onClick={runImport}
+                >
+                  Import
+                </Button>
+                <Button type="button" disabled={busy} onClick={() => choose([])}>
+                  Remove
+                </Button>
+              </div>
+            </>
+          )}
+        </Step>
+      </ol>
+      {canAsk && (
+        <Callout icon={<Bell aria-hidden />}>
+          <span>
+            Can DAWAM reach this database after all? Ask an owner to add a
+            live connection.
+          </span>
+          <div>
+            <Button
+              type="button"
+              disabled={requestConnection.isPending}
+              onClick={() =>
+                requestConnection.mutate(undefined, {
+                  onSuccess: (count) =>
+                    toast.success(`${count} owners notified.`),
+                })
+              }
+            >
+              Ask owners to add a live connection
+            </Button>
+          </div>
+          {requestConnection.isError && (
+            <ErrorText>{requestConnection.error.message}</ErrorText>
+          )}
+        </Callout>
+      )}
     </section>
   );
 }
@@ -321,7 +300,7 @@ function Step({
         {number}
       </span>
       <div className="flex min-w-0 flex-col gap-2.5 pt-0.5">
-        <h3 className="text-base font-medium">{title}</h3>
+        <h3 className="text-base font-semibold">{title}</h3>
         {children}
       </div>
     </li>

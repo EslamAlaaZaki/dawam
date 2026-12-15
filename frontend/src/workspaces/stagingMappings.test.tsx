@@ -8,6 +8,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const API = `/api/v1/workspaces/${WORKSPACE_ID}`;
@@ -564,9 +565,7 @@ describe("the Staging Mappings page", () => {
       "varchar(10) is shorter than the source's varchar(40).",
     );
 
-    fireEvent.change(within(dialog).getByLabelText("Data type"), {
-      target: { value: "integer" },
-    });
+    selectOption(within(dialog).getByLabelText("Data type"), "integer");
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "integer can't hold varchar values from the source; the load would fail.",
     );

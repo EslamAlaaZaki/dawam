@@ -12,6 +12,8 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { currentLocation } from "../test/navigation";
+import { selectOption } from "../test/selectOption";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const SYSTEM_ID = "33333333-3333-4333-8333-333333333333";
@@ -29,7 +31,7 @@ const ADA: Me = {
 function workspace(role: WorkspaceRole, archived = false): Workspace {
   const owner: Workspace["permissions"] = archived
     ? ["connection.view", "workspace.view"]
-    : ["connection.manage", "connection.view", "workspace.view"];
+    : ["connection.manage", "connection.view", "source_system.extract", "workspace.view"];
   return {
     id: WORKSPACE_ID,
     name: "Retail DW",
@@ -141,6 +143,10 @@ describe("a Source System's Connection", () => {
     fireEvent.change(within(form).getByLabelText("Database"), { target: { value: "core" } });
     fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "reader" } });
     fireEvent.change(within(form).getByLabelText("Password"), { target: { value: "s3cret" } });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Import from template" }), { button: 0 });
+    expect(screen.queryByRole("form", { name: "Connection" })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Live connection" }), { button: 0 });
+    expect(within(form).getByLabelText("Host")).toHaveValue("db.internal");
     fireEvent.click(within(form).getByRole("button", { name: "Test connection" }));
 
     expect(await screen.findByText(/Connection works \(PostgreSQL 16.4\)/)).toBeVisible();
@@ -168,7 +174,7 @@ describe("a Source System's Connection", () => {
     );
 
     const form = await screen.findByRole("form", { name: "Connection" });
-    fireEvent.change(within(form).getByLabelText("Engine"), { target: { value: "sqlserver" } });
+    selectOption(within(form).getByLabelText("Engine"), "SQL Server");
     expect(within(form).getByLabelText("Port")).toHaveValue(1433);
     expect(within(form).getByRole("button", { name: "Remove dbo" })).toBeVisible();
     fireEvent.change(within(form).getByLabelText("Host"), { target: { value: "db.internal" } });
@@ -195,7 +201,7 @@ describe("a Source System's Connection", () => {
     );
 
     const form = await screen.findByRole("form", { name: "Connection" });
-    fireEvent.change(within(form).getByLabelText("Engine"), { target: { value: "mysql" } });
+    selectOption(within(form).getByLabelText("Engine"), "MySQL / MariaDB");
     expect(within(form).getByLabelText("Port")).toHaveValue(3306);
     fireEvent.change(within(form).getByLabelText("Host"), { target: { value: "db.internal" } });
     fireEvent.change(within(form).getByLabelText("Database"), { target: { value: "core" } });
@@ -242,9 +248,11 @@ describe("a Source System's Connection", () => {
       "Connection failed: The database rejected the username or password.",
     );
 
-    result = { ...WORKS, can_write: true };
+    result = { ...WORKS, can_write: true, missing_schemas: ["missing_schema"] };
     fireEvent.click(within(form).getByRole("button", { name: "Test connection" }));
-    expect(await within(form).findByText(/this database user can write/)).toBeVisible();
+    const findings = within(await within(form).findByRole("region", { name: "Test result" }));
+    expect(await findings.findByText(/This user can write to the source/)).toBeVisible();
+    expect(findings.getByRole("alert")).toHaveTextContent("Not found on the server: missing_schema");
   });
 
   it("saves, keeping a stored password when the field is left blank", async () => {
@@ -273,13 +281,22 @@ describe("a Source System's Connection", () => {
     expect(body).toMatchObject({ host: "db.internal", allowed_schemas: ["core"] });
     expect(body).not.toHaveProperty("password");
     expect(await screen.findByText("Connection saved.")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Connection" })).toBeVisible();
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Connection" })).toBeNull();
+    expect(new URLSearchParams(currentLocation().split("?")[1]).get("folder")).toBe(`systems/${SYSTEM_ID}`);
+    const row = within(screen.getByRole("region", { name: "Connection" }));
+    expect(row.getByText("Connected")).toBeVisible();
+    expect(row.getByText(/db.internal:5432\/core/)).toBeVisible();
+    expect(row.getByText("core", { selector: '[title="core"]' })).toBeVisible();
+    expect(row.queryByText("crm")).toBeNull();
   });
 
   it("is shown read-only to owners of an archived Workspace", async () => {
     const requests = renderApp(
       backend(
         "owner",
-        (r) => (r.method === "GET" && r.path === CONNECTION_PATH ? json(SAVED) : undefined),
+        (r) => (r.method === "GET" && r.path === CONNECTION_PATH ? json({ ...SAVED, can_write: true }) : undefined),
         true,
       ),
       FOLDER,
@@ -289,6 +306,8 @@ describe("a Source System's Connection", () => {
     expect(within(form).getByLabelText("Host")).toHaveValue("db.internal");
     expect(within(form).getByLabelText("Host")).toBeDisabled();
     expect(within(form).getByText(/archived: its Connection is read-only/)).toBeVisible();
+    const findings = within(within(form).getByRole("region", { name: "Test result" }));
+    expect(findings.getByText(/This user can write to the source/)).toBeVisible();
     expect(within(form).queryByRole("button", { name: "Save connection" })).toBeNull();
     expect(within(form).queryByRole("button", { name: "Test connection" })).toBeNull();
     expect(requests.some((r) => r.method !== "GET")).toBe(false);

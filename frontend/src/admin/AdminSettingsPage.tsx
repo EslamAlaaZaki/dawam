@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import {
   useAdminSettings,
@@ -10,15 +10,11 @@ import {
 import { useMe } from "../api/queries";
 import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/sonner";
+import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
 import { Loading } from "../shell/Loading";
-import {
-  ErrorText,
-  PageHead,
-  formCardClasses,
-  h3Classes,
-  labelClasses,
-} from "./parts";
+import { ErrorText, labelClasses } from "./parts";
+import { SettingsCard, SettingsPageHeading, SettingsSection } from "./SettingsSection";
 
 /** Installation-wide settings; only admins can read or change them (the API enforces it). */
 export function AdminSettingsPage() {
@@ -52,10 +48,10 @@ export function AdminSettingsPage() {
     );
   }
   return (
-    <section className="flex flex-col gap-6">
-      <PageHead
-        title="Admin settings"
-        description="Settings for the whole DAWAM server."
+    <section className="flex max-w-238 flex-col gap-6">
+      <SettingsPageHeading
+        title="Sign-up"
+        description="Who can create an account on this DAWAM server."
       />
       {content}
     </section>
@@ -70,6 +66,7 @@ function RegistrationForm({
   update: ReturnType<typeof useUpdateAdminSettings>;
 }) {
   const { registration } = settings;
+  const [enabled, setEnabled] = useState(registration.enabled);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,7 +74,7 @@ function RegistrationForm({
     update.mutate(
       {
         registration: {
-          enabled: form.get("enabled") === "on",
+          enabled,
           allowed_email_domains: String(form.get("domains") ?? "")
             .split(/[\s,]+/)
             .filter(Boolean),
@@ -88,44 +85,51 @@ function RegistrationForm({
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Self-registration">
-      <section aria-label="Self-registration" className={formCardClasses}>
-        <div>
-          <h3 className={h3Classes}>Self-registration</h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Who can create an account without an invitation.
-          </p>
-        </div>
-        <label className="flex items-center gap-2 text-sm font-medium">
-          <input
-            name="enabled"
-            type="checkbox"
-            className="size-4 accent-primary"
-            defaultChecked={registration.enabled}
-          />
-          Allow self-registration
-        </label>
-        <label className={labelClasses}>
-          Allowed email domains
-          <Textarea
-            name="domains"
-            rows={4}
-            defaultValue={registration.allowed_email_domains.join("\n")}
-            placeholder="example.com"
-          />
-        </label>
-        <p className="text-sm text-muted-foreground">
-          One domain per line. Leave it empty to let any email address sign up.
-          A domain matches exactly: list subdomains (e.g. eng.example.com) on
-          their own lines.
-        </p>
-        {update.isError && <ErrorText>{update.error.message}</ErrorText>}
-        <div className="flex items-center gap-2">
-          <Button type="submit" variant="primary" disabled={update.isPending}>
-            Save settings
+    <SettingsSection onSubmit={onSubmit} formLabel="Self-registration settings">
+      <SettingsCard
+        footer={
+          <Button type="submit" variant="primary" className="ms-auto" disabled={update.isPending}>
+            Save
           </Button>
+        }
+      >
+        <div className="flex flex-col gap-5 p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <label htmlFor="registration-enabled" className="font-medium">
+                Allow self-registration
+              </label>
+              <p id="registration-help" className="mt-0.5 text-muted-foreground">
+                When off, people join only through an invitation.
+              </p>
+            </div>
+            <Switch
+              id="registration-enabled"
+              aria-describedby="registration-help"
+              className="mt-0.5"
+              checked={enabled}
+              onCheckedChange={setEnabled}
+            />
+          </div>
+          <div className={labelClasses}>
+            <label htmlFor="registration-domains">Allowed email domains</label>
+            <Textarea
+              id="registration-domains"
+              aria-describedby="registration-domains-help"
+              name="domains"
+              rows={4}
+              className="font-mono"
+              defaultValue={registration.allowed_email_domains.join("\n")}
+              placeholder="example.com"
+            />
+            <p id="registration-domains-help" className="text-base font-normal text-muted-foreground">
+              One domain per line. Empty lets any email address sign up. A
+              domain matches exactly, so list subdomains on their own lines.
+            </p>
+          </div>
+          {update.isError && <ErrorText>{update.error.message}</ErrorText>}
         </div>
-      </section>
-    </form>
+      </SettingsCard>
+    </SettingsSection>
   );
 }

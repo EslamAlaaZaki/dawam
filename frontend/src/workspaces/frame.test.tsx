@@ -48,7 +48,7 @@ function backend(current: Workspace = workspace()) {
         return json(ADA);
       case "GET /api/v1/workspaces":
         return json({
-          items: [current, workspace({ id: OTHER_ID, name: "Risk DW" })],
+          items: [current, workspace({ id: OTHER_ID, name: "Risk DW", role: "viewer", status: "archived" })],
           next_cursor: null,
         });
       case `GET ${API}`:
@@ -70,7 +70,7 @@ afterEach(() => clearCookie());
 
 describe("the Workspace frame", () => {
   it("puts the Workspace switcher and the folder tree in the sidebar", async () => {
-    renderApp(backend(), `${PATH}?folder=dw`);
+    const requests = renderApp(backend(workspace({ domain: "Retail" })), `${PATH}?folder=dw`);
     // The Data Warehouse folder opens its setup dialog, which hides the page behind it.
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
 
@@ -84,15 +84,16 @@ describe("the Workspace frame", () => {
       within(tree).getByRole("treeitem", { name: "Data Warehouse" }),
     ).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.click(
-      within(sidebar).getByRole("button", { name: /Switch Workspace/ }),
-    );
-    const other = await screen.findByRole("link", { name: "Risk DW" });
+    const trigger = within(sidebar).getByRole("button", { name: /Switch Workspace/ });
+    expect(trigger).toHaveTextContent("Editor · Retail");
+    expect(requests.some((r) => r.path === "/api/v1/workspaces")).toBe(false);
+    fireEvent.click(trigger);
+    const other = await screen.findByRole("link", { name: "Risk DW Viewer Archived" });
     expect(other).toHaveAttribute("href", `/workspaces/${OTHER_ID}`);
-    expect(screen.getByRole("link", { name: "Retail DW" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    const current = screen.getByRole("link", { name: "Retail DW Editor" });
+    expect(current).toHaveAttribute("aria-current", "page");
+    fireEvent.click(current);
+    expect(screen.queryByRole("dialog", { name: "Workspaces" })).not.toBeInTheDocument();
   });
 
   it("selects a folder through the sidebar tree and the folder URL parameter", async () => {

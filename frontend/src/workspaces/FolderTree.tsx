@@ -13,10 +13,8 @@ import {
   FileText,
   Folder as FolderIcon,
   GitBranch,
-  History,
   Layers,
   Network,
-  Plug,
   Server,
   Sparkle,
   ShieldAlert,
@@ -33,7 +31,6 @@ import type { Folder } from "./folders";
 /** Each kind of folder's icon, by the last part of its id (a Source System by its place). */
 const ICONS: Record<string, LucideIcon> = {
   systems: Server,
-  connection: Plug,
   "source-schema": Table2,
   "er-diagram": Network,
   profiling: BarChart3,
@@ -52,7 +49,6 @@ const ICONS: Record<string, LucideIcon> = {
   files: FolderIcon,
   ddl: FileCode,
   "ai-review": Sparkle,
-  audit: History,
 };
 
 function iconOf(id: string): LucideIcon {

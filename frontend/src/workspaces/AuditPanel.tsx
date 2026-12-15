@@ -12,10 +12,10 @@ import {
 } from "../api/audit";
 import type { Workspace } from "../api/workspaces";
 import { EmptyState } from "../components/EmptyState";
+import { FilterBar, type FilterDateRange } from "../components/FilterBar";
 import { PageHeader } from "../components/PageHeader";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import {
   Table,
   TableBody,
@@ -29,9 +29,7 @@ import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import {
   ErrorText,
-  NativeSelect,
   TableCard,
-  labelClasses,
   monoClasses,
 } from "./parts";
 
@@ -215,25 +213,23 @@ function endOfDay(day: string): string {
 export function AuditPanel({ workspace }: { workspace: Workspace }) {
   const [kind, setKind] = useState("");
   const [who, setWho] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [date, setDate] = useState<FilterDateRange | null>(null);
   const filters: AuditFilters = {
     ...(kind && { action: kind as AuditAction }),
     ...(who && { actor: who }),
-    ...(from && { since: startOfDay(from) }),
+    ...(date?.from && { since: startOfDay(date.from) }),
     // The whole of the "To" day: `until` is inclusive, so stop just before the next midnight.
-    ...(to && { until: endOfDay(to) }),
+    ...(date?.to && { until: endOfDay(date.to) }),
   };
   const entries = useAudit(workspace.id, filters);
   const actors = useAuditActors(workspace.id);
-  const filtered = Boolean(kind || who || from || to);
+  const filtered = Boolean(kind || who || date);
   const rows = entries.data?.pages.flatMap((page) => page.items) ?? [];
 
   function clear() {
     setKind("");
     setWho("");
-    setFrom("");
-    setTo("");
+    setDate(null);
   }
 
   return (
@@ -242,67 +238,32 @@ export function AuditPanel({ workspace }: { workspace: Workspace }) {
         title={<span id="folder-title">Audit</span>}
         description="Every change to the design and every job started or cancelled: who, when, how, and what changed."
       />
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div
-          role="group"
-          aria-label="Filter the audit"
-          className="flex flex-wrap items-end gap-3"
-        >
-          <label className={labelClasses}>
-            Change type
-            <NativeSelect
-              className="min-w-56"
-              value={kind}
-              onChange={(event) => setKind(event.target.value)}
-            >
-              <option value="">All changes</option>
-              {KINDS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label className={labelClasses}>
-            Who
-            <NativeSelect
-              className="min-w-48"
-              value={who}
-              onChange={(event) => setWho(event.target.value)}
-            >
-              <option value="">Everyone</option>
-              {(actors.data ?? []).map((actor) => (
-                <option
-                  key={actor.actor_id ?? "system"}
-                  value={actor.actor_id ?? "system"}
-                >
-                  {actor.former ? `${actor.name} (former member)` : actor.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label className={labelClasses}>
-            From
-            <Input
-              type="date"
-              value={from}
-              onChange={(event) => setFrom(event.target.value)}
-            />
-          </label>
-          <label className={labelClasses}>
-            To
-            <Input
-              type="date"
-              value={to}
-              onChange={(event) => setTo(event.target.value)}
-            />
-          </label>
-          {filtered && (
-            <Button type="button" variant="ghost" onClick={clear}>
-              Clear filters
-            </Button>
-          )}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <FilterBar
+          label="Filter the audit"
+          filters={[
+            {
+              name: "Change type",
+              anyLabel: "Any change type",
+              choices: KINDS.map(([value, label]) => ({ value, label })),
+              value: kind,
+              onChange: setKind,
+            },
+            {
+              name: "Who",
+              anyLabel: "Any actor",
+              findPlaceholder: "Find a person",
+              choices: (actors.data ?? []).map((actor) => ({
+                value: actor.actor_id ?? "system",
+                label: actor.former ? `${actor.name} (former member)` : actor.name,
+              })),
+              value: who,
+              onChange: setWho,
+            },
+          ]}
+          date={{ value: date, onChange: setDate }}
+          onClear={clear}
+        />
         <p className="text-xs text-subtle-foreground">
           {filtered && entries.data
             ? `${rows.length} ${rows.length === 1 ? "entry" : "entries"} · newest first`

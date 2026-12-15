@@ -1,6 +1,6 @@
 "use client";
 
-import { Lock, MoreHorizontal, Pencil, Plus } from "lucide-react";
+import { Link2, Lock, MoreHorizontal, Pencil, Plug, Plus, ShieldAlert, Table2, Trash2, Waves } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError } from "../api/client";
@@ -13,7 +13,7 @@ import {
 import { allows, type Workspace } from "../api/workspaces";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
-import { EntityTable, type EntityColumn } from "../components/entity/EntityTable";
+import { EntityRowMenu, EntityTable, type EntityColumn } from "../components/entity/EntityTable";
 import { Button } from "../components/ui/button";
 import {
   DropdownMenu,
@@ -25,11 +25,20 @@ import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
 import { Textarea } from "../components/ui/textarea";
 import {
+  ErrorText,
   Hint,
-  h3Classes,
   labelClasses,
   monoClasses,
 } from "./parts";
+
+import {
+  CURRENT_RELATIONSHIPS, PII, PROFILING, ReviewCount, SOURCE_SCHEMA, SourceSummaries, sourceAttention,
+  sourceDestination, toReview,
+} from "./sourceSummaryParts";
+import {
+  Bar, Big, NeedsAttention, NumberCard, Section, SummaryGrid, SummaryLink, SummaryTitle,
+  countText, summaryNoteClasses,
+} from "./summaryParts";
 
 const CODE_HINT =
   "Lowercase letters, digits and underscores, starting with a letter (e.g. cbs). It is used in generated names.";
@@ -148,11 +157,13 @@ export function SystemsPanel({
   workspace,
   systems,
   onOpen,
+  onOpenFolder,
   reload,
 }: {
   workspace: Workspace;
   systems: readonly SourceSystem[];
   onOpen: (system: SourceSystem) => void;
+  onOpenFolder: (folder: string, tab?: string) => void;
   reload: () => void;
 }) {
   const [adding, setAdding] = useState(false);
@@ -162,50 +173,119 @@ export function SystemsPanel({
   const addButton = canCreate ? (
     <Button variant="primary" onClick={() => setAdding(true)}>
       <Plus aria-hidden />
-      Add system
+      Add Source System
     </Button>
   ) : null;
-  const columns: EntityColumn<SourceSystem>[] = [
-    {
-      header: "Name",
-      cell: (system) => (
-        <Button type="button" size="sm" onClick={() => onOpen(system)}>
-          {system.name}
-        </Button>
-      ),
-    },
-    {
-      header: "System Code",
-      className: monoClasses,
-      cell: (system) => system.code,
-    },
-    { header: "Business owner", cell: (system) => system.business_owner || "—" },
-    { header: "Technical owner", cell: (system) => system.technical_owner || "—" },
-  ];
-
   return (
-    <section aria-labelledby="folder-title" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id="folder-title" className={h3Classes}>
-          Systems
-        </h3>
-        {addButton && <span className="ml-auto">{addButton}</span>}
-      </div>
-      <EntityTable
-        rows={[...systems]}
-        rowKey={(system) => system.id}
-        rowLabel={(system) => system.name}
-        columns={columns}
-        actions={
-          canAct
-            ? (system) => (
-                <SystemActions workspace={workspace} system={system} reload={reload} />
-              )
-            : undefined
-        }
-        emptyMessage="No Source Systems yet. Each Source System you add will get its own folder here."
+    <section aria-labelledby="folder-title" className="flex flex-col gap-6">
+      <SummaryTitle
+        title="Systems"
+        description="The applications this Workspace reads from. Each opens its own folder."
+        actions={addButton}
       />
-      {!canCreate && <Hint>Only owners and editors can add Source Systems.</Hint>}
+      <SourceSummaries key={workspace.id} workspaceId={workspace.id} systems={systems}>
+        {(summaries) => {
+          const rows = systems.map((system, index) => ({ system, ...summaries[index] }));
+          const known = rows.filter(({ summary }) => summary?.has_snapshot);
+          const without = rows.filter(({ summary }) => summary?.has_snapshot === false).length;
+          const pending = rows.some(({ summary, error }) => !summary && !error);
+          const error = rows.find(({ error }) => error)?.error;
+          const complete = known.length + without === rows.length;
+          const total = known.reduce((sum, row) => sum + (row.summary?.table_count ?? 0), 0);
+          const documented = known.reduce((sum, row) => sum + (row.summary?.documented_tables ?? 0), 0);
+          const profiled = known.reduce((sum, row) => sum + (row.summary?.profiled_tables ?? 0), 0);
+          const relationships = known.reduce((sum, row) => sum + (row.summary?.relationships_to_review ?? 0), 0);
+          const relationshipsFound = known.reduce((sum, row) => sum + (row.summary?.relationships_found ?? 0), 0);
+          const relationshipsReviewed = known.reduce((sum, row) => sum + (row.summary?.relationships_accepted ?? 0), 0);
+          const pii = known.reduce((sum, row) => sum + (row.summary?.pii_to_review ?? 0), 0);
+          const piiFound = known.reduce((sum, row) => sum + (row.summary?.pii_found ?? 0), 0);
+          const piiReviewed = known.reduce((sum, row) => sum + (row.summary?.pii_accepted ?? 0), 0);
+          const percentage = (count: number) => total === 0 ? 0 : Math.round((100 * count) / total);
+          const systemsLink = { folder: "systems", label: "Systems", onOpen: () => onOpenFolder("systems") };
+          const firstSnapshotSystem = known[0]?.system;
+          const firstSystem = firstSnapshotSystem ?? systems[0];
+          const relationshipSystem = known.find(({ summary }) => (summary?.relationships_to_review ?? 0) > 0)?.system ?? firstSnapshotSystem;
+          const piiSystem = known.find(({ summary }) => (summary?.pii_to_review ?? 0) > 0)?.system ?? firstSnapshotSystem;
+          const columns: EntityColumn<(typeof rows)[number]>[] = [
+            {
+              header: "Name",
+              cell: ({ system }) => (
+                <SummaryLink
+                  to={{ folder: `systems/${system.id}`, label: system.name, onOpen: () => onOpen(system) }}
+                  className="font-medium text-foreground hover:text-primary hover:underline"
+                >
+                  {system.name}
+                </SummaryLink>
+              ),
+            },
+            { header: "System Code", className: monoClasses, cell: ({ system }) => system.code },
+            { header: "Business owner", cell: ({ system }) => system.business_owner || "—" },
+            { header: "Technical owner", cell: ({ system }) => system.technical_owner || "—" },
+            {
+              header: "Tables", className: "text-end",
+              cell: ({ summary }) => summary?.has_snapshot ? countText(summary.table_count) : "—",
+            },
+            {
+              header: "Profiled", className: "text-end",
+              cell: ({ summary }) => summary?.has_snapshot ? `${summary.profiled_pct}%` : "—",
+            },
+            {
+              header: "To review", className: "text-end",
+              cell: ({ summary }) => summary?.has_snapshot ? <ReviewCount count={toReview(summary)} /> : "—",
+            },
+          ];
+          return (
+            <>
+              <SummaryGrid columns={5}>
+                <NumberCard title="Source Systems" icon={Plug} to={systemsLink}>
+                  <Big value={systems.length} unit="Source Systems" />
+                  {complete && <span className={summaryNoteClasses}>{countText(known.length)} with a schema snapshot · {countText(without)} without</span>}
+                </NumberCard>
+                <NumberCard title="Source tables" icon={Table2} to={firstSystem ? sourceDestination(firstSystem, SOURCE_SCHEMA, onOpenFolder) : systemsLink}>
+                  <Big value={complete ? total : "—"} unit="tables and views" />
+                  {complete && <>
+                    <Bar percent={percentage(documented)} />
+                    <span className={summaryNoteClasses}>{countText(documented)} of {countText(total)} documented</span>
+                  </>}
+                </NumberCard>
+                <NumberCard title="Profiled" icon={Waves} to={firstSystem ? sourceDestination(firstSystem, PROFILING, onOpenFolder) : systemsLink}>
+                  <Big value={complete ? `${percentage(profiled)}%` : "—"} />
+                  {complete && <>
+                    <Bar percent={percentage(profiled)} />
+                    <span className={summaryNoteClasses}>{countText(profiled)} of {countText(total)} tables</span>
+                  </>}
+                </NumberCard>
+                <NumberCard title="Relationships" icon={Link2} to={relationshipSystem ? sourceDestination(relationshipSystem, CURRENT_RELATIONSHIPS, onOpenFolder) : systemsLink}>
+                  <Big value={complete ? relationships : "—"} unit="to review" />
+                  {complete && <span className={summaryNoteClasses}>{countText(relationshipsFound)} found · {countText(relationshipsReviewed)} reviewed</span>}
+                </NumberCard>
+                <NumberCard title="PII" icon={ShieldAlert} to={piiSystem ? sourceDestination(piiSystem, PII, onOpenFolder) : systemsLink}>
+                  <Big value={complete ? pii : "—"} unit="to review" />
+                  {complete && <span className={summaryNoteClasses}>{countText(piiFound)} found · {countText(piiReviewed)} reviewed</span>}
+                </NumberCard>
+              </SummaryGrid>
+              <Section id="systems-title" title="Source Systems">
+                <EntityTable
+                  rows={rows}
+                  rowKey={({ system }) => system.id}
+                  rowLabel={({ system }) => system.name}
+                  columns={columns}
+                  actions={canAct ? ({ system }) => (
+                    <SystemActions workspace={workspace} system={system} reload={reload} rowMenu />
+                  ) : undefined}
+                  emptyMessage="No Source Systems yet. Each Source System you add will get its own folder here."
+                />
+                {error && <ErrorText>Could not load the source summaries: {error.message}</ErrorText>}
+                {!canCreate && <Hint>Only owners and editors can add Source Systems.</Hint>}
+              </Section>
+              <NeedsAttention
+                items={rows.flatMap(({ system, summary }) => sourceAttention(system, summary, onOpenFolder, "systems"))}
+                pending={pending}
+              />
+            </>
+          );
+        }}
+      </SourceSummaries>
       {canCreate && (
         <AddSystemDialog
           workspaceId={workspace.id}
@@ -261,17 +341,17 @@ function AddSystemDialog({
  * What the member's role lets them do to one Source System: edit it (owners and editors,
  * but only owners change the System Code) and delete it (owners; a soft delete).
  */
-function SystemActions({
+export function SystemActions({
   workspace,
   system,
   reload,
-  menu = false,
+  rowMenu = false,
 }: {
   workspace: Workspace;
   system: SourceSystem;
   reload: () => void;
-  /** The details page's layout: Edit, then Delete in a "More actions" menu. */
-  menu?: boolean;
+  /** Use a single actions menu in the Systems table. */
+  rowMenu?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -279,7 +359,21 @@ function SystemActions({
 
   return (
     <>
-      {menu ? (
+      {rowMenu ? (
+        <div className="flex justify-end">
+          <EntityRowMenu
+            name={system.name}
+            items={[
+              allows(workspace, "source_system.edit") && {
+                label: "Edit", icon: Pencil, opensDialog: true, onSelect: () => setEditing(true),
+              },
+              allows(workspace, "objects.delete") && {
+                label: "Delete", icon: Trash2, danger: true, opensDialog: true, onSelect: () => setDeleting(true),
+              },
+            ]}
+          />
+        </div>
+      ) : (
         <div className="flex items-center gap-2">
           {allows(workspace, "source_system.edit") && (
             <Button onClick={() => setEditing(true)}>
@@ -305,23 +399,6 @@ function SystemActions({
             </DropdownMenu>
           )}
         </div>
-      ) : (
-      <div className="flex flex-wrap gap-2">
-        {allows(workspace, "source_system.edit") && (
-          <Button size="sm" onClick={() => setEditing(true)}>
-            Edit
-          </Button>
-        )}
-        {allows(workspace, "objects.delete") && (
-          <Button
-            size="sm"
-            className="text-danger-strong"
-            onClick={() => setDeleting(true)}
-          >
-            Delete
-          </Button>
-        )}
-      </div>
       )}
       <EditSystemDialog
         workspace={workspace}
@@ -405,66 +482,5 @@ function EditSystemDialog({
         codeLocked={system.code_locked}
       />
     </EntityFormDialog>
-  );
-}
-
-/** One Source System's details, with what the member's role lets them do to it. */
-export function SystemDetails({
-  workspace,
-  system,
-  reload,
-}: {
-  workspace: Workspace;
-  system: SourceSystem;
-  reload: () => void;
-}) {
-  const canAct =
-    allows(workspace, "source_system.edit") || allows(workspace, "objects.delete");
-
-  return (
-    <section
-      aria-labelledby="system-details-title"
-      className="flex flex-col gap-4 rounded-pill border border-border bg-surface-raised p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2
-          id="system-details-title"
-          className="text-xs font-medium tracking-wide text-subtle-foreground uppercase"
-        >
-          System details
-        </h2>
-        {canAct && (
-          <SystemActions
-            workspace={workspace}
-            system={system}
-            reload={reload}
-            menu
-          />
-        )}
-      </div>
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3 [&_dd]:min-w-0 [&_dd]:text-sm [&_dd]:break-words [&_dt]:mb-1 [&_dt]:text-xs [&_dt]:font-medium [&_dt]:text-subtle-foreground">
-        <div>
-          <dt>System code</dt>
-          <dd>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-mono font-medium text-muted-foreground">
-              {system.code}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>Business owner</dt>
-          <dd>{system.business_owner || "—"}</dd>
-        </div>
-        <div>
-          <dt>Technical owner</dt>
-          <dd>{system.technical_owner || "—"}</dd>
-        </div>
-        <div className="sm:col-span-3">
-          <dt>Description</dt>
-          <dd className="text-muted-foreground">{system.description || "—"}</dd>
-        </div>
-      </dl>
-      {!canAct && <Hint>Only owners and editors can edit a Source System.</Hint>}
-    </section>
   );
 }

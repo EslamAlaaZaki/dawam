@@ -10,7 +10,7 @@ Analyse your source systems and design your data warehouse in one place, with ev
 design decision traceable to the real source schema and an AI assistant at each step.
 
 [![CI](https://github.com/EslamAlaaZaki/dawam/actions/workflows/ci.yml/badge.svg)](https://github.com/EslamAlaaZaki/dawam/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Self-hosted](https://img.shields.io/badge/deploy-self--hosted-informational)
 
 [Quick start](#quick-start) · [Use cases](#use-cases) · [Features](#features) ·
@@ -22,8 +22,7 @@ design decision traceable to the real source schema and an AI assistant at each 
 
 ---
 
-> **Status:** Release 1 is out (the current version is 1.4). Stage 4, DW Implementation, is
-> the next phase. The API can still change between versions.
+> **Status:** Release 1 is out. The API can still change between versions.
 
 ## Why DAWAM
 
@@ -38,22 +37,22 @@ Building a data warehouse usually means the same disconnected sequence on every 
    KPIs are affected.
 
 DAWAM keeps all of this in one self-hosted web application. Each Workspace holds your
-source systems and one data warehouse design. Every table, mapping and KPI stays linked
-to the real source schema, and every change, whether from a person, the AI or a schema
-sync, arrives as a reviewable suggestion or is applied with its downstream effects at once.
+source systems and one data warehouse design. Follow mappings and KPI links back to the
+source schema. Edits apply directly. Review AI proposals in Suggested tabs and snapshot
+changes in Staging > Mappings > Source changes.
 
 ## Use cases
 
 | You want to… | How DAWAM helps |
 |--------------|-----------------|
-| **Understand an undocumented source system** | Connect to the database (or import its schema from files), profile the data, discover undeclared relationships, and let the AI draft table descriptions, labels and a gaps report. |
+| **Understand an undocumented source system** | Connect to the database or import its schema from files. Profile live data, discover undeclared relationships and review AI-suggested descriptions and labels. |
 | **Find personal data before it reaches the warehouse** | Scan column names and sampled values with Arabic and English PII rules (Saudi-focused, PDPL-aware), let the AI review the metadata (never values) to suggest more, review the findings, and follow PII through lineage into the warehouse. |
 | **Define what the business needs** | Build a KPI catalog per source system or for the whole warehouse, with AI-suggested KPIs based on the source analysis. |
-| **Design a Kimball warehouse** | Generate staging automatically, have the AI propose Core and Mart models (facts, dimensions, grain, SCD types) from your sources and KPIs, then edit everything. |
+| **Design a Kimball warehouse** | Generate Staging from source metadata and have the AI propose Core and Mart models (facts, dimensions, grain, SCD types) from your sources and KPIs. |
 | **Replace mapping spreadsheets** | Maintain validated source-to-target mappings per layer, always linked to real columns. |
 | **Answer "where does this number come from?"** | Trace lineage from any KPI or warehouse column back to its source columns. |
-| **Handle source schema changes safely** | Re-sync a source, see every affected Asset, and accept or reject each change in Staging > Source changes; what it reaches downstream is applied with it. |
-| **Check design quality** | Get a rule-based score per warehouse, layer and table, with fix hints, plus an advisory AI evaluation. |
+| **Handle source schema changes safely** | Extract a new snapshot, then accept or reject each change in Staging > Mappings > Source changes. Accepting applies the downstream effects alongside the change. |
+| **Check design quality** | See rule-based Checks scores with fix hints and run a separate, advisory AI review. |
 | **Hand over to engineering** | Export DDL and design documentation from the finished model. |
 | **Work in a restricted environment** | Run fully air-gapped with self-hosted models (Ollama, vLLM, SGLang); nothing has to leave your network. |
 
@@ -66,16 +65,17 @@ DAWAM follows the stages of a warehouse project (see the interactive
 |-------|--------------|---------|
 | **1. Source System Analysis** | Live Connections or Schema Import, Snapshots, profiling, relationship discovery, PII detection, documents | Enhanced Source Schema, profiles, PII findings, documentation |
 | **2. KPIs** | User-entered and AI-suggested KPIs | KPI catalog |
-| **3. DW Modeling** | Generated staging; AI-assisted Core and Mart; mappings per layer; scoring and evaluation | DW Schema, mappings, scores, lineage, DDL |
-| **4. DW Implementation** *(next phase)* | Turn mappings into implementation artifacts | dbt skeleton, SQL transforms, load-order plan |
+| **3. DW Modeling** | Generated Staging, AI-assisted Core and Mart, mappings per layer, Checks and AI review | DW Schema, mappings, scores, lineage, DDL |
+| **4. DW Implementation** *(planned)* | Turn mappings into implementation artifacts. | dbt project skeleton, SQL transforms, load-order plan |
 
 Across all stages:
 
-- **AI assistant.** An agentic chat in every Workspace that explores sources using real
-  schema, statistics and data rather than guesses. It runs on any model: OpenAI-compatible
-  servers (Ollama, vLLM, SGLang, OpenAI), Anthropic, Azure OpenAI, Gemini or AWS Bedrock.
-- **Nothing changes silently.** AI output (DW and mapping suggestions, KPI link suggestions, data catalog suggestions,
-  suggested files) and schema syncs wait for your accept or reject, row by row, in their own review. Fields you override are remembered and never silently undone.
+- **Assistant.** Explore source schemas, profiles and live data, and start background jobs
+  from chat. The Assistant supports OpenAI-compatible servers (Ollama, vLLM, SGLang, OpenAI),
+  Anthropic, Azure OpenAI, Gemini and AWS Bedrock.
+- **Review suggestions.** Accept or reject proposed models, mappings, KPI links, catalog
+  descriptions and files in the relevant tabs. Source changes shows the impact of a removal
+  before you confirm it.
 - **Collaboration.** Workspaces with Owner, Editor and Viewer roles, invitations, activity,
   notifications and an audit trail.
 - **Source engines.** Live connections to PostgreSQL, SQL Server, MySQL/MariaDB and Oracle.
@@ -88,8 +88,9 @@ Across all stages:
 
 ## AI providers
 
-Add a provider in **Admin > Language models** and pick its **Type**. Then add its models
-there, and assign them to roles in **Admin > Roles, budgets & usage**. The
+Add a provider in **Admin > AI > Language models** and pick its **Type**. Then add its models
+there, and assign them to roles in **Admin > AI > Roles, budgets & usage**. The Workspace's
+owner chooses which models to use under **Settings > AI models**. The
 [LLM layer diagram](https://eslamalaazaki.github.io/dawam/architecture/llm-layer.html) shows how roles, budgets and adapters fit together:
 
 | Type | Covers | Base URL | API key field | Model name | Embeddings |
@@ -102,9 +103,9 @@ there, and assign them to roles in **Admin > Roles, budgets & usage**. The
 
 - **Where it runs.** Mark cloud services **External** and only self-hosted servers
   **Internal**: internal-only Workspaces accept internal providers only.
-- **Document search needs an embedding model.** If your agent model's provider can't
-  embed (Anthropic, Bedrock), add a second provider for the Embedding role, such as
-  OpenAI, Gemini or a local Ollama embedding model.
+- **Document search.** Full-text search works without an embedding model. To add vector
+  search, choose an Embedding model the Workspace's document policy allows, such as a
+  local Ollama embedding model.
 - **More providers** can ship as separate Python packages through the
   `dawam.llm_providers` entry point, without changing the core.
 
@@ -118,6 +119,7 @@ flowchart LR
     edge -- "/api/*" --> app["app<br/>FastAPI"]
     edge -- "pages" --> web["web<br/>Next.js"]
     app --> db[("PostgreSQL 16<br/>+ pgvector")]
+    app --> redis[("Redis<br/>live Assistant responses")]
     worker["worker<br/>background jobs"] --> db
     app & worker --> files[("File storage<br/>volume or S3")]
     app & worker --> llm["LLM providers<br/>local or cloud"]
@@ -126,7 +128,7 @@ flowchart LR
     app -.-> search["searxng<br/>web search"]
 ```
 
-Interactive diagrams, where every box links to the code it is based on:
+Interactive diagrams with links to the source code:
 [system overview](https://eslamalaazaki.github.io/dawam/architecture/system-overview.html) ·
 [main flow](https://eslamalaazaki.github.io/dawam/architecture/main-flow.html) ·
 [LLM layer](https://eslamalaazaki.github.io/dawam/architecture/llm-layer.html) ·
@@ -168,7 +170,7 @@ docker compose up -d --build
 ```
 
 Open **<http://localhost:8000>** and sign in. To use AI features, add a model in
-**Admin > Language models**.
+**Admin > AI > Language models**, then choose the Workspace's models in **Settings > AI models**.
 
 **Want everything at once?** The all-in-one file also starts a local LLM (Ollama, with
 models pulled automatically), a mail catcher and a demo source database:
@@ -181,13 +183,13 @@ docker compose -f deploy/docker-compose.yaml --env-file .env --profile demo up -
 
 | Option | Best for | Guide |
 |--------|----------|-------|
-| Docker Compose | Evaluation and single-server installs | [Method 1](deploy/README.md#1-docker-compose) |
+| Docker Compose | Trying DAWAM or running it on one server | [Method 1](deploy/README.md#1-docker-compose) |
 | All-in-one Compose file | Trying every feature, including a local LLM and demo data | [Method 2](deploy/README.md#2-all-in-one-compose-file) |
 | Local development | Working on the code with hot reload | [Method 3](deploy/README.md#3-local-development) |
 | Local run without Docker | Running the built app directly on your machine | [Method 4](deploy/README.md#4-local-run-without-docker) |
 | Linux server with systemd | Hosts where containers are not allowed | [Method 5](deploy/README.md#5-linux-server-without-docker-systemd) |
 
-All settings are environment variables, documented in [`.env.example`](.env.example).
+Deployment environment variables are documented in [`.env.example`](.env.example).
 Only `DAWAM_ENCRYPTION_KEY` is required.
 
 ## Documentation
@@ -221,4 +223,7 @@ requests go in [GitHub Issues](https://github.com/EslamAlaaZaki/dawam/issues).
 
 ## License
 
-DAWAM is licensed under the [Apache License 2.0](LICENSE).
+DAWAM is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
+Releases up to v1.7.1 remain under the Apache License 2.0.
+
+Contributions are accepted under the [Contributor License Agreement](CLA.md).

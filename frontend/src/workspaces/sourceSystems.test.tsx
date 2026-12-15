@@ -117,9 +117,8 @@ describe("Source Systems in the folder tree", () => {
 
     const all = names();
     const start = all.indexOf("Core Banking");
-    expect(all.slice(start, start + 8)).toEqual([
+    expect(all.slice(start, start + 7)).toEqual([
       "Core Banking",
-      "Connection",
       "Source schema",
       "ER diagram",
       "Profiling",
@@ -140,28 +139,100 @@ describe("Source Systems in the folder tree", () => {
   });
 });
 
-/** Opens the Add system popup from the Systems folder. */
+/** Opens the Add Source System popup from the Systems folder. */
 async function openAddSystem() {
-  fireEvent.click(await screen.findByRole("button", { name: "Add system" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Source System" }));
   return screen.findByRole("dialog", { name: "Add Source System" });
 }
 
-/** Opens the Edit popup from the one system's row (or details). */
+/** Opens the Edit popup from the system's details. */
 async function openEditSystem() {
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   return screen.findByRole("dialog", { name: "Edit Source System" });
 }
 
 describe("the Systems folder", () => {
-  it("lists the systems for a viewer, who cannot add one", async () => {
-    renderApp(backend("viewer", [CBS]), `${PATH}?folder=systems`);
+  it("aggregates source summaries for a viewer, who cannot add a system", async () => {
+    const crm = { ...CBS, id: "44444444-4444-4444-8444-444444444444", name: "CRM", code: "crm" };
+    const payments = { ...CBS, id: "55555555-5555-4555-8555-555555555555", name: "Payments", code: "payments" };
+    const requests = renderApp(backend("viewer", [CBS, crm, payments], (request) => {
+      if (request.path === `${SYSTEMS}/${payments.id}/summary`) return json({ has_snapshot: false });
+      if (request.path === `${SYSTEMS}/${crm.id}/summary`) {
+        return json({
+          has_snapshot: true, table_count: 10, documented_tables: 4, profiled_tables: 5,
+          profiled_pct: 50, relationships_to_review: 2, relationships_found: 3, relationships_accepted: 1,
+          pii_to_review: 3, pii_found: 5, pii_accepted: 2,
+        });
+      }
+      if (request.path === `${SYSTEMS}/${CBS.id}/summary`) {
+        return json({
+          has_snapshot: true, table_count: 40, documented_tables: 10, profiled_tables: 30,
+          profiled_pct: 75, relationships_to_review: 7, relationships_found: 10, relationships_accepted: 3,
+          pii_to_review: 0, pii_found: 4, pii_accepted: 4,
+        });
+      }
+    }), `${PATH}?folder=systems`);
 
     const row = await screen.findByRole("row", { name: /Core Banking/ });
     expect(row).toHaveTextContent("cbs");
     expect(row).toHaveTextContent("Head of Retail");
-    expect(screen.queryByRole("button", { name: "Add system" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(await within(row).findByText("75%")).toBeInTheDocument();
+    expect(within(row).getAllByRole("cell").slice(-3).map((cell) => cell.textContent)).toEqual(["40", "75%", "7"]);
+    expect(within(row).getByRole("link", { name: "Core Banking" })).toHaveAttribute("href", `?folder=systems%2F${CBS.id}`);
+    expect(await screen.findByText("2 with a schema snapshot · 1 without")).toBeInTheDocument();
+    expect(screen.getByText("14 of 50 documented")).toBeInTheDocument();
+    expect(screen.getByText("35 of 50 tables")).toBeInTheDocument();
+    const relationships = screen.getByRole("link", { name: "Relationships. Open Source schema" });
+    expect(within(relationships).getByText("9")).toBeInTheDocument();
+    expect(within(relationships).getByText("to review")).toBeInTheDocument();
+    expect(relationships).toHaveTextContent("13 found · 4 reviewed");
+    expect(relationships).toHaveAttribute("href", `?folder=systems%2F${CBS.id}%2Fsource-schema&tab=relationships-current`);
+    const pii = screen.getByRole("link", { name: "PII. Open PII" });
+    expect(within(pii).getByText("3")).toBeInTheDocument();
+    expect(within(pii).getByText("to review")).toBeInTheDocument();
+    expect(pii).toHaveTextContent("9 found · 6 reviewed");
+    expect(pii).toHaveAttribute("href", `?folder=systems%2F${crm.id}%2Fpii`);
+    expect(screen.getByText(/No schema snapshot yet/)).toBeInTheDocument();
+    expect(requests.filter((request) => request.path.endsWith("/summary")).map((request) => request.method)).toEqual(["GET", "GET", "GET"]);
+    expect(screen.queryByRole("button", { name: "Add Source System" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Actions for Core Banking" })).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and editors can add Source Systems.")).toBeInTheDocument();
+  });
+
+  it("links review cards to the first snapshot when nothing is pending", async () => {
+    const crm = { ...CBS, id: "44444444-4444-4444-8444-444444444444", name: "CRM", code: "crm" };
+    renderApp(backend("viewer", [crm, CBS], (request) => {
+      if (request.path === `${SYSTEMS}/${crm.id}/summary`) return json({ has_snapshot: false });
+      if (request.path === `${SYSTEMS}/${CBS.id}/summary`) {
+        return json({
+          has_snapshot: true, table_count: 1, documented_tables: 1, profiled_tables: 1,
+          profiled_pct: 100, relationships_to_review: 0, relationships_found: 2, relationships_accepted: 2,
+          pii_to_review: 0, pii_found: 1, pii_accepted: 1,
+        });
+      }
+    }), `${PATH}?folder=systems`);
+
+    expect(await screen.findByText("1 with a schema snapshot · 1 without")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Relationships. Open Source schema" })).toHaveAttribute(
+      "href", `?folder=systems%2F${CBS.id}%2Fsource-schema&tab=relationships-current`,
+    );
+    expect(screen.getByRole("link", { name: "PII. Open PII" })).toHaveAttribute("href", `?folder=systems%2F${CBS.id}%2Fpii`);
+  });
+
+  it.each([
+    { state: "no snapshot", response: () => json({ has_snapshot: false }), ready: /No schema snapshot yet/, value: "0" },
+    { state: "an incomplete summary", response: () => apiError(500, "internal_error", "Summary unavailable."), ready: /Could not load the source summaries/, value: "—" },
+  ])("links review cards to Systems with $state", async ({ response, ready, value }) => {
+    renderApp(backend("viewer", [CBS], (request) => {
+      if (request.path === `${SYSTEMS}/${CBS.id}/summary`) return response();
+    }), `${PATH}?folder=systems`);
+
+    expect(await screen.findByText(ready)).toBeInTheDocument();
+    for (const title of ["Relationships", "PII"]) {
+      const card = screen.getByRole("link", { name: `${title}. Open Systems` });
+      expect(card).toHaveAttribute("href", "?folder=systems");
+      expect(within(card).getByText(value)).toBeInTheDocument();
+    }
   });
 
   it("lets an editor add a Source System and opens its folder", async () => {
@@ -226,7 +297,6 @@ describe("a Source System's details", () => {
 
     expect(await screen.findByRole("heading", { name: /Core Banking/ })).toBeInTheDocument();
     expect(screen.getByText("DBA team")).toBeInTheDocument();
-    expect(screen.getByText("Only owners and editors can edit a Source System.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
   });
@@ -306,7 +376,10 @@ describe("a Source System's details", () => {
       `${PATH}?folder=systems`,
     );
 
-    const dialog = await openEditSystem();
+    const row = await screen.findByRole("row", { name: "Core Banking" });
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Actions for Core Banking" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Source System" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Core Banking 2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
@@ -320,8 +393,9 @@ describe("a Source System's details", () => {
   it("deletes a system from its row only after confirming", async () => {
     const requests = renderApp(backend("owner", [CBS]), `${PATH}?folder=systems`);
 
-    const row = await screen.findByRole("row", { name: /Core Banking/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    const row = await screen.findByRole("row", { name: "Core Banking" });
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Actions for Core Banking" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Core Banking?" });
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete Source System" }));

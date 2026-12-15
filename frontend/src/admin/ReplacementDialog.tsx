@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 import type { LlmModel, LlmModelRemoval } from "../api/llm";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
-import { NativeSelect, labelClasses } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { labelClasses } from "./parts";
 
 export type Role = LlmModel["roles"][number];
 export type WorkspaceReplacement = NonNullable<
@@ -93,6 +94,7 @@ export function ReplacementDialog({
   onConfirm: (replacements: WorkspaceReplacement[]) => void;
 }) {
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  const id = useId();
   const key = (w: AffectedWorkspace, role: Role) => `${w.id}:${role}`;
   const optionsFor = (w: AffectedWorkspace, role: Role) =>
     candidates.filter(
@@ -142,24 +144,22 @@ export function ReplacementDialog({
               {w.name}
               {w.internal_only ? " (internal models only)" : ""}
             </legend>
-            {w.roles.map((role) => (
-              <label key={role} className={labelClasses}>
-                {`${w.name}: ${ROLE_LABELS[role]} model`}
-                <NativeSelect
-                  value={chosen[key(w, role)] ?? ""}
-                  onChange={(event) =>
-                    setChosen({ ...chosen, [key(w, role)]: event.target.value })
-                  }
-                >
-                  <option value="">Choose a model</option>
-                  {optionsFor(w, role).map((c) => (
-                    <option key={c.model.id} value={c.model.id}>
-                      {c.model.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-            ))}
+            {w.roles.map((role) => {
+              const roleKey = key(w, role);
+              const fieldId = `${id}-${roleKey}`;
+              return (
+                <div key={role} className={labelClasses}>
+                  <label htmlFor={fieldId}>{`${w.name}: ${ROLE_LABELS[role]} model`}</label>
+                  <FieldSelect
+                    id={fieldId}
+                    value={chosen[roleKey] ?? ""}
+                    onValueChange={(value) => setChosen({ ...chosen, [roleKey]: value })}
+                    placeholder="Choose a model"
+                    options={optionsFor(w, role).map(({ model }) => ({ value: model.id, label: model.name }))}
+                  />
+                </div>
+              );
+            })}
           </fieldset>
         ))}
     </ConfirmDialog>

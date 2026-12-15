@@ -65,7 +65,7 @@ The view `v_loyalty_overview` lists every member with their tier, home store and
 
 - A line's net amount is `quantity x unit_price_sar - discount_sar`. A line discount, where given, is 10% of quantity x price. VAT is 15% of the net amount.
 - A receipt's `subtotal_sar` is the sum of its net line amounts, `vat_sar` the sum of its line VAT and `total_sar` the sum of the two.
-- `receipt_type` is `sale` or `return`. A return is a separate receipt whose quantities and amounts are all negative; it is not linked to the original sale. Net sales are therefore the sum of all lines, sales and returns together.
+- `receipt_type` is `sale` or `return`. A return is a separate receipt with negative quantities, net amounts and VAT. The unit price stays positive and any discount is reversed. Returns have no link to the original sale. Net sales are the sum of the net line amounts on sales and returns.
 - Payment methods are `cash`, `mada`, `visa`, `apple_pay` and `stc_pay`.
 - A receipt carries a `customer_id` only when the customer scanned a loyalty card, which is about four receipts in ten.
 

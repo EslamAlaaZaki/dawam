@@ -12,6 +12,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ADMIN: Me = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -101,20 +102,22 @@ beforeEach(() => {
 afterEach(() => clearCookie());
 
 describe("the admin Workspace list", () => {
+  function openActions(row: HTMLElement, name: string) {
+    fireEvent.keyDown(within(row).getByRole("button", { name: `Actions for ${name}` }), { key: "Enter" });
+  }
+
   it("shows every Workspace's name, owners, member count and dates", async () => {
     renderApp(backend(), "/admin/workspaces");
 
     const retail = await screen.findByRole("row", { name: "Retail DW" });
 
-    expect(retail).toHaveTextContent("Ada Lovelace (ada@example.com)");
+    expect(within(retail).getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(within(retail).getByText("ada@example.com")).toBeInTheDocument();
     expect(retail).toHaveTextContent("Active");
     expect(retail).toHaveTextContent("3");
-    expect(
-      within(retail).queryByRole("button", { name: "Reassign ownership" }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(retail).queryByRole("button", { name: "Delete" }),
-    ).not.toBeInTheDocument();
+    openActions(retail, "Retail DW");
+    expect(screen.queryByRole("menuitem", { name: "Reassign ownership" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.getByRole("row", { name: "Orphaned DW" })).toHaveTextContent(
       "deactivated",
     );
@@ -131,15 +134,12 @@ describe("the admin Workspace list", () => {
     );
 
     const orphan = await screen.findByRole("row", { name: "Orphaned DW" });
-    fireEvent.click(
-      within(orphan).getByRole("button", { name: "Reassign ownership" }),
-    );
+    openActions(orphan, "Orphaned DW");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reassign ownership" }));
     const form = await screen.findByRole("dialog", {
       name: "Reassign Orphaned DW",
     });
-    fireEvent.change(await within(form).findByLabelText("New owner"), {
-      target: { value: GRACE.id },
-    });
+    selectOption(await within(form).findByLabelText("New owner"), "Grace Hopper (grace@example.com)");
     fireEvent.click(within(form).getByRole("button", { name: "Make owner" }));
 
     await screen.findByRole("row", { name: "Orphaned DW" });
@@ -165,15 +165,12 @@ describe("the admin Workspace list", () => {
     );
 
     const orphan = await screen.findByRole("row", { name: "Orphaned DW" });
-    fireEvent.click(
-      within(orphan).getByRole("button", { name: "Reassign ownership" }),
-    );
+    openActions(orphan, "Orphaned DW");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reassign ownership" }));
     const form = await screen.findByRole("dialog", {
       name: "Reassign Orphaned DW",
     });
-    fireEvent.change(await within(form).findByLabelText("New owner"), {
-      target: { value: GRACE.id },
-    });
+    selectOption(await within(form).findByLabelText("New owner"), "Grace Hopper (grace@example.com)");
     fireEvent.click(within(form).getByRole("button", { name: "Make owner" }));
 
     expect(await within(form).findByRole("alert")).toHaveTextContent(
@@ -192,10 +189,9 @@ describe("the admin Workspace list", () => {
     );
 
     const retail = await screen.findByRole("row", { name: "Retail DW" });
-    expect(
-      within(retail).queryByRole("button", { name: "Delete" }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(within(retail).getByRole("button", { name: "Archive" }));
+    openActions(retail, "Retail DW");
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
     expect(requests.some((r) => r.method === "POST")).toBe(false);
     const dialog = await screen.findByRole("dialog", {
       name: "Archive Retail DW?",
@@ -220,10 +216,9 @@ describe("the admin Workspace list", () => {
     );
 
     const old = await screen.findByRole("row", { name: "Old DW" });
-    expect(
-      within(old).queryByRole("button", { name: "Archive" }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(within(old).getByRole("button", { name: "Delete" }));
+    openActions(old, "Old DW");
+    expect(screen.queryByRole("menuitem", { name: "Archive" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Delete Old DW?",
     });
@@ -251,8 +246,7 @@ describe("the admin Workspace list", () => {
     renderApp(backend(), "/admin/workspaces");
 
     const retail = await screen.findByRole("row", { name: "Retail DW" });
-    expect(
-      within(retail).queryByRole("button", { name: "Allowed models" }),
-    ).not.toBeInTheDocument();
+    openActions(retail, "Retail DW");
+    expect(screen.queryByRole("menuitem", { name: "Allowed models" })).not.toBeInTheDocument();
   });
 });

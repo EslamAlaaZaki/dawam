@@ -64,7 +64,7 @@ The view `v_open_complaints` lists open and in-progress complaints with their ca
 - Response types: `opened` (the message was opened), `clicked` (a link was followed), `applied` (an application was started), `converted` (the product was opened within the campaign window) and `opted_out` (the contact asked for no more messages about this campaign).
 - `target_segment` is the segment the offer was designed for; empty means all segments.
 - **Conversion.** A conversion is a response of type `converted`. `converted_amount_sar` is the amount deposited (savings, term deposits), financed (personal finance) or the credit limit granted (credit cards); it is empty for every other response type.
-- **Campaign conversion rate** = conversions / distinct contacts that responded to the campaign.
+- **Campaign conversion rate** = distinct contacts with a `converted` response / distinct contacts with any response to the campaign.
 - **Cost per conversion** = campaign `budget_sar` / conversions.
 
 ### 6.3 Complaints

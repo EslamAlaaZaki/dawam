@@ -67,7 +67,7 @@ The view `v_customer_portfolio` lists each customer with their home branch, numb
 - Term deposits (TD3, TD12) never become dormant; they mature into the customer's current account.
 - A closed account has `closed_on` set and a balance of zero. Closed accounts are never reopened; a new account is opened instead.
 - `last_activity_date` is the business date of the last posted transaction of any type.
-- Savings accounts must keep a minimum balance of SAR 500 (`account_types.minimum_balance_sar`). The monthly job FEE-03 charges a service fee (type FEE) when the average balance of the month was below it; other service fees use the same type.
+- The standard Savings Account has a minimum balance of SAR 500 (`account_types.minimum_balance_sar`). Youth Savings has a minimum of SAR 0. The monthly job FEE-03 charges a service fee (type FEE) when the average balance of the month falls below the product minimum. Other service fees use the same type.
 - Branch JED004 (Al Balad) no longer opens accounts (`branches.is_active = false`); its existing accounts are still serviced.
 
 ### 6.3 Transactions

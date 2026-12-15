@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, ChevronDown, Plus } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Activity, Check, ChevronDown, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import {
   useAddLlmModel,
@@ -12,7 +12,6 @@ import {
   useLlmProviderModels,
   useLlmProviders,
   useRemoveLlmModelWithReplacements,
-  useLlmSetup,
   useTestLlmModel,
   useUpdateLlmModel,
   useUpdateLlmProvider,
@@ -22,14 +21,17 @@ import {
 } from "../api/llm";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityFormDialog } from "../components/entity/EntityFormDialog";
-import {
-  EntityTable,
-  type EntityColumn,
-} from "../components/entity/EntityTable";
 import { PageHeader } from "../components/PageHeader";
 import { WarningMark } from "../components/WarningMark";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
 import {
   Popover,
@@ -37,9 +39,20 @@ import {
   PopoverContent,
 } from "../components/ui/popover";
 import { toast } from "../components/ui/sonner";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { cn } from "../lib/utils";
+import { Loading } from "../shell/Loading";
 import { LlmFallbacks } from "./LlmFallbacks";
-import { ErrorText, NativeSelect, WarningNote, labelClasses } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
+import { EmptyState, ErrorText, TableCard, WarningNote, labelClasses } from "./parts";
 import {
   ROLE_COLUMNS,
   ROLE_LABELS,
@@ -58,100 +71,111 @@ interface ModelRow {
   provider: LlmProvider;
 }
 
-const MODEL_COLUMNS: EntityColumn<ModelRow>[] = [
-  {
-    header: "Model",
-    cell: ({ model }) => (
-      <>
-        <span className="font-mono font-medium text-foreground">
-          {model.name}
-        </span>
-        {model.limited && (
-          <div className="text-sm text-muted-foreground">
-            Limited: no native tool calling
-          </div>
-        )}
-      </>
-    ),
-  },
-  {
-    header: "Provider",
-    cell: ({ provider }) => (
-      <>
-        {provider.name}{" "}
-        <Badge variant="neutral">
-          {provider.internal ? "Internal" : "External"}
-        </Badge>
-      </>
-    ),
-  },
-  {
-    header: "Roles",
-    cell: ({ model }) =>
-      model.roles.length
-        ? model.roles.map((role) => ROLE_LABELS[role]).join(", ")
-        : "None yet",
-  },
-  {
-    header: "Test",
-    className: "whitespace-normal",
-    cell: ({ model }) => (
-      <>
-        <TestResult model={model} />
-        <ModelWarnings warnings={model.warnings} />
-      </>
-    ),
-  },
-];
+function ProviderKind({ provider }: { provider: LlmProvider }) {
+  return (
+    <Badge variant="outline">
+      {provider.internal ? "Internal" : "External"}
+    </Badge>
+  );
+}
 
-const PROVIDER_COLUMNS: EntityColumn<LlmProvider>[] = [
-  { header: "Provider", cell: (provider) => provider.name },
-  {
-    header: "Where it runs",
-    cell: (provider) => (
-      <Badge variant="neutral">
-        {provider.internal ? "Internal" : "External"}
-      </Badge>
-    ),
-  },
-  {
-    header: "Base URL",
-    className: "font-mono text-muted-foreground",
-    cell: (provider) => provider.base_url,
-  },
-  {
-    header: "Details",
-    className: "text-muted-foreground",
-    cell: (provider) =>
-      `API key ${provider.has_api_key ? "saved" : "not set"} · timeout ${provider.timeout_seconds} s`,
-  },
-];
+function ModelsTable({ models }: { models: ModelRow[] }) {
+  if (models.length === 0) return <EmptyState>No models yet.</EmptyState>;
+
+  return (
+    <TableCard footer={<span>{models.length} models</span>}>
+      <Table aria-label="Models">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col" className="w-[22%]">Model</TableHead>
+            <TableHead scope="col" className="w-[17%]">Provider</TableHead>
+            <TableHead scope="col" className="w-[19%]">Roles</TableHead>
+            <TableHead scope="col" className="w-[38%]">Test</TableHead>
+            <TableHead scope="col" className="w-[4%]">
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {models.map((row) => (
+            <ModelTableRow key={row.model.id} row={row} models={models} />
+          ))}
+        </TableBody>
+      </Table>
+    </TableCard>
+  );
+}
+
+function ProvidersTable({ providers }: { providers: LlmProvider[] }) {
+  if (providers.length === 0) return <EmptyState>No provider is registered yet.</EmptyState>;
+
+  return (
+    <TableCard footer={<span>{providers.length} providers</span>}>
+      <Table aria-label="Providers">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Provider</TableHead>
+            <TableHead scope="col">Where it runs</TableHead>
+            <TableHead scope="col">Base URL</TableHead>
+            <TableHead scope="col">Details</TableHead>
+            <TableHead scope="col" className="w-[4%]">
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {providers.map((provider) => (
+            <TableRow key={provider.id} aria-label={`Provider ${provider.name}`}>
+              <TableCell className="h-12 font-medium">{provider.name}</TableCell>
+              <TableCell className="h-12"><ProviderKind provider={provider} /></TableCell>
+              <TableCell mono className="h-12 text-muted-foreground">
+                {provider.base_url}
+              </TableCell>
+              <TableCell className="h-12 text-muted-foreground">
+                API key {provider.has_api_key ? "saved" : "not set"} · timeout {provider.timeout_seconds} s
+              </TableCell>
+              <TableCell className="h-12 text-end">
+                <ProviderActions provider={provider} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableCard>
+  );
+}
 
 function TestResult({ model }: { model: LlmModel }) {
   if (model.test_ok === false) {
     return (
-      <ErrorText>
-        Test failed ({model.test_error_code}): {model.test_error}
-      </ErrorText>
+      <>
+        <Badge variant="danger" dot className="bg-transparent px-0 text-sm">
+          Failed {model.test_error_code && <span className="font-mono text-xs font-normal">({model.test_error_code})</span>}
+        </Badge>
+        <p className="mt-0.5 text-sm text-muted-foreground">{model.test_error}</p>
+      </>
     );
   }
   if (model.test_ok) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Tool calling: {yesNo(model.tool_calling)} · streaming:{" "}
-        {yesNo(model.streaming)} · JSON schema: {yesNo(model.json_schema)} ·
-        context window: {model.context_window ?? "unknown"}
-        {model.embedding_dimension !== null &&
-          ` · dimension: ${model.embedding_dimension}`}
-        {model.dimension_warning && (
-          <WarningMark message={model.dimension_warning} />
-        )}
-        {model.reasoning.enabled &&
-          ` · reasoning: ${model.reasoning.show ? "shown" : "hidden"}`}
-      </p>
+      <>
+        <Badge variant="success" dot className="bg-transparent px-0 text-sm">Passed</Badge>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Tool calling: {yesNo(model.tool_calling)} · streaming:{" "}
+          {yesNo(model.streaming)} · JSON schema: {yesNo(model.json_schema)} ·
+          context window: {model.context_window ?? "unknown"}
+          {model.embedding_dimension !== null &&
+            ` · dimension: ${model.embedding_dimension}`}
+          {model.dimension_warning && (
+            <WarningMark message={model.dimension_warning} />
+          )}
+          {model.reasoning.enabled &&
+            ` · reasoning: ${model.reasoning.show ? "shown" : "hidden"}`}
+        </p>
+      </>
     );
   }
-  return <p className="text-sm text-muted-foreground">Not tested yet.</p>;
+  return <p className="text-sm text-subtle-foreground">Not tested yet</p>;
 }
 
 /** Why a model may not suit its roles: shown under the test result and, right after
@@ -168,7 +192,7 @@ function ModelWarnings({ warnings }: { warnings: string[] }) {
 
 export function LlmProvidersPage() {
   const providers = useLlmProviders();
-  const setup = useLlmSetup();
+  const [tab, setTab] = useState("providers");
   const [addingProvider, setAddingProvider] = useState(false);
   const [addingModel, setAddingModel] = useState(false);
   const list = providers.data ?? [];
@@ -177,7 +201,7 @@ export function LlmProvidersPage() {
   );
 
   return (
-    <section className="flex flex-col gap-5">
+    <section className="flex min-w-0 flex-col gap-4">
       <PageHeader
         title="Language models"
         description="The providers and models that DAWAM AI features run on."
@@ -198,43 +222,36 @@ export function LlmProvidersPage() {
           </>
         }
       />
-      {setup.data?.complete && !setup.data.has_internal_agent_model && (
-        <p
-          role="status"
-          className="rounded-lg border border-warning/40 bg-warning-subtle px-3 py-2.5 text-warning-strong"
-        >
-          No internal agent model is registered: new Workspaces will default to
-          not internal-only.
-        </p>
-      )}
-      <h3 className="text-md font-semibold text-foreground">Models</h3>
-      <EntityTable
-        rows={models}
-        rowKey={({ model }) => model.id}
-        rowLabel={({ model }) => `Model ${model.name}`}
-        columns={MODEL_COLUMNS}
-        actions={(row) => <ModelActions row={row} models={models} />}
-        isPending={providers.isPending}
-        error={providers.error}
-        loadErrorPrefix="Could not load the providers:"
-        emptyMessage="No models yet."
-        count="models"
-      />
-      {providers.isSuccess && (
-        <>
-          <h3 className="text-md font-semibold text-foreground">Providers</h3>
-          <EntityTable
-            rows={list}
-            rowKey={(provider) => provider.id}
-            rowLabel={(provider) => `Provider ${provider.name}`}
-            columns={PROVIDER_COLUMNS}
-            actions={(provider) => <ProviderActions provider={provider} />}
-            emptyMessage="No provider is registered yet."
-            count="providers"
-          />
-          <LlmFallbacks providers={list} />
-        </>
-      )}
+      <Tabs value={tab} onValueChange={setTab} className="gap-4">
+        <TabsList aria-label="Language models" className="gap-5 px-0">
+          <TabsTrigger value="providers" className="h-9 py-0">
+            Providers <span className="ms-1 font-normal text-subtle-foreground">{list.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="models" className="h-9 py-0">
+            Models <span className="ms-1 font-normal text-subtle-foreground">{models.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="fallbacks" className="h-9 py-0">Fallback models</TabsTrigger>
+        </TabsList>
+        {providers.isPending && <Loading />}
+        {providers.isError && (
+          <ErrorText>Could not load the providers: {providers.error.message}</ErrorText>
+        )}
+        {providers.isSuccess && (
+          <>
+            <TabsContent value="models" forceMount hidden={tab !== "models"}>
+              <ModelsTable models={models} />
+            </TabsContent>
+            <TabsContent value="providers" forceMount hidden={tab !== "providers"}>
+              <ProvidersTable providers={list} />
+            </TabsContent>
+            <TabsContent value="fallbacks" forceMount hidden={tab !== "fallbacks"}>
+              <div className="flex flex-col gap-4">
+                <LlmFallbacks providers={list} />
+              </div>
+            </TabsContent>
+          </>
+        )}
+      </Tabs>
       <ProviderDialog open={addingProvider} onOpenChange={setAddingProvider} />
       <AddModelDialog
         providers={list}
@@ -253,21 +270,21 @@ function ProviderFields({ provider }: { provider?: LlmProvider }) {
         Name
         <Input name="name" defaultValue={provider?.name ?? ""} required />
       </label>
-      <label className={labelClasses}>
-        Type
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor="llm-provider-type">Type</label>
+        <FieldSelect
+          id="llm-provider-type"
           name="adapter"
           defaultValue={provider?.adapter ?? "openai_compatible"}
-        >
-          <option value="openai_compatible">
-            OpenAI-compatible (vLLM, Ollama, OpenAI, ...)
-          </option>
-          <option value="anthropic">Anthropic (Claude)</option>
-          <option value="azure_openai">Azure OpenAI</option>
-          <option value="gemini">Google Gemini (API or Vertex AI)</option>
-          <option value="bedrock">AWS Bedrock</option>
-        </NativeSelect>
-      </label>
+          options={[
+            { value: "openai_compatible", label: "OpenAI-compatible (vLLM, Ollama, OpenAI, ...)" },
+            { value: "anthropic", label: "Anthropic (Claude)" },
+            { value: "azure_openai", label: "Azure OpenAI" },
+            { value: "gemini", label: "Google Gemini (API or Vertex AI)" },
+            { value: "bedrock", label: "AWS Bedrock" },
+          ]}
+        />
+      </div>
       <label className={labelClasses}>
         Base URL (with its version prefix, e.g. http://vllm:8000/v1 or
         https://api.anthropic.com/v1)
@@ -289,16 +306,18 @@ function ProviderFields({ provider }: { provider?: LlmProvider }) {
           }
         />
       </label>
-      <label className={labelClasses}>
-        Where it runs
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor="llm-provider-location">Where it runs</label>
+        <FieldSelect
+          id="llm-provider-location"
           name="internal"
           defaultValue={provider?.internal === false ? "false" : "true"}
-        >
-          <option value="true">Internal: inside your own infrastructure</option>
-          <option value="false">External: a third-party service</option>
-        </NativeSelect>
-      </label>
+          options={[
+            { value: "true", label: "Internal: inside your own infrastructure" },
+            { value: "false", label: "External: a third-party service" },
+          ]}
+        />
+      </div>
       <label className={labelClasses}>
         Timeout (seconds)
         <Input
@@ -375,20 +394,82 @@ function ProviderDialog({
   );
 }
 
+function RowActionsMenu({
+  name,
+  onEdit,
+  onRemove,
+  removeLabel,
+  children,
+}: {
+  name: string;
+  onEdit: () => void;
+  onRemove: () => void;
+  removeLabel: string;
+  children?: ReactNode;
+}) {
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const openingDialog = useRef(false);
+
+  function openDialog(action: () => void) {
+    // Let the dialog remember the menu trigger as its opener without the menu
+    // taking focus back from the dialog as it closes.
+    openingDialog.current = true;
+    menuTrigger.current?.focus();
+    action();
+  }
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          ref={menuTrigger}
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 aria-expanded:bg-muted"
+          aria-label={`Actions for ${name}`}
+        >
+          <MoreHorizontal aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-48 rounded-pill"
+        sideOffset={0}
+        onCloseAutoFocus={(event) => {
+          if (openingDialog.current) {
+            event.preventDefault();
+            openingDialog.current = false;
+          }
+        }}
+      >
+        <DropdownMenuItem onSelect={() => openDialog(onEdit)}>
+          <Pencil aria-hidden className="text-foreground!" />
+          Edit
+        </DropdownMenuItem>
+        {children}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="danger" onSelect={() => openDialog(onRemove)}>
+          <Trash2 aria-hidden />
+          {removeLabel}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function ProviderActions({ provider }: { provider: LlmProvider }) {
   const remove = useDeleteLlmProvider();
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   return (
     <>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => setEditing(true)}>
-          Edit provider
-        </Button>
-        <Button size="sm" onClick={() => setRemoving(true)}>
-          Remove provider
-        </Button>
-      </div>
+      <RowActionsMenu
+        name={provider.name}
+        onEdit={() => setEditing(true)}
+        onRemove={() => setRemoving(true)}
+        removeLabel="Remove provider"
+      />
       <ProviderDialog
         provider={provider}
         open={editing}
@@ -413,7 +494,7 @@ function ProviderActions({ provider }: { provider: LlmProvider }) {
   );
 }
 
-function ModelActions({
+function ModelTableRow({
   row: { model, provider },
   models,
 }: {
@@ -424,39 +505,69 @@ function ModelActions({
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   return (
-    <>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => setEditing(true)}>
-          Edit
-        </Button>
-        <Button
-          size="sm"
-          onClick={() => test.mutate(model.id)}
-          disabled={test.isPending}
-        >
-          Test connection
-        </Button>
-        <Button size="sm" onClick={() => setRemoving(true)}>
-          Remove model
-        </Button>
-      </div>
-      {test.isError && <ErrorText>{test.error.message}</ErrorText>}
-      {test.data && (
-        <ModelWarnings
-          warnings={test.data.warnings.filter(
-            (warning) => !model.warnings.includes(warning),
+    <TableRow aria-label={`Model ${model.name}`}>
+      <TableCell className="h-12 py-3 align-top whitespace-normal">
+        <span className="font-mono font-medium">{model.name}</span>
+        {model.limited && (
+          <div className="text-sm text-muted-foreground">
+            Limited: no native tool calling
+          </div>
+        )}
+      </TableCell>
+      <TableCell className="h-12 py-3 align-top">
+        <div className="mb-1">{provider.name}</div>
+        <ProviderKind provider={provider} />
+      </TableCell>
+      <TableCell className="h-12 py-3 align-top">
+        {model.roles.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {model.roles.map((role) => (
+              <Badge key={role} variant="outline">{ROLE_LABELS[role]}</Badge>
+            ))}
+          </div>
+        ) : (
+          <span className="text-subtle-foreground">None yet</span>
+        )}
+      </TableCell>
+      <TableCell className="h-12 py-3 align-top whitespace-normal">
+        <TestResult model={model} />
+        <div className="mt-1 space-y-1 empty:hidden">
+          <ModelWarnings warnings={model.warnings} />
+          {test.isError && <ErrorText>{test.error.message}</ErrorText>}
+          {test.data && (
+            <ModelWarnings
+              warnings={test.data.warnings.filter(
+                (warning) => !model.warnings.includes(warning),
+              )}
+            />
           )}
+        </div>
+      </TableCell>
+      <TableCell className="h-12 py-3 text-end align-top">
+        <RowActionsMenu
+          name={model.name}
+          onEdit={() => setEditing(true)}
+          onRemove={() => setRemoving(true)}
+          removeLabel="Remove model"
+        >
+          <DropdownMenuItem
+            disabled={test.isPending}
+            onSelect={() => test.mutate(model.id)}
+          >
+            <Activity aria-hidden className="text-foreground!" />
+            Test connection
+          </DropdownMenuItem>
+        </RowActionsMenu>
+        <EditModelDialog model={model} open={editing} onOpenChange={setEditing} />
+        <RemoveModelDialog
+          model={model}
+          providerName={provider.name}
+          candidates={models}
+          open={removing}
+          onOpenChange={setRemoving}
         />
-      )}
-      <EditModelDialog model={model} open={editing} onOpenChange={setEditing} />
-      <RemoveModelDialog
-        model={model}
-        providerName={provider.name}
-        candidates={models}
-        open={removing}
-        onOpenChange={setRemoving}
-      />
-    </>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -650,22 +761,18 @@ function AddModelDialog({
       pending={add.isPending}
       error={add.error}
     >
-      <label className={labelClasses}>
-        Provider
-        <NativeSelect
+      <div className={labelClasses}>
+        <label htmlFor="llm-model-provider">Provider</label>
+        <FieldSelect
+          id="llm-model-provider"
           value={chosen}
-          onChange={(event) => {
-            setProviderId(event.target.value);
+          onValueChange={(value) => {
+            setProviderId(value);
             setName("");
           }}
-        >
-          {providers.map((provider) => (
-            <option key={provider.id} value={provider.id}>
-              {provider.name}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+          options={providers.map((provider) => ({ value: provider.id, label: provider.name }))}
+        />
+      </div>
       <ModelNamePicker
         key={chosen}
         providerId={chosen}

@@ -113,7 +113,7 @@ describe("the Workspace AI privacy tab", () => {
     ownerBackend();
 
     await openSettings("AI privacy");
-    const card = await screen.findByRole("form", { name: "AI privacy" });
+    const card = await screen.findByRole("form", { name: "What the models may see" });
 
     expect(card).toHaveTextContent("Metadata");
     expect(card).toHaveTextContent("Always shared");
@@ -126,7 +126,7 @@ describe("the Workspace AI privacy tab", () => {
     const requests = ownerBackend();
 
     await openSettings("AI privacy");
-    const card = await screen.findByRole("form", { name: "AI privacy" });
+    const card = await screen.findByRole("form", { name: "What the models may see" });
     fireEvent.click(within(card).getByRole("switch", { name: "Documents" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Share documents with the AI?",
@@ -156,7 +156,7 @@ describe("the Workspace AI privacy tab", () => {
     ownerBackend();
 
     await openSettings("AI privacy");
-    const card = await screen.findByRole("form", { name: "AI privacy" });
+    const card = await screen.findByRole("form", { name: "What the models may see" });
     fireEvent.click(within(card).getByRole("switch", { name: "Sample rows" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Share sample rows with the AI?",
@@ -175,7 +175,7 @@ describe("the Workspace AI privacy tab", () => {
     });
 
     await openSettings("AI privacy");
-    const card = await screen.findByRole("form", { name: "AI privacy" });
+    const card = await screen.findByRole("form", { name: "What the models may see" });
     fireEvent.click(within(card).getByRole("switch", { name: "Sample rows" }));
 
     expect(
@@ -201,7 +201,7 @@ describe("the Workspace AI privacy tab", () => {
     );
 
     await openSettings("AI privacy");
-    const card = await screen.findByRole("region", { name: "AI privacy" });
+    const card = await screen.findByRole("region", { name: "What the models may see" });
 
     expect(card).toHaveTextContent("Documents");
     expect(card).toHaveTextContent(
@@ -224,7 +224,7 @@ describe("the Workspace AI privacy tab", () => {
     );
 
     await openSettings("AI privacy");
-    const card = await screen.findByRole("region", { name: "AI privacy" });
+    const card = await screen.findByRole("region", { name: "What the models may see" });
 
     expect(card).toHaveTextContent("archived");
     expect(within(card).queryByRole("switch")).not.toBeInTheDocument();

@@ -226,7 +226,7 @@ describe("the sign-in pages", () => {
       expect(screen.getByText("DAWAM")).toBeInTheDocument();
       expect(screen.queryByRole("banner")).not.toBeInTheDocument();
       expect(await screen.findByText("DAWAM 1.2.3")).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "Source code (AGPLv3)" })).toHaveAttribute(
         "href",
         "https://github.com/EslamAlaaZaki/dawam",
       );
@@ -249,7 +249,7 @@ describe("the signed-in shell", () => {
     expect(within(sidebar).getByText("DAWAM")).toBeInTheDocument();
     expect(within(sidebar).getByRole("link", { name: "Workspaces" })).toHaveAttribute("href", "/");
     expect(within(sidebar).getByText("DAWAM 1.2.3")).toBeInTheDocument();
-    expect(within(sidebar).getByRole("link", { name: "Source on GitHub" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("link", { name: "Source code (AGPLv3)" })).toHaveAttribute(
       "href",
       "https://github.com/EslamAlaaZaki/dawam",
     );

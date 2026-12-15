@@ -5,11 +5,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useDataWarehouse } from "../api/dataWarehouse";
 import { useSourceSystems } from "../api/systems";
 import { allows, useWorkspace } from "../api/workspaces";
-import { findFolder, workspaceFolders, type Folder } from "./folders";
+import { findFolder, MANAGEMENT_FOLDERS, workspaceFolders, type Folder } from "./folders";
 
 /**
- * A Workspace's folder tree and the selected folder, which lives in the `folder` URL
- * parameter (so it can be linked and reloaded). Shared by the sidebar's tree and the page.
+ * A Workspace's folder tree and management pages share the `folder` URL parameter
+ * so either can be linked and reloaded. Audit still requires the API's permission.
  */
 export function useWorkspaceFolders(
   workspaceId: string,
@@ -27,9 +27,12 @@ export function useWorkspaceFolders(
     workspaceName,
     warehouse.data?.set_up ?? false,
     systemList,
-    workspace.data ? allows(workspace.data, "audit.view") : false,
   );
+  const canAudit = workspace.data ? allows(workspace.data, "audit.view") : false;
+  const management = MANAGEMENT_FOLDERS.filter(({ id }) => id !== "audit" || canAudit);
   const requested = searchParams.get("folder") ?? "";
+  // Bookmarks and owner notifications open the sheet on the System page.
+  const connectionFolder = /^(systems\/[^/]+)\/connection$/.exec(requested)?.[1];
   // The setup step becomes the Data Warehouse folder itself once it is done, so a
   // link (or the page right after saving) to it still lands in the Data Warehouse.
   // Staging's Model page was merged into its Mappings page: old links open that.
@@ -38,8 +41,11 @@ export function useWorkspaceFolders(
       ? "dw"
       : requested === "dw/staging/model"
         ? "dw/staging/mappings"
-        : requested;
-  const folder = findFolder(root, wanted) ?? root;
+        : connectionFolder ?? requested;
+  const managementPage = management.find(({ id }) => id === wanted);
+  const folder: Folder = managementPage
+    ? { ...managementPage, children: [] }
+    : (findFolder(root, wanted) ?? root);
 
   // A table the folder opens with (the Model page links to a Mappings page with one).
   const table = searchParams.get("table");
@@ -80,10 +86,20 @@ export function useWorkspaceFolders(
     );
   }
 
+  function closeConnection() {
+    if (connectionFolder) {
+      router.replace(`${pathname}?${new URLSearchParams({ folder: connectionFolder })}`);
+    }
+  }
+
   return {
     root,
     folder,
+    management,
+    managementPage,
     wanted,
+    connectionFolder,
+    closeConnection,
     table,
     column,
     rename,

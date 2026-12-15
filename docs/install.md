@@ -154,7 +154,7 @@ DAWAM includes an optional Docker Compose profile for [Ollama](https://ollama.co
 1. **Start Ollama:**
 
    ```bash
-   docker compose --profile ollama up
+   docker compose --profile ollama up -d
    ```
 
    Ollama will run in a separate container with persistent model storage.
@@ -170,17 +170,19 @@ DAWAM includes an optional Docker Compose profile for [Ollama](https://ollama.co
    - `qwen2.5:7b` (instruct; better quality, needs more memory)
    - `llama3.1:8b` (tool-capable Llama)
 
-   The model must support tool calling; older models such as Llama 2 do not.
+   Use a model with native tool calling for this setup. The Assistant also supports prompted
+   tool calling for models without native tools.
 
 3. **Configure DAWAM to use Ollama:**
 
-   In **Admin > Language models**, add a provider:
+   In **Admin > AI > Language models**, add a provider:
    - **Type**: `openai_compatible`
    - **Base URL**: `http://ollama:11434/v1`
    - **API Key**: Leave empty (Ollama doesn't require one)
 
    Then add a model on it (`qwen2.5:1.5b` or your chosen model), click **Test connection**,
-   and give it a role in **Admin > Roles, budgets & usage**.
+   and give it a role in **Admin > AI > Roles, budgets & usage**. Then select it in the
+   Workspace's **Settings > AI models**.
 
    The `agent` role needs a context window of at least 32,768 tokens. Ollama's own default
    context is much smaller and it truncates longer prompts silently; **Test connection**
@@ -260,14 +262,13 @@ To run DAWAM fully offline with no internet access:
    ```bash
    docker compose build
    docker pull pgvector/pgvector:pg16
+   docker pull redis:7-alpine
    docker pull searxng/searxng:2026.10.17-1c10abe2d   # the tag in compose.yaml
-   docker pull ollama/ollama   # optional, for local models
-   docker save dawam-app dawam-worker dawam-web dawam-edge pgvector/pgvector:pg16 searxng/searxng:2026.10.17-1c10abe2d ollama/ollama | gzip > dawam-images.tar.gz
+   docker save dawam-app dawam-worker dawam-web dawam-edge pgvector/pgvector:pg16 redis:7-alpine searxng/searxng:2026.10.17-1c10abe2d | gzip > dawam-images.tar.gz
    ```
 
    The `app` and `worker` images already contain the document AI models (Docling, RapidOCR), so indexing needs no
-   internet ([`deploy/README.md`](../deploy/README.md), "Document AI: CPU vs GPU"). The images are per service: `dawam-app`, `dawam-worker`, `dawam-web`, `dawam-edge`, plus `pgvector/pgvector:pg16`,
-   `searxng/searxng` (it starts with the default stack, but only an admin who turns on web access uses it) and (optional) `ollama/ollama`. Check `docker images` if your Compose project name differs.
+   internet. Check `docker images` if your Compose project name differs. See [Document AI: CPU vs GPU](../deploy/README.md#document-ai-cpu-vs-gpu).
 
 2. **Transfer the archive** to the air-gapped network (USB drive, secure transfer, etc.).
 
@@ -281,19 +282,23 @@ To run DAWAM fully offline with no internet access:
    model volume:
 
    ```bash
+   docker pull alpine
+   docker compose --profile ollama pull ollama
    docker compose --profile ollama up -d ollama
    docker compose exec ollama ollama pull qwen2.5:1.5b
    docker run --rm -v dawam_ollama-data:/data -v "$PWD":/out alpine tar czf /out/ollama-data.tgz -C /data .
+   docker save ollama/ollama alpine | gzip > dawam-ollama-images.tar.gz
    ```
 
-   On the air-gapped machine, restore it into the `ollama-data` volume before starting:
+   Transfer both archives. On the air-gapped machine, load the images and restore the `ollama-data` volume before starting:
 
    ```bash
+   docker load < dawam-ollama-images.tar.gz
    docker volume create dawam_ollama-data
    docker run --rm -v dawam_ollama-data:/data -v "$PWD":/in alpine tar xzf /in/ollama-data.tgz -C /data
    ```
 
-5. **Start DAWAM** with `docker compose up --no-build` (add `--profile ollama` for local models).
+5. **Start DAWAM** with `docker compose up --no-build --pull never` (add `--profile ollama` for local models).
 
 ## Networking
 

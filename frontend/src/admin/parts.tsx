@@ -1,8 +1,17 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { FormEventHandler, ReactNode } from "react";
 
 export { EmptyState } from "../components/EmptyState";
-import { fieldClasses } from "../components/ui/input";
-import { cn } from "../lib/utils";
+import { useReturnFocus } from "../components/entity/useReturnFocus";
+import { Button } from "../components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
 
 /** The page title with its one-line description and the page's main actions. */
 export function PageHead({
@@ -27,18 +36,54 @@ export function PageHead({
   );
 }
 
-/** A native select in the text-field look (the pages' forms and tests drive it as a plain select). */
-export function NativeSelect({
-  className,
-  ...props
-}: ComponentProps<"select">) {
-  return (
-    <select className={cn(fieldClasses, "h-[34px]", className)} {...props} />
-  );
-}
-
 /** The label above a form control. */
 export const labelClasses = "flex flex-col gap-1.5 text-sm font-medium";
+
+/** Compact edit dialog with the admin settings card's footer treatment. */
+export function AdminFormDialog({
+  title,
+  description,
+  saveLabel = "Save",
+  pending,
+  error,
+  onClose,
+  onSubmit,
+  children,
+}: {
+  title: string;
+  description: ReactNode;
+  saveLabel?: string;
+  pending: boolean;
+  error: Error | null;
+  onClose: () => void;
+  onSubmit: FormEventHandler<HTMLFormElement>;
+  children: ReactNode;
+}) {
+  const returnFocus = useReturnFocus(true);
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
+      <DialogContent className="w-full max-w-sm gap-0 p-0" onCloseAutoFocus={returnFocus}>
+        <DialogHeader className="px-5 pt-5">
+          <DialogTitle className="text-base">{title}</DialogTitle>
+          <DialogDescription className="text-sm">{description}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={onSubmit}>
+          <fieldset disabled={pending} className="flex min-w-0 flex-col gap-3.5 px-5 py-4">
+            {children}
+            {error && <ErrorText>{error.message}</ErrorText>}
+          </fieldset>
+          <DialogFooter className="border-t border-border bg-surface px-5 py-3">
+            <DialogClose asChild>
+              <Button type="button" disabled={pending}>Cancel</Button>
+            </DialogClose>
+            <Button type="submit" variant="primary" disabled={pending}>{saveLabel}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** The card around a table (prototype "card-table"). */
 export function TableCard({

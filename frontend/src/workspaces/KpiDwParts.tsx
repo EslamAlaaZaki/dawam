@@ -7,7 +7,7 @@ import type {
 } from "../api/kpis";
 import type { SourceSystem } from "../api/systems";
 import { Badge } from "../components/ui/badge";
-import { NativeSelect } from "./parts";
+import { FieldSelect } from "../components/ui/field-select";
 
 /** A KPI row; a rule suggestion is not a stored KPI, so it carries its key and its links. */
 export type KpiRow = Kpi & {
@@ -70,7 +70,7 @@ export function documentedUnder(
   return systems.find((s) => s.id === kpi.source_system_id)?.name ?? "Source System";
 }
 
-/** Neutral for a Source System, indigo for the Data Warehouse. */
+/** Neutral for a Source System, the accent for the Data Warehouse. */
 export function UnderBadge({
   kpi,
   systems,
@@ -103,19 +103,16 @@ export function SystemFilterSelect({
   onChange: (value: SystemFilter) => void;
 }) {
   return (
-    <NativeSelect
+    <FieldSelect
       aria-label="Documented under"
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className="h-7 w-auto py-0 text-sm"
-    >
-      <option value="all">All systems</option>
-      <option value="dw">Data Warehouse</option>
-      {systems.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.name}
-        </option>
-      ))}
-    </NativeSelect>
+      onValueChange={onChange}
+      className="h-7 w-auto"
+      options={[
+        { value: "all", label: "All systems" },
+        { value: "dw", label: "Data Warehouse" },
+        ...systems.map((s) => ({ value: s.id, label: s.name })),
+      ]}
+    />
   );
 }

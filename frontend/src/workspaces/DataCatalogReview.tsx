@@ -39,10 +39,10 @@ import {
   monoClasses,
 } from "./parts";
 
-const STATUSES: readonly CatalogStatus[] = ["pending", "accepted", "rejected"];
+const STATUSES: readonly CatalogStatus[] = ["accepted", "pending", "rejected"];
 const TITLES: Record<CatalogStatus, string> = {
-  pending: "Pending",
-  accepted: "Accepted",
+  accepted: "Current",
+  pending: "Suggested",
   rejected: "Rejected",
 };
 // A table's own fields come before its columns.
@@ -61,12 +61,14 @@ export function DataCatalogReview({
   workspace,
   systemId,
   tables,
+  initialStatus,
 }: {
   workspace: Workspace;
   systemId: string;
   tables: { id: string; db_schema: string; name: string }[];
+  initialStatus: CatalogStatus;
 }) {
-  const [status, setStatus] = useState<CatalogStatus>("pending");
+  const [status, setStatus] = useState(initialStatus);
   // The tables the filter keeps; empty keeps every table. Filtered here, not by the server.
   const [shownTables, setShownTables] = useState<ReadonlySet<string>>(new Set());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -131,7 +133,7 @@ export function DataCatalogReview({
   const decided = (verb: string, count: number, skipped: number) => {
     setSelected(new Set());
     toast.success(
-      `${verb} ${plural(count, "suggestion", "suggestions")}${skipped > 0 ? `; ${skipped} no longer pending` : ""}.`,
+      `${verb} ${plural(count, "suggestion", "suggestions")}${skipped > 0 ? `; ${skipped} no longer awaiting review` : ""}.`,
     );
   };
   const toggle = (ids: string[], on: boolean) =>
@@ -244,7 +246,7 @@ export function DataCatalogReview({
                     })
               }
             >
-              Accept all pending
+              Accept all suggestions
             </Button>
           </div>
         )}
@@ -256,8 +258,10 @@ export function DataCatalogReview({
       {page.isSuccess && tree.length === 0 && (
         <EmptyState>
           {pendingView
-            ? "Nothing to review. Press Suggest catalog entries to fill the empty descriptions, classifications and SCD hints."
-            : `No ${status} suggestions.`}
+            ? "No suggestions to review. Press Suggest catalog entries to fill the empty descriptions, classifications and SCD hints."
+            : status === "accepted"
+              ? "No current entries."
+              : "No rejected suggestions."}
         </EmptyState>
       )}
       {tree.length > 0 && (
@@ -383,7 +387,7 @@ export function DataCatalogReview({
                                     accept.mutate([item.id], {
                                       onSuccess: (r) =>
                                         r.skipped.length > 0
-                                          ? toast.error("That suggestion is no longer pending.")
+                                          ? toast.error("That suggestion is no longer awaiting review.")
                                           : undefined,
                                       onError,
                                     })

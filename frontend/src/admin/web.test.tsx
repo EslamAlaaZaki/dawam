@@ -10,6 +10,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 
 const ROOT: Me = {
   id: "0b6c1f0e-1f43-4c1b-9b8f-5a1f2b3c4d5e",
@@ -89,11 +90,13 @@ describe("web access admin page", () => {
       "/admin/web",
     );
 
-    const searx = await screen.findByRole("form", { name: "SearXNG" });
-    fireEvent.change(within(searx).getByLabelText("SearXNG URL"), {
+    const searx = within(await screen.findByRole("region", { name: "SearXNG" }));
+    fireEvent.click(searx.getByRole("button", { name: "Set up" }));
+    const searxDialog = within(await screen.findByRole("dialog", { name: "Set up SearXNG" }));
+    fireEvent.change(searxDialog.getByLabelText("SearXNG URL"), {
       target: { value: "http://searxng:8080" },
     });
-    fireEvent.click(within(searx).getByRole("button", { name: "Register" }));
+    fireEvent.click(searxDialog.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(requests).toContainEqual({
         method: "PUT",
@@ -104,11 +107,14 @@ describe("web access admin page", () => {
       }),
     );
 
-    const lang = screen.getByRole("form", { name: "LangSearch" });
-    fireEvent.change(within(lang).getByLabelText("API key"), {
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const lang = within(screen.getByRole("region", { name: "LangSearch" }));
+    fireEvent.click(lang.getByRole("button", { name: "Set up" }));
+    const langDialog = within(await screen.findByRole("dialog", { name: "Set up LangSearch" }));
+    fireEvent.change(langDialog.getByLabelText("API key"), {
       target: { value: "sk-lang" },
     });
-    fireEvent.click(within(lang).getByRole("button", { name: "Register" }));
+    fireEvent.click(langDialog.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(requests).toContainEqual({
         method: "PUT",
@@ -146,7 +152,7 @@ describe("web access admin page", () => {
       "/admin/web",
     );
 
-    const lang = await screen.findByRole("form", { name: "LangSearch" });
+    const lang = await screen.findByRole("region", { name: "LangSearch" });
     fireEvent.click(within(lang).getByRole("button", { name: "Test" }));
 
     expect(
@@ -169,18 +175,18 @@ describe("web access admin page", () => {
 
     const form = await screen.findByRole("form", { name: "Web access" });
     const internalOnly = within(form).getByLabelText(
-      /provider for internal-only Workspaces/,
+      "Search for internal-only Workspaces",
     );
-    // Internal-only Workspaces are offered internal providers only.
-    expect(
-      within(internalOnly).queryByRole("option", { name: /LangSearch/ }),
-    ).toBeNull();
     fireEvent.click(within(form).getByRole("switch"));
-    fireEvent.change(
-      within(form).getByLabelText(/^Search provider for Workspaces/),
-      { target: { value: "langsearch" } },
-    );
-    fireEvent.change(internalOnly, { target: { value: "searxng" } });
+    // Internal-only Workspaces are offered internal providers only.
+    fireEvent.click(internalOnly);
+    expect(screen.queryByRole("option", { name: /LangSearch/ })).toBeNull();
+    selectOption(internalOnly, "SearXNG (internal)");
+    const normal = within(form).getByLabelText("Search for Workspaces");
+    selectOption(normal, "LangSearch (external)");
+    selectOption(normal, "None: no web search");
+    expect(new FormData(form as HTMLFormElement).get("normal_provider")).toBe("");
+    selectOption(normal, "LangSearch (external)");
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

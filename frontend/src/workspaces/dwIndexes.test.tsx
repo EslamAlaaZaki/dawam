@@ -13,6 +13,7 @@ import {
   setCsrfCookie,
   type ApiRequest,
 } from "../test/renderApp";
+import { selectOption } from "../test/selectOption";
 import { ModelTableDetails } from "./ModelTableDetails";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -208,6 +209,10 @@ function backend(
 }
 
 async function indexes() {
+  const tab = await screen.findByRole("tab", { name: /^Keys and relationships/ });
+  if (tab.getAttribute("aria-selected") === "false") {
+    fireEvent.mouseDown(tab, { button: 0 });
+  }
   return screen.findByRole("region", { name: "Indexes of fact_sales" });
 }
 
@@ -221,8 +226,11 @@ describe("a table's Indexes", () => {
   it("lists each index by DAWAM's name with its columns in order", async () => {
     renderApp(backend({ suggestions: [COLUMN_ROW, INDEX_ROW] }), PATH);
 
+    expect(await screen.findByRole("tab", { name: "Keys and relationships 1 suggested" }))
+      .toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByRole("region", { name: "Indexes of fact_sales" })).not.toBeInTheDocument();
     const section = await indexes();
-    expect(within(section).getByRole("heading", { name: "Indexes" })).toBeInTheDocument();
+    expect(within(section).getByRole("heading", { name: "Indexes 1" })).toBeInTheDocument();
     expect(section).toHaveTextContent("Created with the table in the DDL.");
     const row = within(section).getByRole("row", { name: /ix_fact_sales_customer_key_date_key/ });
     expect(row).toHaveTextContent("1customer_key2date_key");
@@ -274,9 +282,9 @@ describe("the index form", () => {
     fireEvent.click(within(await indexes()).getByRole("button", { name: "Add index" }));
     const form = await screen.findByRole("form", { name: "Add an index" });
     const pick = within(form).getByRole("combobox", { name: "Column to add" });
-    fireEvent.change(pick, { target: { value: DAY.id } });
+    selectOption(pick, DAY.name);
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
-    fireEvent.change(pick, { target: { value: BRANCH.id } });
+    selectOption(pick, BRANCH.name);
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
     expect(form).toHaveTextContent("ix_fact_sales_date_key_branch_key");
     fireEvent.click(within(form).getByRole("button", { name: "Move branch_key up" }));
@@ -306,9 +314,7 @@ describe("the index form", () => {
 
     fireEvent.click(within(await indexes()).getByRole("button", { name: "Add index" }));
     const form = await screen.findByRole("form", { name: "Add an index" });
-    fireEvent.change(within(form).getByRole("combobox", { name: "Column to add" }), {
-      target: { value: CUSTOMER.id },
-    });
+    selectOption(within(form).getByRole("combobox", { name: "Column to add" }), CUSTOMER.name);
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
     fireEvent.click(within(form).getByRole("button", { name: "Add index" }));
 

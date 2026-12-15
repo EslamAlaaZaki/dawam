@@ -48,14 +48,15 @@ Dark values (light values are in the tables below):
 | `--foreground` | `#EDEDF0` |
 | `--muted-foreground` | `#A1A1AA` |
 | `--subtle-foreground` | `#8B8B95` |
-| `--primary` | `#8B8BF5` |
+| `--primary` | `#2DD4BF` |
+| `--primary-hover` | `#5EEAD4` |
 | `--primary-foreground` | `#0B0B0F` |
-| `--primary-subtle` | `#1E1E3A` |
+| `--primary-subtle` | `#0E2826` |
 | `--success` | `#4ADE80` |
 | `--warning` | `#FBBF24` |
 | `--danger` | `#F87171` |
 | `--info` | `#38BDF8` |
-| `--ai-subtle` | `#1A1630` |
+| `--ai-subtle` | `#0E2826` (same as `--primary-subtle`) |
 
 `--ai-from` and `--ai-to` are the same in both themes.
 
@@ -77,9 +78,10 @@ Dark values (light values are in the tables below):
 
 | Token | Value | Use |
 |---|---|---|
-| `--primary` | `#5B5BD6` | Primary buttons, links, active nav, focus ring |
+| `--primary` | `#0F766E` | Primary buttons, links, active nav, focus ring |
+| `--primary-hover` | `#115E59` | Primary button hover |
 | `--primary-foreground` | `#FFFFFF` | Text on primary |
-| `--primary-subtle` | `#EEEEFC` | Selected rows, active nav background |
+| `--primary-subtle` | `#E6F3F1` | Selected rows, active nav background |
 
 At most **one** primary button per view. Everything else is secondary (bordered) or ghost.
 
@@ -87,7 +89,7 @@ At most **one** primary button per view. Everything else is secondary (bordered)
 
 | Token | Value | Use |
 |---|---|---|
-| `--success` | `#16A34A` | Healthy, approved, passed |
+| `--success` | `#16A34A` | Healthy, passed |
 | `--warning` | `#D97706` | Needs review, stale |
 | `--danger` | `#DC2626` | Failed checks, destructive actions |
 | `--info` | `#0284C7` | Running jobs, neutral notices |
@@ -98,20 +100,20 @@ Each semantic color also has a `-subtle` background (about 10% tint) for badges.
 
 | Tag | Color family |
 |---|---|
-| PK | Accent (indigo) |
+| PK | Accent (teal) |
 | FK | Info (sky) |
 | PII | Danger (red) |
 | Failed data quality check | Warning (amber) |
-| Mapped / approved | Success (green) |
+| Mapped | Success (green) |
 
 ### AI tokens (only for the AI assistant)
 
 | Token | Value |
 |---|---|
-| `--ai-from` | `#6E56CF` (violet) |
-| `--ai-to` | `#0EA5E9` (sky) |
+| `--ai-from` | `#0F766E` (teal) |
+| `--ai-to` | `#14B8A6` (light teal) |
 | `--ai-gradient` | `linear-gradient(135deg, var(--ai-from), var(--ai-to))` |
-| `--ai-subtle` | `#F5F3FF` |
+| `--ai-subtle` | `#E6F3F1` (same as `--primary-subtle`) |
 
 ## 3. Typography
 
@@ -148,7 +150,7 @@ Only weights 400, 500, 600. Sentence case everywhere ("Add source", not "Add Sou
 ## 6. Layout
 
 ### App shell (restyle the existing one)
-- **Left sidebar (240px; below 1024px it is the existing drawer, unchanged):** DAWAM logo on top, then the Workspace switcher, then the Workspace's **folder tree** (`src/workspaces/folders.ts`): Systems → one folder per Source System (Connection, Source schema, ER diagram, Profiling, PII, Documents, KPIs) and Data Warehouse → KPIs (Checks), Staging (Mappings, Checks), Core / Mart (Model, Mappings, Checks), Lineage, Documents.
+- **Left sidebar (240px; below 1024px it is the existing drawer, unchanged):** DAWAM logo on top, then the Workspace switcher, then the Workspace's **folder tree** (`frontend/src/workspaces/folders.ts`): Systems → one folder per Source System (Source schema, ER diagram, Profiling, PII, Documents, KPIs) and Data Warehouse → KPIs (Checks), Staging (Mappings, Checks), Core / Mart (Model, Mappings, Checks), AI review, Lineage, Documents, DDL. Connection settings open in a sheet on the Source System page.
   - The tree is the navigation. Its nodes, their order, which nodes appear when, and the `?folder=` URLs stay exactly as they are. **Don't regroup it** into fixed sections or replace it with links: only restyle it (lucide icons, indentation, active node with `--primary-subtle`).
   - The assistant's entry point gets the ✦ mark.
 - **Top bar (48px):** a plain-text location trail on the left, built only from labels that already exist (e.g. Workspace › Data Warehouse › Core › Model, or Admin › Users). It isn't clickable and doesn't look clickable: no underline, no hover state, no pointer. Parent levels in `--subtle-foreground`, the current level in `--foreground`. The existing controls (Jobs, notifications, user menu) sit on the right.
@@ -214,7 +216,7 @@ Restyle the existing assistant where it lives today. Same features, new look.
 
 ## 11. Copy
 
-- Sentence case, verbs first on buttons ("Add Source System", "Approve changes"). Glossary terms from `CONTEXT.md` (Workspace, Source System, Source Schema, Layer, Snapshot, …) keep their capitals; sentence case applies to the other words.
+- Sentence case, verbs first on buttons ("Add Source System", "Run checks"). Glossary terms from `CONTEXT.md` (Workspace, Source System, Source Schema, Layer, Snapshot, …) keep their capitals; sentence case applies to the other words.
 - No "please", no "successfully", no exclamation marks.
 - Only rewrite labels for case and clarity; don't change what they mean.
 

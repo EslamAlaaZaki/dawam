@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openSettings } from "../test/settingsDialog";
+import { openMenu } from "../test/menus";
 import { createApiClient } from "../api/client";
 import { Toaster } from "../components/ui/sonner";
 import { ApiClientContext } from "../api/context";
@@ -17,6 +18,7 @@ import type { NewWorkspaceModels } from "../api/workspaceAi";
 import type { Workspace, WorkspaceRole } from "../api/workspaces";
 import { currentLocation, setLocation } from "../test/navigation";
 import { TestApp } from "../test/TestApp";
+import { selectOption } from "../test/selectOption";
 
 const CSRF_TOKEN = "csrf-token-from-the-cookie";
 
@@ -282,24 +284,31 @@ describe("the Workspace list", () => {
   it("lists the user's Workspaces with their role in each", async () => {
     renderApp(fakeBackend({ workspaces: [RETAIL, CLAIMS] }));
 
-    const table = await screen.findByRole("table");
-    const rows = within(table)
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole("cell")
-          .map((cell) => cell.textContent)
-          .slice(0, 3),
-      );
-    expect(rows).toEqual([
-      ["Claims", "Insurance", "Viewer"],
-      ["Retail DW", "Retail banking", "Owner"],
-    ]);
+    const [claims, retail] = await screen.findAllByRole("article");
+    expect(claims).toHaveAccessibleName("Claims");
+    expect(claims).toHaveTextContent("Insurance");
+    expect(claims).toHaveTextContent("Viewer");
+    expect(retail).toHaveAccessibleName("Retail DW");
+    expect(retail).toHaveTextContent("Retail banking");
+    expect(retail).toHaveTextContent("Owner");
     expect(screen.getByRole("link", { name: "Retail DW" })).toHaveAttribute(
       "href",
       `/workspaces/${RETAIL.id}`,
     );
+  });
+
+  it("shows active Workspaces before archived ones", async () => {
+    const archived = workspace(
+      "33333333-3333-4333-8333-333333333333",
+      "Archived",
+      "owner",
+      { status: "archived", archived_at: "2026-02-01T09:00:00Z" },
+    );
+    renderApp(fakeBackend({ workspaces: [archived, RETAIL] }));
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards[0]).toHaveAccessibleName("Retail DW");
+    expect(cards[1]).toHaveAccessibleName("Archived");
   });
 
   it("says so when the user belongs to no Workspace", async () => {
@@ -379,20 +388,14 @@ describe("creating a Workspace", () => {
     );
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
     const agent = await within(dialog).findByLabelText("Default agent model");
-    expect(agent).toHaveValue(BIG);
-    expect(within(dialog).getByLabelText("Light model")).toHaveValue("");
-    expect(within(dialog).getByLabelText("Embedding model")).toHaveValue(
-      BGE_SMALL,
-    );
+    expect(agent).toHaveTextContent("big (Local)");
+    expect(within(dialog).getByLabelText("Light model")).toHaveTextContent("None: light tasks use the agent model");
+    expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
     expect(dialog).toHaveTextContent("only internal models are offered");
     fillIn(dialog, "Name", "Retail DW");
-    fireEvent.change(agent, { target: { value: SMALL } });
-    fireEvent.change(within(dialog).getByLabelText("Light model"), {
-      target: { value: SMALL },
-    });
-    fireEvent.change(within(dialog).getByLabelText("Embedding model"), {
-      target: { value: BGE_LARGE },
-    });
+    selectOption(agent, "small (Local)");
+    selectOption(within(dialog).getByLabelText("Light model"), "small (Local)");
+    selectOption(within(dialog).getByLabelText("Embedding model"), "bge-large (Local)");
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Create Workspace" }),
     );
@@ -506,7 +509,7 @@ describe("creating a Workspace", () => {
   });
 });
 
-describe("a Workspace's row in the list", () => {
+describe("a Workspace's card in the list", () => {
   const OWNED = workspace(RETAIL.id, "Retail DW", "owner", {
     domain: "Retail banking",
     permissions: [
@@ -516,12 +519,29 @@ describe("a Workspace's row in the list", () => {
     ],
   });
 
+  async function selectAction(name: string) {
+    openMenu(await screen.findByRole("button", { name: "Actions for Retail DW" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
+  }
+
+  it("stretches the Workspace link across the card and keeps its menu usable", async () => {
+    renderApp(fakeBackend({ workspaces: [OWNED] }));
+
+    const card = await screen.findByRole("article", { name: "Retail DW" });
+    const link = within(card).getByRole("link", { name: "Retail DW" });
+    expect(within(card).getByText("Retail banking")).toBeInTheDocument();
+    expect(link).toHaveClass("after:absolute", "after:inset-0");
+
+    openMenu(within(card).getByRole("button", { name: "Actions for Retail DW" }));
+    expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(currentLocation()).toBe("/");
+  });
+
   it("lets an owner edit the details in a popup", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
 
-    const row = await screen.findByRole("row", { name: "Retail DW" });
-    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    await selectAction("Edit");
     const dialog = await screen.findByRole("dialog", {
       name: "Edit workspace",
     });
@@ -553,7 +573,7 @@ describe("a Workspace's row in the list", () => {
     });
     renderApp(backend);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Unarchive" }));
+    await selectAction("Unarchive");
 
     await waitFor(() =>
       expect(backend.requests.some((r) => r.path.endsWith("/unarchive"))).toBe(
@@ -565,15 +585,17 @@ describe("a Workspace's row in the list", () => {
   it("offers an editor or viewer no row actions", async () => {
     renderApp(fakeBackend({ workspaces: [CLAIMS] }));
 
-    const row = await screen.findByRole("row", { name: "Claims" });
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    await screen.findByRole("article", { name: "Claims" });
+    expect(
+      screen.queryByRole("button", { name: "Actions for Claims" }),
+    ).not.toBeInTheDocument();
   });
 
   it("archives an owned Workspace", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+    await selectAction("Archive");
 
     await waitFor(() =>
       expect(backend.requests.some((r) => r.path.endsWith("/archive"))).toBe(
@@ -582,12 +604,34 @@ describe("a Workspace's row in the list", () => {
     );
   });
 
+  it("keeps an archived Workspace in its original card order", async () => {
+    const second = workspace(
+      "44444444-4444-4444-8444-444444444444",
+      "Claims",
+      "owner",
+    );
+    const backend = fakeBackend({ workspaces: [OWNED, second] });
+    renderApp(backend);
+
+    const cards = await screen.findAllByRole("article");
+    const expectedOrder = cards.map((card) => card.getAttribute("aria-labelledby"));
+    expect(expectedOrder).toHaveLength(2);
+    expect(expectedOrder).toContain(`workspace-name-${OWNED.id}`);
+
+    await selectAction("Archive");
+    await waitFor(() =>
+      expect(backend.requests.some((r) => r.path.endsWith("/archive"))).toBe(true),
+    );
+
+    expect(await screen.findByText("Archived")).toBeInTheDocument();
+    expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-labelledby"))).toEqual(expectedOrder);
+  });
+
   it("deletes only once the name is typed in the confirmation", async () => {
     const backend = fakeBackend({ workspaces: [OWNED] });
     renderApp(backend);
 
-    const row = await screen.findByRole("row", { name: "Retail DW" });
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    await selectAction("Delete");
     const dialog = await screen.findByRole("dialog", {
       name: "Delete Retail DW?",
     });
@@ -685,12 +729,12 @@ describe("a Workspace's page", () => {
       await screen.findByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(`Your role: ${label}`)).toBeInTheDocument();
-    const dialog = await openSettings();
+    const page = await openSettings();
     expect(
-      within(dialog).queryByRole("tab", { name: "Archive & delete" }),
+      screen.queryByRole("button", { name: "Archive Workspace" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("The retail bank's warehouse")).toBeInTheDocument();
-    expect(screen.getByText("Retail banking")).toBeInTheDocument();
+    expect(within(page).getByText("The retail bank's warehouse")).toBeInTheDocument();
+    expect(within(page).getByText("Retail banking")).toBeInTheDocument();
     expect(
       screen.getByText("Only owners can edit these details."),
     ).toBeInTheDocument();
@@ -700,7 +744,7 @@ describe("a Workspace's page", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the settings panels off the page, behind a button beside Assistant", async () => {
+  it("opens Settings from Workspace management and keeps the root page clear", async () => {
     const archivable = {
       ...RETAIL,
       permissions: [...PERMISSIONS.owner, "workspace.archive"],
@@ -710,21 +754,29 @@ describe("a Workspace's page", () => {
       `/workspaces/${RETAIL.id}`,
     );
 
-    await screen.findByRole("button", { name: "Workspace settings" });
-    expect(screen.getByRole("button", { name: "Assistant" })).toBeInTheDocument();
+    const assistant = await screen.findByRole("button", { name: "Assistant" });
+    expect(screen.queryByRole("button", { name: "Archive Workspace" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Workspace settings" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
-    expect(screen.queryByText("AI settings")).not.toBeInTheDocument();
-    expect(screen.queryByText("Archive and delete")).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Members" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Members" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Deleted" })).not.toBeInTheDocument();
 
-    const dialog = await openSettings();
-    expect(within(dialog).getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      "Details",
-      "AI",
+    const page = await openSettings();
+    expect(assistant.parentElement).toContainElement(
+      screen.getByRole("button", { name: "Archive Workspace" }),
+    );
+    expect(currentLocation()).toBe(`/workspaces/${RETAIL.id}?folder=settings`);
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("treeitem", { selected: true })).not.toBeInTheDocument();
+    expect(screen.getByRole("banner")).toHaveTextContent(/Retail DW\s*\/\s*Settings/);
+    expect(within(page).getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "General",
+      "Members",
+      "AI models",
       "AI privacy",
       "RAG settings",
-      "Archive & delete",
     ]);
+    expect(within(page).getByRole("tab", { name: "General", selected: true })).toBeInTheDocument();
   });
 
   it("shows a not-found page for a Workspace the API does not show the user", async () => {

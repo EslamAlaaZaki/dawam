@@ -42,9 +42,7 @@ import { DataWarehouseSetup } from "./DataWarehouseSetup";
 import { AiReviewPanel } from "./AiReviewPanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { type AssistantRequest } from "./assistantRequests";
-import { ConnectionPanel } from "./ConnectionPanel";
 import { DdlPanel } from "./DdlPanel";
-import { DeletedObjectsPanel } from "./DeletedObjectsPanel";
 import { LineagePanel } from "./LineagePanel";
 import { KpiChecksPanel } from "./KpiChecksPanel";
 import { KpiCatalog } from "./KpiPanels";
@@ -60,13 +58,14 @@ import { StagingMappingsPanel } from "./StagingMappingsPanel";
 import { LayerOverviewPanel } from "./LayerOverviewPanel";
 import { StagingOverviewPanel } from "./StagingOverviewPanel";
 import { SourceSummaryPanel } from "./SourceSummaryPanel";
-import { MembersPanel } from "./MembersPanel";
+import { WorkspaceOverviewPanel } from "./WorkspaceOverviewPanel";
 import { ModelPanel } from "./ModelPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
 import { AuditPanel } from "./AuditPanel";
 import { IndexStatusPanel } from "./IndexStatusPanel";
 import { SystemsPanel } from "./SourceSystemPanels";
-import { WorkspaceSettingsDialog } from "./WorkspaceSettingsDialog";
+import { WorkspaceSettingsActions } from "./WorkspaceSettingsActions";
+import { WorkspaceSettingsPage } from "./WorkspaceSettingsPage";
 import { WorkspaceNotFound } from "./WorkspaceNotFound";
 
 const CHAT_MIN_WIDTH = 360;
@@ -151,7 +150,7 @@ function ChatResizer({
  */
 export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const workspace = useWorkspace(workspaceId);
-  const { folder, wanted, table, column, rename, select, openKpi, openLinkSuggestions, warehouse, systems, systemList } =
+  const { folder, wanted, table, column, rename, select, openKpi, openLinkSuggestions, warehouse, systems, systemList, connectionFolder, closeConnection } =
     useWorkspaceFolders(workspaceId, workspace.data?.name ?? "");
   const router = useRouter();
   const pathname = usePathname();
@@ -245,10 +244,6 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const kpiSystem = systemList.find(
     (system) => folder.id === `systems/${system.id}/kpis`,
   );
-  const connectionSystem = systemList.find(
-    (system) => folder.id === `systems/${system.id}/connection`,
-  );
-
   // `systems/<id>/source-schema`: a Source System's extracted Snapshots.
   const schemaSystem = systemList.find(
     (system) => folder.id === `systems/${system.id}/source-schema`,
@@ -308,8 +303,12 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
           description={<RoleBadge role={workspace.data.role} />}
           actions={
             <>
+              {folder.id === "settings" && (
+                <WorkspaceSettingsActions key={workspace.data.id} workspace={workspace.data} />
+              )}
               <Button
                 ref={toggleRef}
+                className="self-start"
                 aria-label="Assistant"
                 aria-expanded={assistantOpen}
                 aria-controls="assistant-panel"
@@ -322,18 +321,9 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
                   }
                 }}
               >
-                <span
-                  aria-hidden
-                  className="bg-ai-gradient bg-clip-text text-transparent"
-                >
-                  ✦
-                </span>
+                <span aria-hidden className="text-primary">✦</span>
                 Assistant
               </Button>
-              <WorkspaceSettingsDialog
-                workspace={workspace.data}
-                reload={() => workspace.refetch()}
-              />
             </>
           }
         />
@@ -377,11 +367,20 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             <ErrorText>
               Could not load the Data Warehouse: {warehouse.error.message}
             </ErrorText>
+          ) : wanted.startsWith("systems/") && systems.isPending ? (
+            <Loading />
           ) : folder.id === "" ? (
-            <>
-              <MembersPanel workspace={workspace.data} />
-              <DeletedObjectsPanel workspace={workspace.data} />
-            </>
+            <WorkspaceOverviewPanel
+              key={workspace.data.id}
+              workspace={workspace.data}
+              onOpen={(id, tab) => select(id, undefined, { tab })}
+            />
+          ) : folder.id === "settings" ? (
+            <WorkspaceSettingsPage
+              key={workspace.data.id}
+              workspace={workspace.data}
+              reload={() => workspace.refetch()}
+            />
           ) : folder.id === "dw" && warehouse.data?.set_up ? (
             <DataWarehouseOverviewPanel
               workspace={workspace.data}
@@ -406,6 +405,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               workspace={workspace.data}
               systems={systemList}
               onOpen={(system) => select(`systems/${system.id}`)}
+              onOpenFolder={(id, tab) => select(id, undefined, { tab })}
               reload={() => systems.refetch()}
             />
           ) : kpiSystem || folder.id === "dw/kpis" ? (
@@ -445,13 +445,14 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             />
           ) : modelLayer ? (
             <ModelPanel
-              // Another Layer starts with no table open.
+              // Another Layer starts from its own table link.
               key={folder.id}
               workspace={workspace.data}
               layer={modelLayer}
               onOpenMappings={(tableId) =>
                 select(`dw/${modelLayer}/mappings`, tableId)
               }
+              onOpenModel={(target) => select(`dw/${target.layer}/model`, target.id)}
             />
           ) : overviewLayer ? (
             <LayerOverviewPanel
@@ -459,11 +460,13 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               workspace={workspace.data}
               layer={overviewLayer}
               onOpen={(child) => select(`dw/${overviewLayer}/${child}`)}
+              onOpenAiReview={() => select("dw/ai-review")}
             />
           ) : folder.id === "dw/staging" ? (
             <StagingOverviewPanel
               workspace={workspace.data}
               onOpen={(child) => select(`dw/staging/${child}`)}
+              onOpenAiReview={() => select("dw/ai-review")}
             />
           ) : folder.id === "dw/staging/mappings" ? (
             <StagingMappingsPanel
@@ -522,15 +525,13 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
             <DdlPanel workspace={workspace.data} />
           ) : openSystem ? (
             <SourceSummaryPanel
+              key={openSystem.id}
               workspace={workspace.data}
               system={openSystem}
+              connectionLinked={connectionFolder === folder.id}
+              onCloseConnection={closeConnection}
               reload={() => systems.refetch()}
-              onOpen={(child) => select(`systems/${openSystem.id}/${child}`)}
-            />
-          ) : connectionSystem ? (
-            <ConnectionPanel
-              workspace={workspace.data}
-              system={connectionSystem}
+              onOpen={(id, tab) => select(id, undefined, { tab })}
             />
           ) : schemaSystem ? (
             <SourceSchemaPanel
