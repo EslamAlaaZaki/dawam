@@ -14,8 +14,11 @@ const ASSISTANT = new Set([
   "workspaces/WorkspacePage.tsx",
 ]);
 
-// The AI review page's title carries the ✦ mark, but never the AI gradient.
-const STAR_ONLY = new Set(["workspaces/AiReviewPanel.tsx"]);
+// AI review headings and findings may carry the ✦ mark.
+const STAR_ONLY = new Set([
+  "workspaces/AiReviewPanel.tsx",
+  "workspaces/summaryParts.tsx",
+]);
 
 const sources = (readdirSync(SRC, { recursive: true }) as string[])
   .map((file) => file.replaceAll("\\", "/"))
