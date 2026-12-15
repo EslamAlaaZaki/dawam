@@ -66,6 +66,7 @@ DAWAM follows the stages of a warehouse project (see the interactive
 | **1. Source System Analysis** | Live Connections or Schema Import, Snapshots, profiling, relationship discovery, PII detection, documents | Enhanced Source Schema, profiles, PII findings, documentation |
 | **2. KPIs** | User-entered and AI-suggested KPIs | KPI catalog |
 | **3. DW Modeling** | Generated Staging, AI-assisted Core and Mart, mappings per layer, Checks and AI review | DW Schema, mappings, scores, lineage, DDL |
+| **4. DW Implementation** *(planned)* | Turn mappings into implementation artifacts. | dbt project skeleton, SQL transforms, load-order plan |
 
 Across all stages:
 
