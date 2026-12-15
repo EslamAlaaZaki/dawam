@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "dawam"
 version = "1.7.1"
 description = "DAWAM: Data Analysis & Warehouse Architecture Modeler"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115,<1",

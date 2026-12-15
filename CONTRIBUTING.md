@@ -364,5 +364,8 @@ The full backend suite can take close to an hour. If a job fails with Docker Hub
 
 ## License
 
-DAWAM is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution
-you agree that it is licensed under the same terms (section 5 of the license).
+DAWAM is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
+Contributions are accepted under the [Contributor License Agreement](CLA.md). You keep your copyright
+and grant the maintainer a copyright and patent license that allows the maintainer to use, modify,
+sublicense, and relicense your contribution under any terms, including proprietary and commercial
+licenses. To accept the agreement, tick the checkbox in your pull request.

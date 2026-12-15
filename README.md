@@ -10,7 +10,7 @@ Analyse your source systems and design your data warehouse in one place, with ev
 design decision traceable to the real source schema and an AI assistant at each step.
 
 [![CI](https://github.com/EslamAlaaZaki/dawam/actions/workflows/ci.yml/badge.svg)](https://github.com/EslamAlaaZaki/dawam/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Self-hosted](https://img.shields.io/badge/deploy-self--hosted-informational)
 
 [Quick start](#quick-start) · [Use cases](#use-cases) · [Features](#features) ·
@@ -222,4 +222,7 @@ requests go in [GitHub Issues](https://github.com/EslamAlaaZaki/dawam/issues).
 
 ## License
 
-DAWAM is licensed under the [Apache License 2.0](LICENSE).
+DAWAM is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
+Releases up to v1.7.1 remain under the Apache License 2.0.
+
+Contributions are accepted under the [Contributor License Agreement](CLA.md).
