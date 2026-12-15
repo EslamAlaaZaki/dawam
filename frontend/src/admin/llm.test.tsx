@@ -168,16 +168,22 @@ describe("language models page", () => {
     };
     renderApp(providersApi([PROVIDER, external]), "/admin/llm");
 
+    expect((await screen.findAllByRole("tab"))[0]).toHaveAccessibleName(/^Providers/);
+    const local = await screen.findByRole("row", { name: "Provider Local vLLM" });
+    expect(local).toHaveTextContent("API key saved");
+
+    await openModelsTab();
     const qwen = await screen.findByRole("row", { name: "Model qwen3" });
     expect(qwen).toHaveTextContent("Local vLLM");
     expect(qwen).toHaveTextContent("Internal");
     expect(screen.getByRole("row", { name: "Model gpt" })).toHaveTextContent(
       "External",
     );
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Providers/ }), { button: 0 });
-    const local = await screen.findByRole("row", { name: "Provider Local vLLM" });
-    expect(local).toHaveTextContent("API key saved");
   });
+
+  async function openModelsTab() {
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Models/ }), { button: 0 });
+  }
 
   async function chooseRowAction(name: string, action: string) {
     const trigger = await screen.findByRole("button", { name: `Actions for ${name}` });
@@ -285,7 +291,6 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Providers/ }), { button: 0 });
     await chooseRowAction("Local vLLM", "Edit");
     const dialog = await screen.findByRole("dialog", { name: "Edit provider" });
     fireEvent.change(within(dialog).getByLabelText("Name"), {
@@ -316,7 +321,7 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
-    await screen.findByRole("row", { name: "Model qwen3" });
+    await screen.findByRole("row", { name: "Provider Local vLLM" });
     fireEvent.click(screen.getByRole("button", { name: "Add model" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a model" });
     fireEvent.change(await within(dialog).findByLabelText("Model name"), {
@@ -340,7 +345,7 @@ describe("language models page", () => {
   it("will not add a model with no role ticked", async () => {
     const requests = renderApp(providersApi([PROVIDER]), "/admin/llm");
 
-    await screen.findByRole("row", { name: "Model qwen3" });
+    await screen.findByRole("row", { name: "Provider Local vLLM" });
     fireEvent.click(screen.getByRole("button", { name: "Add model" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a model" });
     fireEvent.change(await within(dialog).findByLabelText("Model name"), {
@@ -376,7 +381,7 @@ describe("language models page", () => {
     }
 
     async function open() {
-      await screen.findByRole("row", { name: "Model qwen3" });
+      await screen.findByRole("row", { name: "Provider Local vLLM" });
       fireEvent.click(screen.getByRole("button", { name: "Add model" }));
       return screen.findByRole("dialog", { name: "Add a model" });
     }
@@ -529,6 +534,7 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
+    await openModelsTab();
     await chooseRowAction("qwen3", "Edit");
     const dialog = await screen.findByRole("dialog", { name: "Edit model" });
     expect(within(dialog).getByLabelText("Model name")).toHaveAttribute(
@@ -567,6 +573,7 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
+    await openModelsTab();
     await chooseRowAction("qwen3", "Edit");
     const dialog = await screen.findByRole("dialog", { name: "Edit model" });
     fireEvent.click(within(dialog).getByLabelText("This is a reasoning model"));
@@ -618,6 +625,7 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
+    await openModelsTab();
     await chooseRowAction("qwen3", "Test connection");
 
     expect(await screen.findByText(/Tool calling: yes/)).toHaveTextContent(
@@ -645,6 +653,7 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
+    await openModelsTab();
     await chooseRowAction("qwen3", "Test connection");
 
     expect(await screen.findByText(/num_ctx 4,096/)).toBeInTheDocument();
@@ -656,6 +665,7 @@ describe("language models page", () => {
       warnings: ["The context window is unknown."],
     };
     renderApp(providersApi([{ ...PROVIDER, models: [unknown] }]), "/admin/llm");
+    await openModelsTab();
 
     expect(
       await screen.findByText("The context window is unknown."),
@@ -673,6 +683,7 @@ describe("language models page", () => {
       dimension_warning: warning,
     };
     renderApp(providersApi([{ ...PROVIDER, models: [wide] }]), "/admin/llm");
+    await openModelsTab();
 
     expect(await screen.findByText(/dimension: 4096/)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: warning })).toBeInTheDocument();
@@ -687,6 +698,7 @@ describe("language models page", () => {
     };
     renderApp(providersApi([{ ...PROVIDER, models: [failed] }]), "/admin/llm");
 
+    await openModelsTab();
     const row = await screen.findByRole("row", { name: "Model qwen3" });
     expect(row).toHaveTextContent("Failed (auth)");
     expect(row).toHaveTextContent("The provider rejected the API key.");
@@ -704,6 +716,7 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
+    await openModelsTab();
     await chooseRowAction("qwen3", "Remove model");
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
     const dialog = await screen.findByRole("dialog", { name: "Remove qwen3?" });
@@ -762,6 +775,7 @@ describe("language models page", () => {
         ),
         "/admin/llm",
       );
+      await openModelsTab();
       await chooseRowAction("qwen3", "Remove model");
       return {
         requests,
@@ -862,7 +876,6 @@ describe("language models page", () => {
       "/admin/llm",
     );
 
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Providers/ }), { button: 0 });
     await chooseRowAction("Local vLLM", "Remove provider");
     expect(requests.some((r) => r.method === "DELETE")).toBe(false);
     const dialog = await screen.findByRole("dialog", {
