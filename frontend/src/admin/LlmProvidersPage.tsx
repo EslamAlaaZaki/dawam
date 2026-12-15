@@ -192,7 +192,7 @@ function ModelWarnings({ warnings }: { warnings: string[] }) {
 
 export function LlmProvidersPage() {
   const providers = useLlmProviders();
-  const [tab, setTab] = useState("models");
+  const [tab, setTab] = useState("providers");
   const [addingProvider, setAddingProvider] = useState(false);
   const [addingModel, setAddingModel] = useState(false);
   const list = providers.data ?? [];
@@ -224,11 +224,11 @@ export function LlmProvidersPage() {
       />
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList aria-label="Language models" className="gap-5 px-0">
-          <TabsTrigger value="models" className="h-9 py-0">
-            Models <span className="ms-1 font-normal text-subtle-foreground">{models.length}</span>
-          </TabsTrigger>
           <TabsTrigger value="providers" className="h-9 py-0">
             Providers <span className="ms-1 font-normal text-subtle-foreground">{list.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="models" className="h-9 py-0">
+            Models <span className="ms-1 font-normal text-subtle-foreground">{models.length}</span>
           </TabsTrigger>
           <TabsTrigger value="fallbacks" className="h-9 py-0">Fallback models</TabsTrigger>
         </TabsList>
