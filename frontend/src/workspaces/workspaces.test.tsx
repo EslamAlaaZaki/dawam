@@ -379,6 +379,28 @@ const MODELS: NewWorkspaceModels = {
 };
 
 describe("creating a Workspace", () => {
+  it("allows no agent model and clears the light model while keeping embedding", async () => {
+    const backend = fakeBackend();
+    renderApp(backend);
+    fireEvent.click(await screen.findByRole("button", { name: "New workspace" }));
+    const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    const agent = await within(dialog).findByLabelText("Default agent model");
+    const light = within(dialog).getByLabelText("Light model");
+    selectOption(light, "small (Local)");
+    selectOption(agent, "None: AI features are off");
+    expect(light).toBeDisabled();
+    expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
+    fillIn(dialog, "Name", "Retail DW");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Workspace" }));
+
+    await screen.findByRole("heading", { name: "Retail DW" });
+    expect(backend.requests.find((r) => r.method === "POST")?.body).toMatchObject({
+      agent_model_id: null,
+      light_model_id: null,
+      embedding_model_id: BGE_SMALL,
+    });
+  });
+
   it("asks for the default agent, light and embedding models and sends the choice", async () => {
     const backend = fakeBackend();
     renderApp(backend);

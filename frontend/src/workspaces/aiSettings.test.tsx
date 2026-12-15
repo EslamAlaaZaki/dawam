@@ -71,6 +71,7 @@ function settings(
     share_samples: false,
     auto_retrieve: false,
     agent_models: [chosen(BIG, "Big", true), chosen(SMALL, "Small", false)],
+    active_ai_jobs: 0,
     light_models: [chosen(SMALL, "Small", true)],
     light_features: [
       {
@@ -218,15 +219,22 @@ describe("the Workspace AI settings card", () => {
     await openSettings("AI models");
     const card = await screen.findByRole("form", { name: "AI models" });
     const agents = within(card).getByRole("group", { name: "Agent models" });
-    expect(
-      within(agents).getByRole("radio", { name: "Default agent model: Big" }),
-    ).toBeChecked();
-    fireEvent.click(
-      within(agents).getByRole("radio", { name: "Default agent model: Small" }),
-    );
-    fireEvent.click(within(agents).getByRole("checkbox", { name: /^Big/ }));
+    const picker = within(agents).getByRole("button", { name: "Models" });
+    expect(picker).toHaveTextContent("Big · Default");
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    const big = await screen.findByRole("checkbox", { name: /^Big/ });
+    expect(big).toHaveFocus();
+    fireEvent.keyDown(big, { key: "ArrowDown" });
+    expect(screen.getByRole("checkbox", { name: /^Local/ })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Set Small as default" }));
+    fireEvent.click(big);
+    fireEvent.keyDown(big, { key: "Escape" });
     const lights = within(card).getByRole("group", { name: "Light models" });
-    fireEvent.click(within(lights).getByRole("checkbox", { name: /^Small/ }));
+    const lightPicker = within(lights).getByRole("button", { name: "Models" });
+    fireEvent.click(lightPicker);
+    const light = await screen.findByRole("checkbox", { name: /^Small/ });
+    fireEvent.keyDown(light, { key: " " });
+    fireEvent.keyDown(light, { key: "Escape" });
     expect(lights).toHaveTextContent("the light-role features are off");
     selectOption(within(card).getByLabelText("Embedding model"), "None: document search matches text only");
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
@@ -241,6 +249,70 @@ describe("the Workspace AI settings card", () => {
       embedding_model_id: null,
       vision_model_id: null,
       rerank_model_id: null,
+    });
+  });
+
+  it("keeps the Workspace readable and disables the Assistant when AI is off", async () => {
+    renderApp(backend("viewer", (r) =>
+      r.path === AI ? json(settings({ agent_models: [], light_models: [] })) : undefined,
+    ), PATH);
+
+    expect(await screen.findByText("No registered model")).toBeInTheDocument();
+    const assistant = screen.getByRole("button", { name: "Assistant" });
+    expect(assistant).toBeDisabled();
+    const trigger = assistant.closest("[tabindex='0']") as HTMLElement;
+    trigger.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "AI is off: this Workspace has no agent model.",
+    );
+  });
+
+  it("opens the Assistant from a job link with message sending disabled", async () => {
+    renderApp(backend("viewer", (r) =>
+      r.path === AI ? json(settings({ agent_models: [], light_models: [] })) : undefined,
+    ), `${PATH}?job=99999999-9999-4999-8999-999999999999`);
+
+    expect(await screen.findByPlaceholderText("AI is off: this Workspace has no agent model.")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close Assistant" })).toBeInTheDocument();
+  });
+
+  it("warns about active AI jobs before saving the last agent model's removal", async () => {
+    let current = settings({ active_ai_jobs: 2 });
+    const requests = renderApp(backend("owner", (r) => {
+      if (r.path !== AI) return undefined;
+      if (r.method === "PUT") {
+        current = settings({ agent_models: [], light_models: [] });
+      }
+      return json(current);
+    }), PATH);
+
+    await openSettings("AI models");
+    const card = await screen.findByRole("form", { name: "AI models" });
+    const agents = within(card).getByRole("group", { name: "Agent models" });
+    fireEvent.click(within(agents).getByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /^Big/ }));
+    const small = screen.getByRole("checkbox", { name: /^Small/ });
+    fireEvent.click(small);
+    fireEvent.keyDown(small, { key: "Escape" });
+
+    const lights = within(card).getByRole("group", { name: "Light models" });
+    expect(within(lights).getByRole("button", { name: "Models" })).toBeDisabled();
+    expect(within(card).getByLabelText("Vision model")).toBeDisabled();
+    expect(within(card).getByLabelText("Rerank model")).toBeDisabled();
+    expect(within(card).getByLabelText("Embedding model")).toBeEnabled();
+    fireEvent.click(within(card).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: "Turn AI off in this Workspace?" });
+    expect(confirm).toHaveTextContent("This cancels 2 AI jobs");
+    expect(requests.some((r) => r.method === "PUT")).toBe(false);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Turn AI off and cancel jobs" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(requests.find((r) => r.method === "PUT")?.body).toMatchObject({
+      agent_model_ids: [],
+      light_model_ids: [],
+      vision_model_id: null,
+      rerank_model_id: null,
+      embedding_model_id: EMBED,
     });
   });
 
@@ -321,7 +393,8 @@ describe("the Workspace AI settings card", () => {
     await openSettings("AI models");
     const card = await screen.findByRole("form", { name: "AI models" });
     const agents = within(card).getByRole("group", { name: "Agent models" });
-    expect(within(agents).getByRole("checkbox")).toHaveAccessibleName("Local Local");
+    fireEvent.click(within(agents).getByRole("button", { name: "Models" }));
+    expect(await screen.findByRole("checkbox")).toHaveAccessibleName("Local Local");
     expect(card).toHaveTextContent("only internal models are offered");
   });
 
@@ -398,8 +471,10 @@ describe("the Workspace AI settings card", () => {
 
       expect(within(card).getByRole("switch")).toBeChecked();
       const agents = within(card).getByRole("group", { name: "Agent models" });
-      expect(within(agents).getByRole("checkbox")).toHaveAccessibleName("Local Local");
-      fireEvent.click(within(agents).getByRole("checkbox", { name: /^Local/ }));
+      fireEvent.click(within(agents).getByRole("button", { name: "Models" }));
+      const local = await screen.findByRole("checkbox", { name: /^Local/ });
+      fireEvent.click(local);
+      fireEvent.keyDown(local, { key: "Escape" });
       selectOption(within(card).getByLabelText("Embedding model"), "None: document search matches text only");
       fireEvent.click(within(card).getByRole("button", { name: "Save" }));
 
@@ -500,9 +575,7 @@ describe("the Workspace AI settings card", () => {
         fireEvent.click(within(dialog).getByRole("button", { name: label }));
       }
       const agents = within(card).getByRole("group", { name: "Agent models" });
-      expect(
-        within(agents).getByRole("checkbox", { name: /^Big/ }),
-      ).toBeChecked();
+      expect(within(agents).getByRole("button", { name: "Models" })).toHaveTextContent("Big · Default");
       expect(within(card).getByLabelText("Embedding model")).toHaveTextContent("Embed-1");
     });
 

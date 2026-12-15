@@ -1,5 +1,6 @@
 "use client";
 
+import { AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import {
   ArrowRight,
   ChevronDown,
@@ -194,6 +195,7 @@ export function StagingChecksPanel({
   const active = workspace.status !== "archived";
   const canRun = allows(workspace, "dw_schema.edit") && active;
   const canAsk = allows(workspace, "assistant.ask") && active;
+  const aiOff = useWorkspaceAiOff(workspace.id);
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
@@ -373,6 +375,7 @@ export function StagingChecksPanel({
               tableCount={layer.table_count}
               tables={tablesById}
               canAsk={canAsk}
+              aiOff={aiOff}
               onOpenMappings={onOpenMappings}
               onAsk={onAsk}
             />
@@ -399,6 +402,7 @@ function CheckRow({
   tableCount,
   tables,
   canAsk,
+  aiOff,
   onOpenMappings,
   onAsk,
 }: {
@@ -407,6 +411,7 @@ function CheckRow({
   tableCount: number;
   tables: Map<string, StagingMappingTable>;
   canAsk: boolean;
+  aiOff: boolean;
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
   onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
 }) {
@@ -476,7 +481,8 @@ function CheckRow({
                 </span>
                 <span className="flex flex-wrap items-center gap-1 sm:row-span-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
                   {canAsk && (
-                    <Button
+                    <AiButton
+                      off={aiOff}
                       type="button"
                       size="sm"
                       title="Asks the Assistant why this check failed"
@@ -489,7 +495,7 @@ function CheckRow({
                     >
                       <MessageCircle aria-hidden />
                       Explain
-                    </Button>
+                    </AiButton>
                   )}
                   {check.fix ? (
                     <Button

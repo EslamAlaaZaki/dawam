@@ -1,5 +1,6 @@
 "use client";
 
+import { AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import {
   ChevronDown,
   CircleX,
@@ -172,6 +173,7 @@ export function KpiChecksPanel({
   const canRun = allows(workspace, "dw_schema.edit") && active;
   const canEdit = allows(workspace, "kpi.edit") && active;
   const canAsk = allows(workspace, "assistant.ask") && active;
+  const aiOff = useWorkspaceAiOff(workspace.id);
   const auto = useAutoLink(
     workspace.id,
     canEdit,
@@ -480,7 +482,8 @@ export function KpiChecksPanel({
                           </a>
                           <span className="flex flex-wrap items-center gap-1 sm:row-span-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
                             {canAsk && (
-                              <Button
+                              <AiButton
+                      off={aiOff}
                                 type="button"
                                 size="sm"
                                 title="Asks the Assistant why this check failed"
@@ -493,7 +496,7 @@ export function KpiChecksPanel({
                               >
                                 <MessageCircle aria-hidden />
                                 Explain
-                              </Button>
+                              </AiButton>
                             )}
                             {check.code === "kpi_links_measure" && canEdit && (
                               <Button

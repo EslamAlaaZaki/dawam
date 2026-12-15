@@ -1,5 +1,6 @@
 "use client";
 
+import { AI_OFF_REASON, AiButton, AiOffTooltip, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import {
   CalendarDays,
   ChevronDown,
@@ -171,6 +172,8 @@ export function LayerMappingsPanel({
   const draft = useMappingDraft(workspace.id, layer, editable);
   const suggestions = useMappingSuggestions(workspace.id, layer, editable);
   const start = useStartMappingDraft(workspace.id, layer);
+  const blocked = draft.data?.blocked ?? null;
+  const aiOff = useWorkspaceAiOff(workspace.id, blocked === "no_model");
   const [chosen, setChosen] = useState<string | null>(initialTableId ?? null);
   // A link from the Checks page also opens one column of that table.
   const linkedColumn =
@@ -232,13 +235,10 @@ export function LayerMappingsPanel({
     });
   };
 
-  const blocked = draft.data?.blocked ?? null;
-  const why = running
+  const why = aiOff ? AI_OFF_REASON : running
     ? `A ${copy.name} run is already going.`
     : blocked === "no_tables"
       ? `Not available yet. Generate and accept the ${copy.name} layer first.`
-      : blocked === "no_model"
-        ? "Not available yet. This Workspace has no AI model: an owner chooses one in the Workspace's AI settings."
         : blocked === "not_set_up"
           ? "Not available yet. Set up the Data Warehouse first."
           : !active
@@ -285,6 +285,7 @@ export function LayerMappingsPanel({
     <span className="inline-flex">
       <Tooltip>
         <TooltipTrigger asChild>
+        <span className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-primary" tabIndex={aiOff ? 0 : undefined}>
           <Button
             type="button"
             variant="primary"
@@ -293,7 +294,7 @@ export function LayerMappingsPanel({
               "rounded-r-none",
               why !== null && "cursor-not-allowed opacity-50",
             )}
-            disabled={start.isPending}
+            disabled={aiOff || start.isPending}
             onClick={() => requestRun()}
           >
             {running || start.isPending ? (
@@ -303,6 +304,7 @@ export function LayerMappingsPanel({
             )}
             Draft {copy.name} mappings
           </Button>
+        </span>
         </TooltipTrigger>
         {why && (
           <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
@@ -311,7 +313,8 @@ export function LayerMappingsPanel({
         )}
       </Tooltip>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        <AiOffTooltip off={aiOff}>
+          <DropdownMenuTrigger asChild>
           <Button
             type="button"
             variant="primary"
@@ -322,6 +325,7 @@ export function LayerMappingsPanel({
             <ChevronDown aria-hidden />
           </Button>
         </DropdownMenuTrigger>
+        </AiOffTooltip>
         <DropdownMenuContent align="end" className="w-80">
           {choices.map(({ label, help, count, ids }) => (
             <DropdownMenuItem
@@ -686,6 +690,7 @@ export function LayerMappingsPanel({
               }
               waiting={pending.filter((s) => s.table_id === selected.id).length}
               canDraft={editable && why === null}
+              aiOff={aiOff}
               onRedraft={() => requestRun([selected.id], selected.name)}
               onSeeSuggested={() => {
                 setTab("suggested");
@@ -733,7 +738,8 @@ export function LayerMappingsPanel({
               <DialogClose asChild>
                 <Button type="button">Cancel</Button>
               </DialogClose>
-              <Button
+              <AiButton
+                off={aiOff}
                 type="button"
                 variant="primary"
                 onClick={() => {
@@ -743,7 +749,7 @@ export function LayerMappingsPanel({
                 }}
               >
                 Draft
-              </Button>
+              </AiButton>
             </DialogFooter>
           </DialogContent>
         )}
@@ -908,6 +914,7 @@ function TableMappingView({
   initialColumnId,
   waiting,
   canDraft,
+  aiOff,
   onRedraft,
   onSeeSuggested,
   onOpenModel,
@@ -922,6 +929,7 @@ function TableMappingView({
   waiting: number;
   /** Whether a run may start now (an editor, nothing going). */
   canDraft: boolean;
+  aiOff: boolean;
   onRedraft: () => void;
   onSeeSuggested: () => void;
   onOpenModel?: () => void;
@@ -943,10 +951,24 @@ function TableMappingView({
       <DropdownMenuContent align="end" className="min-w-60">
         {editable && (
           <>
-            <DropdownMenuItem disabled={!canDraft} onSelect={onRedraft}>
+            {aiOff ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuItem
+                    aria-disabled
+                    className="cursor-not-allowed opacity-60"
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    <RefreshCw aria-hidden />
+                    Redraft mappings
+                  </DropdownMenuItem>
+                </TooltipTrigger>
+                <TooltipContent>{AI_OFF_REASON}</TooltipContent>
+              </Tooltip>
+            ) : <DropdownMenuItem disabled={!canDraft} onSelect={onRedraft}>
               <RefreshCw aria-hidden />
               Redraft mappings
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
             <p className="ps-8 pe-2 pb-1.5 text-xs leading-4 text-subtle-foreground">
               Drafts this table only. Its waiting suggestions are replaced;
               nothing changes until you accept.

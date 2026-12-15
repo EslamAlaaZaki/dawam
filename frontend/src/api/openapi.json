@@ -10676,7 +10676,7 @@
           "workspaces"
         ],
         "summary": "Create Workspace",
-        "description": "Create a Workspace with its Workspace Models; you become its owner. 422\n`invalid_model_role` for a model not enabled (and tested) for its role; 422\n`model_not_allowed` for an external model when the Workspace starts internal-only; 422\n`agent_model_required` / `embedding_model_required` when one could be chosen but is not.",
+        "description": "Create a Workspace with its Workspace Models; you become its owner. 422\n`invalid_model_role` for a model not enabled (and tested) for its role; 422\n`model_not_allowed` for an external model when the Workspace starts internal-only; 422\n`embedding_model_required` when one could be chosen but is not; 400\n`agent_model_required_for_role` for a light model without an agent model.",
         "operationId": "createWorkspace",
         "requestBody": {
           "required": true,
@@ -17822,7 +17822,7 @@
           "llm"
         ],
         "summary": "Set Ai Settings",
-        "description": "Replace the settings and the Workspace Models (owners of an active Workspace; audited);\nmodel fields left out keep their current value.\n422 `invalid_model_role` for a model not enabled (and tested) for its role;\n422 `model_not_allowed` for an external model in an internal-only Workspace;\n422 `no_internal_model` when internal-only has no internal agent model to use;\n422 `agent_model_required` without an agent model; 422 `invalid_default_model` when the\ndefault is not one of the chosen models. A different embedding model once documents are\nindexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`).",
+        "description": "Replace the settings and the Workspace Models (owners of an active Workspace; audited);\nmodel fields left out keep their current value.\n422 `invalid_model_role` for a model not enabled (and tested) for its role;\n422 `model_not_allowed` for an external model in an internal-only Workspace;\n422 `no_internal_model` when internal-only has no internal agent model to use;\n400 `agent_model_required_for_role` if light, vision or rerank is assigned without an\nagent model; 422 `invalid_default_model` when the\ndefault is not one of the chosen models. A different embedding model once documents are\nindexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`).",
         "operationId": "setWorkspaceAiSettings",
         "parameters": [
           {
@@ -24850,7 +24850,7 @@
               }
             ],
             "title": "Agent Model Id",
-            "description": "The Workspace's default agent model: a model enabled for the agent role that passes the internal-only check. Null only when there is none to choose."
+            "description": "The Workspace's default agent model: a model enabled for the agent role that passes the internal-only check. Null turns AI off."
           },
           "light_model_id": {
             "anyOf": [
@@ -24863,7 +24863,7 @@
               }
             ],
             "title": "Light Model Id",
-            "description": "The Workspace's default light model; optional."
+            "description": "The Workspace's default light model; requires an agent model."
           }
         },
         "type": "object",
@@ -30591,6 +30591,12 @@
             "title": "Internal Only",
             "description": "Only internal models are accepted.",
             "default": false
+          },
+          "active_ai_jobs": {
+            "type": "integer",
+            "title": "Active Ai Jobs",
+            "description": "Queued or running jobs that turning AI off would cancel.",
+            "default": 0
           }
         },
         "type": "object",
@@ -31140,7 +31146,8 @@
                 "type": "null"
               }
             ],
-            "title": "Agent Model Id"
+            "title": "Agent Model Id",
+            "description": "An explicit null turns AI off in the Workspace."
           },
           "light_model_id": {
             "anyOf": [
@@ -41992,6 +41999,12 @@
             "title": "Agent Models",
             "description": "The Workspace's agent models; the default answers unless a message names another."
           },
+          "active_ai_jobs": {
+            "type": "integer",
+            "title": "Active Ai Jobs",
+            "description": "Queued or running jobs that turning AI off would cancel.",
+            "default": 0
+          },
           "light_models": {
             "items": {
               "$ref": "#/components/schemas/WorkspaceModel"
@@ -42142,7 +42155,7 @@
             },
             "type": "array",
             "title": "Agent Model Ids",
-            "description": "Models enabled for the agent role; required when there is any to choose."
+            "description": "Models enabled for the agent role. An empty list turns AI off."
           },
           "default_agent_model_id": {
             "anyOf": [

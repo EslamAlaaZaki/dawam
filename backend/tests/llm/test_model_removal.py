@@ -5,6 +5,8 @@ models; no re-index ever runs."""
 
 from __future__ import annotations
 
+import pytest
+
 from tests.llm.test_roles_budgets import BASE, code
 from tests.llm.test_workspace_ai import body, create_workspace, default_of, read
 from tests.llm.test_workspace_ai import register as register_model
@@ -83,6 +85,28 @@ def test_a_replacement_is_required_per_workspace_and_role(admin_client, signed_i
     settings = read(signed_in_client, workspace)
     assert default_of(settings["agent_models"]) == "spare"
     assert default_of(settings["light_models"]) == "spare"
+
+
+@pytest.mark.parametrize("delete", (True, False))
+def test_explicit_none_as_agent_replacement_turns_ai_off(
+    admin_client, signed_in_client, fake_llm, delete
+):
+    both = register(admin_client, "both", roles=("agent", "light"))
+    spare = register(admin_client, "spare")
+    workspace = create_workspace(signed_in_client, "First", agent=both, light=both)
+    set_models(signed_in_client, workspace, [both, spare], both)
+    replacement = {"workspace_id": workspace, "agent_model_id": None}
+
+    if delete:
+        response = remove(admin_client, both, workspace_replacements=[replacement])
+        assert response.status_code == 204, response.text
+    else:
+        response = untick(admin_client, both, ["light"], replacement)
+        assert response.status_code == 200, response.text
+
+    settings = read(signed_in_client, workspace)
+    assert settings["agent_models"] == []
+    assert settings["light_models"] == []
 
 
 def test_only_workspaces_where_it_is_the_default_or_only_model_need_a_replacement(

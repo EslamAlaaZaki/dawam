@@ -1,5 +1,6 @@
 "use client";
 
+import { AI_RULES_ONLY, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import { useQueryClient } from "@tanstack/react-query";
 import { Network, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -136,6 +137,7 @@ export function FindRelationships({
   onStarted?: () => void;
 }) {
   const start = useStartInference(workspace.id, systemId);
+  const aiOff = useWorkspaceAiOff(workspace.id);
   const jobs = useJobs(workspace.id);
   const queryClient = useQueryClient();
 
@@ -157,7 +159,7 @@ export function FindRelationships({
     return null;
   }
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <Button
         type="button"
         disabled={running}
@@ -175,6 +177,7 @@ export function FindRelationships({
         <Network aria-hidden />
         {running ? "Finding relationships…" : "Find relationships"}
       </Button>
+      {aiOff && <span className="text-xs text-muted-foreground">{AI_RULES_ONLY}</span>}
       {start.isError && <ErrorText>{start.error.message}</ErrorText>}
     </div>
   );

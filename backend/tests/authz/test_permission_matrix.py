@@ -76,9 +76,16 @@ def _second_owner(roles: RoleClients) -> None:
 
 def _two_systems(roles: RoleClients) -> None:
     """A second Source System, so cross-system KPIs may be suggested."""
+    agent_model(roles)
     system_id(roles)
     path = f"/api/v1/workspaces/{roles.workspace_id}/systems"
     roles.client("owner").post(path, json={"name": "CRM", "code": "crm"})  # 409 if there
+
+
+def _catalog_suggestions_ready(roles: RoleClients) -> None:
+    """Catalog suggestions need both a Snapshot and an agent model."""
+    snapshot_id(roles)
+    agent_model(roles)
 
 
 def _link_suggestion(roles: RoleClients) -> None:
@@ -874,6 +881,7 @@ ROWS: list[Row] = [
         "shared conversation)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         json=lambda roles: {"content": "Which tables hold customer data?"},
+        setup=agent_model,
     ),
     Row(
         "POST",
@@ -882,6 +890,7 @@ ROWS: list[Row] = [
         "starter, or an Owner or Editor in a shared conversation)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
         path_params={"conversation_id": failed_conversation_id},
+        setup=agent_model,
     ),
     Row(
         "GET",
@@ -2068,6 +2077,7 @@ ROWS: list[Row] = [
         "/api/v1/workspaces/{workspace_id}/systems/{system_id}/kpi-suggestions",
         "Edit KPIs (suggest KPIs with the AI)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
+        setup=agent_model,
     ),
     Row(
         "GET",
@@ -2274,7 +2284,7 @@ ROWS: list[Row] = [
         "/api/v1/workspaces/{workspace_id}/systems/{system_id}/catalog-suggestions",
         "Edit Source Schema enhancements & documents (suggest catalog entries with the AI)",
         workspace(admin=False, owner=True, editor=True, viewer=False),
-        setup=snapshot_id,
+        setup=_catalog_suggestions_ready,
     ),
     Row(
         "GET",

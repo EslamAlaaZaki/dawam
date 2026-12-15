@@ -9,12 +9,15 @@ from __future__ import annotations
 import functools
 import logging
 import re
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, FastAPI
+from sqlalchemy.orm import Session
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import dawam
@@ -22,7 +25,12 @@ from dawam import job_handlers, update_check
 from dawam.job_handlers import default_ocr, default_parser
 from dawam.modules import ALL_MODULES
 from dawam.modules.admin import SystemSettingsService
-from dawam.modules.assistant import AnswerRunner, LiveEvents, close_lost_runs
+from dawam.modules.assistant import (
+    AnswerRunner,
+    LiveEvents,
+    close_lost_runs,
+    stop_workspace_replies,
+)
 from dawam.modules.auth import AuthService
 from dawam.modules.files import DocumentAiPolicy, DocumentParser, OcrEngine
 from dawam.modules.jobs import JobRunner, JobService, QueuedJobRunner
@@ -215,9 +223,31 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     app.state.invited_membership = InvitedWorkspaceMembership(clock=services.clock)
 
     # Archiving a Workspace (workspaces) cancels its jobs: workspaces cannot import jobs.
-    app.state.on_workspace_archived = JobService(
-        engine, runner=services.jobs, clock=services.clock
-    ).cancel_for_workspace
+    jobs = JobService(engine, runner=services.jobs, clock=services.clock)
+    app.state.on_workspace_archived = jobs.cancel_for_workspace
+    cancellable = ("queued", "running")
+
+    def count_ai_jobs(db: Session, workspace_id: uuid.UUID) -> int:
+        return jobs.count_for_workspace(
+            db, workspace_id, job_types=job_handlers.AI_ONLY_JOB_TYPES, statuses=cancellable
+        )
+
+    def turn_ai_off(
+        db: Session, workspace_id: uuid.UUID, at: datetime, actor_id: uuid.UUID
+    ) -> None:
+        jobs.cancel_for_workspace(
+            db,
+            workspace_id,
+            at,
+            actor_id,
+            job_types=job_handlers.AI_ONLY_JOB_TYPES,
+            statuses=cancellable,
+            cause="ai_turned_off",
+        )
+        stop_workspace_replies(db, workspace_id)
+
+    app.state.active_ai_job_count = count_ai_jobs
+    app.state.on_ai_turned_off = turn_ai_off
     # A structural change (a direct edit, or an accepted suggestion) is applied downstream at
     # once: warehouse cannot import propagation, which imports it.
     downstream = downstream_service(engine, services.clock)

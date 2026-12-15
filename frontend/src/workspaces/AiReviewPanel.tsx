@@ -1,5 +1,7 @@
 "use client";
 
+import { AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
+
 import { Ban, Gauge, MessageCircle, RotateCcw, Sparkle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -141,6 +143,7 @@ export function AiReviewPanel({
   const archived = workspace.status === "archived";
   const canEdit = allows(workspace, "dw_schema.edit");
   const canAsk = allows(workspace, "assistant.ask") && !archived;
+  const noModel = useWorkspaceAiOff(workspace.id, reviews.data?.has_agent_model === false);
 
   if (reviews.isPending) {
     return <Loading />;
@@ -157,7 +160,6 @@ export function AiReviewPanel({
   const data = reviews.data;
   const items = data.items;
   const running = data.running_job_id != null || start.isPending;
-  const noModel = !data.has_agent_model;
   const canRun = canEdit && !archived && !noModel;
   const latest = items[0];
   const index = Math.max(
@@ -186,18 +188,19 @@ export function AiReviewPanel({
         archived
           ? "This Workspace is archived"
           : noModel
-            ? "Set an agent model in AI settings to run an AI review"
+            ? undefined
             : "Starts a background job that reviews the whole Data Warehouse"
       }
     >
-      <Button
+      <AiButton
+        off={noModel}
         type="button"
         variant="primary"
         disabled={!canRun || running}
         onClick={run}
       >
         {running ? "Running AI review…" : label}
-      </Button>
+      </AiButton>
     </span>
   );
 
@@ -326,6 +329,7 @@ export function AiReviewPanel({
         onArea={setArea}
         onCategory={setCategory}
         canAsk={canAsk}
+        aiOff={noModel}
         asked={asked}
         meId={me?.id}
         canChange={canEdit && !archived && !earlier}
@@ -507,6 +511,7 @@ function Findings({
   onArea,
   onCategory,
   canAsk,
+  aiOff,
   asked,
   onAsk,
   meId,
@@ -527,6 +532,7 @@ function Findings({
   onArea: (area: AiReviewArea | "all") => void;
   onCategory: (category: string) => void;
   canAsk: boolean;
+  aiOff: boolean;
   asked: number | null;
   onAsk: (finding: AiReviewFinding, index: number) => void;
   /** The signed-in user, named "you" on what they dismissed. */
@@ -644,6 +650,7 @@ function Findings({
                     finding={finding}
                     inDismissed={inDismissed}
                     canAsk={canAsk}
+                    aiOff={aiOff}
                     asked={asked === index}
                     onAsk={() => onAsk(finding, index)}
                     meId={meId}
@@ -723,6 +730,7 @@ function FindingRow({
   finding,
   inDismissed,
   canAsk,
+  aiOff,
   asked,
   onAsk,
   meId,
@@ -738,6 +746,7 @@ function FindingRow({
   finding: AiReviewFinding;
   inDismissed: boolean;
   canAsk: boolean;
+  aiOff: boolean;
   asked: boolean;
   onAsk: () => void;
   meId?: string;
@@ -829,7 +838,8 @@ function FindingRow({
         <div className="col-start-2 flex flex-col items-start gap-1 sm:col-start-auto sm:items-end">
           <div className="flex gap-1.5">
             {canAsk && (
-              <Button
+              <AiButton
+                off={aiOff}
                 type="button"
                 size="sm"
                 title="Asks the Assistant about this finding"
@@ -837,7 +847,7 @@ function FindingRow({
               >
                 <MessageCircle aria-hidden />
                 Explain
-              </Button>
+              </AiButton>
             )}
             {canChange && (
               <Button

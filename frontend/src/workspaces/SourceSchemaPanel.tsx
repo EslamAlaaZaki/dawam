@@ -1,5 +1,6 @@
 "use client";
 
+import { AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -204,6 +205,7 @@ export function SourceSchemaPanel({
     hasSnapshot && canReviewCatalog,
   );
   const startCatalog = useStartCatalogSuggestions(workspace.id, system.id);
+  const aiOff = useWorkspaceAiOff(workspace.id);
   const catalogRunning = isRunning(catalogJob.data) || startCatalog.isPending;
   const pendingCount = catalogPending.data?.counts.pending ?? 0;
 
@@ -355,7 +357,8 @@ export function SourceSchemaPanel({
             </DropdownMenu>
           )}
           {hasSnapshot && canSuggestCatalog && (
-            <Button
+            <AiButton
+              off={aiOff}
               type="button"
               disabled={catalogRunning}
               onClick={() =>
@@ -369,7 +372,7 @@ export function SourceSchemaPanel({
             >
               <ListPlus aria-hidden />
               Suggest catalog entries
-            </Button>
+            </AiButton>
           )}
           {canProfile && present.length > 0 && canSwitchTopN && (
             <DropdownMenu>

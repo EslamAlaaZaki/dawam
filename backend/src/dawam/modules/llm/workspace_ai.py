@@ -2,8 +2,8 @@
 data-sharing level (spec §6.18, stories 160, 161).
 
 Only owners change them (``Action.CHANGE_AI_SETTINGS``); every change is audited. The
-Workspace Models are one embedding model, one or more agent and light models, one of
-each the default, and optionally one vision model, chosen from the models an admin enabled
+Workspace Models are one embedding model, any number of agent and light models with a
+default when chosen, and optional vision and rerank models, chosen from the models an admin enabled
 for each Model Role; the gateway resolves every call's model from them
 (``RoleService.gateway_for_role``). The restriction
 applies to every model role and is enforced in the gateway (``RoleService.metered_gateway``);
@@ -14,6 +14,7 @@ in a prompt.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -33,6 +34,9 @@ from .tables import ModelRecord, ProviderRecord, WorkspaceAiSettingsRecord, Work
 
 AUDIT_ENTITY = "workspace_ai_settings"
 ROLES = ("agent", "light", "embedding", "vision", "rerank")
+ROLES_NEEDING_AGENT = ("light", "vision", "rerank")
+AiTurnedOffHook = Callable[[Session, uuid.UUID, datetime, uuid.UUID], None]
+ActiveAiJobCount = Callable[[Session, uuid.UUID], int]
 
 
 class DataSharingLevel(StrEnum):
@@ -145,6 +149,8 @@ class WorkspaceAiView:
     banner: bool
     """Show the "not internal-only" banner: the Workspace is not restricted and the
     installation has no internal agent model to restrict it to."""
+    active_ai_jobs: int
+    """Queued or running jobs that would be cancelled by turning AI off."""
 
 
 @dataclass(frozen=True)
@@ -176,14 +182,15 @@ def _models(
     def default(role: str) -> uuid.UUID | None:
         return next((w.model_id for w, _, _ in rows if w.role == role and w.is_default), None)
 
+    agents = ids("agent")
     return WorkspaceModels(
-        agent=ids("agent"),
+        agent=agents,
         default_agent=default("agent"),
-        light=ids("light"),
-        default_light=default("light"),
+        light=ids("light") if agents else (),
+        default_light=default("light") if agents else None,
         embedding=default("embedding"),
-        vision=default("vision"),
-        rerank=default("rerank"),
+        vision=default("vision") if agents else None,
+        rerank=default("rerank") if agents else None,
     )
 
 
@@ -209,14 +216,40 @@ def load_settings(db: Session, workspace_id: uuid.UUID) -> WorkspaceAiSettings:
 
 
 def default_model_id(db: Session, workspace_id: uuid.UUID, role: str) -> uuid.UUID | None:
-    """The Workspace's default model for ``role``; ``None``: it has none."""
-    return db.scalar(
-        sa.select(WorkspaceModelRecord.model_id).where(
-            WorkspaceModelRecord.workspace_id == workspace_id,
-            WorkspaceModelRecord.role == role,
-            WorkspaceModelRecord.is_default.is_(True),
-        )
+    """The Workspace's default for the role, when the role can run."""
+    query = sa.select(WorkspaceModelRecord.model_id).where(
+        WorkspaceModelRecord.workspace_id == workspace_id,
+        WorkspaceModelRecord.role == role,
+        WorkspaceModelRecord.is_default.is_(True),
     )
+    if role in ROLES_NEEDING_AGENT:
+        # Workspaces created before AI could be turned off may still have these models.
+        agent = WorkspaceModelRecord.__table__.alias()
+        query = query.where(
+            sa.exists().where(
+                agent.c.workspace_id == workspace_id,
+                agent.c.role == "agent",
+                agent.c.is_default.is_(True),
+            )
+        )
+    return db.scalar(query)
+
+
+def require_workspace_agent(db: Session, workspace_id: uuid.UUID) -> None:
+    """Guard the transaction that starts AI work against concurrent model removal."""
+    db.execute(
+        sa.select(WorkspaceAiSettingsRecord.workspace_id)
+        .where(WorkspaceAiSettingsRecord.workspace_id == workspace_id)
+        .with_for_update(read=True)
+    )
+    if default_model_id(db, workspace_id, "agent") is None:
+        raise ApiError(
+            409,
+            "model_role_unassigned",
+            "This Workspace has no agent model. An owner chooses it in the "
+            "Workspace's AI settings.",
+            {"role": "agent"},
+        )
 
 
 def workspace_model_ids(db: Session, workspace_id: uuid.UUID, role: str) -> set[uuid.UUID]:
@@ -392,20 +425,23 @@ def validated_models(
     vision: uuid.UUID | None = None,
     rerank: uuid.UUID | None = None,
 ) -> WorkspaceModels:
-    """The one check for Workspace Models: every model enabled for its role and tested,
-    internal-only respected, one default agent model (required whenever the Workspace may
-    choose one), one default light model when any light model is chosen and at most one
-    vision model."""
-    if internal_only and enabled_models(db, "agent") and not _internal_agent_available(db):
-        raise _invalid(
-            "An internal-only Workspace needs an agent model on an internal provider.",
-            "internal_only",
-            "no_internal_model",
-        )
+    """Check role eligibility, provider restrictions and one default per non-empty list.
+    Only embedding can be assigned in a Workspace without an agent model."""
     agent_ids, light_ids = tuple(dict.fromkeys(agent)), tuple(dict.fromkeys(light))
-    offered_agent = _check_role(db, "agent", agent_ids, fields.agent, internal_only=internal_only)
-    if not agent_ids and offered_agent:
-        raise _invalid("Choose the default agent model.", fields.agent, "agent_model_required")
+    if not agent_ids:
+        for role, selected, field in (
+            ("light", light_ids, fields.light),
+            ("vision", vision, fields.vision),
+            ("rerank", rerank, fields.rerank),
+        ):
+            if selected:
+                raise ApiError(
+                    400,
+                    "agent_model_required_for_role",
+                    f"Choose an agent model before assigning a {role} model.",
+                    {"field": field},
+                )
+    _check_role(db, "agent", agent_ids, fields.agent, internal_only=internal_only)
     _check_role(db, "light", light_ids, fields.light, internal_only=internal_only)
     offered_embedding = _check_role(
         db,
@@ -486,9 +522,9 @@ def on_workspace_created(
     light_model_id: uuid.UUID | None = None,
 ) -> None:
     """The ``WorkspaceCreatedHook`` the composition root sets: gives the new Workspace its
-    AI settings and Workspace Models in the transaction that creates it. The default agent
-    model is required, and so is the embedding model, unless there is none the Workspace
-    could choose; the light model is optional. A refused model fails the creation."""
+    AI settings and Workspace Models in the transaction that creates it. The embedding
+    model is required when the Workspace could choose one. Without an agent model, AI
+    starts off. A refused model fails the creation."""
     record = new_workspace_settings(db, workspace_id, at)
     db.add(record)
     db.flush()
@@ -529,11 +565,15 @@ class WorkspaceAiService:
         workspaces: WorkspaceService,
         clock: Clock,
         on_embedding_changed: EmbeddingModelChangedHook | None = None,
+        on_ai_turned_off: AiTurnedOffHook | None = None,
+        active_ai_job_count: ActiveAiJobCount | None = None,
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
         self._clock = clock
         self._on_embedding_changed = on_embedding_changed
+        self._on_ai_turned_off = on_ai_turned_off
+        self._active_ai_job_count = active_ai_job_count
 
     def settings(self, workspace_id: uuid.UUID) -> WorkspaceAiSettings:
         """The settings, for server-side callers. Authorizes nothing: callers have."""
@@ -596,10 +636,13 @@ class WorkspaceAiService:
         vision_model_id: uuid.UUID | None = None,
         rerank_model_id: uuid.UUID | None = None,
         auto_retrieve: bool | None = None,
+        sent_model_fields: set[str] | None = None,
     ) -> WorkspaceAiView:
         """Owners only, while the Workspace is active. Replaces the settings and the
         Workspace Models (``validated_models``). Changing the embedding model of a Workspace
-        with indexed documents embeds them again in the background (ADR 0006)."""
+        with indexed documents embeds them again in the background (ADR 0006). A save
+        with no agent model cancels AI work in the same transaction. When
+        ``sent_model_fields`` is provided, omitted models keep their saved value."""
         self._workspaces.authorize(user, Action.CHANGE_AI_SETTINGS, workspace_id)
         with Session(self._engine) as db, db.begin():
             record = db.scalars(
@@ -613,6 +656,32 @@ class WorkspaceAiService:
                 db.add(record)
                 db.flush()
             current = load_settings(db, workspace_id).models
+            if sent_model_fields is not None:
+                if "agent_model_ids" not in sent_model_fields:
+                    agent_model_ids = list(current.agent)
+                    if "default_agent_model_id" not in sent_model_fields:
+                        default_agent_model_id = current.default_agent
+                if "light_model_ids" not in sent_model_fields:
+                    light_model_ids = list(current.light)
+                    if "default_light_model_id" not in sent_model_fields:
+                        default_light_model_id = current.default_light
+                if "embedding_model_id" not in sent_model_fields:
+                    embedding_model_id = current.embedding
+                if "vision_model_id" not in sent_model_fields:
+                    vision_model_id = current.vision
+                if "rerank_model_id" not in sent_model_fields:
+                    rerank_model_id = current.rerank
+            if (
+                internal_only
+                and not record.internal_only
+                and enabled_models(db, "agent")
+                and not _internal_agent_available(db)
+            ):
+                raise _invalid(
+                    "An internal-only Workspace needs an agent model on an internal provider.",
+                    "internal_only",
+                    "no_internal_model",
+                )
             models = validated_models(
                 db,
                 internal_only=internal_only,
@@ -642,6 +711,8 @@ class WorkspaceAiService:
                 record.auto_retrieve = auto_retrieve
             record.updated_at = now
             _store_models(db, workspace_id, models)
+            if not models.agent and self._on_ai_turned_off is not None:
+                self._on_ai_turned_off(db, workspace_id, now, user.id)
             # Documents uploaded while they were not shared are indexed from their bytes
             # again now (embedded, scans read, images described), by the reindex job.
             newly_shared = (
@@ -681,12 +752,13 @@ class WorkspaceAiService:
                 )
             return self._view(db, workspace_id)
 
-    @staticmethod
-    def _view(db: Session, workspace_id: uuid.UUID) -> WorkspaceAiView:
+    def _view(self, db: Session, workspace_id: uuid.UUID) -> WorkspaceAiView:
         settings = load_settings(db, workspace_id)
         internal_available = _internal_agent_available(db)
         chosen: dict[str, list[ChosenModel]] = {role: [] for role in ROLES}
         for w, m, p in _model_rows(db, workspace_id):
+            if not settings.models.agent and w.role in ROLES_NEEDING_AGENT:
+                continue
             chosen[w.role].append(
                 ChosenModel(
                     m.id,
@@ -705,6 +777,9 @@ class WorkspaceAiService:
             embedding_rebuilding=embedding_rebuilding(db, workspace_id),
             internal_agent_available=internal_available,
             banner=not settings.internal_only and not internal_available,
+            active_ai_jobs=(
+                self._active_ai_job_count(db, workspace_id) if self._active_ai_job_count else 0
+            ),
         )
 
 

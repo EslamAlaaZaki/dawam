@@ -134,6 +134,14 @@ class JobRunner(Protocol):
         """The handler of ``job_type``; ``UnknownJobTypeError`` if none is registered."""
         ...
 
+    def on_queue(self, job_type: str, check: QueueCheck) -> None:
+        """Register a check run before a new job is queued or a paused job resumes."""
+        ...
+
+    def check_queue(self, db: Session, workspace_id: uuid.UUID, job_type: str) -> None:
+        """Run the type's queue check in the same transaction that queues the job."""
+        ...
+
     def on_abandoned(self, job_type: str, hook: AbandonedHook) -> None:
         """Register what runs when a job of ``job_type`` is cancelled or lost."""
         ...
@@ -155,6 +163,8 @@ AbandonedHook = Callable[[Session, Mapping[str, Any], str], None]
 """``hook(db, params, reason)``: a job of the type ended without its handler finishing
 (cancelled before or while it ran, or its worker was lost), in ``db``'s transaction."""
 
+QueueCheck = Callable[[Session, uuid.UUID], None]
+
 
 @dataclass(frozen=True)
 class FinishedNotice:
@@ -175,6 +185,7 @@ class _Handlers:
 
     def __init__(self) -> None:
         self._handlers: dict[str, JobHandler] = {}
+        self._queue_checks: dict[str, QueueCheck] = {}
         self._abandoned: dict[str, AbandonedHook] = {}
         self._finished: dict[str, FinishedHook] = {}
 
@@ -192,6 +203,14 @@ class _Handlers:
 
     def abandoned(self, job_type: str) -> AbandonedHook | None:
         return self._abandoned.get(job_type)
+
+    def on_queue(self, job_type: str, check: QueueCheck) -> None:
+        self._queue_checks.setdefault(job_type, check)
+
+    def check_queue(self, db: Session, workspace_id: uuid.UUID, job_type: str) -> None:
+        check = self._queue_checks.get(job_type)
+        if check is not None:
+            check(db, workspace_id)
 
     def register(self, job_type: str, handler: JobHandler) -> None:
         if job_type in self._handlers:
@@ -419,6 +438,7 @@ class JobService:
         job_id = record.id
         via = "system" if created_by is None else ambient_via()
         if db is not None:
+            self._runner.check_queue(db, workspace_id, job_type)
             db.add(record)
             db.flush()
             _audit_job(db, record, "start", created_by, via, record.created_at)
@@ -426,6 +446,7 @@ class JobService:
                 sa.event.listen(db, "after_commit", lambda _: self._run_inline(job_id), once=True)
             return _view(record)
         with Session(self._engine) as own, own.begin():
+            self._runner.check_queue(own, workspace_id, job_type)
             own.add(record)
             own.flush()
             _audit_job(own, record, "start", created_by, via, record.created_at)
@@ -511,29 +532,53 @@ class JobService:
             record = own.scalars(query).first()
             return _view(record) if record is not None else None
 
-    def cancel_for_workspace(
-        self, db: Session, workspace_id: uuid.UUID, at: datetime, actor_id: uuid.UUID | None
-    ) -> None:
-        """Cancel the Workspace's queued and running jobs, in ``db``'s transaction (the
-        archive hook), each audited as cancelled by ``actor_id``, who archived it. A running
-        handler notices at its next ``raise_if_cancelled``."""
-        active = list(
-            db.scalars(
-                sa.select(JobRecord).where(
-                    JobRecord.workspace_id == workspace_id, JobRecord.status.in_(ACTIVE)
+    @staticmethod
+    def count_for_workspace(
+        db: Session,
+        workspace_id: uuid.UUID,
+        *,
+        job_types: Collection[str],
+        statuses: Collection[str],
+    ) -> int:
+        """Count jobs of these types and statuses in the caller's transaction."""
+        return (
+            db.scalar(
+                sa.select(sa.func.count())
+                .select_from(JobRecord)
+                .where(
+                    JobRecord.workspace_id == workspace_id,
+                    JobRecord.type.in_(job_types),
+                    JobRecord.status.in_(statuses),
                 )
             )
+            or 0
         )
-        db.execute(
-            sa.update(JobRecord)
-            .where(JobRecord.workspace_id == workspace_id, JobRecord.status.in_(ACTIVE))
-            .values(status="cancelled", finished_at=at, checkpoint=None)
+
+    def cancel_for_workspace(
+        self,
+        db: Session,
+        workspace_id: uuid.UUID,
+        at: datetime,
+        actor_id: uuid.UUID | None,
+        *,
+        job_types: Collection[str] | None = None,
+        statuses: Collection[str] = ACTIVE,
+        cause: str = "workspace_archived",
+    ) -> None:
+        """Cancel active jobs in the caller's transaction, optionally limited to selected
+        types and statuses. Each is audited. A running handler notices at its next
+        ``raise_if_cancelled``."""
+        query = sa.select(JobRecord).where(
+            JobRecord.workspace_id == workspace_id, JobRecord.status.in_(statuses)
         )
-        for record in active:
+        if job_types is not None:
+            query = query.where(JobRecord.type.in_(job_types))
+        for record in db.scalars(query.with_for_update()).all():
+            record.status = "cancelled"
+            record.finished_at = at
+            record.checkpoint = None
             self._abandon(db, record, "The job was cancelled.")
-            _audit_job(
-                db, record, "cancel", actor_id, "user", at, new={"cause": "workspace_archived"}
-            )
+            _audit_job(db, record, "cancel", actor_id, "user", at, new={"cause": cause})
 
     # -- for users -----------------------------------------------------------------
 
@@ -614,7 +659,7 @@ class JobService:
         409 ``job_not_paused``, 422 ``invalid_answer``."""
         with Session(self._engine) as db:
             record = self._record(db, job_id)
-            workspace_id, created_by = record.workspace_id, record.created_by
+            workspace_id, created_by, job_type = record.workspace_id, record.created_by, record.type
         self._workspaces().authorize(user, Action.VIEW_WORKSPACE, workspace_id)
         if created_by != user.id:
             raise ApiError(
@@ -629,6 +674,7 @@ class JobService:
                 {"field": "answer"},
             )
         with Session(self._engine) as db, db.begin():
+            self._runner.check_queue(db, workspace_id, job_type)
             record = self._record(db, job_id, lock=True)
             if record.status != "paused":
                 raise ApiError(409, "job_not_paused", "This job is not waiting for an answer.", {})

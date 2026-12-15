@@ -20,6 +20,7 @@ import pytest
 from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import FakeAdapter, LlmError, Reply
 from dawam.platform.config import Settings
+from dawam.platform.errors import ApiError
 from tests.assistant.test_chat import (
     add_kpi,
     ask,
@@ -223,10 +224,11 @@ def test_a_spent_budget_aborts_the_job(app, services, roles, model, fake_llm, ad
     assert fake_llm.calls == [] and suggested_files(roles) == []
 
 
-def test_no_assigned_model_aborts_the_job(app, services, roles, fake_llm):
-    job = submit(app, services, roles)
+def test_no_assigned_model_refuses_the_job(app, services, roles, fake_llm):
+    with pytest.raises(ApiError) as caught:
+        submit(app, services, roles)
 
-    assert job.status == "failed" and "no agent model" in (job.error or "")
+    assert caught.value.status_code == 409 and caught.value.code == "model_role_unassigned"
 
 
 class _CancellingAdapter(FakeAdapter):

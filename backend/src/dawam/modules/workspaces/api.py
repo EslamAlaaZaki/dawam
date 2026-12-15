@@ -131,10 +131,10 @@ class CreateWorkspaceRequest(BaseModel):
     agent_model_id: uuid.UUID | None = Field(
         default=None,
         description="The Workspace's default agent model: a model enabled for the agent role "
-        "that passes the internal-only check. Null only when there is none to choose.",
+        "that passes the internal-only check. Null turns AI off.",
     )
     light_model_id: uuid.UUID | None = Field(
-        default=None, description="The Workspace's default light model; optional."
+        default=None, description="The Workspace's default light model; requires an agent model."
     )
 
 
@@ -184,7 +184,8 @@ def create_workspace(
     """Create a Workspace with its Workspace Models; you become its owner. 422
     `invalid_model_role` for a model not enabled (and tested) for its role; 422
     `model_not_allowed` for an external model when the Workspace starts internal-only; 422
-    `agent_model_required` / `embedding_model_required` when one could be chosen but is not."""
+    `embedding_model_required` when one could be chosen but is not; 400
+    `agent_model_required_for_role` for a light model without an agent model."""
     return _out(
         workspaces.create(
             user,

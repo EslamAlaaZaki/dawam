@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 
 from dawam.modules.audit import AuditService
+from dawam.modules.jobs import JobService, QueuedJobRunner
 from dawam.modules.llm import (
     DataSharingLevel,
     Message,
@@ -206,15 +207,84 @@ def test_the_light_model_is_optional_at_creation(roles: RoleClients, fake_llm):
     assert settings["light_models"] == [] and settings["embedding_model"] is None
 
 
-def test_the_default_agent_model_is_required_when_there_is_one_to_choose(
-    roles: RoleClients, fake_llm
+def test_an_agent_model_is_optional_even_when_one_is_available(roles: RoleClients, fake_llm):
+    admin, owner = roles.client("admin"), roles.client("owner")
+    register(admin, "agent-a", internal=False)
+    embed = register(admin, "bge", internal=False, roles=("embedding",))
+
+    settings = read(owner, create_workspace(owner, embedding=embed))
+
+    assert settings["agent_models"] == []
+    assert settings["embedding_model"]["id"] == embed["id"]
+
+
+@pytest.mark.parametrize("role", ("light", "vision", "rerank"))
+def test_model_roles_that_need_an_agent_are_refused_without_one(roles: RoleClients, role):
+    owner = roles.client("owner")
+    model = str(uuid.uuid4())
+    fields = {"light_model_ids": [model]} if role == "light" else {f"{role}_model_id": model}
+
+    refused = owner.put(settings_path(roles), json=body(**fields))
+    assert (refused.status_code, code(refused)) == (400, "agent_model_required_for_role")
+    assert refused.json()["error"]["details"]["field"] in fields
+    if role == "light":
+        refused = create(owner, light={"id": model})
+        assert (refused.status_code, code(refused)) == (400, "agent_model_required_for_role")
+
+
+def test_turning_ai_off_cancels_only_queued_or_running_ai_jobs(
+    roles: RoleClients, app, clock, fake_llm
 ):
-    register(roles.client("admin"), "agent-a", internal=False)
+    admin, owner = roles.client("admin"), roles.client("owner")
+    agent = register(admin, "agent-a", internal=False)
+    embed = register(admin, "bge", internal=False, roles=("embedding",))
+    workspace = create_workspace(owner, agent=agent, embedding=embed)
+    path = f"/api/v1/workspaces/{workspace}/ai-settings"
+    runner = QueuedJobRunner()
+    jobs = JobService(app.state.engine, runner=runner, clock=clock)
+    ai_only = (
+        "ai_review",
+        "dw_generate",
+        "mapping_draft",
+        "kpi_suggest",
+        "kpi_auto_link",
+        "catalog_suggest",
+        "pii_ai_detect",
+        "assistant_task",
+    )
+    deterministic = (
+        "extract",
+        "profile",
+        "index_document",
+        "reindex_documents",
+        "ddl_reset",
+        "pii_scan",
+        "infer_relationships",
+    )
+    job_ids = {}
+    for kind in (*ai_only, *deterministic):
+        runner.register(kind, lambda *_: None)
+        job_ids[kind] = jobs.submit(
+            uuid.UUID(workspace),
+            kind,
+            {},
+            title=kind,
+            created_by=None,
+            priority=100 if kind == "ai_review" else 50,
+        ).id
+    claimed = jobs.claim_next()
+    assert claimed is not None and claimed.id == job_ids["ai_review"]
+    assert read(owner, workspace)["active_ai_jobs"] == len(ai_only)
 
-    response = create(roles.client("owner"))
+    saved = owner.put(path, json=body(embedding=embed))
 
-    assert response.status_code == 422 and code(response) == "agent_model_required"
-    assert response.json()["error"]["details"]["field"] == "agent_model_id"
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["agent_models"] == []
+    assert saved.json()["embedding_model"]["id"] == embed["id"]
+    assert saved.json()["active_ai_jobs"] == 0
+    states = jobs.by_ids(job_ids.values())
+    assert all(states[job_ids[kind]].status == "cancelled" for kind in ai_only)
+    assert all(states[job_ids[kind]].status == "queued" for kind in deterministic)
 
 
 def test_the_embedding_model_is_optional_only_when_there_is_none_to_choose(
@@ -311,7 +381,6 @@ def test_exactly_one_default_agent_model_and_one_default_light_model(roles: Role
     owner = roles.client("owner")
 
     refused = {
-        "no agent": owner.put(settings_path(roles), json=body()),
         "no default agent": owner.put(
             settings_path(roles), json=body([one, two], default_agent_model_id=None)
         ),
@@ -325,7 +394,6 @@ def test_exactly_one_default_agent_model_and_one_default_light_model(roles: Role
     alone = owner.put(settings_path(roles), json=body(one, default_agent_model_id=None))
 
     assert {k: (r.status_code, code(r)) for k, r in refused.items()} == {
-        "no agent": (422, "agent_model_required"),
         "no default agent": (422, "invalid_default_model"),
         "default not chosen": (422, "invalid_default_model"),
         "no default light": (422, "invalid_default_model"),

@@ -1,5 +1,6 @@
 "use client";
 
+import { AI_RULES_ONLY, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import { useState } from "react";
 
 import { useSourceSchema } from "../api/snapshots";
@@ -44,6 +45,7 @@ export function ScanDialog({
   onStart: (tableIds: string[]) => void;
 }) {
   const schema = useSourceSchema(workspace.id, system.id, true);
+  const aiOff = useWorkspaceAiOff(workspace.id);
   const tables = (schema.data?.tables ?? []).filter(
     (t) => t.kind === "table" && t.status !== "source_removed",
   );
@@ -73,9 +75,10 @@ export function ScanDialog({
         <DialogHeader>
           <DialogTitle>Detect PII</DialogTitle>
           <DialogDescription>
-            Find PII in the tables you choose. These jobs start together:
+            {aiOff ? "Find PII in the tables you choose." : "Find PII in the tables you choose. These jobs start together:"}
           </DialogDescription>
         </DialogHeader>
+        {aiOff && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{AI_RULES_ONLY}</p>}
         <div className="flex flex-col divide-y divide-border rounded-md border border-border">
           <JobRow
             name="Value scan"
@@ -86,11 +89,11 @@ export function ScanDialog({
                 : "This system has no Connection, so no rows can be sampled. An owner can add one under Connection."
             }
           />
-          <JobRow
+          {!aiOff && <JobRow
             name="AI review"
             runs
             text="Reads the tables' names, types, comments and Documents, never their values, and suggests PII columns with a confidence. It may find none."
-          />
+          />}
         </div>
         {schema.isPending && <Loading className="p-0" />}
         {schema.isError && (

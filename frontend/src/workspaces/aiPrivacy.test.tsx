@@ -45,6 +45,7 @@ function workspace(role: WorkspaceRole): Workspace {
 
 function settings(over: Partial<WorkspaceAiSettings> = {}): WorkspaceAiSettings {
   return {
+    active_ai_jobs: 0,
     internal_only: false,
     share_profiles: false,
     share_documents: false,

@@ -3002,7 +3002,8 @@ export interface paths {
          * @description Create a Workspace with its Workspace Models; you become its owner. 422
          *     `invalid_model_role` for a model not enabled (and tested) for its role; 422
          *     `model_not_allowed` for an external model when the Workspace starts internal-only; 422
-         *     `agent_model_required` / `embedding_model_required` when one could be chosen but is not.
+         *     `embedding_model_required` when one could be chosen but is not; 400
+         *     `agent_model_required_for_role` for a light model without an agent model.
          */
         post: operations["createWorkspace"];
         delete?: never;
@@ -4912,7 +4913,8 @@ export interface paths {
          *     422 `invalid_model_role` for a model not enabled (and tested) for its role;
          *     422 `model_not_allowed` for an external model in an internal-only Workspace;
          *     422 `no_internal_model` when internal-only has no internal agent model to use;
-         *     422 `agent_model_required` without an agent model; 422 `invalid_default_model` when the
+         *     400 `agent_model_required_for_role` if light, vision or rerank is assigned without an
+         *     agent model; 422 `invalid_default_model` when the
          *     default is not one of the chosen models. A different embedding model once documents are
          *     indexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`).
          */
@@ -7479,12 +7481,12 @@ export interface components {
             embedding_model_id?: string | null;
             /**
              * Agent Model Id
-             * @description The Workspace's default agent model: a model enabled for the agent role that passes the internal-only check. Null only when there is none to choose.
+             * @description The Workspace's default agent model: a model enabled for the agent role that passes the internal-only check. Null turns AI off.
              */
             agent_model_id?: string | null;
             /**
              * Light Model Id
-             * @description The Workspace's default light model; optional.
+             * @description The Workspace's default light model; requires an agent model.
              */
             light_model_id?: string | null;
         };
@@ -10024,6 +10026,12 @@ export interface components {
              * @default false
              */
             internal_only: boolean;
+            /**
+             * Active Ai Jobs
+             * @description Queued or running jobs that turning AI off would cancel.
+             * @default 0
+             */
+            active_ai_jobs: number;
         };
         /** LlmProvider */
         LlmProvider: {
@@ -10266,7 +10274,10 @@ export interface components {
              * Format: uuid
              */
             workspace_id: string;
-            /** Agent Model Id */
+            /**
+             * Agent Model Id
+             * @description An explicit null turns AI off in the Workspace.
+             */
             agent_model_id?: string | null;
             /** Light Model Id */
             light_model_id?: string | null;
@@ -14936,6 +14947,12 @@ export interface components {
              */
             agent_models: components["schemas"]["WorkspaceModel"][];
             /**
+             * Active Ai Jobs
+             * @description Queued or running jobs that turning AI off would cancel.
+             * @default 0
+             */
+            active_ai_jobs: number;
+            /**
              * Light Models
              * @description The Workspace's light models; none: the light-role features are off.
              */
@@ -14998,7 +15015,7 @@ export interface components {
             auto_retrieve?: boolean | null;
             /**
              * Agent Model Ids
-             * @description Models enabled for the agent role; required when there is any to choose.
+             * @description Models enabled for the agent role. An empty list turns AI off.
              */
             agent_model_ids?: string[];
             /**

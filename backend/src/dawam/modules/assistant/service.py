@@ -39,6 +39,7 @@ from dawam.modules.llm import (
     ToolCall,
     WorkspaceAiService,
     ai_call_context,
+    require_workspace_agent,
 )
 from dawam.modules.warehouse import (
     DwSuggestionService,
@@ -459,6 +460,22 @@ def encoded(event: StreamEvent, run_id: uuid.UUID) -> Event:
         "fell_back": event.fell_back,
         "pick_moved": event.pick_moved,
     }
+
+
+def stop_workspace_replies(db: Session, workspace_id: uuid.UUID) -> None:
+    """Request Stop for every live reply when the Workspace turns AI off."""
+    db.execute(
+        sa.update(RunRecord)
+        .where(
+            RunRecord.conversation_id.in_(
+                sa.select(ConversationRecord.id).where(
+                    ConversationRecord.workspace_id == workspace_id
+                )
+            ),
+            RunRecord.status == "running",
+        )
+        .values(cancel_requested=True)
+    )
 
 
 def close_lost_runs(
@@ -946,6 +963,7 @@ class AssistantService:
                 db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
             )
             self._ensure_idle(db, conversation_id)
+            require_workspace_agent(db, workspace_id)
             message = MessageRecord(
                 id=uuid.uuid4(),
                 conversation_id=conversation_id,
@@ -1007,6 +1025,7 @@ class AssistantService:
                 db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
             )
             self._ensure_idle(db, conversation_id)
+            require_workspace_agent(db, workspace_id)
             last = self._failed_run(db, conversation_id)
             if last.id != failed.id:  # another tab retried it meanwhile
                 raise ApiError(409, "run_in_progress", "This answer is already being asked again.")

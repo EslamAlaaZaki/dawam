@@ -166,12 +166,15 @@ function CreateWorkspaceDialog({
 }
 
 /**
- * The new Workspace's models: its default agent model (required when there is one to
- * choose), an optional light model and its embedding model (optional only when no model
+ * The new Workspace's models: an optional default agent model, an optional light model
+ * when there is an agent, and its embedding model (optional only when no model
  * has the Embedding role). An internal-only Workspace is offered internal models only.
  */
 function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
   const { agent, light, embedding } = offered.choices;
+  const [pickedAgent, setPickedAgent] = useState<string>();
+  const [lightId, setLightId] = useState("");
+  const agentId = pickedAgent ?? agent[0]?.id ?? "";
   const option = (m: ModelChoice) => ({ value: m.id, label: `${m.name} (${m.provider_name})` });
   return (
     <>
@@ -181,20 +184,29 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
           offered.
         </Hint>
       )}
-      {agent.length > 0 && (
-        <div className={labelClasses}>
-          <label htmlFor="new-workspace-agent">Default agent model</label>
-          <FieldSelect id="new-workspace-agent" name="agent" required defaultValue={agent[0]?.id} options={agent.map(option)} />
-        </div>
-      )}
+      <div className={labelClasses}>
+        <label htmlFor="new-workspace-agent">Default agent model</label>
+        <FieldSelect
+          id="new-workspace-agent"
+          name="agent"
+          value={agentId}
+          onValueChange={(id) => {
+            setPickedAgent(id);
+            if (!id) setLightId("");
+          }}
+          options={[{ value: "", label: "None: AI features are off" }, ...agent.map(option)]}
+        />
+      </div>
       {light.length > 0 && (
         <div className={labelClasses}>
           <label htmlFor="new-workspace-light">Light model</label>
           <FieldSelect
             id="new-workspace-light"
             name="light"
-            defaultValue=""
-            options={[{ value: "", label: "None: light tasks use the agent model" }, ...light.map(option)]}
+            value={lightId}
+            onValueChange={setLightId}
+            disabled={!agentId}
+            options={[{ value: "", label: agentId ? "None: light tasks use the agent model" : "None" }, ...light.map(option)]}
           />
         </div>
       )}
@@ -220,6 +232,9 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
           No model has the Embedding role yet, so document search is unavailable
           until an owner sets an embedding model.
         </Hint>
+      )}
+      {light.length > 0 && (
+        <Hint>Picking “None” for the agent model locks the light model to None. The embedding model stays.</Hint>
       )}
     </>
   );

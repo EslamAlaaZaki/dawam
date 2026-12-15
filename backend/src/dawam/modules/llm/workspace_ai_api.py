@@ -39,6 +39,8 @@ def workspace_ai_service(request: Request) -> WorkspaceAiService:
         workspaces=workspaces,
         clock=clock,
         on_embedding_changed=getattr(state, "on_embedding_model_changed", None),
+        on_ai_turned_off=state.on_ai_turned_off,
+        active_ai_job_count=state.active_ai_job_count,
     )
 
 
@@ -126,6 +128,9 @@ class WorkspaceAiSettings(BaseModel):
         description="The Workspace's agent models; the default answers unless a message "
         "names another."
     )
+    active_ai_jobs: int = Field(
+        default=0, description="Queued or running jobs that turning AI off would cancel."
+    )
     light_models: list[WorkspaceModel] = Field(
         description="The Workspace's light models; none: the light-role features are off."
     )
@@ -180,7 +185,7 @@ class WorkspaceAiSettingsRequest(BaseModel):
     )
     agent_model_ids: list[uuid.UUID] = Field(
         default_factory=list,
-        description="Models enabled for the agent role; required when there is any to choose.",
+        description="Models enabled for the agent role. An empty list turns AI off.",
     )
     default_agent_model_id: uuid.UUID | None = Field(
         default=None, description="One of `agent_model_ids`; optional when there is only one."
@@ -242,6 +247,7 @@ def _out(view: WorkspaceAiView) -> WorkspaceAiSettings:
         share_samples=settings.policy.samples,
         auto_retrieve=settings.auto_retrieve,
         agent_models=[_chosen(m) for m in view.chosen["agent"]],
+        active_ai_jobs=view.active_ai_jobs,
         light_models=[_chosen(m) for m in view.chosen["light"]],
         light_features=[
             LightFeature(
@@ -279,13 +285,10 @@ def set_ai_settings(
     422 `invalid_model_role` for a model not enabled (and tested) for its role;
     422 `model_not_allowed` for an external model in an internal-only Workspace;
     422 `no_internal_model` when internal-only has no internal agent model to use;
-    422 `agent_model_required` without an agent model; 422 `invalid_default_model` when the
+    400 `agent_model_required_for_role` if light, vision or rerank is assigned without an
+    agent model; 422 `invalid_default_model` when the
     default is not one of the chosen models. A different embedding model once documents are
     indexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`)."""
-    sent = body.model_fields_set
-    current = service.settings(workspace_id).models
-    agents = "agent_model_ids" in sent
-    lights = "light_model_ids" in sent
     return _out(
         service.update(
             user,
@@ -295,23 +298,14 @@ def set_ai_settings(
             share_documents=body.share_documents,
             share_samples=body.share_samples,
             auto_retrieve=body.auto_retrieve,
-            agent_model_ids=body.agent_model_ids if agents else list(current.agent),
-            default_agent_model_id=(
-                body.default_agent_model_id
-                if agents or "default_agent_model_id" in sent
-                else current.default_agent
-            ),
-            light_model_ids=body.light_model_ids if lights else list(current.light),
-            default_light_model_id=(
-                body.default_light_model_id
-                if lights or "default_light_model_id" in sent
-                else current.default_light
-            ),
-            embedding_model_id=(
-                body.embedding_model_id if "embedding_model_id" in sent else current.embedding
-            ),
-            vision_model_id=body.vision_model_id if "vision_model_id" in sent else current.vision,
-            rerank_model_id=body.rerank_model_id if "rerank_model_id" in sent else current.rerank,
+            agent_model_ids=body.agent_model_ids,
+            default_agent_model_id=body.default_agent_model_id,
+            light_model_ids=body.light_model_ids,
+            default_light_model_id=body.default_light_model_id,
+            embedding_model_id=body.embedding_model_id,
+            vision_model_id=body.vision_model_id,
+            rerank_model_id=body.rerank_model_id,
+            sent_model_fields=body.model_fields_set,
         )
     )
 

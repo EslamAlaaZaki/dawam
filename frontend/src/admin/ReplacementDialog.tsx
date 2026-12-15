@@ -32,6 +32,7 @@ const REPLACEMENT_KEY: Partial<
   light: "light_model_id",
   embedding: "embedding_model_id",
 };
+const AI_OFF = "ai-off";
 
 /** A Workspace where the model is the default or the only one for these roles. */
 export interface AffectedWorkspace {
@@ -39,6 +40,7 @@ export interface AffectedWorkspace {
   name: string;
   roles: Role[];
   internal_only?: boolean;
+  active_ai_jobs?: number;
 }
 
 export interface Candidate {
@@ -96,6 +98,12 @@ export function ReplacementDialog({
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const id = useId();
   const key = (w: AffectedWorkspace, role: Role) => `${w.id}:${role}`;
+  const turnsAiOff = (w: AffectedWorkspace) =>
+    w.roles.includes("agent") && chosen[key(w, "agent")] === AI_OFF;
+  const jobsToCancel = workspaces.reduce(
+    (sum, w) => sum + (turnsAiOff(w) ? w.active_ai_jobs ?? 0 : 0),
+    0,
+  );
   const optionsFor = (w: AffectedWorkspace, role: Role) =>
     candidates.filter(
       (c) =>
@@ -105,7 +113,7 @@ export function ReplacementDialog({
         (!w.internal_only || c.provider.internal),
     );
   const complete = workspaces.every((w) =>
-    w.roles.every((role) => chosen[key(w, role)]),
+    w.roles.every((role) => (role === "light" && turnsAiOff(w)) || chosen[key(w, role)]),
   );
 
   const close = (next: boolean) => {
@@ -118,7 +126,9 @@ export function ReplacementDialog({
         const entry: WorkspaceReplacement = { workspace_id: w.id };
         for (const role of w.roles) {
           const field = REPLACEMENT_KEY[role];
-          if (field) entry[field] = chosen[key(w, role)];
+          if (field && !(role === "light" && turnsAiOff(w))) {
+            entry[field] = chosen[key(w, role)] === AI_OFF ? null : chosen[key(w, role)];
+          }
         }
         return entry;
       }),
@@ -133,6 +143,7 @@ export function ReplacementDialog({
       confirmLabel={confirmLabel}
       pending={pending}
       confirmDisabled={Boolean(blocked) || !complete}
+      destructive={workspaces.some(turnsAiOff)}
       error={error}
       onConfirm={confirm}
     >
@@ -145,6 +156,7 @@ export function ReplacementDialog({
               {w.internal_only ? " (internal models only)" : ""}
             </legend>
             {w.roles.map((role) => {
+              if (role === "light" && turnsAiOff(w)) return null;
               const roleKey = key(w, role);
               const fieldId = `${id}-${roleKey}`;
               return (
@@ -155,13 +167,21 @@ export function ReplacementDialog({
                     value={chosen[roleKey] ?? ""}
                     onValueChange={(value) => setChosen({ ...chosen, [roleKey]: value })}
                     placeholder="Choose a model"
-                    options={optionsFor(w, role).map(({ model }) => ({ value: model.id, label: model.name }))}
+                    options={[
+                      ...(role === "agent" ? [{ value: AI_OFF, label: "None: turn AI off in these Workspaces" }] : []),
+                      ...optionsFor(w, role).map(({ model }) => ({ value: model.id, label: model.name })),
+                    ]}
                   />
                 </div>
               );
             })}
           </fieldset>
         ))}
+      {!blocked && jobsToCancel > 0 && (
+        <p className="rounded-md bg-warning-subtle px-3 py-2 text-sm text-warning-strong">
+          This cancels {jobsToCancel} AI {jobsToCancel === 1 ? "job that is" : "jobs that are"} queued or running in these Workspaces.
+        </p>
+      )}
     </ConfirmDialog>
   );
 }

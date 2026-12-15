@@ -58,6 +58,7 @@ from dawam.modules.llm import (
     ProviderService,
     RoleService,
     ai_call_context,
+    require_workspace_agent,
 )
 from dawam.modules.sources import (
     CATALOG_SUGGEST_JOB,
@@ -81,6 +82,19 @@ from dawam.platform.storage import create_storage
 from dawam.wiring import PiiDocuments, source_changes_after_snapshot
 
 JOB_HANDLERS: Mapping[str, JobHandler] = {}
+
+AI_ONLY_JOB_TYPES = (
+    AI_REVIEW_JOB,
+    ASSISTANT_JOB,
+    CATALOG_SUGGEST_JOB,
+    DW_GENERATE_JOB,
+    KPI_AUTO_LINK_JOB,
+    KPI_SUGGEST_JOB,
+    MAPPING_DRAFT_JOB,
+    PII_AI_JOB,
+)
+"""Jobs that need an agent model. Relationship inference, PII value scans and
+document indexing can still do their deterministic work with AI off."""
 
 AI_FEATURES: Mapping[str, str] = {
     ASSISTANT_JOB: "assistant",
@@ -341,3 +355,8 @@ def register_job_handlers(
             runner.handler(job_type)
         except UnknownJobTypeError:
             runner.register(job_type, with_ai_call_context(job_type, handler))
+    for job_type in AI_ONLY_JOB_TYPES:
+        # Detect PII queues its two jobs together. Without an agent model its AI
+        # handler exits before calling a provider, and the value scan still runs.
+        if job_type != PII_AI_JOB:
+            runner.on_queue(job_type, require_workspace_agent)
