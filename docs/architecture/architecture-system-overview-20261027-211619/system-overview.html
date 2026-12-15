@@ -4404,7 +4404,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
           <path data-graph-role="automatic-crossover-underlay" d="M 1060 259 L 1150 259" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="loop" data-edge-label="chat SSE" data-edge-key="11" data-edge-id="api-loop" data-composition-points="1060,259;1150,259" data-composition-crossover="halo" data-composition-independent="true" d="M 1060 259 L 1150 259" class="a-default" data-animate="edge" style="--step:11" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="api" data-edge-to="loop" data-edge-label="answer runner" data-edge-key="11" data-edge-id="api-loop" data-composition-points="1060,259;1150,259" data-composition-crossover="halo" data-composition-independent="true" d="M 1060 259 L 1150 259" class="a-default" data-animate="edge" style="--step:11" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
           <path data-graph-role="automatic-crossover-underlay" d="M 1072 600 L 1072 316 Q 1072 308 1080 308 L 1230 308 Q 1238 308 1238 300 L 1238 284" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -4681,9 +4681,9 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
           <rect x="960.8" y="535" width="77.2" height="14" rx="3" class="c-mask"/>
           <text x="999.4" y="545" class="t-edge-default" font-size="8" text-anchor="middle">jobs, task SQL</text>
         </g>
-        <g data-detail="context" data-edge-from="api" data-edge-to="loop" data-edge-label="chat SSE" data-edge-key="11" data-edge-id="api-loop">
+        <g data-detail="context" data-edge-from="api" data-edge-to="loop" data-edge-label="answer runner" data-edge-key="11" data-edge-id="api-loop">
           <rect x="1080.8" y="239" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="1105" y="249" class="t-edge-default" font-size="8" text-anchor="middle">chat SSE</text>
+          <text x="1105" y="249" class="t-edge-default" font-size="8" text-anchor="middle">answer runner</text>
         </g>
         <g data-detail="context" data-edge-from="worker" data-edge-to="loop" data-edge-label="assistant tasks" data-edge-key="12" data-edge-id="worker-loop">
           <rect x="1114" y="288" width="82" height="14" rx="3" class="c-mask"/>
@@ -4949,7 +4949,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>Only edge publishes a port; app trusts X-Forwarded-* from edge&#39;s fixed IP alone (compose.yaml, app.py ProxyHeadersMiddleware).</li>
-          <li>Every /api/v1 route requires the CSRF token; routes taking CurrentUser need the dawam_session cookie. Per-Workspace roles are enforced in the workspaces policy (can / authorize).</li>
+          <li>Writes under /api/v1 require the CSRF token and use the session cookie; routes taking CurrentUser need the dawam_session cookie. Per-Workspace roles are enforced in the workspaces policy (can / authorize).</li>
           <li>Credentials (source passwords, LLM keys) are sealed with AES-256-GCM (platform/crypto.py SecretBox).</li>
         </ul>
       </div>
@@ -4960,9 +4960,10 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
           <h3>Agentic layer</h3>
         </div>
         <ul>
+          <li>Live Assistant answers use Redis Streams. The API starts the run, then streams events on a separate request.</li>
           <li>Loop: each model turn may call tools; results go back to the model until it answers or hits the tool-call cap. Long chats are fitted to the window and older turns summarised (compaction).</li>
           <li>Routing: short plain questions go to the light model, others to the agent model (routing.py). Models without native tool calling get prompted tool calls (prompted.py).</li>
-          <li>Tools: 39 (catalog, profiles, lineage, run_source_query, files, KPIs, remember/recall memory, web_search/web_fetch, plans, ask_member, start_job). Each call is checked against the Workspace data-sharing level and the user&#39;s permission; results are checked for prompt injection.</li>
+          <li>Tools include source catalog, profiles, lineage, run_source_query, documents, KPIs, web search and fetch, and background jobs. Each call is checked against the Workspace data-sharing level and the user&#39;s permission; results are checked for prompt injection.</li>
           <li>RAG: documents are cut into passages, indexed with Postgres full-text and pgvector embeddings (worker index jobs); search fuses both rankings. The first chat message gets top passages automatically when enabled.</li>
           <li>Jobs: start_job runs a task in the worker; behind a flag a supervisor plans and delegates to specialists (supervisor.py).</li>
         </ul>

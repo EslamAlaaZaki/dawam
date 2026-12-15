@@ -13,7 +13,7 @@ Today's design has strengths worth keeping whatever we adopt:
 1. **One gateway for every model call.** Budgets, internal-only, usage tracking, retries and redaction live there. Nothing new may call a provider directly, including LangChain or LangGraph integrations.
 2. **Tools run as the member, through the service layer.** Every tool call is authorized server-side. Any new orchestrator must call `BoundTools.execute`, never the services directly.
 3. **Data-sharing levels and internal-only apply to every new model call**: OCR via vision models, rerankers, summarizers and guard models included.
-4. **Humans approve writes**: the assistant only starts jobs, and what they suggest waits in a Suggested tab until a member accepts it.
+4. **Members review suggestions.** The Assistant starts jobs that write design suggestions for members to accept or reject in the relevant tab.
 5. **Untrusted text is quoted data.** New sources (OCR text, image descriptions) are quoted too.
 
 ---
@@ -52,7 +52,7 @@ flowchart LR
         ROUTE --> MO["DW modeler<br/>subgraph"]
         ROUTE --> MP["mapper<br/>subgraph"]
         SA & MO & MP --> REV["self-check node<br/>run_validation, get_checks"]
-        REV -->|"needs approval"| INT["interrupt():<br/>ask the member"]
+        REV -->|"needs confirmation"| INT["interrupt():<br/>ask the member"]
         REV --> FIN["summarise + report"]
     end
     CK[("Postgres checkpointer")] --- LG
@@ -207,11 +207,11 @@ flowchart TD
 |---|---|---|
 | **Planning** | none: the model improvises | Plan-then-execute for jobs: a `write_plan` / `update_plan` (todo list) tool, the plan shown in the job UI; re-plan after failures. **Done** ([#403](https://github.com/EslamAlaaZaki/dawam/issues/403)) |
 | **Self-verification** | none built in | After generation, automatically call `run_validation` / `get_checks`, fix and retry (bounded), "reflection" before the final answer. **Done** ([#404](https://github.com/EslamAlaaZaki/dawam/issues/404)) |
-| **Multi-agent** | one agent with 35 catalogue tools plus a few loop and job-only ones (architecture §6.2); the supervisor is behind a flag, off by default | Specialist sub-agents with fewer tools each (source analyst, DW modeler, mapper, KPI analyst, documentation writer) under a supervisor; each with its own context window (context isolation). Good for small self-hosted models, which choose better among fewer tools. **Done** ([#412](https://github.com/EslamAlaaZaki/dawam/issues/412)): supervisor and four specialists (no documentation writer) on our own loop, behind `DAWAM_ASSISTANT_JOB_SUPERVISOR`, off by default |
+| **Multi-agent** | one agent with catalogue, loop and job-only tools (architecture §6.2); the supervisor is behind a flag, off by default | Specialist sub-agents with fewer tools each (source analyst, DW modeler, mapper, KPI analyst, documentation writer) under a supervisor; each with its own context window (context isolation). Good for small self-hosted models, which choose better among fewer tools. **Done** ([#412](https://github.com/EslamAlaaZaki/dawam/issues/412)): supervisor and four specialists (no documentation writer) on our own loop, behind `DAWAM_ASSISTANT_JOB_SUPERVISOR`, off by default |
 | **Tool selection** | all allowed tools sent every turn | **Dynamic tool loading / tool search**: send a short list plus a `find_tools` tool; big win for small models and token cost. **Done** ([#408](https://github.com/EslamAlaaZaki/dawam/issues/408)); follow-up [#525](https://github.com/EslamAlaaZaki/dawam/issues/525): the web and plan tools are always sent when offered, `find_tools` names the hidden tools (stable per run for the prompt cache) and matches exact names and simple word forms; [#528](https://github.com/EslamAlaaZaki/dawam/issues/528): matches are ranked by IDF-weighted overlap (common words weigh little), measured on a 36-case `find_tools` retrieval set (top-1 0.871 to 0.903, top-5 0.944 to 0.944). Not done: short descriptions next to the hidden names, embedding search |
 | **Parallel tools** | calls in one turn run one after another | Run independent **read** tools concurrently (thread pool), keep writes sequential. **Done** ([#407](https://github.com/EslamAlaaZaki/dawam/issues/407)) |
 | **Ask the member** | jobs can't ask; chats just answer | An `ask_member` interrupt: the run pauses (checkpointed), the question shows in the chat, the answer resumes it. **Done** ([#402](https://github.com/EslamAlaaZaki/dawam/issues/402)) |
-| **Approvals mid-run** | approvals happen afterwards, row by row in the Suggested tabs | Optional pre-approval for expensive actions (a long source query, a whole-layer regeneration). **Done** ([#411](https://github.com/EslamAlaaZaki/dawam/issues/411)) |
+| **Confirmation mid-run** | A background job pauses for confirmation before running a source query with no literal row limit or a limit over 100, or reindexing documents. | **Done** ([#411](https://github.com/EslamAlaaZaki/dawam/issues/411)) |
 | **Structured final answers** | free Markdown | Use the gateway's `json_schema` support for answers the UI renders as cards (e.g. a KPI suggestion list). **Done** ([#410](https://github.com/EslamAlaaZaki/dawam/issues/410)) |
 | **Use the `light` role** | defined, unused | Conversation titles, summaries, query rewriting, routing, contextual chunk headers, classification. **Done**: titles ([#405](https://github.com/EslamAlaaZaki/dawam/issues/405)), summaries ([#354](https://github.com/EslamAlaaZaki/dawam/issues/354)), routing and classification ([#406](https://github.com/EslamAlaaZaki/dawam/issues/406)), headers ([#369](https://github.com/EslamAlaaZaki/dawam/issues/369)), rewriting ([#377](https://github.com/EslamAlaaZaki/dawam/issues/377)) |
 | **Model routing and fallback** | one model per message; retries only | Fallback chain (primary → secondary provider on `unavailable`); route by task (light for simple questions, agent for generation); per-model cost table to show cost in currency. Fallback and routing **done** ([#406](https://github.com/EslamAlaaZaki/dawam/issues/406)); fallback on any failure before the first event, within the Workspace's models, sticky per run and labelled `(fallback)` on the answer ([#550](https://github.com/EslamAlaaZaki/dawam/issues/550)); cost in currency already shipped (architecture §12.1) |
@@ -306,16 +306,14 @@ Skipped: Brave (no free tier since February 2026), Tavily (small one-time free c
 | No prompt caching | **Prompt caching**: Anthropic `cache_control` on the system prompt and tool list, automatic caching on OpenAI/Gemini/DeepSeek; vLLM/SGLang prefix caching for self-hosted. Large cost and latency savings on 25-call runs. **Done** ([#353](https://github.com/EslamAlaaZaki/dawam/issues/353)) |
 | No cross-conversation search | Search past shared conversations and job summaries. **Done** ([#414](https://github.com/EslamAlaaZaki/dawam/issues/414)): substring search over titles and messages, job outcomes included, in the chat panel; no embeddings |
 
-### 7.1 Context window budget with all the proposed tools
+### 7.1 Context window sizing
 
-**Fixed cost sent with every model call** (measured from the code on 2026-10-23, about 4 characters per token):
+**Sizing estimates from 2026-10-23** (about 4 characters per token):
 
-| Part | Today | With all tools proposed in §6 |
+| Part | October 2026 baseline | October 2026 expanded estimate |
 |---|---|---|
 | System prompt (`SYSTEM_PROMPT`, 1,186 chars; jobs add 405) | ~300 tokens | ~350 tokens (adds the date) |
 | Tool schemas (26 tools) | **~7,500 tokens** | **~10,500–11,000 tokens** (about 12 small new tools at roughly 200–300 tokens each) |
-
-The three largest schemas, `generate_dw_schema` (4,923 chars), `draft_mappings` (3,416) and `propose_changes` (3,267, since removed in #676), are about a third of the total. The median tool is about 700 chars.
 
 **Variable cost per answer:**
 - History: the last 30 messages, text only. Roughly 5K–30K tokens with normal answer lengths.
@@ -331,11 +329,7 @@ The three largest schemas, `generate_dw_schema` (4,923 chars), `draft_mappings` 
 | 128K (GPT-4o, Llama 3.1, long-context Qwen) | ~85K | **Fine for chat.** Only very long jobs get trimmed |
 | 200K–1M (Claude, Gemini) | 140K+ | **Comfortable** |
 
-**Gap found: tool schemas aren't counted in the context budget.** `fit_messages` (`assistant/internal/context.py`) counts only the messages:
-- in native mode the tool schemas are sent separately from the messages;
-- in prompted mode `tools_prompt` is appended to the system message *after* `fit_messages` has run (`agent.py`).
-
-So about 7.5K tokens today, and about 11K with every proposed tool, are left out of the calculation, and the prompt can overflow when the code thinks it fits. Most providers then return `context_overflow` and the run fails. Ollama, by default, cuts the start of the prompt without warning, which can remove the system prompt and its safety rules.
+The agent loop reserves space for the tool schemas, or the text tool catalogue in prompted mode, before `fit_messages` trims the history (`assistant/internal/agent.py`).
 
 **Cost, even when it fits:** the schemas are re-sent on every model call. With about 11K tokens of schemas, a 25-call answer spends about 275K input tokens on schemas alone. This is why prompt caching (§7) matters.
 
@@ -343,7 +337,7 @@ So about 7.5K tokens today, and about 11K with every proposed tool, are left out
 1. **Count the tool schemas (and `tools_prompt`) in the budget** in `fit_messages`: subtract their estimated tokens from the 75% budget before trimming messages. **Done** ([#349](https://github.com/EslamAlaaZaki/dawam/issues/349))
 2. **Minimum context window for the agent role** (e.g. 32K), checked at "Test connection"; warn about Ollama's small default context and tell admins to raise `num_ctx`. **Done** ([#350](https://github.com/EslamAlaaZaki/dawam/issues/350))
 3. **Shorten the three largest schemas**: move long guidance from field descriptions into the tool's first-phase result, which is only sent when the tool is used. **Done** ([#351](https://github.com/EslamAlaaZaki/dawam/issues/351))
-4. **Send fewer tools per call**: tools relevant to the current page or task, or tool search (§6.1), once there are more than about 30 tools.
+4. **Send fewer tools per call.** Tool search activates when more than 50 tools are allowed. **Done** ([#408](https://github.com/EslamAlaaZaki/dawam/issues/408)).
 5. **Prompt caching** for the system prompt and tool list (§7). **Done** ([#353](https://github.com/EslamAlaaZaki/dawam/issues/353))
 6. **Specialist sub-agents** with smaller tool sets, especially for small self-hosted models (§6).
 

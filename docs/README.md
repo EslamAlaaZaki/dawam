@@ -50,7 +50,7 @@ See [Monitoring & Logging](./operations.md#monitoring--logging) in the Operation
 
 ## Configuration
 
-All settings are environment variables in `.env`. The `.env.example` file in the repo root documents every variable.
+Deployment settings come from environment variables in `.env`. The `.env.example` file in the repo root documents these variables. Admin and Workspace settings such as model choices are configured in DAWAM.
 
 Key settings:
 - `DAWAM_ENCRYPTION_KEY` (required) — Base64-encoded 32-byte key for credential encryption.

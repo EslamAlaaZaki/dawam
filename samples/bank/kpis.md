@@ -1,6 +1,6 @@
 # Bank sample: KPIs to enter by hand
 
-Nine KPIs for the demo's KPI step. Enter each one with **Add KPI** in the KPIs folder named in "Enter under": a Source System's **KPIs** folder (under Systems) or **Data Warehouse > KPIs** for the ones that need both systems (there the button is **+ Add cross-system KPI**). Copy the fields as they are. Pick **Unit**, **Aggregation** and **Refresh frequency** from their lists, or choose **Other…** and type the value when it isn't listed. Enter each target as one row with a **Label** and a **Value**: for `FY2026: 35%`, the label is `FY2026` and the value is `35%`. Leave **Formula SQL** empty, because it is written against the DW Schema once the warehouse exists (you can type it in **Edit KPI** then). Once Core and Mart exist, link each KPI to the measures it is computed from, with **Edit links** or **Auto-link**.
+Nine KPIs for the demo's KPI step. Enter each one with **Add KPI** in the KPIs folder named in "Enter under": a Source System's **KPIs** folder (under Systems) or **Data Warehouse > KPIs** for the ones that need both systems (there the button is **Add cross-system KPI**). Copy the fields as they are. Pick **Unit**, **Aggregation** and **Refresh frequency** from their lists, or choose **Other…** and type the value when it isn't listed. Enter each target as one row with a **Label** and a **Value**: for `FY2026: 35%`, the label is `FY2026` and the value is `35%`. Leave **Formula SQL** empty, because it is written against the DW Schema once the warehouse exists (you can type it in **Edit KPI** then). Once Core and Mart exist, link each KPI to the measures it is computed from, with **Edit links** or **Auto-link**.
 
 Every KPI can be computed from the sample data. The data covers calendar year 2025 and is as of 31 December 2025.
 
@@ -35,7 +35,7 @@ Every KPI can be computed from the sample data. The data covers calendar year 20
 - **Enter under:** Systems > Core Banking > KPIs
 - **Name:** Digital transaction share
 - **Business definition:** The share of customer-initiated transactions made through the mobile app or online banking.
-- **Formula in words:** Count of transactions with channel mobile or online divided by the count of transactions whose transaction type is customer-initiated (transaction_types.is_customer_initiated), per month of transaction_date.
+- **Formula in words:** Of transactions whose type has transaction_types.is_customer_initiated set, count those with channel mobile or online and divide by the count across all channels, per month of transaction_date.
 - **Unit:** %
 - **Aggregation:** Ratio
 - **Owner:** Head of Digital Banking
@@ -71,7 +71,7 @@ Every KPI can be computed from the sample data. The data covers calendar year 20
 - **Enter under:** Systems > CRM > KPIs
 - **Name:** Campaign conversion rate
 - **Business definition:** The share of contacts who responded to a campaign and then opened the promoted product within the campaign window.
-- **Formula in words:** Count of campaign_responses with response_type converted divided by the count of distinct contacts with any response, per campaign.
+- **Formula in words:** Count of distinct campaign_responses.contact_id values with response_type converted divided by the count of distinct contact_id values with any response, per campaign.
 - **Unit:** %
 - **Aggregation:** Ratio
 - **Owner:** Head of Marketing

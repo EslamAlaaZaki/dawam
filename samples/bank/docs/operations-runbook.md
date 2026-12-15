@@ -22,7 +22,7 @@ The batch window opens at 23:30, when the business date is closed, and must fini
 | --- | --- | --- | --- | --- | --- |
 | EOD-01 | CBS | 23:30 | Daily | Closes the business date: no more postings for it; later postings go to the next business date. Updates current_balance and last_activity_date. | - |
 | INT-02 | CBS | 00:15 | Daily | Accrues profit on savings and term deposits; on the last day of the month posts profit payments (type PRF). | EOD-01 |
-| FEE-03 | CBS | 00:45 | Monthly, 1st | Charges the monthly service fee (type FEE) on savings accounts whose average balance last month was below the product minimum (SAR 500). | INT-02 |
+| FEE-03 | CBS | 00:45 | Monthly, 1st | Charges the monthly service fee (type FEE) when a savings account's average balance last month was below its product minimum: SAR 500 for standard Savings, SAR 0 for Youth Savings. | INT-02 |
 | SYNC-01 | CBS to CRM | 01:00 | Daily | Extracts the customer master (customer number, name, national ID, mobile, email, city, segment) and loads it into CRM contacts. | EOD-01 |
 | DORM-01 | CBS | 02:30 | Daily | Flags dormant accounts (see section 4) and sends the list to Retail Banking. | EOD-01 |
 | CMP-03 | CRM | 03:00 | Daily | Imports campaign responses from the SMS gateway, the email platform and the mobile app. | - |

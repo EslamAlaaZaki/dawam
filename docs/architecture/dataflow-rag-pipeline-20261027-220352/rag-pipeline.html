@@ -4736,7 +4736,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>The upload stores the bytes and queues index_document; status moves queued → extracting → ocr → chunking → embedding → indexed or failed (files/tables.py).</li>
-          <li>Docling turns the document into Markdown (headings, tables); scanned PDF pages go through RapidOCR. Both run inside DAWAM.</li>
+          <li>Docling turns PDF, DOCX and XLSX into Markdown. Scanned PDF pages can use the Workspace’s vision model when permitted, or RapidOCR on the server.</li>
           <li>Passages follow sections and never span two pages; small child passages are matched, their parent section is returned (small-to-big).</li>
         </ul>
       </div>
@@ -4773,7 +4773,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         <ul>
           <li>The query&#39;s own embedding call (search → embedding model) is not drawn as a flow to keep the direction left-to-right; it uses the same metered embedding role.</li>
           <li>Which file types skip Docling (plain text, spreadsheets) was not traced per type.</li>
-          <li>Document AI knobs (chunk sizes, top_k, weights) come from Admin / Workspace Document AI settings (llm/document_ai.py).</li>
+          <li>Installation defaults are in Admin &gt; AI &gt; Document AI. Workspace owners can override some settings in Settings &gt; RAG settings (llm/document_ai.py).</li>
         </ul>
       </div>
     </div>

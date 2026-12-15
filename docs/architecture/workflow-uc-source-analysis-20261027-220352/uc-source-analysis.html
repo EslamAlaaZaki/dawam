@@ -4434,37 +4434,37 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
           <text data-detail="context" x="714" y="141.6" class="t-muted" font-size="8" text-anchor="middle">accept / reject</text>
         </g>
 
-        <g id="node-save" data-node-id="save" data-node-label="Save + test" tabindex="0" role="button" aria-label="Focus Save + test, password sealed, API + services › Connect" aria-pressed="false" data-node-kind="backend" data-node-sublabel="password sealed" data-node-context="API + services › Connect">
-          <title>Save + test · password sealed · API + services › Connect</title>
+        <g id="node-save" data-node-id="save" data-node-label="Test + save" tabindex="0" role="button" aria-label="Focus Test + save, password sealed, API + services › Connect" aria-pressed="false" data-node-kind="backend" data-node-sublabel="password sealed" data-node-context="API + services › Connect">
+          <title>Test + save · password sealed · API + services › Connect</title>
           <rect x="168" y="220" width="92" height="52" rx="8" class="c-mask"/>
           <rect x="168" y="220" width="92" height="52" rx="8" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(174 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="214" y="252" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Save + test</text>
+          <text data-node-label="" data-detail-anchor="" x="214" y="252" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Test + save</text>
           <text data-detail="context" x="214" y="264.3" class="t-muted" font-size="8" text-anchor="middle">password sealed</text>
         </g>
 
-        <g id="node-start" data-node-id="start" data-node-label="Start extraction" tabindex="0" role="button" aria-label="Focus Start extraction, queue extract job, API + services › Capture metadata" aria-pressed="false" data-node-kind="backend" data-node-sublabel="queue extract job" data-node-context="API + services › Capture metadata">
-          <title>Start extraction · queue extract job · API + services › Capture metadata</title>
+        <g id="node-start" data-node-id="start" data-node-label="Extract metadata" tabindex="0" role="button" aria-label="Focus Extract metadata, queue extract job, API + services › Capture metadata" aria-pressed="false" data-node-kind="backend" data-node-sublabel="queue extract job" data-node-context="API + services › Capture metadata">
+          <title>Extract metadata · queue extract job · API + services › Capture metadata</title>
           <rect x="298" y="220" width="104" height="52" rx="8" class="c-mask"/>
           <rect x="298" y="220" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(304 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="350" y="253" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Start extraction</text>
+          <text data-node-label="" data-detail-anchor="" x="350" y="253" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Extract metadata</text>
           <text data-detail="context" x="350" y="267.6" class="t-muted" font-size="8" text-anchor="middle">queue extract job</text>
         </g>
 
-        <g id="node-hook" data-node-id="hook" data-node-label="After Snapshot" tabindex="0" role="button" aria-label="Focus After Snapshot, staging sync, offer, API + services › Capture metadata" aria-pressed="false" data-node-kind="backend" data-node-sublabel="staging sync, offer" data-node-context="API + services › Capture metadata">
-          <title>After Snapshot · staging sync, offer · API + services › Capture metadata</title>
+        <g id="node-hook" data-node-id="hook" data-node-label="After Snapshot" tabindex="0" role="button" aria-label="Focus After Snapshot, queue Source changes, API + services › Capture metadata" aria-pressed="false" data-node-kind="backend" data-node-sublabel="queue Source changes" data-node-context="API + services › Capture metadata">
+          <title>After Snapshot · queue Source changes · API + services › Capture metadata</title>
           <rect x="548" y="220" width="92" height="52" rx="8" class="c-mask"/>
           <rect x="548" y="220" width="92" height="52" rx="8" class="c-backend" data-animate="node" style="--step:5" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(554 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="594" y="253" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">After Snapshot</text>
-          <text data-detail="context" x="594" y="266.8" class="t-muted" font-size="7.3" text-anchor="middle">staging sync, offer</text>
+          <text data-detail="context" x="594" y="266.8" class="t-muted" font-size="7.3" text-anchor="middle">queue Source changes</text>
         </g>
 
         <g id="node-testfail" data-node-id="testfail" data-node-label="Test failed" tabindex="0" role="button" aria-label="Focus Test failed, safe message, Connection errors › Connect" aria-pressed="false" data-node-kind="security" data-node-sublabel="safe message" data-node-context="Connection errors › Connect">
@@ -4819,8 +4819,8 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>As an analyst I want to understand an undocumented source system, so that I can design the warehouse on facts.</li>
-          <li>Actions: add a Connection (or import the schema from files), extract, then run profiling, a PII scan and relationship inference, and review what they suggest.</li>
-          <li>Outcome: a versioned Source Schema (Snapshots) with profiles, PII findings and accepted relationships; the warehouse staging follows automatically.</li>
+          <li>Actions: open the Source System and use Set up connection. In Live connection, test and save the connection, then open Source schema and choose Extract metadata. Import from template is available in the same Connection sheet. Run analysis and review the results.</li>
+          <li>Outcome: a Source Schema with Snapshots, profiles, PII findings and accepted relationships. Later Snapshot changes wait in Staging &gt; Mappings &gt; Source changes.</li>
         </ul>
       </div>
 
@@ -4830,10 +4830,10 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
           <h3>System behaviour (verified)</h3>
         </div>
         <ul>
-          <li>Owners/editors only; the password is sealed with AES-256-GCM and never returned.</li>
+          <li>Owners manage Connections. Owners and editors can run extraction and use Schema Import. Stored passwords are encrypted with AES-256-GCM.</li>
           <li>Extraction runs in the worker, outside any app-database transaction; a Snapshot is written only if something changed.</li>
-          <li>A new Snapshot lists Source changes in Staging and a regeneration offer (wiring.py).</li>
-          <li>Analysis jobs need a live Connection; imported systems cannot be profiled or scanned.</li>
+          <li>A new Snapshot can queue Source changes for review in Staging &gt; Mappings (wiring.py).</li>
+          <li>Profiling, value-based PII scanning and relationship count queries need a live Connection. AI PII detection and metadata-based relationship inference also work on imported schemas.</li>
         </ul>
       </div>
 
@@ -4844,9 +4844,9 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>Connection test failure returns ok=false with a safe message (no host, user or driver text).</li>
-          <li>Start extraction without a Connection: 409.</li>
+          <li>Extract metadata without a Connection: 409.</li>
           <li>Import file with errors, or with warnings not accepted: nothing is written.</li>
-          <li>PII findings and relationships stay suggested until a member accepts or rejects them; a later run never undoes a decision.</li>
+          <li>PII and inferred relationship suggestions wait for members to accept or reject them. Declared foreign keys appear as current relationships.</li>
         </ul>
       </div>
 
@@ -4857,7 +4857,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         </div>
         <ul>
           <li>Analysis jobs read sample rows from the source DB too (not drawn to keep one source arrow).</li>
-          <li>AI help (descriptions, gaps report) through the assistant is in the AI diagrams.</li>
+          <li>The AI diagrams cover how the Assistant searches documents and starts jobs such as catalog suggestions.</li>
         </ul>
       </div>
     </div>

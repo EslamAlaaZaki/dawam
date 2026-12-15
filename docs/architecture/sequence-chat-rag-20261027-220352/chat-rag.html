@@ -4772,7 +4772,7 @@ code, pre, kbd, .diagram-guide kbd, .node-finder kbd, .export-menu-header kbd,
         <ul>
           <li>Auto-retrieve only on the first message of a conversation and only when the Workspace setting auto_retrieve is on.</li>
           <li>Without an embedding model, or when the Workspace&#39;s sharing level excludes documents from models, search is full-text only.</li>
-          <li>The model can also call search_documents itself at any turn (same path, through the agent loop).</li>
+          <li>The model can also call search_documents through the agent loop. Live answer events reach the browser on a separate GET stream request.</li>
         </ul>
       </div>
     </div>

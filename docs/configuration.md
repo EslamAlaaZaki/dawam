@@ -54,7 +54,7 @@ required. `.env.example` has a longer comment on each setting.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `DAWAM_ASSISTANT_MAX_TOOL_CALLS` | `40` | Tool calls allowed per chat message |
+| `DAWAM_ASSISTANT_MAX_TOOL_CALLS` | `100` | Tool calls allowed per chat message |
 | `DAWAM_ASSISTANT_JOB_MAX_TOOL_CALLS` | `150` | Tool calls allowed per background job |
 | `DAWAM_ASSISTANT_JOB_SUPERVISOR` | `false` | Run background jobs as a supervisor routing to specialist agents (ADR 0009) |
 | `DAWAM_ASSISTANT_SOURCE_QUERY_SECONDS` | `120` | Seconds of source queries allowed per message |
@@ -132,7 +132,7 @@ Read by `deploy/docker-compose.yaml`, not by DAWAM itself.
 |---|---|---|
 | `DAWAM_WORKERS` | `2` | Number of `worker` replicas |
 | `OLLAMA_MODELS` | `qwen2.5:7b nomic-embed-text` | Models `ollama-pull` downloads at start |
-| `OLLAMA_CONTEXT_LENGTH` | `32768` | Context length Ollama runs models with; enter the same value as the model's context window in Admin > Language models |
+| `OLLAMA_CONTEXT_LENGTH` | `32768` | Context length Ollama runs models with. Enter the same context window in Admin > AI > Language models. |
 | `MAILPIT_PORT` | `8025` | Host port (on `127.0.0.1`) of Mailpit's web UI |
 
 ## Tests only

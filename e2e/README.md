@@ -10,15 +10,15 @@ job.
   only. It depends on `smoke` and uses the Workspace that the smoke
   journey leaves behind.
 
-It runs against the full Compose stack with the fake LLM provider (`DAWAM_FAKE_LLM=true`:
-`backend/src/dawam/modules/llm/internal/e2e.py`, answering by rule and never calling a model)
-and a seeded PostgreSQL source (`e2e/source-db/init.sql`):
+It runs against the full Compose stack with the [fake LLM provider](../backend/src/dawam/modules/llm/internal/e2e.py)
+(`DAWAM_FAKE_LLM=true`, answers by rule) and a [seeded PostgreSQL source](source-db/init.sql).
+From the repository root, run:
 
 ```sh
 export DAWAM_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '+/' '-_')"
 export COMPOSE_FILE=compose.yaml:compose.e2e.yaml
 docker compose up --build --wait
-cd e2e && npm ci && npx playwright install chromium && npx playwright test
+(cd e2e && npm ci && npx playwright install chromium && npx playwright test)
 docker compose down --volumes
 ```
 

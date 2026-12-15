@@ -1,6 +1,6 @@
 # Retail sample: KPIs to enter by hand
 
-Ten KPIs for the demo's KPI step. Enter each one with **Add KPI** in the KPIs folder named in "Enter under": a Source System's **KPIs** folder (under Systems) or **Data Warehouse > KPIs** for the ones that need both systems (there the button is **+ Add cross-system KPI**). Copy the fields as they are. Pick **Unit**, **Aggregation** and **Refresh frequency** from their lists, or choose **Other…** and type the value when it isn't listed. Enter each target as one row with a **Label** and a **Value**: for `FY2026: 35%`, the label is `FY2026` and the value is `35%`. Leave **Formula SQL** empty, because it is written against the DW Schema once the warehouse exists (you can type it in **Edit KPI** then). Once Core and Mart exist, link each KPI to the measures it is computed from, with **Edit links** or **Auto-link**.
+Ten KPIs for the demo's KPI step. Enter each one with **Add KPI** in the KPIs folder named in "Enter under": a Source System's **KPIs** folder (under Systems) or **Data Warehouse > KPIs** for the ones that need both systems (there the button is **Add cross-system KPI**). Copy the fields as they are. Pick **Unit**, **Aggregation** and **Refresh frequency** from their lists, or choose **Other…** and type the value when it isn't listed. Enter each target as one row with a **Label** and a **Value**: for `FY2026: 35%`, the label is `FY2026` and the value is `35%`. Leave **Formula SQL** empty, because it is written against the DW Schema once the warehouse exists (you can type it in **Edit KPI** then). Once Core and Mart exist, link each KPI to the measures it is computed from, with **Edit links** or **Auto-link**.
 
 Every KPI can be computed from the sample data. The data covers calendar year 2025 and is as of 31 December 2025. Amounts exclude VAT.
 
@@ -73,7 +73,7 @@ Every KPI can be computed from the sample data. The data covers calendar year 20
 - **Enter under:** Systems > E-commerce > KPIs
 - **Name:** Average order value
 - **Business definition:** The average value of the goods in an online order, excluding VAT and delivery fees.
-- **Formula in words:** Sum of orders.subtotal_sar divided by the count of orders whose order_status is not cancelled or returned, per month of order_date.
+- **Formula in words:** Among orders whose order_status is neither cancelled nor returned, divide the sum of orders.subtotal_sar by the count of those orders, per month of order_date.
 - **Unit:** SAR
 - **Aggregation:** Average
 - **Owner:** Head of Digital Commerce
@@ -96,7 +96,7 @@ Every KPI can be computed from the sample data. The data covers calendar year 20
 
 - **Enter under:** Systems > E-commerce > KPIs
 - **Name:** On-time delivery rate
-- **Business definition:** The share of delivered parcels that reached the customer within the carrier's SLA.
+- **Business definition:** The share of shipments with a recorded delivery date that reached the customer within the carrier's SLA. This includes shipments later returned.
 - **Formula in words:** Count of shipments with delivered_on set and delivered_on minus shipped_on not more than carriers.sla_days, divided by the count of shipments with delivered_on set, per month of delivered_on. Shipments link to carriers through carrier_code.
 - **Unit:** %
 - **Aggregation:** Ratio
