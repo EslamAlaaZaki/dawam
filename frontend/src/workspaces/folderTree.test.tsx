@@ -122,7 +122,7 @@ describe("the folder tree", () => {
 
     expect(
       screen.getAllByRole("treeitem").map((n) => n.getAttribute("aria-expanded")),
-    ).toEqual(["true", null, "false", null]);
+    ).toEqual(["true", null, "false"]);
     expect(item("Data Warehouse")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("treeitem", { name: "Staging" })).toBeNull();
   });
@@ -168,7 +168,6 @@ describe("the folder tree", () => {
       "Lineage",
       "Documents",
       "DDL",
-      "Document index",
     ]);
     expect(item("Staging")).toHaveAttribute("aria-level", "3");
     expect(item("AI review")).toHaveAttribute("aria-level", "3");
@@ -181,7 +180,7 @@ describe("the folder tree", () => {
     await tree();
     openAll();
 
-    expect(screen.getAllByRole("treeitem")).toHaveLength(21);
+    expect(screen.getAllByRole("treeitem")).toHaveLength(20);
     expect(
       screen.getByRole("heading", { name: "Retail DW" }),
     ).toBeInTheDocument();
@@ -213,10 +212,10 @@ describe("the folder tree", () => {
     press("KPIs", "ArrowUp");
     expect(item("Data Warehouse")).toHaveFocus();
     press("Data Warehouse", "End");
-    expect(item("Document index")).toHaveFocus();
-    press("Document index", "ArrowDown");
-    expect(item("Document index")).toHaveFocus();
-    press("Document index", "Home");
+    expect(item("DDL")).toHaveFocus();
+    press("DDL", "ArrowDown");
+    expect(item("DDL")).toHaveFocus();
+    press("DDL", "Home");
     expect(item("Retail DW")).toHaveFocus();
   });
 
