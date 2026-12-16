@@ -628,6 +628,18 @@ def _shown(raw: Any) -> tuple[str, str]:
     return "unknown", ""
 
 
+def _without_indexes(raw: Mapping[str, Any], indexes: Sequence[Any]) -> dict[str, Any]:
+    """An ``add_table`` as the model sent it, without these indexes (by their columns)."""
+    gone = {tuple(str(c).lower() for c in i["columns"]) for i in indexes}
+    table = dict(raw["table"])
+    table["indexes"] = [
+        i
+        for i in table.get("indexes") or []
+        if tuple(str(c).lower() for c in i.get("columns") or []) not in gone
+    ]
+    return {**raw, "table": table}
+
+
 def _changes_other(raw: Any, fixing: set[str]) -> bool:
     """An update, rename or removal of an object that was not skipped: a fix round's
     action that corrects nothing."""
@@ -707,6 +719,9 @@ class ScopedDwTools:
         self.last_result = ""  # the job log's line for the last answer the model sent
         self._kept: list[Any] = []  # the valid actions so far, as the model sent them
         self._skipped: list[tuple[Any, str]] = []  # the last round's skips and why
+        self._trimmed: list[tuple[Any, list[Any]]] = []
+        """Kept ``add_table`` actions as the model sent them, with the indexes DAWAM left out
+        of them (kept without those): sending one again sends those indexes again."""
         self._rounds = 0
         self.done = False
 
@@ -825,7 +840,13 @@ class ScopedDwTools:
         """One round: the new actions with the kept ones, checked and planned together."""
         fix = self._rounds  # 0: the first answer
         self._rounds += 1
-        new = [a for a in actions if a not in self._kept]  # a kept action sent again
+        new: list[Any] = []
+        for a in actions:
+            left = next((idx for sent, idx in self._trimmed if sent == a), None)
+            if left is not None:  # a kept table sent again: its left-out indexes too
+                new += [i for i in left if i not in new]
+            elif a not in self._kept:  # a kept action sent again
+                new.append(a)
         ignored: list[Any] = []
         if fix > 0:
             # A fix round corrects the skipped actions: it may add what they need, but it
@@ -855,11 +876,24 @@ class ScopedDwTools:
             ],
         )
         skipped += [(batch[where[k]], why) for k, why in sorted(result.skipped.items())]
-        self._kept = [
-            batch[where[k]]
-            for k in range(len(designs))
-            if k not in result.skipped and k not in result.dropped
-        ]
+        # An index DAWAM left out of a kept table is a skipped add_index of its own, which a
+        # fix round may correct; the table is kept without it.
+        left_out: dict[int, list[Any]] = {}
+        for k, add, why in result.left_out:
+            raw = {"action": add.action, "target": add.target, "columns": list(add.columns)}
+            if add.why:
+                raw["why"] = add.why
+            left_out.setdefault(k, []).append(raw)
+            skipped.append((raw, why))
+        self._kept = []
+        for k in range(len(designs)):
+            if k in result.skipped or k in result.dropped:
+                continue
+            raw = batch[where[k]]
+            if k in left_out:
+                self._trimmed.append((raw, left_out[k]))
+                raw = _without_indexes(raw, left_out[k])
+            self._kept.append(raw)
         # A skipped action the model does not send again is withdrawn: an empty fix round
         # withdraws them all, and ends the rounds.
         same = {(*_shown(r), w) for r, w in skipped} == {(*_shown(r), w) for r, w in self._skipped}
