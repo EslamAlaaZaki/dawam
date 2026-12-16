@@ -24,6 +24,8 @@ export const monoClasses = "font-mono text-mono";
 export const h4Classes = "text-base font-semibold";
 export const h5Classes = "text-sm font-semibold text-muted-foreground";
 
+export const EMBEDDING_NONE = "None: document search matches text only";
+
 /** A panel's section: a card around its content. */
 export function Panel({ className, ...props }: ComponentProps<"section">) {
   return (

@@ -396,9 +396,9 @@ UPDATE_FIELDS = _Fields(
 
 def _check_role(
     db: Session, role: str, ids: tuple[uuid.UUID, ...], field: str, *, internal_only: bool
-) -> list[ApprovedModel]:
+) -> None:
     """Refuse a model not enabled (and tested) for ``role``, or an external one for an
-    internal-only Workspace. Returns what this Workspace may choose for the role."""
+    internal-only Workspace."""
     enabled = {m.id: m for m in enabled_models(db, role)}
     for model_id in ids:
         if model_id not in enabled:
@@ -411,7 +411,6 @@ def _check_role(
                 field,
                 "model_not_allowed",
             )
-    return [m for m in enabled.values() if m.internal or not internal_only]
 
 
 def _default(ids: tuple[uuid.UUID, ...], default: uuid.UUID | None, field: str) -> uuid.UUID | None:
@@ -434,7 +433,6 @@ def validated_models(
     default_light: uuid.UUID | None,
     embedding: uuid.UUID | None,
     fields: _Fields,
-    embedding_required: bool,
     vision: uuid.UUID | None = None,
     rerank: uuid.UUID | None = None,
 ) -> WorkspaceModels:
@@ -456,15 +454,13 @@ def validated_models(
                 )
     _check_role(db, "agent", agent_ids, fields.agent, internal_only=internal_only)
     _check_role(db, "light", light_ids, fields.light, internal_only=internal_only)
-    offered_embedding = _check_role(
+    _check_role(
         db,
         "embedding",
         (embedding,) if embedding is not None else (),
         fields.embedding,
         internal_only=internal_only,
     )
-    if embedding_required and embedding is None and offered_embedding:
-        raise _invalid("Choose the embedding model.", fields.embedding, "embedding_model_required")
     _check_role(
         db,
         "vision",
@@ -535,8 +531,8 @@ def on_workspace_created(
     light_model_id: uuid.UUID | None = None,
 ) -> None:
     """The ``WorkspaceCreatedHook`` the composition root sets: gives the new Workspace its
-    AI settings and Workspace Models in the transaction that creates it. The embedding
-    model is required when the Workspace could choose one. Without an agent model, AI
+    AI settings and Workspace Models in the transaction that creates it. Without an
+    embedding model, document search matches text only. Without an agent model, AI
     starts off. A refused model fails the creation."""
     lock_model_assignments(db)
     record = new_workspace_settings(db, workspace_id, at)
@@ -551,7 +547,6 @@ def on_workspace_created(
         default_light=light_model_id,
         embedding=embedding_model_id,
         fields=CREATE_FIELDS,
-        embedding_required=True,
     )
     _store_models(db, workspace_id, models)
 
@@ -716,7 +711,6 @@ class WorkspaceAiService:
                 default_light=default_light_model_id,
                 embedding=embedding_model_id,
                 fields=UPDATE_FIELDS,
-                embedding_required=False,
                 vision=vision_model_id,
                 rerank=rerank_model_id,
             )

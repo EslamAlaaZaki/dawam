@@ -442,6 +442,24 @@ describe("creating a Workspace", () => {
     });
   });
 
+  it("creates a Workspace with text-only document search when None is selected", async () => {
+    const backend = fakeBackend();
+    renderApp(backend);
+    fireEvent.click(await screen.findByRole("button", { name: "New workspace" }));
+    const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    const embedding = await within(dialog).findByLabelText("Embedding model");
+    expect(embedding).toHaveTextContent("bge-small (Local)");
+    selectOption(embedding, "None: document search matches text only");
+    fillIn(dialog, "Name", "Retail DW");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Workspace" }));
+
+    await screen.findByRole("heading", { name: "Retail DW" });
+    expect(backend.requests.find((r) => r.method === "POST")?.body).toMatchObject({
+      agent_model_id: BIG,
+      embedding_model_id: null,
+    });
+  });
+
   it("says document search is unavailable when no model has the Embedding role", async () => {
     const backend = fakeBackend({
       models: {

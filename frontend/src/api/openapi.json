@@ -10676,7 +10676,7 @@
           "workspaces"
         ],
         "summary": "Create Workspace",
-        "description": "Create a Workspace with its Workspace Models; you become its owner. 422\n`invalid_model_role` for a model not enabled (and tested) for its role; 422\n`model_not_allowed` for an external model when the Workspace starts internal-only; 422\n`embedding_model_required` when one could be chosen but is not; 400\n`agent_model_required_for_role` for a light model without an agent model.",
+        "description": "Create a Workspace with its Workspace Models; you become its owner. 422\n`invalid_model_role` for a model not enabled (and tested) for its role; 422\n`model_not_allowed` for an external model when the Workspace starts internal-only; 400\n`agent_model_required_for_role` for a light model without an agent model.",
         "operationId": "createWorkspace",
         "requestBody": {
           "required": true,
@@ -24837,7 +24837,7 @@
               }
             ],
             "title": "Embedding Model Id",
-            "description": "The Workspace's embedding model: a model enabled for the embedding role that passes the internal-only check. Null only when there is none to choose."
+            "description": "The Workspace's embedding model: a model enabled for the embedding role that passes the internal-only check. Null uses text-only document search."
           },
           "agent_model_id": {
             "anyOf": [

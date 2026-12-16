@@ -39,7 +39,7 @@ import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { DetailsFields, detailsFrom } from "./DetailsFields";
-import { ErrorText, Hint, labelClasses } from "./parts";
+import { EMBEDDING_NONE, ErrorText, Hint, labelClasses } from "./parts";
 
 /** The Workspaces the signed-in user is a member of, with their role in each. */
 export function WorkspaceListPage() {
@@ -168,8 +168,8 @@ function CreateWorkspaceDialog({
 
 /**
  * The new Workspace's models: an optional default agent model, an optional light model
- * when there is an agent, and its embedding model (optional only when no model
- * has the Embedding role). An internal-only Workspace is offered internal models only.
+ * when there is an agent, and an optional embedding model for semantic document
+ * search. An internal-only Workspace is offered internal models only.
  */
 function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
   const { agent, light, embedding } = offered.choices;
@@ -218,9 +218,8 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
             <FieldSelect
               id="new-workspace-embedding"
               name="embedding"
-              required
               defaultValue={embedding[0]?.id}
-              options={embedding.map(option)}
+              options={[{ value: "", label: EMBEDDING_NONE }, ...embedding.map(option)]}
             />
           </div>
           <Hint>

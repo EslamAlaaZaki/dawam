@@ -293,19 +293,25 @@ def test_turning_ai_off_cancels_only_queued_or_running_ai_jobs(
     assert all(states[job_ids[kind]].status == "queued" for kind in deterministic)
 
 
-def test_the_embedding_model_is_optional_only_when_there_is_none_to_choose(
-    roles: RoleClients, fake_llm
-):
+def test_creation_without_any_available_embedding_model(roles: RoleClients, fake_llm):
     admin = roles.client("admin")
     agent = register(admin, "agent-a", internal=False)
     owner = roles.client("owner")
-    without = create(owner, "Without", agent=agent)
+
+    workspace = create_workspace(owner, agent=agent)
+
+    assert read(owner, workspace)["embedding_model"] is None
+
+
+def test_creation_without_an_embedding_model_when_one_is_available(roles: RoleClients, fake_llm):
+    admin = roles.client("admin")
+    agent = register(admin, "agent-a", internal=False)
     register(admin, "bge", internal=False, roles=("embedding",))
+    owner = roles.client("owner")
 
-    refused = create(owner, "Refused", agent=agent)
+    workspace = create_workspace(owner, agent=agent)
 
-    assert without.status_code == 201, without.text
-    assert refused.status_code == 422 and code(refused) == "embedding_model_required"
+    assert read(owner, workspace)["embedding_model"] is None
 
 
 def test_creation_refuses_a_model_not_enabled_for_its_role(roles: RoleClients, fake_llm):

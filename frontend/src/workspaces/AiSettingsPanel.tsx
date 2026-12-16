@@ -24,6 +24,7 @@ import { Switch } from "../components/ui/switch";
 import { Loading } from "../shell/Loading";
 import { SettingsCardHeading, SettingsSaveBar } from "./SettingsCardParts";
 import {
+  EMBEDDING_NONE,
   ErrorText,
   Hint,
   labelClasses,
@@ -36,7 +37,6 @@ const CHOOSE_AGENT = "Choose an agent model first.";
 const VISION_NONE = "None: the self-hosted OCR engine reads scanned pages";
 const RERANK_NONE = "None: search results keep their fused order";
 
-const EMBEDDING_NONE = "None: document search matches text only";
 const INTERNAL_HINT =
   "Restricts the Workspace to models on internal providers. Switching it asks first; the change is saved with Save.";
 const VISION_HINT =
