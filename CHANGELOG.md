@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0 — 2026-12-16
+- A Workspace can now run without an agent model. Choose "None: AI features are off" when you create it, or uncheck every agent model in Settings → AI.
+- With no agent model, AI is off in that Workspace. The header shows a "No registered model" chip, and the Assistant and every button that starts AI work are disabled, with the reason on hover. Suggestions the AI already made can still be accepted or rejected, and past Assistant chats stay readable.
+- Detect PII and Find relationships still work with AI off, using the rules only.
+- Turning AI off asks first when AI jobs are queued or running, then cancels them. Snapshots, profiling, indexing and DDL keep running.
+- Admins removing a model can choose "None: turn AI off in these Workspaces" instead of a replacement.
+- Settings → AI: agent and light models are now chosen in one dropdown each, where you also set the default.
+
 ## 1.7.2 — 2026-12-15
 - **License:** from this release DAWAM is licensed under the GNU AGPLv3 (`AGPL-3.0-only`). Releases up to 1.7.1 stay under Apache 2.0. Contributions are accepted under a Contributor License Agreement (`CLA.md`), and the app links to its source code.
 - A new look across the app: a deep teal accent and the Dal (د) logo.

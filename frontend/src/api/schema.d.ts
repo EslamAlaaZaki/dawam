@@ -3001,8 +3001,8 @@ export interface paths {
          * Create Workspace
          * @description Create a Workspace with its Workspace Models; you become its owner. 422
          *     `invalid_model_role` for a model not enabled (and tested) for its role; 422
-         *     `model_not_allowed` for an external model when the Workspace starts internal-only; 422
-         *     `agent_model_required` / `embedding_model_required` when one could be chosen but is not.
+         *     `model_not_allowed` for an external model when the Workspace starts internal-only; 400
+         *     `agent_model_required_for_role` for a light model without an agent model.
          */
         post: operations["createWorkspace"];
         delete?: never;
@@ -4558,8 +4558,8 @@ export interface paths {
          *     known context window of at least 32K tokens: 422 `context_window_too_small` otherwise; an
          *     unknown window is allowed with a `warnings` entry. Unticking a role needs a replacement in each
          *     Workspace where the model is the default or only model for it: 409 `replacement_required`
-         *     lists them, `replacement_not_allowed` and `embedding_model_indexed` as for removal; other
-         *     Workspaces just lose it.
+         *     lists them. `replacement_not_allowed`, `embedding_model_indexed` and `ai_jobs_changed`
+         *     work as for removal. Other Workspaces just lose the model for that role.
          */
         put: operations["setLlmModelRoles"];
         post?: never;
@@ -4603,7 +4603,8 @@ export interface paths {
          * @description Remove a model with a replacement per Workspace and role where it is the default or
          *     only model, applied atomically (admins only). 409 `replacement_required` and
          *     `replacement_not_allowed` (naming the Workspaces), 409 `embedding_model_indexed`
-         *     (naming the Workspaces whose documents are indexed with it).
+         *     (naming the Workspaces whose documents are indexed with it). 409 `ai_jobs_changed` returns
+         *     updated Workspace job counts if turning AI off would cancel more jobs than confirmed.
          */
         post: operations["removeLlmModel"];
         delete?: never;
@@ -4912,8 +4913,10 @@ export interface paths {
          *     422 `invalid_model_role` for a model not enabled (and tested) for its role;
          *     422 `model_not_allowed` for an external model in an internal-only Workspace;
          *     422 `no_internal_model` when internal-only has no internal agent model to use;
-         *     422 `agent_model_required` without an agent model; 422 `invalid_default_model` when the
-         *     default is not one of the chosen models. A different embedding model once documents are
+         *     400 `agent_model_required_for_role` if light, vision or rerank is assigned without an
+         *     agent model; 422 `invalid_default_model` when the default is not one of the chosen models.
+         *     409 `ai_jobs_changed` returns `active_ai_jobs` if turning AI off would cancel more jobs
+         *     than the caller confirmed. A different embedding model once documents are
          *     indexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`).
          */
         put: operations["setWorkspaceAiSettings"];
@@ -7474,17 +7477,17 @@ export interface components {
             domain: string;
             /**
              * Embedding Model Id
-             * @description The Workspace's embedding model: a model enabled for the embedding role that passes the internal-only check. Null only when there is none to choose.
+             * @description The Workspace's embedding model: a model enabled for the embedding role that passes the internal-only check. Null uses text-only document search.
              */
             embedding_model_id?: string | null;
             /**
              * Agent Model Id
-             * @description The Workspace's default agent model: a model enabled for the agent role that passes the internal-only check. Null only when there is none to choose.
+             * @description The Workspace's default agent model: a model enabled for the agent role that passes the internal-only check. Null turns AI off.
              */
             agent_model_id?: string | null;
             /**
              * Light Model Id
-             * @description The Workspace's default light model; optional.
+             * @description The Workspace's default light model; requires an agent model.
              */
             light_model_id?: string | null;
         };
@@ -10024,6 +10027,12 @@ export interface components {
              * @default false
              */
             internal_only: boolean;
+            /**
+             * Active Ai Jobs
+             * @description Queued or running jobs that turning AI off would cancel.
+             * @default 0
+             */
+            active_ai_jobs: number;
         };
         /** LlmProvider */
         LlmProvider: {
@@ -10266,8 +10275,16 @@ export interface components {
              * Format: uuid
              */
             workspace_id: string;
-            /** Agent Model Id */
+            /**
+             * Agent Model Id
+             * @description An explicit null turns AI off in the Workspace.
+             */
             agent_model_id?: string | null;
+            /**
+             * Confirmed Ai Job Count
+             * @description When turning AI off, the maximum number of queued or running AI jobs the caller confirmed cancelling. Omit for an unconditional replacement.
+             */
+            confirmed_ai_job_count?: number | null;
             /** Light Model Id */
             light_model_id?: string | null;
             /** Embedding Model Id */
@@ -14936,6 +14953,12 @@ export interface components {
              */
             agent_models: components["schemas"]["WorkspaceModel"][];
             /**
+             * Active Ai Jobs
+             * @description Queued or running jobs that turning AI off would cancel.
+             * @default 0
+             */
+            active_ai_jobs: number;
+            /**
              * Light Models
              * @description The Workspace's light models; none: the light-role features are off.
              */
@@ -14974,6 +14997,11 @@ export interface components {
          * @description Model fields left out keep their current value.
          */
         WorkspaceAiSettingsRequest: {
+            /**
+             * Confirmed Ai Job Count
+             * @description When turning AI off, the maximum number of queued or running AI jobs the caller confirmed cancelling. Omit for an unconditional save.
+             */
+            confirmed_ai_job_count?: number | null;
             /** Internal Only */
             internal_only: boolean;
             /**
@@ -14998,7 +15026,7 @@ export interface components {
             auto_retrieve?: boolean | null;
             /**
              * Agent Model Ids
-             * @description Models enabled for the agent role; required when there is any to choose.
+             * @description Models enabled for the agent role. An empty list turns AI off.
              */
             agent_model_ids?: string[];
             /**

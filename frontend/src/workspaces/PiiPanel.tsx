@@ -17,6 +17,7 @@ import {
   type PiiTab,
 } from "../api/pii";
 import { useStartProfiling } from "../api/profiling";
+import { useWorkspaceAiOff } from "./WorkspaceAiControls";
 import { useSourceSchema } from "../api/snapshots";
 import type { SourceSystem } from "../api/systems";
 import { allows, type Workspace } from "../api/workspaces";
@@ -337,6 +338,7 @@ export function PiiPanel({
   );
   const schema = useSourceSchema(workspace.id, system.id, canReview && adding);
   const scan = useStartPiiScan(workspace.id, system.id);
+  const aiOff = useWorkspaceAiOff(workspace.id);
   const decide = useDecidePiiColumn(workspace.id, system.id);
   const profile = useStartProfiling(workspace.id, system.id);
   const members = useMembers(workspace.id);
@@ -470,6 +472,12 @@ export function PiiPanel({
             scan.mutate(tableIds, {
               onSuccess: (started) => {
                 setScanOpen(false);
+                if (aiOff) {
+                  toast.success(started.job_id
+                    ? "Value scan started. Follow it under Background jobs."
+                    : "No Connection to scan for PII values.");
+                  return;
+                }
                 toast.success(
                   started.job_id
                     ? "Value scan and AI detection started. Follow them under Background jobs; new findings appear here as each finishes."

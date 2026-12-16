@@ -11,6 +11,7 @@ import pytest
 from dawam.modules.llm import LlmError
 from tests.files.test_files import system
 from tests.files.test_search import ADMIN, Policy, policy, search, set_document_ai, upload_ok
+from tests.llm.test_workspace_ai import register
 from tests.roles import RoleClients
 
 __all__ = ["policy"]  # the autouse fixture, shared
@@ -37,10 +38,14 @@ def register_rerank_model(
     owner = roles.client("owner")
     path = f"/api/v1/workspaces/{roles.workspace_id}/ai-settings"
     current = owner.get(path).json()
+    agents = [m["id"] for m in current["agent_models"]]
+    if not agents:
+        agents = [register(admin, "rerank-agent", internal=True)["id"]]
     chosen = owner.put(
         path,
         json={
             "internal_only": current["internal_only"],
+            "agent_model_ids": agents,
             "rerank_model_id": model.json()["id"],
         },
     )
@@ -175,11 +180,13 @@ def test_only_a_model_enabled_for_the_rerank_role_can_be_chosen(roles, policy, f
     ).json()
     path = f"/api/v1/workspaces/{roles.workspace_id}/ai-settings"
     current = roles.client("owner").get(path).json()
+    agent = register(admin, "rerank-agent", internal=True)
 
     response = roles.client("owner").put(
         path,
         json={
             "internal_only": current["internal_only"],
+            "agent_model_ids": [agent["id"]],
             "rerank_model_id": model["id"],
         },
     )

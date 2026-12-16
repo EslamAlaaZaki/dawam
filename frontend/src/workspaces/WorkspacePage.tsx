@@ -23,6 +23,7 @@ import { ROLE_LABELS, useWorkspace, type WorkspaceRole } from "../api/workspaces
 import { PageHeader } from "../components/PageHeader";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { AiButton, AiOffTooltip, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import {
   Tooltip,
   TooltipContent,
@@ -218,6 +219,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   // progress survives closing it and moving between folders.
   const [assistantUsed, setAssistantUsed] = useState(false);
   const [request, setRequest] = useState<AssistantRequest | null>(null);
+  const aiOff = useWorkspaceAiOff(workspaceId);
 
   if (workspace.isPending) {
     return <Loading />;
@@ -290,6 +292,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   );
 
   function ask(asked: Omit<AssistantRequest, "nonce">) {
+    if (aiOff) return;
     setRequest((last) => ({ ...asked, nonce: (last?.nonce ?? 0) + 1 }));
     setAssistantUsed(true);
     setChatOpen(true);
@@ -300,13 +303,21 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
       <div className="flex flex-col gap-5">
         <PageHeader
           title={workspace.data.name}
+          titleAccessory={
+            aiOff && (
+              <AiOffTooltip off>
+                <Badge variant="neutral">No registered model</Badge>
+              </AiOffTooltip>
+            )
+          }
           description={<RoleBadge role={workspace.data.role} />}
           actions={
             <>
               {folder.id === "settings" && (
                 <WorkspaceSettingsActions key={workspace.data.id} workspace={workspace.data} />
               )}
-              <Button
+              <AiButton
+                off={aiOff}
                 ref={toggleRef}
                 className="self-start"
                 aria-label="Assistant"
@@ -323,7 +334,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               >
                 <span aria-hidden className="text-primary">✦</span>
                 Assistant
-              </Button>
+              </AiButton>
             </>
           }
         />

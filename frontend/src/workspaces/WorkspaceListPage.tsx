@@ -39,7 +39,7 @@ import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/utils";
 import { Loading } from "../shell/Loading";
 import { DetailsFields, detailsFrom } from "./DetailsFields";
-import { ErrorText, Hint, labelClasses } from "./parts";
+import { EMBEDDING_NONE, ErrorText, Hint, labelClasses } from "./parts";
 
 /** The Workspaces the signed-in user is a member of, with their role in each. */
 export function WorkspaceListPage() {
@@ -142,7 +142,8 @@ function CreateWorkspaceDialog({
       title="New workspace"
       description="You become its owner and can add members once it exists."
       submitLabel="Create Workspace"
-      onSubmit={(form) =>
+      onSubmit={(form) => {
+        if (models.data === undefined) return;
         create.mutate(
           {
             ...detailsFrom(form),
@@ -154,10 +155,10 @@ function CreateWorkspaceDialog({
             onSuccess: (workspace) =>
               router.push(`/workspaces/${workspace.id}`),
           },
-        )
-      }
-      pending={create.isPending}
-      error={create.error}
+        );
+      }}
+      pending={models.data === undefined || create.isPending}
+      error={create.error ?? models.error}
     >
       <DetailsFields />
       {models.data && <NewWorkspaceModelFields offered={models.data} />}
@@ -166,12 +167,15 @@ function CreateWorkspaceDialog({
 }
 
 /**
- * The new Workspace's models: its default agent model (required when there is one to
- * choose), an optional light model and its embedding model (optional only when no model
- * has the Embedding role). An internal-only Workspace is offered internal models only.
+ * The new Workspace's models: an optional default agent model, an optional light model
+ * when there is an agent, and an optional embedding model for semantic document
+ * search. An internal-only Workspace is offered internal models only.
  */
 function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
   const { agent, light, embedding } = offered.choices;
+  const [pickedAgent, setPickedAgent] = useState<string>();
+  const [lightId, setLightId] = useState("");
+  const agentId = pickedAgent ?? agent[0]?.id ?? "";
   const option = (m: ModelChoice) => ({ value: m.id, label: `${m.name} (${m.provider_name})` });
   return (
     <>
@@ -181,20 +185,29 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
           offered.
         </Hint>
       )}
-      {agent.length > 0 && (
-        <div className={labelClasses}>
-          <label htmlFor="new-workspace-agent">Default agent model</label>
-          <FieldSelect id="new-workspace-agent" name="agent" required defaultValue={agent[0]?.id} options={agent.map(option)} />
-        </div>
-      )}
+      <div className={labelClasses}>
+        <label htmlFor="new-workspace-agent">Default agent model</label>
+        <FieldSelect
+          id="new-workspace-agent"
+          name="agent"
+          value={agentId}
+          onValueChange={(id) => {
+            setPickedAgent(id);
+            if (!id) setLightId("");
+          }}
+          options={[{ value: "", label: "None: AI features are off" }, ...agent.map(option)]}
+        />
+      </div>
       {light.length > 0 && (
         <div className={labelClasses}>
           <label htmlFor="new-workspace-light">Light model</label>
           <FieldSelect
             id="new-workspace-light"
             name="light"
-            defaultValue=""
-            options={[{ value: "", label: "None: light tasks use the agent model" }, ...light.map(option)]}
+            value={lightId}
+            onValueChange={setLightId}
+            disabled={!agentId}
+            options={[{ value: "", label: agentId ? "None: the light-role features are off" : "None" }, ...light.map(option)]}
           />
         </div>
       )}
@@ -205,9 +218,8 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
             <FieldSelect
               id="new-workspace-embedding"
               name="embedding"
-              required
               defaultValue={embedding[0]?.id}
-              options={embedding.map(option)}
+              options={[{ value: "", label: EMBEDDING_NONE }, ...embedding.map(option)]}
             />
           </div>
           <Hint>

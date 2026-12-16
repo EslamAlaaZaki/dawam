@@ -45,6 +45,7 @@ def use_vision(roles: RoleClients, *, internal: bool) -> dict:
     """A tested vision model, chosen as the Workspace's."""
     assert roles.workspace_id  # created first, while there is no model to choose
     model = register(roles.client("admin"), "qwen-vl", internal=internal, roles=("vision",))
+    agent = register(roles.client("admin"), "vision-agent", internal=True)
     owner = roles.client("owner")
     path = f"/api/v1/workspaces/{roles.workspace_id}/ai-settings"
     owner.get(path).json()
@@ -52,6 +53,7 @@ def use_vision(roles: RoleClients, *, internal: bool) -> dict:
         path,
         json={
             "internal_only": False,
+            "agent_model_ids": [agent["id"]],
             "vision_model_id": model["id"],
         },
     )

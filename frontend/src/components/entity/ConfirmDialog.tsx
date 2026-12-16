@@ -19,6 +19,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  cancelLabel = "Cancel",
   confirmLabel,
   onConfirm,
   pending,
@@ -31,6 +32,7 @@ export function ConfirmDialog({
   onOpenChange: (open: boolean) => void;
   title: string;
   description: ReactNode;
+  cancelLabel?: string;
   confirmLabel: string;
   onConfirm: () => void;
   pending?: boolean;
@@ -58,7 +60,7 @@ export function ConfirmDialog({
         <DialogFooter>
           <DialogClose asChild>
             <Button type="button" variant={destructive ? "secondary" : "ghost"}>
-              Cancel
+              {cancelLabel}
             </Button>
           </DialogClose>
           <Button

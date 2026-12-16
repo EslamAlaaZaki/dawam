@@ -752,6 +752,7 @@ describe("language models page", () => {
       name: "Narrow",
       roles: ["agent" as const],
       internal_only,
+      active_ai_jobs: 0,
     });
     const inUse = (extra: Partial<LlmModelUsage> = {}): LlmModelUsage => ({
       in_use: true,
@@ -811,7 +812,9 @@ describe("language models page", () => {
       const pick = await within(dialog).findByLabelText("Narrow: Agent model");
       expect(pick).toHaveTextContent("Choose a model");
       fireEvent.click(pick);
-      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["spare"]);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "None: turn AI off in these Workspaces", "spare",
+      ]);
     });
 
     it("offers any tested model with the role to other Workspaces, the removed one never", async () => {
@@ -820,7 +823,35 @@ describe("language models page", () => {
       const pick = await within(dialog).findByLabelText("Narrow: Agent model");
       expect(pick).toHaveTextContent("Choose a model");
       fireEvent.click(pick);
-      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["spare", "cloud-model"]);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "None: turn AI off in these Workspaces", "spare", "cloud-model",
+      ]);
+    });
+
+    it("can turn AI off and warns how many jobs this cancels", async () => {
+      let attempts = 0;
+      const { requests, dialog } = await open(
+        inUse({ workspaces: [{ ...needing(), active_ai_jobs: 2, roles: ["agent", "light"] }] }),
+        () => ++attempts > 1 ? noContent() : json({
+          error: {
+            code: "ai_jobs_changed",
+            message: "More AI jobs are running.",
+            details: { workspaces: [{ ...needing(), active_ai_jobs: 3, roles: ["agent", "light"] }] },
+          },
+        }, 409),
+      );
+      selectOption(await within(dialog).findByLabelText("Narrow: Agent model"), "None: turn AI off in these Workspaces");
+      expect(dialog).toHaveTextContent("This cancels 2 AI jobs that are queued or running in these Workspaces.");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove model" }));
+
+      await waitFor(() => expect(requests.find((r) => r.path === REMOVAL)?.body).toEqual({
+        workspace_replacements: [{ workspace_id: WS, agent_model_id: null, confirmed_ai_job_count: 2 }],
+      }));
+      expect(await within(dialog).findByText("This cancels 3 AI jobs that are queued or running in these Workspaces.")).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove model" }));
+      await waitFor(() => expect(requests.filter((r) => r.path === REMOVAL).at(-1)?.body).toEqual({
+        workspace_replacements: [{ workspace_id: WS, agent_model_id: null, confirmed_ai_job_count: 3 }],
+      }));
     });
 
     it("removes at once when no Workspace depends on it", async () => {
@@ -850,6 +881,7 @@ describe("language models page", () => {
               name: "Finance",
               roles: [],
               internal_only: false,
+              active_ai_jobs: 0,
             },
           ],
         }),

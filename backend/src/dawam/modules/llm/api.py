@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from dawam.modules.auth import AuthService, CurrentUser, User
 from dawam.modules.workspaces import INSTALLATION, Action, WorkspaceService, can
@@ -200,7 +201,16 @@ class LlmModelUpdateRequest(BaseModel):
 
 class LlmWorkspaceReplacement(BaseModel):
     workspace_id: uuid.UUID
-    agent_model_id: uuid.UUID | None = None
+    agent_model_id: uuid.UUID | None = Field(
+        default=None, description="An explicit null turns AI off in the Workspace."
+    )
+    confirmed_ai_job_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="When turning AI off, the maximum number of queued "
+        "or running AI jobs the caller confirmed cancelling. "
+        "Omit for an unconditional replacement.",
+    )
     light_model_id: uuid.UUID | None = None
     embedding_model_id: uuid.UUID | None = None
 
@@ -416,7 +426,7 @@ def set_model_roles(
     model_id: uuid.UUID,
     body: LlmModelRolesRequest,
     request: Request,
-    _admin: LlmAdmin,
+    admin: LlmAdmin,
     providers: ProviderServiceDep,
 ) -> LlmModel:
     """Set the roles a model fills, any combination (admins only). Ticking `embedding` runs
@@ -425,31 +435,40 @@ def set_model_roles(
     known context window of at least 32K tokens: 422 `context_window_too_small` otherwise; an
     unknown window is allowed with a `warnings` entry. Unticking a role needs a replacement in each
     Workspace where the model is the default or only model for it: 409 `replacement_required`
-    lists them, `replacement_not_allowed` and `embedding_model_indexed` as for removal; other
-    Workspaces just lose it."""
-    current = providers.get_model(model_id)
-    removed = tuple(role for role in ROLES if role in set(current.roles) - set(body.roles))
-    if removed:
+    lists them. `replacement_not_allowed`, `embedding_model_indexed` and `ai_jobs_changed`
+    work as for removal. Other Workspaces just lose the model for that role."""
+    state = request.app.state
+
+    def release(db: Session, removed: tuple[str, ...]) -> None:
         release_roles(
-            request.app.state.engine, model_id, removed, _replacements(body.workspace_replacements)
+            db,
+            model_id,
+            removed,
+            _replacements(body.workspace_replacements),
+            on_ai_turned_off=state.on_ai_turned_off,
+            active_ai_job_count=state.active_ai_job_count,
+            at=state.services.clock(),
+            actor_id=admin.id,
         )
-    return _model_out(providers.set_model_roles(model_id, body.roles))
+
+    return _model_out(providers.set_model_roles(model_id, body.roles, release_roles=release))
 
 
 @router.delete("/models/{model_id}", operation_id="deleteLlmModel", status_code=204)
-def delete_model(
-    model_id: uuid.UUID, request: Request, _admin: LlmAdmin, providers: ProviderServiceDep
-) -> Response:
+def delete_model(model_id: uuid.UUID, request: Request, admin: LlmAdmin) -> Response:
     """Remove an unused model (admins only; Workspaces holding it only as a non-default extra
     simply lose it). 409 `model_in_use` when a Workspace depends on it:
     remove it with `POST /models/{id}/removal` and a replacement."""
-    if model_usage(request.app.state.engine, model_id).in_use:
-        raise ApiError(
-            409,
-            "model_in_use",
-            "This model is in use: choose a replacement for each role it fills.",
-        )
-    providers.delete_model(model_id)
+    state = request.app.state
+    remove_model(
+        state.engine,
+        model_id,
+        workspace_replacements=None,
+        on_ai_turned_off=state.on_ai_turned_off,
+        active_ai_job_count=state.active_ai_job_count,
+        at=state.services.clock(),
+        actor_id=admin.id,
+    )
     return Response(status_code=204)
 
 
@@ -460,6 +479,9 @@ class LlmModelUsageWorkspace(BaseModel):
         description="The roles in this Workspace that need a replacement."
     )
     internal_only: bool = Field(default=False, description="Only internal models are accepted.")
+    active_ai_jobs: int = Field(
+        default=0, description="Queued or running jobs that turning AI off would cancel."
+    )
 
 
 class LlmModelUsage(BaseModel):
@@ -473,7 +495,13 @@ class LlmModelUsage(BaseModel):
 
 def _usage_ws(refs: list[WorkspaceRef]) -> list[LlmModelUsageWorkspace]:
     return [
-        LlmModelUsageWorkspace(id=w.id, name=w.name, roles=w.roles, internal_only=w.internal_only)
+        LlmModelUsageWorkspace(
+            id=w.id,
+            name=w.name,
+            roles=w.roles,
+            internal_only=w.internal_only,
+            active_ai_jobs=w.active_ai_jobs,
+        )
         for w in refs
     ]  # type: ignore[arg-type]
 
@@ -481,7 +509,8 @@ def _usage_ws(refs: list[WorkspaceRef]) -> list[LlmModelUsageWorkspace]:
 @router.get("/models/{model_id}/usage", operation_id="getLlmModelUsage")
 def get_model_usage(model_id: uuid.UUID, request: Request, _admin: LlmAdmin) -> LlmModelUsage:
     """Where a model is used, for the removal popup (admins only)."""
-    usage = model_usage(request.app.state.engine, model_id)
+    state = request.app.state
+    usage = model_usage(state.engine, model_id, active_ai_job_count=state.active_ai_job_count)
     return LlmModelUsage(
         in_use=usage.in_use,
         roles=usage.roles,  # type: ignore[arg-type]
@@ -502,7 +531,12 @@ class LlmModelRemoval(BaseModel):
 def _replacements(items: list[LlmWorkspaceReplacement]) -> list[WorkspaceReplacement]:
     return [
         WorkspaceReplacement(
-            w.workspace_id, w.agent_model_id, w.light_model_id, w.embedding_model_id
+            w.workspace_id,
+            w.agent_model_id,
+            w.light_model_id,
+            w.embedding_model_id,
+            turn_ai_off="agent_model_id" in w.model_fields_set and w.agent_model_id is None,
+            confirmed_ai_job_count=w.confirmed_ai_job_count,
         )
         for w in items
     ]
@@ -510,16 +544,22 @@ def _replacements(items: list[LlmWorkspaceReplacement]) -> list[WorkspaceReplace
 
 @router.post("/models/{model_id}/removal", operation_id="removeLlmModel", status_code=204)
 def remove_model_in_use(
-    model_id: uuid.UUID, body: LlmModelRemoval, request: Request, _admin: LlmAdmin
+    model_id: uuid.UUID, body: LlmModelRemoval, request: Request, admin: LlmAdmin
 ) -> Response:
     """Remove a model with a replacement per Workspace and role where it is the default or
     only model, applied atomically (admins only). 409 `replacement_required` and
     `replacement_not_allowed` (naming the Workspaces), 409 `embedding_model_indexed`
-    (naming the Workspaces whose documents are indexed with it)."""
+    (naming the Workspaces whose documents are indexed with it). 409 `ai_jobs_changed` returns
+    updated Workspace job counts if turning AI off would cancel more jobs than confirmed."""
+    state = request.app.state
     remove_model(
-        request.app.state.engine,
+        state.engine,
         model_id,
         workspace_replacements=_replacements(body.workspace_replacements),
+        on_ai_turned_off=state.on_ai_turned_off,
+        active_ai_job_count=state.active_ai_job_count,
+        at=state.services.clock(),
+        actor_id=admin.id,
     )
     return Response(status_code=204)
 

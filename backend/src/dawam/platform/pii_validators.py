@@ -356,9 +356,11 @@ NER-based masking (names, addresses) does not, so ``Customers.FullName`` is neve
 
 
 def redact_json(value: Any, *, entities: bool = True) -> Any:
-    """``value`` (JSON-like) with ``redact_text`` applied to every string, keys included.
+    """Redact JSON strings, preserving standalone UUID values used as object references.
     Keys, and values under a ``STRUCTURED_KEYS`` key, get the regex rules only."""
     if isinstance(value, str):
+        if _UUID.fullmatch(value):
+            return value
         return redact_text(value, entities=entities)
     if isinstance(value, dict):
         return {

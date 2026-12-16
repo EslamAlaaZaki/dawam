@@ -12,6 +12,7 @@ import {
 import { Fragment, useState } from "react";
 
 import { ApiError } from "../api/client";
+import { AI_OFF_REASON, AiOffTooltip, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import type { Kpi } from "../api/kpis";
 import {
   isAutoLinkRunning,
@@ -85,6 +86,7 @@ export type AutoLink = {
   waiting: ReadonlyMap<string, LinkSuggestion>;
   /** Core and Mart have no tables yet: nothing can be linked. */
   noModel: boolean;
+  aiOff: boolean;
   starting: boolean;
   start: (target: AutoLinkTarget) => void;
 };
@@ -98,6 +100,7 @@ export function useAutoLink(
   const job = useAutoLinkJob(workspaceId, enabled);
   const suggestions = useLinkSuggestions(workspaceId, enabled);
   const start = useStartAutoLink(workspaceId);
+  const aiOff = useWorkspaceAiOff(workspaceId);
   const list = suggestions.data ?? [];
   return {
     job: job.data ?? null,
@@ -105,6 +108,7 @@ export function useAutoLink(
     suggestions: list,
     waiting: new Map(list.map((s) => [s.kpi_id, s])),
     noModel,
+    aiOff,
     starting: start.isPending,
     start: (target) =>
       start.mutate(target, {
@@ -163,19 +167,19 @@ export function AutoLinkKpisButton({
   kpis: readonly Kpi[] | null;
 }) {
   const mine = auto.running && auto.job?.scope !== "kpi";
-  const tip = auto.noModel
+  const tip = auto.aiOff ? AI_OFF_REASON : auto.noModel
     ? NO_MODEL_TIP
     : auto.running
       ? mine
         ? "Auto-linking now"
         : BUSY_TIP
       : AUTO_LINK_ALL_TIP;
-  const disabled = auto.noModel || auto.running || auto.starting;
+  const disabled = auto.aiOff || auto.noModel || auto.running || auto.starting;
   return (
     <span className="inline-flex">
       <Tooltip>
         <TooltipTrigger asChild>
-          <span tabIndex={0} className="inline-flex">
+          <span tabIndex={0} className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-primary">
             <Button
               type="button"
               className="rounded-r-none"
@@ -189,7 +193,13 @@ export function AutoLinkKpisButton({
         </TooltipTrigger>
         <TooltipContent>{tip}</TooltipContent>
       </Tooltip>
-      <DropdownMenu>
+      {auto.aiOff ? (
+        <AiOffTooltip off>
+          <Button type="button" className="rounded-l-none border-l-0 px-2" aria-label="Auto-link options" disabled>
+            <ChevronDown aria-hidden />
+          </Button>
+        </AiOffTooltip>
+      ) : <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
@@ -219,7 +229,7 @@ export function AutoLinkKpisButton({
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </span>
   );
 }
@@ -258,7 +268,7 @@ export function AutoLinkButton({
     );
   }
   const mine = auto.running && auto.job?.kpi_id === kpiId;
-  const tip = auto.noModel
+  const tip = auto.aiOff ? AI_OFF_REASON : auto.noModel
     ? NO_MODEL_TIP
     : auto.running
       ? mine
@@ -268,11 +278,11 @@ export function AutoLinkButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span tabIndex={0}>
+        <span tabIndex={0} className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-primary">
           <Button
             type="button"
             size={size}
-            disabled={auto.noModel || auto.running || auto.starting}
+            disabled={auto.aiOff || auto.noModel || auto.running || auto.starting}
             onClick={(event) => {
               event.stopPropagation();
               auto.start({ kpiId });

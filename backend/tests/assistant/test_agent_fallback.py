@@ -39,7 +39,7 @@ class Tools:
 class Budgets:
     """Stands in for the ``RoleService``: every call is within budget, usage is dropped."""
 
-    def ensure_within_budget(self, workspace_id: Any) -> None:
+    def ensure_within_budget(self, workspace_id: Any, *, requires_agent: bool = False) -> None:
         return None
 
     def record_usage(self, usage: Any, **_: Any) -> None:

@@ -1,5 +1,7 @@
 "use client";
 
+import { AI_OFF_REASON, AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
+
 import {
   ArrowRight,
   ArrowUp,
@@ -346,6 +348,7 @@ function JobProgress({
   const job = useJob(jobId);
   const cancel = useCancelJob(workspaceId);
   const answer = useAnswerJob(workspaceId);
+  const aiOff = useWorkspaceAiOff(workspaceId);
   const [reply, setReply] = useState("");
   const current = job.data;
   if (!label && (job.isError || (current && current.workspace_id !== workspaceId))) {
@@ -394,7 +397,7 @@ function JobProgress({
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = reply.trim();
-                if (text) {
+                if (text && !aiOff) {
                   answer.mutate(
                     { jobId, answer: text },
                     { onSuccess: () => setReply("") },
@@ -405,6 +408,8 @@ function JobProgress({
               <p className="font-medium">{current.question}</p>
               <Textarea
                 aria-label="Your answer"
+                disabled={aiOff}
+                placeholder={aiOff ? AI_OFF_REASON : undefined}
                 value={reply}
                 onChange={(event) => setReply(event.target.value)}
                 rows={2}
@@ -413,15 +418,17 @@ function JobProgress({
               <div className="flex gap-2">
                 {current.question.startsWith("May I ") && (
                   <>
-                    <Button
+                    <AiButton
+                      off={aiOff}
                       type="button"
                       size="sm"
                       disabled={answer.isPending}
                       onClick={() => answer.mutate({ jobId, answer: "Yes" })}
                     >
                       Approve
-                    </Button>
-                    <Button
+                    </AiButton>
+                    <AiButton
+                      off={aiOff}
                       type="button"
                       size="sm"
                       variant="secondary"
@@ -429,16 +436,17 @@ function JobProgress({
                       onClick={() => answer.mutate({ jobId, answer: "No" })}
                     >
                       Decline
-                    </Button>
+                    </AiButton>
                   </>
                 )}
-                <Button
+                <AiButton
+                  off={aiOff}
                   type="submit"
                   size="sm"
                   disabled={!reply.trim() || answer.isPending}
                 >
                   Send answer
-                </Button>
+                </AiButton>
               </div>
             </form>
           )}
@@ -987,6 +995,7 @@ function Turn({
   meEmail,
   live = null,
   onRetry,
+  aiOff,
 }: {
   message: ChatMessage;
   /** The signed-in user's email, so their own messages read "You". */
@@ -997,6 +1006,7 @@ function Turn({
   canRate: boolean;
   live?: ReactNode;
   onRetry?: () => void;
+  aiOff: boolean;
 }) {
   const run = message.run;
   return (
@@ -1007,7 +1017,8 @@ function Turn({
         at={message.created_at}
         aside={
           onRetry && (
-            <Button
+            <AiButton
+              off={aiOff}
               variant="ghost"
               size="icon"
               aria-label="Retry"
@@ -1016,7 +1027,7 @@ function Turn({
               onClick={onRetry}
             >
               <RotateCcw aria-hidden />
-            </Button>
+            </AiButton>
           )
         }
       >
@@ -1216,6 +1227,7 @@ export function AssistantPanel({
   const [picked, setPicked] = useState<string | null>(null);
   const [pickedEffort, setPickedEffort] = useState<Effort | null>(null);
   const ai = useWorkspaceAiSettings(workspace.id);
+  const aiOff = ai.data?.agent_models.length === 0;
   const send = useSendMessage(workspace.id);
   const retry = useRetryAnswer(workspace.id);
   const streamAnswer = useStreamAnswer(workspace.id);
@@ -1357,6 +1369,7 @@ export function AssistantPanel({
 
   /** Ask the member's last message again: its answer failed or was interrupted. */
   function retryLast(conversationId: string, message: ChatMessage) {
+    if (aiOff) return;
     setRefusal(null);
     retry.mutate(conversationId, {
       onSuccess: (started) =>
@@ -1402,7 +1415,7 @@ export function AssistantPanel({
 
   async function submit() {
     const content = question.trim();
-    if (!content || running) {
+    if (aiOff || !canPost || !content || running) {
       return;
     }
     const fileIds = mentions
@@ -1419,7 +1432,7 @@ export function AssistantPanel({
     await ask(id, content, context, fileIds);
   }
 
-  const trigger = canPost && !running ? mentionAt(question, caret) : null;
+  const trigger = canPost && !aiOff && !running ? mentionAt(question, caret) : null;
   const mentionOpen = trigger !== null && trigger.start !== closedAt;
   const found = useSearchWorkspaceFiles(
     workspace.id,
@@ -1485,6 +1498,7 @@ export function AssistantPanel({
       !request ||
       request.nonce === asked.current ||
       !canAsk ||
+      aiOff ||
       archived ||
       running
     ) {
@@ -1649,6 +1663,7 @@ export function AssistantPanel({
                   workspaceId={workspace.id}
                   conversationId={selected ?? ""}
                   canRate={!archived}
+                  aiOff={aiOff}
                   answer={answer?.role === "assistant" ? answer : undefined}
                   live={
                     answering && (
@@ -1694,7 +1709,7 @@ export function AssistantPanel({
           {refusal && <ErrorText>{refusal}</ErrorText>}
           </div>
         </div>
-        {canAsk && !archived && (
+        {((canAsk && !archived) || aiOff) && (
           <form onSubmit={onSubmit} className="px-4 pt-1 pb-3">
             {/* One box, like a message being written: the text on top, its tools below. */}
             <div className="relative flex w-full flex-col rounded-xl border border-border-strong bg-surface-raised p-1">
@@ -1721,9 +1736,9 @@ export function AssistantPanel({
                     ? optionId(listId, activeRow)
                     : undefined
                 }
-                placeholder="Ask the assistant…"
-                disabled={!canPost}
-                value={question}
+                placeholder={aiOff ? AI_OFF_REASON : "Ask the assistant…"}
+                disabled={aiOff || !canPost}
+                value={aiOff ? "" : question}
                 onChange={(event) => {
                   setQuestion(event.target.value);
                   setCaret(event.target.selectionStart);
@@ -1801,7 +1816,8 @@ export function AssistantPanel({
                 )}
                 <span className="ms-auto" />
                 {running ? (
-                  <Button
+                  <AiButton
+                    off={aiOff}
                     type="button"
                     size="icon"
                     aria-label="Stop"
@@ -1809,9 +1825,10 @@ export function AssistantPanel({
                     onClick={() => selected && stop.mutate(selected)}
                   >
                     <Square aria-hidden className="fill-current" />
-                  </Button>
+                  </AiButton>
                 ) : (
-                  <Button
+                  <AiButton
+                    off={aiOff}
                     type="submit"
                     variant="primary"
                     size="icon"
@@ -1820,13 +1837,13 @@ export function AssistantPanel({
                     disabled={!canPost || question.trim() === ""}
                   >
                     <ArrowUp aria-hidden />
-                  </Button>
+                  </AiButton>
                 )}
               </div>
             </div>
             {/* The keys hint shows only while the input is empty; it keeps its line so
                 the box does not jump while typing. */}
-            <p
+            {!aiOff && <p
               className={cn(
                 "mt-1.5 text-center text-xs text-subtle-foreground",
                 canPost && question !== "" && "invisible",
@@ -1835,7 +1852,7 @@ export function AssistantPanel({
               {canPost
                 ? "Enter to send, Shift+Enter for a new line."
                 : "Viewers can only read this shared conversation."}
-            </p>
+            </p>}
           </form>
         )}
       </div>
@@ -1861,8 +1878,9 @@ export function AssistantPanel({
             className="absolute inset-y-0 right-0 z-20 flex w-60 max-w-[85%] flex-col border-l border-border bg-surface shadow-lg lg:static lg:z-auto lg:w-56 lg:shadow-none"
           >
             {canAsk && !archived && (
-              <div className="p-3">
-                <Button
+              <div className="p-3 [&>span]:w-full">
+                <AiButton
+                  off={aiOff}
                   type="button"
                   className="w-full"
                   disabled={create.isPending}
@@ -1873,7 +1891,7 @@ export function AssistantPanel({
                 >
                   <Plus aria-hidden />
                   New conversation
-                </Button>
+                </AiButton>
               </div>
             )}
             <ConversationSearchBox

@@ -1,5 +1,6 @@
 "use client";
 
+import { AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import {
   ArrowRight,
   ChevronDown,
@@ -317,6 +318,7 @@ export function LayerChecksPanel({
   const canRun = allows(workspace, "dw_schema.edit") && active;
   const canEdit = canRun;
   const canAsk = allows(workspace, "assistant.ask") && active;
+  const aiOff = useWorkspaceAiOff(workspace.id);
 
   const header = (
     grade?: keyof typeof GRADE_VARIANTS | null,
@@ -502,6 +504,7 @@ export function LayerChecksPanel({
               layer={layer}
               canEdit={canEdit}
               canAsk={canAsk}
+              aiOff={aiOff}
               onOpenModel={onOpenModel}
               onOpenMappings={onOpenMappings}
               onAsk={onAsk}
@@ -525,6 +528,7 @@ function FailingRow({
   layer,
   canEdit,
   canAsk,
+  aiOff,
   onOpenModel,
   onOpenMappings,
   onAsk,
@@ -534,6 +538,7 @@ function FailingRow({
   layer: Layer;
   canEdit: boolean;
   canAsk: boolean;
+  aiOff: boolean;
   onOpenModel: (tableId?: string, open?: MappingsTarget) => void;
   onOpenMappings: (tableId?: string, open?: MappingsTarget) => void;
   onAsk: (request: Omit<AssistantRequest, "nonce">) => void;
@@ -609,7 +614,8 @@ function FailingRow({
                 </a>
                 <span className="flex flex-wrap items-center gap-1 sm:row-span-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
                   {canAsk && (
-                    <Button
+                    <AiButton
+                      off={aiOff}
                       type="button"
                       size="sm"
                       title="Asks the Assistant why this check failed"
@@ -617,7 +623,7 @@ function FailingRow({
                     >
                       <MessageCircle aria-hidden />
                       Explain
-                    </Button>
+                    </AiButton>
                   )}
                   {(fix.kind === "model" || fix.kind === "mappings") &&
                     canEdit && (

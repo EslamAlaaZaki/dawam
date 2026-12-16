@@ -462,14 +462,12 @@ def test_viewers_get_403_and_see_accepted_values_only(roles: RoleClients, model,
     assert customer["description"] == "One row per customer."
 
 
-def test_the_job_is_skipped_without_an_agent_model(roles: RoleClients, fake_llm):
+def test_starting_the_job_without_an_agent_model_is_refused(roles: RoleClients, fake_llm):
     system = imported(roles)
 
-    job = run(roles, system)
-
-    assert job["status"] == "succeeded" and job["made"] == 0
-    log = roles.client("editor").get(f"/api/v1/jobs/{job['job_id']}").json()["log"]
-    assert "Skipped" in log
+    response = roles.client("editor").post(path(system))
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "model_role_unassigned"
     assert chats(fake_llm) == []
 
 

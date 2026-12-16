@@ -112,7 +112,7 @@ function fakeBackend(
     workspaces?: Workspace[];
     pageSize?: number;
     createFails?: boolean;
-    models?: NewWorkspaceModels;
+    models?: NewWorkspaceModels | Promise<NewWorkspaceModels>;
   } = {},
 ) {
   const store = new Map(
@@ -204,7 +204,7 @@ function fakeBackend(
       case "GET /api/v1/me":
         return json(ADA);
       case "GET /api/v1/ai/new-workspace-models":
-        return json(options.models ?? MODELS);
+        return json(await (options.models ?? MODELS));
       case "GET /api/v1/workspaces": {
         const start = Number(url.searchParams.get("cursor") ?? 0);
         const items = sorted().slice(start, start + pageSize);
@@ -379,6 +379,37 @@ const MODELS: NewWorkspaceModels = {
 };
 
 describe("creating a Workspace", () => {
+  it("allows no agent model and clears the light model while keeping embedding", async () => {
+    let resolveModels!: (choices: NewWorkspaceModels) => void;
+    const models = new Promise<NewWorkspaceModels>((resolve) => {
+      resolveModels = resolve;
+    });
+    const backend = fakeBackend({ models });
+    renderApp(backend);
+    fireEvent.click(await screen.findByRole("button", { name: "New workspace" }));
+    const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    const create = within(dialog).getByRole("button", { name: "Create Workspace" });
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(backend.requests.some((r) => r.method === "POST")).toBe(false);
+    resolveModels(MODELS);
+    const agent = await within(dialog).findByLabelText("Default agent model");
+    const light = within(dialog).getByLabelText("Light model");
+    selectOption(light, "small (Local)");
+    selectOption(agent, "None: AI features are off");
+    expect(light).toBeDisabled();
+    expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
+    fillIn(dialog, "Name", "Retail DW");
+    fireEvent.click(create);
+
+    await screen.findByRole("heading", { name: "Retail DW" });
+    expect(backend.requests.find((r) => r.method === "POST")?.body).toMatchObject({
+      agent_model_id: null,
+      light_model_id: null,
+      embedding_model_id: BGE_SMALL,
+    });
+  });
+
   it("asks for the default agent, light and embedding models and sends the choice", async () => {
     const backend = fakeBackend();
     renderApp(backend);
@@ -389,7 +420,7 @@ describe("creating a Workspace", () => {
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
     const agent = await within(dialog).findByLabelText("Default agent model");
     expect(agent).toHaveTextContent("big (Local)");
-    expect(within(dialog).getByLabelText("Light model")).toHaveTextContent("None: light tasks use the agent model");
+    expect(within(dialog).getByLabelText("Light model")).toHaveTextContent("None: the light-role features are off");
     expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
     expect(dialog).toHaveTextContent("only internal models are offered");
     fillIn(dialog, "Name", "Retail DW");
@@ -408,6 +439,24 @@ describe("creating a Workspace", () => {
       agent_model_id: SMALL,
       light_model_id: SMALL,
       embedding_model_id: BGE_LARGE,
+    });
+  });
+
+  it("creates a Workspace with text-only document search when None is selected", async () => {
+    const backend = fakeBackend();
+    renderApp(backend);
+    fireEvent.click(await screen.findByRole("button", { name: "New workspace" }));
+    const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    const embedding = await within(dialog).findByLabelText("Embedding model");
+    expect(embedding).toHaveTextContent("bge-small (Local)");
+    selectOption(embedding, "None: document search matches text only");
+    fillIn(dialog, "Name", "Retail DW");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Workspace" }));
+
+    await screen.findByRole("heading", { name: "Retail DW" });
+    expect(backend.requests.find((r) => r.method === "POST")?.body).toMatchObject({
+      agent_model_id: BIG,
+      embedding_model_id: null,
     });
   });
 

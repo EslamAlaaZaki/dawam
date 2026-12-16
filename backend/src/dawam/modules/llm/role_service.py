@@ -63,6 +63,8 @@ from .workspace_ai import (
     enabled_models,
     load_settings,
     model_is_internal,
+    require_workspace_agent,
+    workspace_has_agent,
     workspace_model_ids,
 )
 
@@ -337,10 +339,15 @@ class MeteredGateway:
         return self._current._gateway.capabilities()
 
     def count_tokens(self, text: str) -> int:
-        """Like ``Gateway.count_tokens``; an internal-only Workspace never reaches an
-        external provider's count endpoint, so it gets the estimate."""
+        """Use the local estimate when AI is off or an external provider is refused."""
         model = self._current
         if model._refuse_external:
+            return estimate_tokens(text)
+        if (
+            model._workspace_id is not None
+            and model._role != "embedding"
+            and not self._service._has_agent_model(model._workspace_id)
+        ):
             return estimate_tokens(text)
         return model._gateway.count_tokens(text)
 
@@ -525,7 +532,9 @@ class MeteredGateway:
                 "external provider. An owner can change the Workspace's AI settings.",
                 {"role": self._role, "model": self._model_name},
             )
-        self._service.ensure_within_budget(self._workspace_id)
+        self._service.ensure_within_budget(
+            self._workspace_id, requires_agent=self._role != "embedding"
+        )
 
     @contextmanager
     def _span(self, operation: str, call: CallContext) -> Iterator[ModelSpan]:
@@ -855,13 +864,22 @@ class RoleService:
             for key in keys:
                 _rate_counts[key] = _rate_counts.get(key, 0) + 1
 
-    def ensure_within_budget(self, workspace_id: uuid.UUID | None) -> None:
+    def _has_agent_model(self, workspace_id: uuid.UUID) -> bool:
+        with Session(self._engine) as db:
+            return workspace_has_agent(db, workspace_id)
+
+    def ensure_within_budget(
+        self, workspace_id: uuid.UUID | None, *, requires_agent: bool = False
+    ) -> None:
         """Raise 429 ``token_budget_exhausted`` (or ``cost_budget_exhausted`` for a budget
         in currency) when this month's usage has reached the installation's budget or the
         Workspace's: whichever is reached first stops AI use. Checked before every model
-        call. Soft by design (no locking): in-flight calls may overshoot a budget."""
+        call. Soft by design (no locking): in-flight calls may overshoot a budget. A gateway
+        for a role requiring an agent also checks that AI is still on before each call."""
         start, end = parse_month(self._clock().strftime("%Y-%m"))
         with Session(self._engine) as db:
+            if requires_agent and workspace_id is not None:
+                require_workspace_agent(db, workspace_id, lock=False)
             settings = self._settings(db)
             installation = settings.monthly_token_budget
             if installation is not None:

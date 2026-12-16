@@ -29,6 +29,9 @@ def settings_path(roles: RoleClients) -> str:
 def choose_vision(roles: RoleClients, model: dict | None, **fields):
     owner = roles.client("owner")
     current = owner.get(settings_path(roles)).json()
+    if model and "agent_model_ids" not in fields and not current["agent_models"]:
+        agent = register(roles.client("admin"), "vision-agent")
+        fields["agent_model_ids"] = [agent["id"]]
     return owner.put(
         settings_path(roles),
         json={

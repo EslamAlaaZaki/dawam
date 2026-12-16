@@ -26,6 +26,7 @@ from dawam.modules.jobs import (
     UnknownJobTypeError,
 )
 from dawam.worker import run_pending_jobs
+from tests.llm.test_roles_budgets import register, use_models
 from tests.roles import RoleClients
 
 
@@ -159,7 +160,7 @@ def test_a_failed_job_keeps_its_log_and_says_why(inline, roles):
     ],
 )
 def test_job_notifications_open_the_result_page(
-    app, roles, clock, settings, job_type, extra, ref_type, target
+    app, roles, clock, settings, admin_client, fake_llm, job_type, extra, ref_type, target
 ):
     def run(params, ctx):
         if params["fail"]:
@@ -171,7 +172,11 @@ def test_job_notifications_open_the_result_page(
         runner, engine=app.state.engine, settings=settings, clock=clock
     )
     service = JobService(app.state.engine, runner=runner, clock=clock)
-    roles.client("owner")
+    owner = roles.client("owner")
+    if job_type in job_handlers.AI_ONLY_JOB_TYPES:
+        agent = register(admin_client, "notification-agent")
+        response = use_models(owner, roles.workspace_id, agent)
+        assert response.status_code == 200, response.text
     system_id = str(uuid.uuid4())
     params = {"workspace_id": str(roles.workspace_id), **extra}
     if "source_system_id" in params:

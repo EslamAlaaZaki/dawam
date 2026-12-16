@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Interactive, source-grounded diagrams of DAWAM, made with [Archify](https://github.com/tt-a1i/archify).
+Interactive, source-grounded diagrams of DAWAM.
 Each one is a standalone HTML file you can open in a browser. Source evidence links cite
 specific revisions. The notes alongside the diagrams describe what they cover.
 
@@ -19,9 +19,9 @@ specific revisions. The notes alongside the diagrams describe what they cover.
 |---------|-----------------|------|
 | [Database ERD](database/erd.html) | Every table, column, type, default, allowed value, key, index, constraint and relationship (1:1, N:1, N:M) | ERD |
 
-The ERD is not an Archify diagram: `backend/tools/generate_erd.py` generates it from a database
-migrated to head, and `backend/tests/test_erd_is_current.py` fails CI when it is stale. Regenerate it
-with `python tools/generate_erd.py` in `backend/` whenever the schema changes.
+`backend/tools/generate_erd.py` generates the ERD from a database migrated to head, and
+`backend/tests/test_erd_is_current.py` fails CI when it is stale. Regenerate it with
+`python tools/generate_erd.py` in `backend/` whenever the schema changes.
 
 ## Functional architecture and use cases
 
@@ -58,19 +58,9 @@ agentic layer sits among the other services.
 
 ## Updating a diagram
 
-Each folder holds `candidate.json` (the source) and the generated HTML with its check
-receipts. Edit `candidate.json`, delete the old `<name>.finalize*.json` and
-`<name>.browser-check.json` receipts, then re-render and re-check from the repository root:
-
-```sh
-node <archify>/bin/archify.mjs finalize <type> <folder>/candidate.json <folder>/<name>.html \
-  --repo-root . --quality showcase
-```
-
-`finalize` runs validation, delivery, the source-evidence check against the pinned commit and a
-real-browser check. When the code changes, update `meta.repository.revision` and the cited
-line ranges in the candidate.
+Each interactive diagram has a `candidate.json` source file alongside its HTML.
+When the code changes, update `meta.repository.revision` and the cited line ranges in the candidate.
 
 After rendering, run `python scripts/apply_diagram_theme.py <folder>/<name>.html` from the
 repository root to apply the DAWAM palette and embed the Geist fonts from the frontend
-dependencies. Omit the path to update all Archify diagrams.
+dependencies. Omit the path to apply the theme to all interactive architecture diagrams.

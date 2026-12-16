@@ -5,6 +5,11 @@ models; no re-index ever runs."""
 
 from __future__ import annotations
 
+import uuid
+
+import pytest
+
+from dawam.modules.jobs import JobService, QueuedJobRunner
 from tests.llm.test_roles_budgets import BASE, code
 from tests.llm.test_workspace_ai import body, create_workspace, default_of, read
 from tests.llm.test_workspace_ai import register as register_model
@@ -83,6 +88,40 @@ def test_a_replacement_is_required_per_workspace_and_role(admin_client, signed_i
     settings = read(signed_in_client, workspace)
     assert default_of(settings["agent_models"]) == "spare"
     assert default_of(settings["light_models"]) == "spare"
+
+
+@pytest.mark.parametrize("delete", (True, False))
+def test_explicit_none_as_agent_replacement_turns_ai_off(
+    admin_client, signed_in_client, fake_llm, delete, app, clock
+):
+    both = register(admin_client, "both", roles=("agent", "light"))
+    spare = register(admin_client, "spare")
+    workspace = create_workspace(signed_in_client, "First", agent=both, light=both)
+    set_models(signed_in_client, workspace, [both, spare], both)
+    runner = QueuedJobRunner()
+    runner.register("ai_review", lambda *_: None)
+    jobs = JobService(app.state.engine, runner=runner, clock=clock)
+    queued = jobs.submit(uuid.UUID(workspace), "ai_review", {}, title="Review", created_by=None)
+    replacement = {"workspace_id": workspace, "agent_model_id": None, "confirmed_ai_job_count": 0}
+
+    def turn_off():
+        if delete:
+            return remove(admin_client, both, workspace_replacements=[replacement])
+        return untick(admin_client, both, ["light"], replacement)
+
+    refused = turn_off()
+    assert (refused.status_code, code(refused)) == (409, "ai_jobs_changed")
+    [affected] = refused.json()["error"]["details"]["workspaces"]
+    assert affected["id"] == workspace and affected["active_ai_jobs"] == 1
+    assert jobs.by_ids([queued.id])[queued.id].status == "queued"
+    replacement["confirmed_ai_job_count"] = 1
+    response = turn_off()
+    assert response.status_code == (204 if delete else 200), response.text
+
+    settings = read(signed_in_client, workspace)
+    assert settings["agent_models"] == []
+    assert settings["light_models"] == []
+    assert jobs.by_ids([queued.id])[queued.id].status == "cancelled"
 
 
 def test_only_workspaces_where_it_is_the_default_or_only_model_need_a_replacement(

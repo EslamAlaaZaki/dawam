@@ -1,5 +1,6 @@
 "use client";
 
+import { AI_OFF_REASON, AiButton, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import {
   CalendarDays,
   ExternalLink,
@@ -226,6 +227,8 @@ export function ModelPanel({
   const generation = useDwGeneration(workspace.id, layer, editable);
   const suggestions = useDwSuggestions(workspace.id, layer, editable);
   const start = useStartDwGeneration(workspace.id, layer);
+  const blocked = generation.data?.blocked ?? null;
+  const aiOff = useWorkspaceAiOff(workspace.id, blocked === "no_model");
   const label = LAYER_LABELS[layer];
 
   const [tab, setTab] = useState<"model" | "suggested">(
@@ -280,13 +283,10 @@ export function ModelPanel({
     });
   };
 
-  const blocked = generation.data?.blocked ?? null;
-  const why = running
+  const why = aiOff ? AI_OFF_REASON : running
     ? `A ${label} run is already going.`
     : blocked === "no_core_fact"
       ? "Not available yet. Generate and accept the Core layer first: Mart builds on Core facts."
-      : blocked === "no_model"
-        ? "Not available yet. This Workspace has no AI model: an owner chooses one in the Workspace's AI settings."
         : blocked === "not_set_up"
           ? "Not available yet. Set up the Data Warehouse first."
           : !active
@@ -296,12 +296,13 @@ export function ModelPanel({
   const generateButton = editable && (
     <Tooltip>
       <TooltipTrigger asChild>
+        <span className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-primary" tabIndex={aiOff ? 0 : undefined}>
         <Button
           type="button"
           variant="primary"
           aria-disabled={why !== null || undefined}
           className={cn(why !== null && "cursor-not-allowed opacity-50")}
-          disabled={start.isPending}
+          disabled={aiOff || start.isPending}
           onClick={() => {
             if (why !== null) {
               return;
@@ -320,6 +321,7 @@ export function ModelPanel({
           )}
           Generate {label} layer
         </Button>
+        </span>
       </TooltipTrigger>
       {why && (
         <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
@@ -730,7 +732,8 @@ export function ModelPanel({
             <DialogClose asChild>
               <Button type="button">Cancel</Button>
             </DialogClose>
-            <Button
+            <AiButton
+                off={aiOff}
               type="button"
               variant="primary"
               onClick={() => {
@@ -739,7 +742,7 @@ export function ModelPanel({
               }}
             >
               Generate
-            </Button>
+            </AiButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>

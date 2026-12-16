@@ -84,6 +84,7 @@ from .service import (
     Started,
     ToolCallView,
     close_lost_runs,
+    stop_workspace_replies,
 )
 
 router = APIRouter()
@@ -129,4 +130,5 @@ __all__ = [
     "build_assistant_service",
     "close_lost_runs",
     "router",
+    "stop_workspace_replies",
 ]

@@ -323,13 +323,14 @@ def test_viewers_cannot_start_or_read_it(roles, model, fake_llm: FakeAdapter):
     assert roles.client("owner").get(path(roles, system)).json() == {"job": None}
 
 
-def test_a_job_that_fails_reports_why_and_counts_nothing(roles, fake_llm: FakeAdapter):
+def test_starting_a_job_without_an_agent_model_is_refused(roles, fake_llm: FakeAdapter):
     system = scoped_system(roles)  # no model assigned to the Workspace
 
-    job = run(roles, system)
+    response = roles.client("editor").post(path(roles, system))
 
-    assert job["status"] == "failed" and job["error"]
-    assert job["created"] is None and kpis(roles, system) == []
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "model_role_unassigned"
+    assert kpis(roles, system) == []
 
 
 def test_get_object_reads_only_source_objects_whatever_the_id(roles, model, fake_llm: FakeAdapter):

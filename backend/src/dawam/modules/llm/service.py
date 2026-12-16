@@ -43,6 +43,7 @@ from .tables import (
     ModelRecord,
     ProviderRecord,
 )
+from .workspace_ai import lock_model_assignments
 
 API_KEY_CONTEXT = "llm.provider.api_key"
 API_KEY_MAX_LENGTH = 1000
@@ -423,6 +424,7 @@ class ProviderService:
 
     def delete_provider(self, provider_id: uuid.UUID) -> None:
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db, exclusive=True)
             record = self._load_provider(db, provider_id)
             db.delete(record)
 
@@ -493,13 +495,20 @@ class ProviderService:
         with Session(self._engine) as db:
             return _model_view(self._load_model(db, model_id))
 
-    def set_model_roles(self, model_id: uuid.UUID, roles: Sequence[str]) -> Model:
+    def set_model_roles(
+        self,
+        model_id: uuid.UUID,
+        roles: Sequence[str],
+        *,
+        release_roles: Callable[[Session, tuple[str, ...]], None] | None = None,
+    ) -> Model:
         """Replace the roles the model fills: any combination, or none (then it is
         offered nowhere). Ticking ``embedding`` runs an embedding test and stores the
         vector dimension; when the model cannot embed, 422 ``embedding_test_failed``
         carries the provider's error and the roles stay as they were. The chat
         capabilities and ``test_ok`` change only through "Test connection". The probe
-        talks to the provider outside any database transaction."""
+        talks to the provider outside any database transaction. When supplied, release
+        removed Workspace roles in the transaction that saves the model."""
         wanted = _clean_roles(roles)
         gateway: Gateway | None = None
         tested_provider_state: tuple[str, str | None] = ("", None)
@@ -511,6 +520,7 @@ class ProviderService:
                 tested_provider_state = (provider.base_url, provider.secret_encrypted)
         dimension = _probe_embedding(gateway) if gateway is not None else None
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db, exclusive=True)
             record = self._load_model(db, model_id, lock=True)
             if gateway is not None:
                 provider = self._load_provider(db, record.provider_id)
@@ -528,13 +538,12 @@ class ProviderService:
                 and record.context_window < AGENT_MIN_CONTEXT
             ):
                 raise _window_too_small(record.context_window, "roles")
+            removed = tuple(role for role in record.roles if role not in wanted)
+            if removed and release_roles is not None:
+                release_roles(db, removed)
             record.roles = wanted
             record.updated_at = self._clock()
             return _model_view(record)
-
-    def delete_model(self, model_id: uuid.UUID) -> None:
-        with Session(self._engine) as db, db.begin():
-            db.delete(self._load_model(db, model_id))
 
     def test_model(self, model_id: uuid.UUID) -> Model:
         """ "Test connection": run the probe against the provider and record the result.

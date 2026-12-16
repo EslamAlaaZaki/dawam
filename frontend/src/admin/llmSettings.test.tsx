@@ -435,7 +435,11 @@ describe("AI roles, budgets and usage page", () => {
       });
 
       expect(confirm).toBeDisabled();
-      expect(optionNames(pick)).toEqual(["other", "cloud"]);
+      expect(optionNames(pick)).toEqual([
+        "None: turn AI off in these Workspaces",
+        "other",
+        "cloud",
+      ]);
       selectOption(pick, "other");
       fireEvent.click(confirm);
 
@@ -460,7 +464,7 @@ describe("AI roles, budgets and usage page", () => {
 
       expect(
         optionNames(within(dialog).getByLabelText("Core: Agent model")),
-      ).toEqual(["other"]);
+      ).toEqual(["None: turn AI off in these Workspaces", "other"]);
       expect(dialog).toHaveTextContent("internal models only");
     });
   });

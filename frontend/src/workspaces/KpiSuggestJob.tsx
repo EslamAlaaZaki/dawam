@@ -1,6 +1,7 @@
 // The Suggest KPIs button of a Source System's KPIs page, or Suggest cross-system KPIs on the
 // Data Warehouse's, and the status bar of its job (spec story 75): the AI suggests KPIs for
 // that scope only, in the background.
+import { AiOffTooltip, useWorkspaceAiOff } from "./WorkspaceAiControls";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -130,6 +131,7 @@ export function KpiSuggestJob({
   const queryClient = useQueryClient();
   const state = useKpiSuggestionJob(workspaceId, scope, true);
   const start = useStartKpiSuggestions(workspaceId, scope);
+  const aiOff = useWorkspaceAiOff(workspaceId);
   const systems = useSourceSystems(workspaceId);
   const systemId = "systemId" in scope ? scope.systemId : null;
   const name =
@@ -172,7 +174,7 @@ export function KpiSuggestJob({
   const rejected = kpis.filter((k) => k.review_state === "rejected").length;
 
   function onStart() {
-    if (unavailable) {
+    if (aiOff || unavailable) {
       return;
     }
     start.mutate(undefined, {
@@ -190,7 +192,7 @@ export function KpiSuggestJob({
     <Button
       variant="secondary"
       onClick={onStart}
-      disabled={disabled || running || start.isPending}
+      disabled={aiOff || disabled || running || start.isPending}
       aria-disabled={unavailable || undefined}
       className={cn(unavailable && "cursor-not-allowed opacity-50")}
     >
@@ -201,7 +203,7 @@ export function KpiSuggestJob({
   return (
     <>
       {/* One element either way, so the button keeps its focus when the state loads. */}
-      <Tooltip>
+      {aiOff ? <AiOffTooltip off>{button}</AiOffTooltip> : <Tooltip>
         <TooltipTrigger asChild>{button}</TooltipTrigger>
         {unavailable && (
           <TooltipContent className="flex flex-col gap-1.5 border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
@@ -214,7 +216,7 @@ export function KpiSuggestJob({
             </p>
           </TooltipContent>
         )}
-      </Tooltip>
+      </Tooltip>}
       {running ? (
         <StatusBar tone="running">
           <Loader2

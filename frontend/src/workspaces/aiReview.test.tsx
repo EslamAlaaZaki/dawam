@@ -366,16 +366,16 @@ describe("the AI review page: states", () => {
     expect(screen.getAllByRole("button", { name: "Explain" })).toHaveLength(6);
   });
 
-  it("disables Run AI review without an agent model, with a tooltip and the note", async () => {
+  it("disables Run AI review without an agent model and explains why on focus", async () => {
     renderApp(backend({ items: [LATEST], has_agent_model: false }), PAGE);
     await heading();
 
     expect(runButton()).toBeDisabled();
-    expect(runButton()!.parentElement).toHaveAttribute(
-      "title",
-      "Set an agent model in AI settings to run an AI review",
+    fireEvent.focus(runButton()!.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "AI is off: this Workspace has no agent model.",
     );
-    expect(screen.getByText(/This Workspace has no agent model/)).toBeInTheDocument();
+    expect(screen.queryByText(/An owner sets one in AI settings/)).not.toBeInTheDocument();
   });
 
   it("disables Run AI review in an archived Workspace, with a tooltip and the note", async () => {

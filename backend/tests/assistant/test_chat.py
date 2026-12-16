@@ -440,14 +440,13 @@ def test_tool_calls_are_capped_per_request(roles, model, fake_llm):
 # -- no working model ------------------------------------------------------------------
 
 
-def test_without_an_assigned_model_the_stream_says_why(roles, fake_llm):
+def test_without_an_assigned_model_the_message_is_refused(roles, fake_llm):
     owner = roles.client("owner")
 
-    final = done(ask(owner, roles, conversation(owner, roles), "hi"))
+    response = refused(owner, roles, conversation(owner, roles), "hi")
 
-    assert final["run"]["status"] == "failed"
-    assert final["run"]["error_code"] == "model_role_unassigned"
-    assert "no agent model" in final["run"]["error_message"]
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "model_role_unassigned"
 
 
 def test_an_empty_answer_fails_the_run_and_saves_no_message(roles, model, fake_llm):
@@ -563,7 +562,10 @@ class _StoppingAdapter(FakeAdapter):
         yield from super().chat(model, messages, tools, stream, json_schema)
 
 
-def test_stop_cancels_the_running_response_and_keeps_what_was_written(roles, model, app, services):
+@pytest.mark.parametrize("turn_ai_off", (False, True))
+def test_stop_cancels_the_running_response_and_keeps_what_was_written(
+    roles, model, app, services, turn_ai_off
+):
     owner = roles.client("owner")
     cid = conversation(owner, roles)
     kpi = add_kpi(roles)
@@ -578,8 +580,15 @@ def test_stop_cancels_the_running_response_and_keeps_what_was_written(roles, mod
                 f"{base(roles)}/conversations/{cid}/messages", json={"content": "again"}
             )
             assert busy.status_code == 409 and busy.json()["error"]["code"] == "run_in_progress"
-            stop = second.post(f"{base(roles)}/conversations/{cid}/stop")
-            assert stop.status_code == 204, stop.text
+            if turn_ai_off:
+                saved = second.put(
+                    f"/api/v1/workspaces/{roles.workspace_id}/ai-settings",
+                    json={"internal_only": False, "agent_model_ids": []},
+                )
+                assert saved.status_code == 200, saved.text
+            else:
+                stop = second.post(f"{base(roles)}/conversations/{cid}/stop")
+                assert stop.status_code == 204, stop.text
 
         adapter = _StoppingAdapter(press, at=2).script(
             Reply(text="Looking", tool_calls=(tool("get_object", kind="kpi", id=kpi),)),
