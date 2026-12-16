@@ -90,6 +90,7 @@ from .service import NamingRules
 from .staging_naming import stable_hash
 from .tables import (
     DELETED,
+    FACT_TYPES,
     ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
@@ -219,6 +220,21 @@ def _fk_collision(name: str) -> str:
 
 
 INDEX_LEFT_OUT = "index_left_out"
+
+_FIELDS = {"references_table_id": "references"}
+"""A column field by the name the model writes it under, where the two differ."""
+
+
+def _fact_fields(grain: str | None, fact_type: str | None) -> str | None:
+    """What a fact lacks, by the fields the model sets, with the values they take."""
+    missing = []
+    if not grain:
+        missing.append('`table.grain` (what one row is, e.g. "one row per account per month")')
+    if not fact_type:
+        missing.append(f"`table.fact_type` (one of {', '.join(FACT_TYPES)})")
+    if not missing:
+        return None
+    return "A fact states its grain and fact type: set " + " and ".join(missing) + "."
 
 
 def _loose(name: str) -> str:
@@ -1384,7 +1400,11 @@ class _Planner:
                 self._problem(where, "Only a foreign key (role fk) references a table.")
             return None
         if not column.references:
-            self._problem(where, "A foreign key names the dimension it references.")
+            self._problem(
+                where,
+                "A foreign key names the dimension it references: set the column's "
+                "`references` (a dimension's name, or `date`).",
+            )
             return None
         target = targets.get(column.references.lower())
         if target is None:
@@ -1473,7 +1493,11 @@ class _Planner:
         if new and column.role != "fk":
             self._check_name(where, layer, column.name)
         if column.role == "measure" and not column.additivity:
-            self._problem(where, "A measure declares its additivity.")
+            self._problem(
+                where,
+                "A measure declares its additivity: set the column's `additivity` (one of "
+                "additive, semi_additive, non_additive).",
+            )
         target = self._reference(where, layer, own_id, column, targets)
         # A foreign key takes its key's type, whatever the model wrote: an integer key to a
         # bigint key overflows and joins across types are slow.
@@ -1496,7 +1520,9 @@ class _Planner:
             )
             check_column_shape(kind, {**fields, "references_table_id": None})
         except ApiError as exc:
-            self._problem(where, exc.message)
+            name = str(exc.details.get("field") or "")
+            name = _FIELDS.get(name, name)
+            self._problem(where, f"{exc.message} (the column's `{name}`)" if name else exc.message)
             return None
         fields["references_table_id"] = str(target.id) if target else None
         if new and target is not None and not self._name_foreign_key(where, target, fields):
@@ -1570,8 +1596,9 @@ class _Planner:
                     f"Core already has core.{copied.name}: reference it from the Mart table "
                     "instead of copying it.",
                 )
-        if spec.kind == "fact" and (not spec.grain or not spec.fact_type):
-            self._problem(where, "A fact states its grain and fact type.")
+        lacks = _fact_fields(spec.grain, spec.fact_type) if spec.kind == "fact" else None
+        if lacks:
+            self._problem(where, lacks)
         history = spec.scd_type == 2 or any(c.scd_type_override == 2 for c in spec.columns)
         reserved = self._reserved(spec.kind, name, history)
         columns: list[dict[str, Any]] = []
@@ -1912,8 +1939,9 @@ class _Planner:
             self._renamed.add(renamed)
             self._check_name(where, record.layer, wanted["name"], kind=record.kind)
         if spec.kind == "fact":
-            if not spec.grain or not spec.fact_type:
-                self._problem(where, "A fact states its grain and fact type.")
+            lacks = _fact_fields(spec.grain, spec.fact_type)
+            if lacks:
+                self._problem(where, lacks)
             wanted |= {
                 "grain": spec.grain,
                 "fact_type": spec.fact_type,

@@ -1075,7 +1075,7 @@ def has_problem(found: list[str], where: str, message: str) -> bool:
         (  # 4: an additivity on a non-measure
             with_columns(customer(), column_of("segment", additivity="additive")),
             "core.dim_customer.segment",
-            "Only a measure has an additivity.",
+            "Only a measure has an additivity. (the column's `additivity`)",
         ),
         (  # 5: an SCD type override off a dimension's attribute
             with_columns(sales(), column_of("channel", scd_type_override=2)),

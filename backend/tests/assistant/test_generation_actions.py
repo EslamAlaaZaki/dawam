@@ -173,8 +173,44 @@ def test_a_design_rule_skips_only_the_action_that_breaks_it(staged, model, fake_
         table("core.fact_sales", **fact),
     )
 
-    assert reasons(planned, 2) == [None, "A fact states its grain and fact type."]
+    assert reasons(planned, 2) == [
+        None,
+        "A fact states its grain and fact type: set `table.grain` (what one row is, e.g. "
+        '"one row per account per month").',
+    ]
     assert any(i.endswith("core.dim_customer") for i in items(planned))
+
+
+def test_a_reason_names_each_field_to_set_and_its_values(staged, model, fake_llm):
+    fact = {**sales(), "grain": None, "fact_type": None}
+    no_role = {"action": "add_column", "target": "core.t.c", "column": {"data_type": TEXT}}
+
+    planned = plan(
+        staged, table("core.dim_customer", **customer()), table("core.fact_sales", **fact)
+    )
+
+    assert (
+        "`table.fact_type` (one of transactional, periodic_snapshot, accumulating_snapshot, "
+        "factless)"
+    ) in str(planned.skipped[1])
+    assert "`table.grain`" in str(planned.skipped[1])
+    assert _design(no_role) == (
+        "A new column gives its name, data_type and role: set `role` (`role` is one of sk, nk, "
+        "fk, measure, attribute, degenerate_dimension, audit)."
+    )
+
+
+def test_unknown_keys_are_named_and_a_skipped_fact_gets_a_fact_example(staged, model, fake_llm):
+    fact = {**sales(), "grain": None}
+    sent = {**table("core.fact_sales", **fact), "grain": "One row per order."}
+    odd = {**table("core.dim_customer", **customer()), "colour": "blue"}
+
+    run(staged, fake_llm, [odd, sent], [])
+
+    told = results(fake_llm)[1]
+    assert "Unknown key `grain`; did you mean `table.grain`?" in told
+    assert "periodic_snapshot" in told and "one row per account per month" in told
+    assert "unknown_keys" in told and "Unknown key `colour`." in told
 
 
 def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, model, fake_llm):

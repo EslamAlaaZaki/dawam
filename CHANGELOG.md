@@ -3,6 +3,7 @@
 ## 1.8.1 — 2026-12-17
 - Generating a DW layer no longer drops a whole table when one of its indexes names a column the table doesn't have. Only that index is skipped, with the table's real column names in the reason, and the next fix round can correct it.
 - An index can name a foreign key loosely (for example by its role and target), as long as only one column could match. A name that could match more than one column is skipped, never guessed.
+- When generation skips an action, the reason now names the exact field to set and the values it takes (for example a fact's `grain` and `fact_type`), the fix round shows an example of the same kind (a fact's for a fact), and keys DAWAM doesn't read (such as `grain` placed next to `table`) are pointed out instead of being ignored.
 
 ## 1.8.0 — 2026-12-16
 - A Workspace can now run without an agent model. Choose "None: AI features are off" when you create it, or uncheck every agent model in Settings → AI.
