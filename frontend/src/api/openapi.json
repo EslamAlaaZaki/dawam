@@ -26473,6 +26473,14 @@
             ],
             "title": "Overwrites",
             "description": "What accepting overwrites, shown as a warning: \"You edited the name after the last run\" or \"Made by hand\". Accepting is still allowed."
+          },
+          "review_flags": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFlag"
+            },
+            "type": "array",
+            "title": "Review Flags",
+            "description": "Review warnings on the suggestion and its columns."
           }
         },
         "type": "object",
@@ -34915,7 +34923,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "`placeholder`, `truncated`, `collision`, `lossy_type` or `fallback_type`."
+            "description": "Identifies the rule that raised the flag."
           },
           "message": {
             "type": "string",

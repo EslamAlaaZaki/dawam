@@ -225,16 +225,32 @@ _FIELDS = {"references_table_id": "references"}
 """A column field by the name the model writes it under, where the two differ."""
 
 
-def _fact_fields(grain: str | None, fact_type: str | None) -> str | None:
-    """What a fact lacks, by the fields the model sets, with the values they take."""
-    missing = []
-    if not grain:
-        missing.append('`table.grain` (what one row is, e.g. "one row per account per month")')
+def _fact_fields(
+    spec: GeneratedTable, flags: list[dict[str, str]], record: DwTableRecord | None = None
+) -> dict[str, Any]:
+    """Keep existing fact metadata when omitted. A new fact can have unknown grain, but
+    needs a fact type to apply. Flag missing metadata and explain any default."""
+    grain = (spec.grain or "").strip() or (record.grain if record else None)
+    if not (grain or "").strip():
+        flags.append(
+            {
+                "code": "missing_grain",
+                "message": 'Set `table.grain`, e.g. "one row per account per month".',
+            }
+        )
+    fact_type = spec.fact_type or (record.fact_type if record else None)
     if not fact_type:
-        missing.append(f"`table.fact_type` (one of {', '.join(FACT_TYPES)})")
-    if not missing:
-        return None
-    return "A fact states its grain and fact type: set " + " and ".join(missing) + "."
+        fact_type = (
+            "periodic_snapshot" if spec.layer == "mart" and spec.is_aggregate else "transactional"
+        )
+        flags.append(
+            {
+                "code": "default_fact_type",
+                "message": f"No `table.fact_type` was given, so DAWAM used `{fact_type}`. "
+                f"Review it against {', '.join(FACT_TYPES)}.",
+            }
+        )
+    return {"grain": grain, "fact_type": fact_type, "is_aggregate": spec.is_aggregate}
 
 
 def _loose(name: str) -> str:
@@ -611,8 +627,8 @@ class GenerationService:
     ) -> GenerationPlan:
         """The items that bring the DW Schema to the model's ``tables`` (owners
         and editors). Nothing is changed. 422 ``invalid_generation`` lists every problem the
-        model must fix (a fact without a grain, a measure without an additivity, a foreign
-        key to nothing); notes report what DAWAM decided on its own. With ``layer`` the run
+        model must fix (a foreign key to nothing, for example). Quality issues are review
+        flags on kept items, and notes report what DAWAM decided on its own. With ``layer`` the run
         changes that Layer only: ``tables`` holds its tables, and the other Layer is left as
         it is."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
@@ -1327,9 +1343,16 @@ class _Planner:
             add(target, "core", name)
         return out
 
-    def _check_name(self, where: str, layer: str, name: str, *, kind: str | None = None) -> None:
-        """A name the model gives a new or renamed table (``kind``) or column follows the
-        naming rules, or it is a problem to fix. Names a member typed stay warnings."""
+    def _check_name(
+        self,
+        layer: str,
+        name: str,
+        flags: list[dict[str, str]],
+        *,
+        kind: str | None = None,
+    ) -> None:
+        """Flag naming conventions on a new or renamed table (``kind``) or column.
+        Identifier validation and collisions are checked separately."""
         rules = _rules(self._warehouse)
         found = (
             check_table_name(rules, layer=layer, kind=kind, name=name)
@@ -1337,8 +1360,12 @@ class _Planner:
             else check_column_name(rules, layer=layer, name=name)
         )
         if found:
-            self._problem(
-                where, "The name breaks the naming rules: " + " ".join(v.message for v in found)
+            flags.append(
+                {
+                    "code": "naming_convention",
+                    "message": "The name breaks the naming rules: "
+                    + " ".join(v.message for v in found),
+                }
             )
 
     def _key_type_of(self, table: DwTableRecord) -> Mapping[str, Any] | None:
@@ -1490,14 +1517,6 @@ class _Planner:
         if new and column.role == "audit":
             self._problem(where, "DAWAM adds the audit columns itself; leave this one out.")
             return None
-        if new and column.role != "fk":
-            self._check_name(where, layer, column.name)
-        if column.role == "measure" and not column.additivity:
-            self._problem(
-                where,
-                "A measure declares its additivity: set the column's `additivity` (one of "
-                "additive, semi_additive, non_additive).",
-            )
         target = self._reference(where, layer, own_id, column, targets)
         # A foreign key takes its key's type, whatever the model wrote: an integer key to a
         # bigint key overflows and joins across types are slow.
@@ -1527,6 +1546,19 @@ class _Planner:
         fields["references_table_id"] = str(target.id) if target else None
         if new and target is not None and not self._name_foreign_key(where, target, fields):
             return None
+        flags = fields.setdefault("review_flags", [])
+        if new and column.role != "fk":
+            self._check_name(layer, fields["name"], flags)
+        if not fields["description"]:
+            flags.append({"code": "missing_description", "message": "Add a business description."})
+        if column.role == "measure" and not fields["additivity"]:
+            flags.append(
+                {
+                    "code": "missing_additivity",
+                    "message": "Set the measure's `additivity` (additive, semi_additive or "
+                    "non_additive).",
+                }
+            )
         lookup = self._lookup(where, layer, kind, column, target)
         if lookup is not None:
             fields["lookup"] = lookup
@@ -1580,7 +1612,9 @@ class _Planner:
     ) -> ProposedItem | None:
         table_id, name, flags = create
         where = f"{spec.layer}.{spec.name}"
-        self._check_name(where, spec.layer, name, kind=spec.kind)
+        self._check_name(spec.layer, name, flags, kind=spec.kind)
+        if not spec.description.strip():
+            flags.append({"code": "missing_description", "message": "Add a business description."})
         if spec.layer == "mart" and spec.kind == "dimension":
             copied = next(
                 (
@@ -1591,14 +1625,13 @@ class _Planner:
                 None,
             )
             if copied is not None:
-                self._problem(
-                    where,
-                    f"Core already has core.{copied.name}: reference it from the Mart table "
-                    "instead of copying it.",
+                flags.append(
+                    {
+                        "code": "possible_mart_copy",
+                        "message": f"Core already has core.{copied.name}. Check whether the Mart "
+                        "can use that dimension.",
+                    }
                 )
-        lacks = _fact_fields(spec.grain, spec.fact_type) if spec.kind == "fact" else None
-        if lacks:
-            self._problem(where, lacks)
         history = spec.scd_type == 2 or any(c.scd_type_override == 2 for c in spec.columns)
         reserved = self._reserved(spec.kind, name, history)
         columns: list[dict[str, Any]] = []
@@ -1671,19 +1704,16 @@ class _Planner:
         if indexes:
             payload["indexes"] = indexes
         if spec.kind == "fact":
-            payload |= {
-                "grain": spec.grain,
-                "fact_type": spec.fact_type,
-                "is_aggregate": spec.is_aggregate,
-            }
+            payload |= _fact_fields(spec, flags)
         if spec.kind == "dimension":
             payload |= {
                 "scd_type": 1 if spec.scd_type is None else spec.scd_type,
                 "is_conformed": self._by_id[table_id].is_conformed,
             }
         label = f"{spec.layer}.{name}"
-        if flags:
-            label += f" ({flags[0]['message'].rstrip('.').lower()})"
+        duplicate = next((f["message"] for f in flags if f["code"] == "possible_duplicate"), None)
+        if duplicate:
+            label += f" ({duplicate.rstrip('.').lower()})"
         return ProposedItem(
             key=f"t:{table_id}",
             object_type=TABLE,
@@ -1899,11 +1929,19 @@ class _Planner:
         plain: Mapping[str, Any],
         conflict: Mapping[str, Any],
         depends: Sequence[str],
+        *,
+        flags: Sequence[dict[str, str]] = (),
     ) -> list[ProposedItem]:
         out = []
         for fields, is_conflict in ((plain, False), (conflict, True)):
             if not fields:
                 continue
+            payload = {**fields, PROVENANCE: GENERATION}
+            if flags and fields.keys() - {"is_conformed"}:
+                # Derived changes have no Suggested row. The two groups of real changes
+                # are merged into one row, so carry the flags only once.
+                payload["review_flags"] = list(flags)
+                flags = ()
             out.append(
                 ProposedItem(
                     key=f"u:{record.id}{':conflict' if is_conflict else ''}",
@@ -1911,7 +1949,7 @@ class _Planner:
                     operation="update",
                     object_id=record.id,
                     label=label,
-                    payload={**fields, PROVENANCE: GENERATION},
+                    payload=payload,
                     base_values={f: _plain(getattr(record, f)) for f in fields},
                     depends_on=list(depends) if "references_table_id" in fields else [],
                     is_conflict=is_conflict,
@@ -1924,6 +1962,9 @@ class _Planner:
     ) -> list[ProposedItem]:
         where = f"{spec.layer}.{spec.name}"
         wanted: dict[str, Any] = {"description": spec.description or ""}
+        flags: list[dict[str, str]] = []
+        if not (spec.description.strip() or (record.description or "").strip()):
+            flags.append({"code": "missing_description", "message": "Add a business description."})
         try:
             wanted["name"] = _identifier(self._platform, spec.name, "name", "table name")
         except ApiError as exc:
@@ -1937,16 +1978,10 @@ class _Planner:
             ):
                 self._problem(where, "Another table of this Layer has that name.")
             self._renamed.add(renamed)
-            self._check_name(where, record.layer, wanted["name"], kind=record.kind)
+        if wanted["name"] != record.name:
+            self._check_name(record.layer, wanted["name"], flags, kind=record.kind)
         if spec.kind == "fact":
-            lacks = _fact_fields(spec.grain, spec.fact_type)
-            if lacks:
-                self._problem(where, lacks)
-            wanted |= {
-                "grain": spec.grain,
-                "fact_type": spec.fact_type,
-                "is_aggregate": spec.is_aggregate,
-            }
+            wanted |= _fact_fields(spec, flags, record)
         if spec.kind == "dimension":
             wanted["scd_type"] = 1 if spec.scd_type is None else spec.scd_type
             target = self._by_id[record.id]
@@ -1954,7 +1989,7 @@ class _Planner:
                 wanted["is_conformed"] = target.derived_conformed
         label = f"{record.layer}.{record.name}"
         plain, conflict = self._split(record, wanted)
-        items = self._items(TABLE, record, label, plain, conflict, [])
+        items = self._items(TABLE, record, label, plain, conflict, [], flags=flags)
         existing_columns = self._model.columns[record.id]
         own = {self._model.handle_of[c.id]: c for c in existing_columns if not c.is_system}
         names = {c.name.lower() for c in existing_columns}
@@ -2134,6 +2169,9 @@ class _Planner:
         if checked is None:
             return []
         fields, needs, _ = checked
+        flags = fields.pop("review_flags")
+        if record.description and not fields["description"]:
+            flags = [flag for flag in flags if flag["code"] != "missing_description"]
         lookup = fields.pop("lookup", None)
         if lookup is not None:
             self._note(
@@ -2148,11 +2186,13 @@ class _Planner:
             self._problem(where, "Another column of this table has that name.")
             return []
         if fields["name"] != record.name:
-            self._check_name(where, table.layer, fields["name"])
+            self._check_name(table.layer, fields["name"], flags)
         wanted = {f: fields[f] for f in GENERATED_COLUMN_FIELDS}
         plain, conflict = self._split(record, wanted)
         label = f"{table.layer}.{table.name}.{record.name}"
-        return self._items(COLUMN, record, label, plain, conflict, [needs] if needs else [])
+        return self._items(
+            COLUMN, record, label, plain, conflict, [needs] if needs else [], flags=flags
+        )
 
 
 # -- handlers ---------------------------------------------------------------------------
@@ -2358,7 +2398,7 @@ class DwTableHandler(_Handler):
     and Mart tables."""
 
     object_type = TABLE
-    _UPDATABLE = (*GENERATED_TABLE_FIELDS, AUDIT_COLUMNS, PROVENANCE)
+    _UPDATABLE = (*GENERATED_TABLE_FIELDS, AUDIT_COLUMNS, PROVENANCE, "review_flags")
 
     def validate(
         self,
@@ -2402,6 +2442,7 @@ class DwTableHandler(_Handler):
                 raise _invalid_item("A table's indexes name their columns, in order.")
             return
 
+        _check_provenance(payload)
         if not payload or any(f not in self._UPDATABLE for f in payload):
             raise _invalid_item(
                 f"A table item changes some of {', '.join(GENERATED_TABLE_FIELDS)}."
@@ -2503,6 +2544,7 @@ class DwTableHandler(_Handler):
                 if payload.get(f) is not None
             },
             at,
+            allow_missing_grain=payload.get(PROVENANCE) == GENERATION,
         )
         table.id = table_id
         table.review_flags = list(payload.get("review_flags") or [])
@@ -2554,7 +2596,7 @@ class DwColumnHandler(_Handler):
     """Creates and updates of columns of existing Core and Mart tables."""
 
     object_type = COLUMN
-    _UPDATABLE = (*GENERATED_COLUMN_FIELDS, PROVENANCE)
+    _UPDATABLE = (*GENERATED_COLUMN_FIELDS, PROVENANCE, "review_flags")
 
     def validate(
         self,
@@ -2570,6 +2612,7 @@ class DwColumnHandler(_Handler):
             if table is None or not {"name", "data_type", "role"} <= set(payload):
                 raise _invalid_item("A column create names its table, name, type and role.")
             return
+        _check_provenance(payload)
         if not payload or any(f not in self._UPDATABLE for f in payload):
             raise _invalid_item(
                 f"A column item changes some of {', '.join(GENERATED_COLUMN_FIELDS)}."

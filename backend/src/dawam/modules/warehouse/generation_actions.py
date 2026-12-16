@@ -6,8 +6,8 @@ skipped and says so); a table or column the answer adds is named by its own name
 
 ``plan_actions`` checks each action on its own (its format, its target, objects DAWAM manages),
 then the answer as a whole (a removal and another action on one object, two renames, two values
-for one field), then everything together through the planner and its dry run, so the planner's
-design and name rules apply as before. An invalid action is skipped with its reason, and so is
+for one field), then everything together through the planner and its dry run. Quality rules
+attach review flags to kept suggestions. An invalid action is skipped with its reason, and so is
 every action that depends on it (an ``add_column`` into a skipped ``add_table``, a foreign key to
 it); the rest become the plan. The answer is never refused as a whole. An action that changes
 nothing (an update to the same values, an index the table has, a column removal a table removal

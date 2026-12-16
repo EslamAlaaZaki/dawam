@@ -49,7 +49,11 @@ import { Loading } from "../shell/Loading";
 import { EditImpactConfirm } from "./DeleteImpact";
 import { LAYER_LABELS } from "./ModelDialogs";
 import { EmptyState, ErrorText, monoClasses } from "./parts";
-import { LayerSkippedSection, Overwrites } from "./SuggestedParts";
+import {
+  LayerSkippedSection,
+  Overwrites,
+  SuggestionWarning,
+} from "./SuggestedParts";
 
 type Kind = DwSuggestion["kind"];
 export type SuggestedFilter =
@@ -642,6 +646,11 @@ export function DwSuggestedTab({
                               {shortName(s)}
                             </span>
                             {s.overwrites && <Overwrites text={s.overwrites} />}
+                            {!!s.review_flags?.length && (
+                              <SuggestionWarning
+                                reasons={s.review_flags.map((flag) => flag.message)}
+                              />
+                            )}
                           </span>
                           <span
                             role="cell"

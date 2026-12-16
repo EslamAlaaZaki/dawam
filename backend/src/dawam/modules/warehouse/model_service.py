@@ -1334,6 +1334,8 @@ class ModelService:
         user: User | None,
         fields: Mapping[str, Any],
         now: datetime,
+        *,
+        allow_missing_grain: bool = False,
     ) -> DwTableRecord:
         layer, kind = fields.get("layer"), fields.get("kind")
         if layer not in MODEL_LAYERS:
@@ -1361,7 +1363,9 @@ class ModelService:
             version=1,
         )
         if kind == "fact":
-            table.grain = _grain(fields.get("grain"))
+            # Generated suggestions can leave grain unknown so Checks can flag it.
+            if fields.get("grain") is not None or not allow_missing_grain:
+                table.grain = _grain(fields.get("grain"))
             table.fact_type = _fact_type(fields.get("fact_type"))
         else:
             for field in ("grain", "fact_type", "is_aggregate"):

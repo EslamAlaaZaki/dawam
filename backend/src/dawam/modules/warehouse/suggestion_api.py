@@ -18,6 +18,7 @@ from dawam.modules.auth import CurrentUser
 from dawam.modules.workspaces import WorkspaceService
 
 from .dw_suggestions import DwSuggestion, DwSuggestionService
+from .model_api import ReviewFlag
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/data-warehouse/suggestions",
@@ -125,6 +126,9 @@ class DwSuggestionOut(BaseModel):
         default=None,
         description='What accepting overwrites, shown as a warning: "You edited the name after '
         'the last run" or "Made by hand". Accepting is still allowed.',
+    )
+    review_flags: list[ReviewFlag] = Field(
+        default_factory=list, description="Review warnings on the suggestion and its columns."
     )
 
 

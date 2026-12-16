@@ -137,7 +137,7 @@ def test_core_actions_in_a_mart_run_are_skipped(staged, model, fake_llm):
     assert planned.skipped == {0: "This run changes the Mart Layer only."}
 
 
-def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
+def test_naming_conventions_are_warnings_but_name_clashes_still_skip(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
     planned = plan(
@@ -155,7 +155,9 @@ def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
     )
 
     found = reasons(planned, 5)
-    assert "naming rules" in str(found[0])
+    assert found[0] is None
+    region = next(i for i in planned.plan.items if i.label == "core.region")
+    assert any("naming rules" in flag["message"] for flag in region.payload["review_flags"])
     assert "DAWAM adds a column named dw_created_ts" in str(found[1])  # reserved
     assert "already exists" in str(found[2])
     assert "has that name" in str(found[3])
@@ -163,37 +165,9 @@ def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
     assert "create core.dim_customer.segment" in items(planned)
 
 
-def test_a_design_rule_skips_only_the_action_that_breaks_it(staged, model, fake_llm):
-    fact = {**sales(), "grain": None}
-    del fact["layer"], fact["name"]
-
-    planned = plan(
-        staged,
-        table("core.dim_customer", **{**customer(), "layer": None}),
-        table("core.fact_sales", **fact),
-    )
-
-    assert reasons(planned, 2) == [
-        None,
-        "A fact states its grain and fact type: set `table.grain` (what one row is, e.g. "
-        '"one row per account per month").',
-    ]
-    assert any(i.endswith("core.dim_customer") for i in items(planned))
-
-
-def test_a_reason_names_each_field_to_set_and_its_values(staged, model, fake_llm):
-    fact = {**sales(), "grain": None, "fact_type": None}
+def test_a_reason_names_the_missing_role_and_its_values():
     no_role = {"action": "add_column", "target": "core.t.c", "column": {"data_type": TEXT}}
 
-    planned = plan(
-        staged, table("core.dim_customer", **customer()), table("core.fact_sales", **fact)
-    )
-
-    assert (
-        "`table.fact_type` (one of transactional, periodic_snapshot, accumulating_snapshot, "
-        "factless)"
-    ) in str(planned.skipped[1])
-    assert "`table.grain`" in str(planned.skipped[1])
     assert _design(no_role) == (
         "A new column gives its name, data_type and role: set `role` (`role` is one of sk, nk, "
         "fk, measure, attribute, degenerate_dimension, audit)."
@@ -202,6 +176,7 @@ def test_a_reason_names_each_field_to_set_and_its_values(staged, model, fake_llm
 
 def test_unknown_keys_are_named_and_a_skipped_fact_gets_a_fact_example(staged, model, fake_llm):
     fact = {**sales(), "grain": None}
+    fact["columns"][0]["references"] = "core.dim_missing"
     sent = {**table("core.fact_sales", **fact), "grain": "One row per order."}
     odd = {**table("core.dim_customer", **customer()), "colour": "blue"}
 
@@ -219,7 +194,10 @@ def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, mode
 
     planned = plan(
         staged,
-        table("core.region", **dimension()),  # breaks the naming rules
+        table(
+            "core.region",
+            **dimension(columns=[{"name": "dw_created_ts", "data_type": TEXT, "role": "nk"}]),
+        ),
         column("core.region.region_name"),
         index("core.region", "region_name"),
         column("core.fact_sales.region_key", **fk),
@@ -227,7 +205,7 @@ def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, mode
     )
 
     found = reasons(planned, 5)
-    assert "naming rules" in str(found[0])
+    assert "DAWAM adds a column named dw_created_ts" in str(found[0])
     assert found[1:4] == [DEPENDS, DEPENDS, DEPENDS]
     assert found[4] is None
 
@@ -524,20 +502,22 @@ def test_a_lookup_on_a_key_that_takes_none_is_dropped_with_a_note(staged, model,
 # -- the job: rows, rounds, skips --------------------------------------------------------------
 
 
-def test_a_rename_and_an_update_of_one_object_are_one_row(staged, model, fake_llm):
+def test_a_rename_and_update_share_a_row_with_its_naming_warning(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
-    run(
+    job = run(
         staged,
         fake_llm,
-        [rename("core.dim_customer", "dim_client"), update("core.dim_customer", scd_type=1)],
+        [rename("core.dim_customer", "client"), update("core.dim_customer", scd_type=1)],
     )
 
+    assert job["outcome"] == "1 suggestion."
     [row] = suggested(staged)
     assert row["kind"] == "change"
     assert {c["field"] for c in row["changes"]} == {"name", "scd_type"}
+    assert any(flag["code"] == "naming_convention" for flag in row["review_flags"])
     accept(staged, row["id"])
-    assert tables(staged)["core.dim_client"]["scd_type"] == 1
+    assert tables(staged)["core.client"]["scd_type"] == 1
 
 
 def bad(n: int) -> dict[str, Any]:

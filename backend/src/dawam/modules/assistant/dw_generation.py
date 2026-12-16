@@ -120,9 +120,9 @@ name a table or column you add by its own name.
 - Change an existing object only when it is wrong, or lacks what the sources, the KPIs or \
 the rules need. Never reword a description, rename for style, or restate what is already \
 right: a model that looks good gets `actions: []`.
-- DAWAM keeps the valid actions and skips the invalid ones, with everything that depends on \
-them. If it lists skipped actions, send corrected versions of those only (the kept ones stay \
-kept), at most twice; a fix round may add what they need, but its updates, renames and \
+- DAWAM keeps suggestions with quality warnings and skips actions it cannot apply, with \
+everything that depends on them. If it lists skipped actions, correct those only, at most \
+twice; a fix round may add what they need, but its updates, renames and \
 removals of other objects are ignored. Leave out an action you can't fix: it is withdrawn \
 (an empty list withdraws them all).
 - `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
@@ -165,7 +165,7 @@ class _ColumnSpec(BaseModel):
         description="A new column left without it is nullable: false when every row has it.",
     )
     additivity: Literal["additive", "semi_additive", "non_additive"] | None = Field(
-        default=None, description="Required for a measure; a measure only."
+        default=None, description="A measure only. Omitting it on a measure raises a warning."
     )
     scd_type_override: Literal[0, 1, 2] | None = None
     references: str | None = Field(
@@ -191,11 +191,16 @@ class _TableSpec(BaseModel):
     grain: str | None = Field(
         default=None,
         max_length=1000,
-        description='Required for a fact: what one row is ("one row per account per month").',
+        description='For a fact: what one row is ("one row per account per month"). '
+        "Omitting it raises a warning.",
     )
     fact_type: (
         Literal["transactional", "periodic_snapshot", "accumulating_snapshot", "factless"] | None
-    ) = Field(default=None, description="Required for a fact.")
+    ) = Field(
+        default=None,
+        description="Give this for every fact. Omitting it raises a warning and defaults to "
+        "periodic_snapshot for a Mart aggregate or transactional otherwise.",
+    )
     is_aggregate: bool | None = Field(
         default=None, description="A fact: true for an aggregate (a summary of another fact)."
     )
