@@ -109,7 +109,7 @@ p{margin:0}
 
 
 .hc{display:grid;justify-items:center;text-align:center}
-.hero h1{max-width:16ch;font-size:clamp(42px,6vw,78px);letter-spacing:-.05em}
+.hero h1{max-width:15em;font-size:clamp(38px,5.2vw,68px);letter-spacing:-.05em}
 .hero h1 span{color:var(--pri)}
 .hero .lead{margin-top:20px;font-size:clamp(17px,1.5vw,19.5px)}
 .hero .cta{justify-content:center}
