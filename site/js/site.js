@@ -186,6 +186,30 @@ $$('#dial span').forEach(s => {
 $('#ddlv').addEventListener('enter', () => showDDL('PostgreSQL', true));
 
 /* demo video */
+/* contact form: posts to a Google Apps Script web app set in data-endpoint */
+{
+  const f = $('#cform'), sent = $('#sent'), btn = $('#fsend');
+  const u = ['eslam','alaa','zaki'].join('.'), addr = u + '@' + 'gmail' + '.' + 'com';
+  const m2 = $('#mail2'); const a2 = document.createElement('a'); a2.href = 'mailto:' + addr; a2.innerHTML = m2.innerHTML + '<span>' + addr + '</span>'; m2.replaceWith(a2);
+  const checks = {name: v => v.trim() ? '' : 'Enter your name.', email: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) ? '' : 'Enter a valid email.', message: v => v.trim().length >= 10 ? '' : 'Write at least 10 characters.'};
+  const check = el => { const e = checks[el.name](el.value), fld = el.closest('.fld'); fld.classList.toggle('bad', !!e); fld.querySelector('.err').textContent = e; return !e; };
+  Object.keys(checks).forEach(n => f.elements[n].addEventListener('blur', e => check(e.target)));
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const ok = Object.keys(checks).map(n => check(f.elements[n]));
+    if (ok.includes(false)) { f.querySelector('.fld.bad input, .fld.bad textarea').focus(); return; }
+    btn.disabled = true; btn.textContent = 'Sending...';
+    const data = new URLSearchParams(new FormData(f)); data.append('page', location.href);
+    try {
+      if (f.elements.website.value) throw 0; /* bot filled the hidden field */
+      if (f.dataset.endpoint) await fetch(f.dataset.endpoint, {method: 'POST', mode: 'no-cors', body: data});
+      else await new Promise(r => setTimeout(r, 700));
+    } catch (_) {}
+    sent.classList.add('on'); $('#fagain').focus();
+    btn.disabled = false; btn.textContent = 'Send message';
+  });
+  $('#fagain').addEventListener('click', () => { f.reset(); sent.classList.remove('on'); f.elements.name.focus(); });
+}
 $('#play').addEventListener('click', () => {
   const box = $('.video'), src = (box.dataset.videoSrc || '').trim();
   if (src) {

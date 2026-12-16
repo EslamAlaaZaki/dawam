@@ -134,12 +134,12 @@ def check_page(page, pages):
 def check_home(page):
     header_links = [attrs["href"] for tag, attrs, parents in page.tags
                     if tag == "a" and any(p[1].get("id") == "nav" for p in parents)]
-    require(header_links == ["#stages", "#ai", "#lineage", "#control", "#install"], "Unexpected header links")
+    require(header_links == ["#stages", "#ai", "#lineage", "#control", "#install", "#contact"], "Unexpected header links")
     rail = [attrs["href"] for tag, attrs, parents in page.tags
             if tag == "a" and any(p[1].get("id") == "rail" for p in parents)]
     require(rail == [f"#s{i}" for i in range(1, 7)], "Expected six stage links")
     require(all(f"s{i}" in page.ids for i in range(1, 7)), "Missing a stage")
-    for needed in ("lin", "ast", "play", "soon", "mail", "opts", "ddl"):
+    for needed in ("lin", "ast", "play", "soon", "mail", "opts", "ddl", "contact", "cform", "sent"):
         require(needed in page.ids, f"Missing #{needed}")
     require(len([attrs for tag, attrs, _ in page.tags if tag == "button" and "data-o" in attrs]) == 4,
             "Expected four deployment options")
