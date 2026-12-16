@@ -1,281 +1,511 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DAWAM | AI-assisted data warehouse design</title>
-  <meta name="description" content="Understand your source systems, draft warehouse models with AI, and export SQL from a self-hosted, open-source workspace.">
-  <meta property="og:title" content="DAWAM | AI-assisted data warehouse design">
-  <meta property="og:description" content="Understand your source systems, draft warehouse models with AI, and export SQL from a self-hosted, open-source workspace.">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="DAWAM">
-  <meta property="og:url" content="https://eslamalaazaki.github.io/dawam/">
-  <meta property="og:image" content="https://eslamalaazaki.github.io/dawam/assets/social.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="DAWAM, data warehouse architecture">
-  <link rel="canonical" href="./">
-  <link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/site.css">
-  <script src="js/site.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAWAM: open-source data warehouse design with AI</title>
+<meta name="description" content="Discover your sources, design your data warehouse and manage every change in one self-hosted, open-source workspace, with an AI that has read your real schema.">
+<link rel="canonical" href="./">
+<meta property="og:title" content="DAWAM: open-source data warehouse design with AI">
+<meta property="og:description" content="Discover your sources, design your data warehouse and manage every change in one self-hosted, open-source workspace, with an AI that has read your real schema.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DAWAM">
+<meta property="og:url" content="https://eslamalaazaki.github.io/dawam/">
+<meta property="og:image" content="https://eslamalaazaki.github.io/dawam/assets/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
 </head>
 <body>
-  <a class="skip-link button" href="#main">Skip to content</a>
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="./"><img src="assets/dawam.svg" width="24" height="24" alt="">DAWAM</a>
-      <nav class="site-nav" aria-label="Main" data-home-nav>
-        <a href="#features">AI features</a>
-        <a href="#flow">Workflow</a>
-        <a href="#install">Get started</a>
+
+<header class="hdr" id="hdr">
+  <div class="wrap">
+    <div class="hbar">
+      <a class="brand" href="#top" aria-label="DAWAM home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="var(--pri)"/><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke="var(--onpri)" stroke-width="2.6" stroke-linecap="round"/></svg>
+        DAWAM
+      </a>
+      <nav class="nav" id="nav" aria-label="Sections">
+        <a href="#stages">How it works</a>
+        <a href="#ai">AI</a>
+        <a href="#lineage">Lineage</a>
+        <a href="#control">Security</a>
+        <a href="#install">Install</a>
       </nav>
-      <div class="header-actions">
-        <button type="button" class="button icon-button" data-theme-toggle aria-label="Dark theme" aria-pressed="false" hidden>
-          <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"></path></svg>
-          <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"></path></svg>
-        </button>
-        <a class="button" href="https://github.com/EslamAlaaZaki/dawam">GitHub</a>
+      <div class="acts">
+        <a class="btn gh hide" href="https://github.com/EslamAlaaZaki/dawam"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg><b>GitHub</b></a>
+        <a class="btn p" href="#install">Get started</a>
+        <button class="btn menu" id="menu" aria-expanded="false" aria-controls="nav" aria-label="Open menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       </div>
     </div>
-  </header>
+  </div>
+  <span class="prog" id="prog"></span>
+</header>
 
-  <main id="main" tabindex="-1">
-    <section class="hero wrap" aria-labelledby="hero-title">
-      <h1 id="hero-title">Design your data warehouse with AI.</h1>
-      <p class="lead">Understand your source systems, draft warehouse models, and see what a source change affects.</p>
-      <div class="actions">
-        <a class="button button-primary" href="#install">Get started</a>
-        <a class="button" href="https://github.com/EslamAlaaZaki/dawam">View on GitHub</a>
+<main id="top">
+<section class="hero">
+  <div class="wrap">
+    <div class="hc">
+      <a class="chip" href="#control"><i>New</i>Run a Workspace with no model at all</a>
+      <h1>Architecture meets <span>intelligence.</span></h1>
+      <p class="lead">Discover your sources, design your warehouse and manage every change in one workspace. Accelerated by an AI that has read your real schema. Governed by your team.</p>
+      <div class="cta">
+        <a class="btn p" href="#install">Get started</a>
+        <a class="btn" href="#demo"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>Watch the demo</a>
       </div>
-      <p class="hero-note">Self-hosted · Open source · AGPL-3.0</p>
-    </section>
-
-    <!-- When the recording is ready, set data-video-src to assets/captures/demo.mp4. -->
-    <figure class="demo-video wrap" data-video-src="">
-      <div class="video-frame">
-        <button type="button" class="button button-primary" data-video-play hidden>
-          <span aria-hidden="true">&#9654;</span> Watch the demo
-        </button>
-        <video controls preload="none" tabindex="0" aria-label="DAWAM demo" hidden></video>
-      </div>
-      <p class="video-status" data-video-status aria-live="polite"></p>
-      <figcaption>Follow the workflow from connecting a source to previewing the impact of a change.</figcaption>
-    </figure>
-
-    <section class="section features" id="features" aria-labelledby="features-title">
-      <div class="wrap">
-        <div class="section-heading">
-          <h2 id="features-title">See DAWAM at work</h2>
-          <p>Follow the retail sample from source discovery to a change in the warehouse.</p>
-        </div>
-
-        <div class="showcase" data-showcase>
-          <nav class="feature-tabs" aria-label="Feature demos" data-tabs>
-            <a id="tab-descriptions" href="#descriptions">Describe source systems</a>
-            <a id="tab-relationships" href="#relationships">Find undeclared relationships</a>
-            <a id="tab-pii" href="#pii">Detect PII</a>
-            <a id="tab-assistant" href="#assistant">Ask the Assistant</a>
-            <a id="tab-kpis" href="#kpis">Suggest KPIs</a>
-            <a id="tab-models" href="#models">Generate Core and Mart designs</a>
-            <a id="tab-ddl" href="#ddl">Generate DDL</a>
-            <a id="tab-impact" href="#impact">Preview source change impact</a>
-          </nav>
-
-          <div class="demo-window" data-demo-window>
-            <div class="window-bar"><span>Rimal Retail</span><span class="muted">Illustrative demo</span></div>
-
-            <section class="demo" id="descriptions" data-demo aria-labelledby="tab-descriptions">
-              <header class="demo-heading">
-                <div><h3>Describe source systems</h3><p>Fill in missing table and column descriptions.</p></div>
-                <span class="tag tag-ai">AI</span>
-              </header>
-              <div class="demo-stage">
-                <div class="record">
-                  <div class="record-head"><code>receipt_lines</code><span class="tag">Suggested</span></div>
-                  <p class="record-note"><span class="type-in">One row per product line on a till receipt.</span></p>
-                  <dl class="fields">
-                    <div><dt><code>quantity</code></dt><dd><span class="type-in beat-2">Units sold or returned</span></dd></div>
-                    <div><dt><code>line_net_sar</code></dt><dd><span class="type-in beat-3">Net amount in SAR, excluding VAT</span></dd></div>
-                  </dl>
-                </div>
-              </div>
-            </section>
-
-            <section class="demo" id="relationships" data-demo aria-labelledby="tab-relationships">
-              <header class="demo-heading">
-                <div><h3>Find undeclared relationships</h3><p>Find joins where the source has no foreign key.</p></div>
-                <span class="tag tag-ai">AI + rules</span>
-              </header>
-              <div class="demo-stage">
-                <div class="relation">
-                  <div class="record"><div class="record-head"><code>sales_receipts</code></div><div class="field"><code>store_id</code></div></div>
-                  <div class="relation-wire" aria-hidden="true"><span></span></div>
-                  <div class="record"><div class="record-head"><code>stores</code></div><div class="field"><code>store_id</code><span class="tag tag-ai">PK</span></div></div>
-                </div>
-                <p class="demo-note reveal-in beat-3"><span class="tag">Inferred</span> Many receipts per store</p>
-              </div>
-            </section>
-
-            <section class="demo" id="pii" data-demo aria-labelledby="tab-pii">
-              <header class="demo-heading">
-                <div><h3>Detect PII</h3><p>Flag columns that may contain personal data.</p></div>
-                <span class="tag tag-ai">AI + rules</span>
-              </header>
-              <div class="demo-stage">
-                <div class="record">
-                  <div class="record-head"><code>loyalty_customers</code></div>
-                  <dl class="fields">
-                    <div><dt><code>customer_id</code></dt><dd><code>integer</code></dd></div>
-                    <div><dt><code>email</code></dt><dd class="pii-field"><code>varchar(150)</code><span class="tag tag-pii reveal-in beat-2">PII · Email</span></dd></div>
-                    <div><dt><code>home_store_id</code></dt><dd><code>integer</code></dd></div>
-                  </dl>
-                </div>
-                <p class="demo-note reveal-in beat-3">Suggested finding for review</p>
-              </div>
-            </section>
-
-            <section class="demo" id="assistant" data-demo aria-labelledby="tab-assistant">
-              <header class="demo-heading">
-                <div><h3>Ask the Assistant</h3><p>Ask how the source data fits together.</p></div>
-                <span class="tag tag-ai">AI</span>
-              </header>
-              <div class="demo-stage">
-                <div class="conversation">
-                  <p class="question">Where does POS net sales come from?</p>
-                  <div class="answer">
-                    <strong><span class="ai-mark" aria-hidden="true">✦</span> Assistant</strong>
-                    <p><span class="type-in">Sum <code>receipt_lines.line_net_sar</code>.</span> <span class="type-in beat-2">Join to <code>sales_receipts</code> to group by <code>sold_at</code>.</span> <span class="type-in beat-3">Return lines already carry negative amounts.</span></p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section class="demo" id="kpis" data-demo aria-labelledby="tab-kpis">
-              <header class="demo-heading">
-                <div><h3>Suggest KPIs</h3><p>Find measures you can calculate to track and improve the business.</p></div>
-                <span class="tag tag-ai">AI</span>
-              </header>
-              <div class="demo-stage">
-                <ul class="proposal-list">
-                  <li class="proposal reveal-in"><strong>Net sales</strong><span>Track store sales after discounts and returns.</span></li>
-                  <li class="proposal reveal-in beat-2"><strong>Average basket value</strong><span>Track spending per store visit.</span></li>
-                  <li class="proposal reveal-in beat-3"><strong>Return rate</strong><span>Spot an increase in returned purchases.</span></li>
-                </ul>
-              </div>
-            </section>
-
-            <section class="demo" id="models" data-demo aria-labelledby="tab-models">
-              <header class="demo-heading">
-                <div><h3>Generate Core and Mart designs</h3><p>Review a Core draft, then draft Mart from the accepted Core model.</p></div>
-                <span class="tag tag-ai">AI</span>
-              </header>
-              <div class="demo-stage">
-                <div class="model">
-                  <div class="record reveal-in">
-                    <div class="record-head"><strong>Core</strong><span class="tag">Accepted</span></div>
-                    <div class="field reveal-in beat-2"><code>dim_store</code></div>
-                    <div class="field reveal-in beat-2"><code>fact_receipt_line</code></div>
-                  </div>
-                  <div class="model-arrow reveal-in beat-3" aria-hidden="true"></div>
-                  <div class="record reveal-in beat-3">
-                    <div class="record-head"><strong>Mart</strong><span class="tag">Suggested</span></div>
-                    <div class="field reveal-in beat-4"><code>fact_daily_sales</code></div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section class="demo" id="ddl" data-demo aria-labelledby="tab-ddl">
-              <header class="demo-heading">
-                <div><h3>Generate DDL</h3><p>Export SQL in the target platform’s dialect from the current model.</p></div>
-                <span class="tag">DAWAM</span>
-              </header>
-              <div class="demo-stage">
-                <div class="record">
-                  <div class="record-head"><code>core/fact_receipt_line.sql</code><span class="muted">PostgreSQL</span></div>
-                  <pre class="sql"><code><span class="type-in"><b>CREATE TABLE</b> core.fact_receipt_line (</span>
-<span class="type-in beat-2">  receipt_line_key <b>bigint PRIMARY KEY</b>,</span>
-<span class="type-in beat-3">  line_net_sar <b>numeric(12, 2)</b></span>
-<span class="type-in beat-4">);</span></code></pre>
-                </div>
-              </div>
-            </section>
-
-            <section class="demo" id="impact" data-demo aria-labelledby="tab-impact">
-              <header class="demo-heading">
-                <div><h3>Preview source change impact</h3><p>See what a source change affects before accepting it.</p></div>
-                <span class="tag">DAWAM</span>
-              </header>
-              <div class="demo-stage">
-                <div class="record">
-                  <div class="record-head"><code>receipt_lines</code><span class="tag">Column renamed</span></div>
-                  <p class="record-note rename"><code>line_net_sar</code><span aria-hidden="true">→</span><span class="sr-only">becomes</span><code>net_amount_sar</code></p>
-                  <ul class="impact-list">
-                    <li class="reveal-in beat-2"><strong>Staging</strong><span><code>stg_pos_retail_receipt_lines</code><small>Source column renamed</small></span></li>
-                    <li class="reveal-in beat-3"><strong>Core</strong><span><code>fact_receipt_line</code><small>Direct copy renamed</small></span></li>
-                    <li class="reveal-in beat-4"><strong>Mart</strong><span><code>fact_daily_sales</code><small>Mapping reference updated</small></span></li>
-                  </ul>
-                </div>
-              </div>
-            </section>
-          </div>
-          <div class="playback" data-playback hidden>
-            <button type="button" class="button" data-playback-button>Pause demos</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section wrap" id="flow" aria-labelledby="flow-title">
-      <div class="section-heading"><h2 id="flow-title">From source to warehouse</h2></div>
-      <div class="flow" data-flow>
-        <div class="flow-track" aria-hidden="true"><span></span></div>
-        <ol class="flow-stages">
-          <li><strong>Connect a source</strong><p>Read the source schema.</p></li>
-          <li><strong>Understand</strong><p>Descriptions, relationships and PII.</p></li>
-          <li><strong>Design</strong><p>KPIs and Core and Mart models.</p></li>
-          <li><strong>Deliver</strong><p>Export the DDL.</p></li>
-          <li><strong>Evolve</strong><p>Preview the impact of source changes.</p></li>
-        </ol>
-      </div>
-    </section>
-
-    <div class="trust-strip">
-      <ul class="wrap trust-list">
-        <li>Self-hosted</li>
-        <li>Your model provider or no AI, per Workspace</li>
-        <li>Open source under AGPL-3.0</li>
-        <li>Your team reviews AI proposals before accepting them</li>
-      </ul>
+      <div class="trust"><span>Open source</span><span>Self-hosted</span><span>Manual or AI-assisted</span><span>AGPL-3.0</span></div>
     </div>
 
-    <section class="section wrap install" id="install" aria-labelledby="install-title">
-      <div class="section-heading">
-        <h2 id="install-title">Get started</h2>
-        <p>Install with Docker Compose v2.24 or later. Once healthy, open <code>http://localhost:8000</code> and sign in with your bootstrap admin account.</p>
-        <p><a href="https://github.com/EslamAlaaZaki/dawam/blob/main/docs/install.md#quick-start">Read the installation guide on GitHub</a></p>
+    <div class="win" aria-label="The DAWAM app building a retail warehouse: sources, Staging, Core and Mart, with the Assistant beside it">
+      <div class="tb">
+        <div class="crumb">Retail analytics <span aria-hidden="true">/</span> <b>Data Warehouse</b> <span aria-hidden="true">/</span> <b>Lineage</b></div>
+        <span class="st" style="margin-left:auto;display:flex;gap:8px"><span class="pill ok k" id="hcheck">Checks 94</span><span class="pill warn k" id="hrev">AI review: 2 findings</span></span>
       </div>
-      <ol class="install-steps">
-        <li><strong>Clone the repository and copy the environment template</strong><pre><code>git clone https://github.com/EslamAlaaZaki/dawam.git
+      <div class="app">
+        <aside class="side" aria-label="Workspace tree">
+          <b>Retail analytics</b>
+          <span class="grp">Systems</span>
+          <span class="it">POS</span><span class="it">E-commerce</span>
+          <span class="grp">Data Warehouse</span>
+          <span class="it">KPIs</span><span class="it">Staging</span><span class="it">Core</span><span class="it">Mart</span><span class="it">AI review</span><span class="it on">Lineage</span><span class="it">Documents</span><span class="it">DDL</span>
+        </aside>
+        <div class="canvas"><svg id="lin" viewBox="0 0 820 456" role="img" aria-label="Source tables flow into Staging, Core and Mart tables"></svg></div>
+        <aside class="asp" aria-label="Assistant">
+          <b class="ah"><span class="spark" aria-hidden="true">✦</span>Assistant</b>
+          <div class="bub u">Design the sales mart from the POS system and our KPIs.</div>
+          <ol class="ast" id="ast">
+            <li>Read 3 source tables</li>
+            <li>Described 12 columns</li>
+            <li>Found 1 undeclared join</li>
+            <li>Flagged 2 PII columns</li>
+            <li>Suggested 4 KPIs</li>
+            <li>DAWAM generated Staging</li>
+            <li>Drafted Core: 1 fact, 3 dimensions</li>
+            <li>Drafted Mart from the KPIs</li>
+            <li>Drafted 18 column mappings</li>
+            <li>Reviewed the design: 2 findings</li>
+            <li>Wrote the gaps and enhancements report</li>
+          </ol>
+          <div class="prop k" id="prop">
+            <b>Tables, mappings, KPIs and a report wait in Suggested</b>
+            <button class="btn p" id="revbtn" type="button">Review suggestions</button>
+            <span class="tiny" id="revst" aria-live="polite"></span>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <div class="facts">
+      <div class="fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg><div><b>Reads your real sources</b><span>PostgreSQL, SQL Server, MySQL and Oracle, or a schema file.</span></div></div>
+      <div class="fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l2.2 5.6L20 11l-5.8 2.4L12 19l-2.2-5.6L4 11l5.8-2.4z"/></svg><div><b>AI drafts, you decide</b><span>Every AI change waits as a suggestion you accept or reject.</span></div></div>
+      <div class="fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><div><b>Ships the DDL</b><span>For PostgreSQL, SQL Server, Oracle, Snowflake and BigQuery.</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="stages" style="padding-top:clamp(56px,7vw,96px)">
+  <div class="wrap">
+    <div class="sh">
+      <h2>One workspace, from the first source table to the last change.</h2>
+      <p class="lead">Each stage feeds the next, so the model always traces back to the real source schema.</p>
+    </div>
+  </div>
+  <div class="railband">
+    <div class="wrap">
+      <nav class="rail" id="rail" aria-label="Stages">
+        <a href="#s1"><i>1</i>Discover sources</a>
+        <a href="#s2"><i>2</i>Define KPIs</a>
+        <a href="#s3"><i>3</i>Design the model</a>
+        <a href="#s4"><i>4</i>Review quality</a>
+        <a href="#s5"><i>5</i>Deliver</a>
+        <a href="#s6"><i>6</i>Evolve with change</a>
+      </nav>
+    </div>
+  </div>
+  <div class="wrap">
+
+    <article class="stage" id="s1">
+      <div class="txt">
+        <span class="n">Stage 1</span>
+        <h3>Understand systems nobody documented.</h3>
+        <p>Connect a database or import a schema file. DAWAM profiles the data, draws the ER diagram and finds what the source never declared.</p>
+        <ul class="ticks"><li>Profiles every column: nulls, distinct values, ranges</li><li>Finds relationships from the data, for you to review</li><li>Flags personal data with Arabic and English rules</li><li>Keeps the system's documents next to its schema</li></ul>
+        <div class="who"><span class="s">DAWAM</span><span class="a">AI</span><span>You</span></div>
+      </div>
+      <div class="vis anim">
+        <div class="vh"><b class="mono">pos.customers</b> Profiling <span class="r"><span class="pill pri">12,480 rows</span></span></div>
+        <div class="vb scroll">
+          <table class="tbl">
+            <thead><tr><th>Column</th><th>Type</th><th style="width:30%">Filled</th><th>Distinct</th><th>Found</th></tr></thead>
+            <tbody>
+              <tr class="row-in"><td class="mono">cust_id</td><td class="mono">integer</td><td><div class="bar"><i style="--w:100%"></i></div></td><td>12,480</td><td><span class="pill pri">PK</span></td></tr>
+              <tr class="row-in"><td class="mono">full_name</td><td class="mono">varchar</td><td><div class="bar"><i style="--w:99%"></i></div></td><td>12,301</td><td><span class="pill bad">PII</span></td></tr>
+              <tr class="row-in"><td class="mono">national_id</td><td class="mono">char(10)</td><td><div class="bar"><i style="--w:86%"></i></div></td><td>10,733</td><td><span class="pill bad">PII</span></td></tr>
+              <tr class="row-in"><td class="mono">email</td><td class="mono">varchar</td><td><div class="bar"><i style="--w:72%"></i></div></td><td>8,990</td><td><span class="pill bad">PII</span></td></tr>
+              <tr class="row-in"><td class="mono">home_store</td><td class="mono">integer</td><td><div class="bar"><i style="--w:94%"></i></div></td><td>38</td><td><span class="pill info">FK inferred</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+
+    <article class="stage" id="s2">
+      <div class="txt">
+        <span class="n">Stage 2</span>
+        <h3>Start from the numbers the business needs.</h3>
+        <p>Write your KPIs, or let the AI suggest ones your data can actually compute. Each KPI shows whether the design covers it yet.</p>
+        <ul class="ticks"><li>KPIs per Source System or across the warehouse</li><li>AI drops any KPI the data cannot compute, and says why</li><li>Formulas link to the model's columns automatically</li></ul>
+        <div class="who"><span>You</span><span class="a">AI</span></div>
+      </div>
+      <div class="vis anim">
+        <div class="vh"><b>KPIs</b> Workspace catalog <span class="r"><span class="pill pri">3 suggested</span></span></div>
+        <div class="vb scroll">
+          <table class="tbl">
+            <thead><tr><th>KPI</th><th>Source</th><th>Coverage</th><th></th></tr></thead>
+            <tbody>
+              <tr class="row-in"><td>Net sales</td><td class="mono">fact_sales</td><td><span class="pill ok">Covered</span></td><td></td></tr>
+              <tr class="row-in"><td>Average basket size</td><td class="mono">fact_sales</td><td><span class="pill ok">Covered</span></td><td></td></tr>
+              <tr class="row-in"><td>Repeat customer rate <span class="spark" style="width:18px;height:18px;font-size:10px;vertical-align:-3px">✦</span></td><td class="mono">dim_customer</td><td><span class="pill warn">Needs redesign</span></td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+              <tr class="row-in"><td>Return rate by store <span class="spark" style="width:18px;height:18px;font-size:10px;vertical-align:-3px">✦</span></td><td class="mono">pos.returns</td><td><span class="pill info">Suggested</span></td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+
+    <article class="stage" id="s3">
+      <div class="txt">
+        <span class="n">Stage 3</span>
+        <h3>Get a Kimball model drafted in minutes, not weeks.</h3>
+        <p>DAWAM generates Staging. The AI drafts Core and Mart, facts, dimensions, grain and keys, plus the mappings that fill them. You review it row by row.</p>
+        <ul class="ticks"><li>Facts, dimensions, SCD, indexes and diagrams</li><li>Column mappings with SQL, lookups, joins and filters</li><li>Date dimensions with fiscal and Hijri calendars</li><li>Everything stays editable, and your edits are kept</li></ul>
+        <div class="who"><span class="s">DAWAM</span><span class="a">AI</span><span>You</span></div>
+      </div>
+      <div class="vis anim">
+        <div class="vh"><b>Core</b> Model <span class="r"><span class="pill pri">Suggested: 5</span></span></div>
+        <div class="vb scroll">
+          <table class="tbl">
+            <thead><tr><th>Table</th><th>Kind</th><th>Grain</th><th></th></tr></thead>
+            <tbody>
+              <tr class="row-in"><td class="mono">fact_sales</td><td>Fact</td><td>One receipt line</td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+              <tr class="row-in"><td class="mono">dim_customer</td><td>Dimension, SCD 2</td><td>One customer version</td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+              <tr class="row-in"><td class="mono">dim_store</td><td>Dimension</td><td>One store</td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+              <tr class="row-in"><td class="mono">dim_product</td><td>Dimension</td><td>One SKU</td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+              <tr class="row-in"><td class="mono">dim_date</td><td>Dimension</td><td>One day, Hijri attributes</td><td><div class="acc"><span class="y">Accept</span><span>Reject</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+
+    <article class="stage" id="s4">
+      <div class="txt">
+        <span class="n">Stage 4</span>
+        <h3>Two opinions on every design.</h3>
+        <p>Checks are rules: the same result every time, with a fix hint for each failure. AI review is a second, advisory opinion with its own findings and score.</p>
+        <ul class="ticks"><li>Scores per warehouse, Layer and table</li><li>KPI checks show what the model can't answer yet</li><li>Dismiss an AI finding, and restore it later</li><li>Export Checks and AI review as reports</li></ul>
+        <div class="who"><span class="s">DAWAM</span><span class="a">AI</span></div>
+      </div>
+      <div class="vis anim">
+        <div class="vh"><b>Retail analytics</b> Quality</div>
+        <div class="vb">
+          <div class="split">
+            <div class="panel">
+              <h4>Checks</h4><div class="sub">Rule-based, repeatable</div>
+              <div class="score"><b>94</b><span>/ 100</span></div>
+              <div class="lyr"><span>Staging</span><div class="bar"><i style="--w:98%"></i></div><em>98</em></div>
+              <div class="lyr"><span>Core</span><div class="bar"><i style="--w:93%"></i></div><em>93</em></div>
+              <div class="lyr"><span>Mart</span><div class="bar"><i style="--w:89%"></i></div><em>89</em></div>
+              <div class="hint"><b>Fix:</b> <span class="mono">mart_daily_sales.net_amount</span> is not aggregated and not in the GROUP BY.</div>
+            </div>
+            <div class="panel">
+              <h4><span class="spark" style="width:20px;height:20px;font-size:11px">✦</span>AI review</h4><div class="sub">Advisory findings</div>
+              <div class="score"><b>86</b><span>/ 100</span></div>
+              <div class="find">
+                <div class="row-in"><span class="pill warn">Medium</span><span><span class="mono">dim_customer</span> tracks history but has no effective-date index.</span></div>
+                <div class="row-in"><span class="pill info">Low</span><span>Return rate needs a returns fact; consider <span class="mono">fact_returns</span>.</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="stage" id="s5">
+      <div class="txt">
+        <span class="n">Stage 5</span>
+        <h3>Hand engineers everything they need.</h3>
+        <p>Rerunnable DDL in your platform's dialect, mapping sheets, a data dictionary and a documentation pack, all generated from the current model.</p>
+        <ul class="ticks"><li>DDL for PostgreSQL, SQL Server, Oracle, Snowflake, BigQuery</li><li>Mapping sheets as XLSX or CSV</li><li>Documentation pack as HTML or Markdown</li><li>AI-written gaps and enhancements report</li></ul>
+        <div class="who"><span class="s">DAWAM</span><span class="a">AI</span></div>
+      </div>
+      <div class="vis anim" id="ddlv">
+        <div class="vh"><b>DDL</b> <span class="mono">fact_sales.sql</span></div>
+        <div class="vb">
+          <div class="dial" id="dial" role="tablist" aria-label="Target platform"><span class="on" role="tab" tabindex="0">PostgreSQL</span><span role="tab" tabindex="0">SQL Server</span><span role="tab" tabindex="0">Snowflake</span><span role="tab" tabindex="0">BigQuery</span><span role="tab" tabindex="0">Oracle</span></div>
+          <pre class="code" id="ddl"></pre>
+          <div class="files">
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 3h9l4 4v14H6z M14 3v5h5"/></svg>Mapping sheet <span class="mono" style="font-size:12.5px;color:var(--ink3)">core_mappings.xlsx</span><em>DAWAM</em></div>
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 3h9l4 4v14H6z M14 3v5h5"/></svg>Documentation pack <span class="mono" style="font-size:12.5px;color:var(--ink3)">retail-docs.zip</span><em>DAWAM</em></div>
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 3h9l4 4v14H6z M14 3v5h5"/></svg>Gaps and enhancements <span class="mono" style="font-size:12.5px;color:var(--ink3)">gaps.md</span><em style="color:var(--pri)">✦ AI</em></div>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="stage" id="s6">
+      <div class="txt">
+        <span class="n">Stage 6</span>
+        <h3>See what a source change breaks before it breaks.</h3>
+        <p>Take a new snapshot and DAWAM lists every addition, change, rename and removal, with its impact on Staging, Core, Mart and your KPIs. Accept what you want; it carries through the layers.</p>
+        <ul class="ticks"><li>Snapshot comparison with rename detection</li><li>Impact preview down to mappings and KPI formulas</li><li>Accept or reject change by change</li><li>Every change recorded in the activity log</li></ul>
+        <div class="who"><span class="s">DAWAM</span><span>You</span></div>
+      </div>
+      <div class="vis anim">
+        <div class="vh"><b>Staging</b> Source changes <span class="r"><span class="pill warn">1 rename</span></span></div>
+        <div class="vb">
+          <div class="diff"><span class="pill warn">Renamed</span><span class="mono">pos.receipts.<s>cust_id</s> → customer_id</span><div class="acc" style="margin-left:auto"><button class="y" type="button" id="chy">Accept</button><button type="button" id="chn">Reject</button></div></div>
+          <div class="impact">
+            <div class="imp row-in"><span class="l">Staging</span><span class="mono">stg_receipts.<s>cust_id</s> <ins>customer_id</ins></span><span class="pill pri">Column</span></div>
+            <div class="imp row-in"><span class="l">Core</span><span class="mono">fact_sales.customer_key lookup</span><span class="pill pri">Mapping</span></div>
+            <div class="imp row-in"><span class="l">Mart</span><span class="mono">mart_cust_value.visits</span><span class="pill pri">Mapping</span></div>
+            <div class="imp row-in"><span class="l">KPI</span><span>Repeat customer rate formula</span><span class="pill pri">Formula</span></div>
+          </div>
+          <p class="tiny" id="chst" aria-live="polite" style="margin-top:12px;min-height:1.5em"></p>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="ai" id="ai">
+  <div class="wrap">
+    <div class="sh">
+      <span class="kick"><span class="spark" aria-hidden="true">✦</span>DAWAM Intelligence</span>
+      <h2>An assistant that does the work, not just the talking.</h2>
+      <p class="lead">It reads the real schema, statistics and documents through tools before it answers, and runs long jobs in the background. Everything it changes arrives as a suggestion you accept or reject.</p>
+    </div>
+    <div class="bento">
+      <div class="cell w4 anim" id="chatc">
+        <div class="ct"><h3>Ask anything about your systems</h3><p>Answers come from your metadata, lineage, Checks and documents, in the language you write in. It can draw the star schema right in the chat.</p></div>
+        <div class="cv"><div class="mini chat" id="chat">
+          <div class="bub u">Where do refunds live, and how do they join to sales?</div>
+          <div class="tool"><span class="spark" style="width:18px;height:18px;font-size:10px">✦</span>Read <span class="mono">pos.returns</span>, <span class="mono">pos.receipt_lines</span>, profiles</div>
+          <div class="bub a" id="ans"></div>
+        </div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Describes every table and column</h3><p>Fills the empty descriptions in your catalog. It never overwrites yours.</p></div>
+        <div class="cv"><div class="mini desc" id="desc">
+          <div><span class="mono">receipts</span><em data-t="One row per checkout at a store till."></em></div>
+          <div><span class="mono">sold_at</span><em data-t="Local time the sale was completed."></em></div>
+          <div><span class="mono">home_store</span><em data-t="Store where the customer signed up."></em></div>
+        </div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Finds the joins nobody declared</h3><p>Proposes foreign keys the source never had, from names and data, for you to confirm.</p></div>
+        <div class="cv"><div class="mini" style="padding:8px">
+          <svg class="rel" viewBox="0 0 300 150" aria-hidden="true">
+            <rect x="8" y="14" width="120" height="96" rx="8"/><rect class="hd" x="9" y="15" width="118" height="24" rx="7"/><text x="18" y="31">receipt_lines</text><text class="sm" x="18" y="58">line_id</text><text x="18" y="78">receipt_id</text><text class="sm" x="18" y="98">sku</text>
+            <rect x="172" y="34" width="120" height="76" rx="8"/><rect class="hd" x="173" y="35" width="118" height="24" rx="7"/><text x="182" y="51">receipts</text><text x="182" y="78">receipt_id</text><text class="sm" x="182" y="98">store_id</text>
+            <path class="fk draw" style="--l:60" d="M128 74 C150 74 150 74 172 74"/>
+            <g class="tag fkb k" id="relb"><rect x="104" y="120" width="92" height="20"/><text x="113" y="134">FK inferred</text></g>
+          </svg>
+        </div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Detects personal data</h3><p>Arabic and English rules for Saudi IDs, Iqama, IBAN and phones, with AI for what rules miss.</p></div>
+        <div class="cv"><div class="mini pii">
+          <div><span class="mono">national_id</span><span class="pill bad">National ID</span></div>
+          <div><span class="mono">رقم_الإقامة</span><span class="pill bad">Iqama</span></div>
+          <div><span class="mono">pay_ref</span><span class="pill bad">IBAN</span></div>
+          <div><span class="mono">notes</span><span class="pill bad">Phone, by AI</span></div>
+        </div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Reviews the design and suggests fixes</h3><p>Findings by severity, each with the table at fault and a suggested enhancement. The next review says what you fixed.</p></div>
+        <div class="cv"><div class="mini rv">
+          <div class="rf row-in"><div class="rt"><span class="pill bad">High</span><span class="mono">mart_daily_sales</span></div><b>Returns are counted as sales</b><p><span>Suggested fix:</span> subtract <span class="mono">fact_returns</span> in <span class="mono">net_sales</span>.</p></div>
+          <div class="rf row-in"><div class="rt"><span class="pill warn">Medium</span><span class="mono">dim_customer</span></div><b>No effective-date index</b><p><span>Suggested fix:</span> index <span class="mono">valid_from</span>.</p></div>
+          <div class="rs row-in"><span class="pill ok">1 fixed</span>since the last review</div>
+        </div></div>
+      </div>
+      <div class="cell w3 anim">
+        <div class="ct"><h3>Suggests KPIs that grow the business</h3><p>After reading the schema, profiles and documents, it proposes KPIs with a rationale and the columns each formula reads.</p></div>
+        <div class="cv"><div class="mini kpis">
+          <div class="row-in"><span>Average basket size</span><span class="x mono">SUM(amount) / COUNT(receipt)</span></div>
+          <div class="row-in"><span>Repeat customer rate</span><span class="x mono">customers with 2+ visits</span></div>
+          <div class="row-in"><span>Return rate by store</span><span class="x mono">returns / sales</span></div>
+        </div></div>
+      </div>
+      <div class="cell w3 anim">
+        <div class="ct"><h3>Drafts Core and Mart</h3><p>A Kimball model from your Staging and KPIs, covering the KPIs that are still open.</p></div>
+        <div class="cv"><div class="mini" style="padding:6px">
+          <svg class="star" viewBox="0 0 420 150" aria-hidden="true">
+            <g class="k" id="st1"><line x1="210" y1="75" x2="80" y2="30"/><rect x="20" y="16" width="120" height="28" rx="6"/><text x="34" y="34">dim_customer</text></g>
+            <g class="k" id="st2"><line x1="210" y1="75" x2="340" y2="30"/><rect x="280" y="16" width="120" height="28" rx="6"/><text x="300" y="34">dim_store</text></g>
+            <g class="k" id="st3"><line x1="210" y1="75" x2="80" y2="120"/><rect x="20" y="106" width="120" height="28" rx="6"/><text x="38" y="124">dim_product</text></g>
+            <g class="k" id="st4"><line x1="210" y1="75" x2="340" y2="120"/><rect x="280" y="106" width="120" height="28" rx="6"/><text x="306" y="124">dim_date</text></g>
+            <rect class="f" x="150" y="58" width="120" height="34" rx="7"/><text x="170" y="79">fact_sales</text>
+          </svg>
+        </div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Drafts the mappings</h3><p>Source-to-target SQL for each column, waiting in a Suggested tab.</p></div>
+        <div class="cv"><div class="mini sql"><span class="kw">SELECT</span>
+  r.receipt_id,
+  s.store_key,
+  <span class="kw">SUM</span>(l.amount) <span class="kw">AS</span> net_amount
+<span class="kw">FROM</span> stg_receipts r
+<span class="kw">JOIN</span> dim_store s
+  <span class="kw">ON</span> s.store_id = r.store_id</div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Links KPIs to the model</h3><p>Maps each KPI formula to the warehouse columns it needs.</p></div>
+        <div class="cv"><div class="mini" style="display:grid;align-content:center">
+          <div class="link2"><div class="box">Net sales</div><svg viewBox="0 0 44 16" aria-hidden="true"><path class="draw" style="--l:44;stroke:var(--pri);stroke-width:1.6;fill:none" d="M0 8h38M33 3l6 5-6 5"/></svg><div class="box mono">fact_sales.<wbr>net_amount</div></div>
+          <div class="link2" style="margin-top:10px"><div class="box">Basket size</div><svg viewBox="0 0 44 16" aria-hidden="true"><path class="draw" style="--l:44;stroke:var(--pri);stroke-width:1.6;fill:none" d="M0 8h38M33 3l6 5-6 5"/></svg><div class="box mono">fact_sales.qty</div></div>
+        </div></div>
+      </div>
+      <div class="cell anim">
+        <div class="ct"><h3>Writes the gaps report</h3><p>A gaps and enhancements report for the whole warehouse, as a file you accept into Documents.</p></div>
+        <div class="cv"><div class="doc">
+          <div class="dt"><span class="spark" style="width:20px;height:20px;font-size:11px">✦</span>gaps.md</div>
+          <h5>Gaps</h5><div class="ln2" style="--w:92%"></div><div class="ln2" style="--w:70%"></div>
+          <h5>Enhancements</h5><div class="ln2" style="--w:84%"></div><div class="ln2" style="--w:56%"></div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="prin">
+  <div class="wrap">
+    <div class="g">
+      <div class="col">
+        <h3>DAWAM does what must be exact</h3>
+        <ul><li>Schema extraction</li><li>Profiling</li><li>PII rules</li><li>Staging generation</li><li>Checks scoring</li><li>Lineage</li><li>DDL</li><li>Impact preview</li></ul>
+      </div>
+      <div class="mid">
+        <div class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <b>Nothing changes silently. You accept or reject every suggestion, row by row.</b>
+      </div>
+      <div class="col">
+        <h3>AI does what takes judgment</h3>
+        <ul><li>Descriptions</li><li>Relationships</li><li>KPI ideas</li><li>Core and Mart drafts</li><li>Mapping drafts</li><li>Design review</li><li>Reports</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="lineage">
+  <div class="wrap gov">
+    <div class="sh" style="margin:0">
+      <h2>Follow every column, and every piece of personal data.</h2>
+      <p class="lead">Column-level and KPI lineage in both directions. When a source column holds PII, DAWAM follows it into the warehouse and lists every place it lands, ready to export for your governance team.</p>
+      <ul class="ticks"><li>Trace a measure back to the source column</li><li>See what depends on a column before you change it</li><li>PII inventory across all layers</li></ul>
+    </div>
+    <div class="vis anim">
+      <div class="vh"><b>Lineage</b> <span class="mono">pos.customers.national_id</span><span class="r"><span class="pill bad">PII path</span></span></div>
+      <div class="vb scroll">
+        <svg id="pl" viewBox="0 0 640 230" aria-label="A PII column flows from the source through Staging and Core into a Mart table">
+          <text class="lb" x="16" y="20">Source</text><text class="lb" x="180" y="20">Staging</text><text class="lb" x="344" y="20">Core</text><text class="lb" x="508" y="20">Mart</text>
+          <rect class="p" x="16" y="40" width="136" height="34" rx="7"/><text x="26" y="61">national_id</text>
+          <rect x="16" y="140" width="136" height="34" rx="7"/><text x="26" y="161">cust_id</text>
+          <rect class="p" x="180" y="40" width="136" height="34" rx="7"/><text x="190" y="61">stg.national_id</text>
+          <rect x="180" y="140" width="136" height="34" rx="7"/><text x="190" y="161">stg.cust_id</text>
+          <rect class="p" x="344" y="40" width="136" height="34" rx="7"/><text x="354" y="61">dim_customer</text>
+          <rect x="344" y="140" width="136" height="34" rx="7"/><text x="354" y="161">fact_sales</text>
+          <rect class="p" x="508" y="90" width="120" height="34" rx="7"/><text x="518" y="111">mart_cust_value</text>
+          <path class="p" d="M152 57H180"/><path class="p" d="M316 57H344"/><path class="p" d="M480 57C494 57 494 107 508 107"/>
+          <path d="M152 157H180"/><path d="M316 157H344"/><path d="M480 157C494 157 494 107 508 107"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="demo" style="padding-top:0">
+  <div class="wrap">
+    <div class="sh c"><h2>See DAWAM build a warehouse.</h2><p class="lead">From connecting a source to accepting a schema change, in a few minutes.</p></div>
+    <!-- When the recording is ready, set data-video-src="assets/captures/demo.mp4". -->
+    <div class="video" data-video-src="">
+      <div class="in">
+        <button class="play" id="play" aria-describedby="soon"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Play the demo video</span></button>
+        <b>Watch the demo</b>
+        <span class="soon" id="soon" aria-live="polite"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="control" style="background:var(--surface);border-block:1px solid var(--border)">
+  <div class="wrap">
+    <div class="sh"><h2>Your servers, your models, your rules.</h2><p class="lead">DAWAM runs where you run it. You decide which model it uses, what that model may see, and whether it uses one at all.</p></div>
+    <div class="ctl">
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><h3>Self-hosted</h3><p>Docker Compose, or plain services on a Linux server. Your schemas and designs stay inside your network.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l2.2 5.6L20 11l-5.8 2.4L12 19l-2.2-5.6L4 11l5.8-2.4z"/></svg><h3>Any model, or none</h3><p>Ollama, vLLM or SGLang for air-gapped work; OpenAI, Anthropic, Gemini, Azure OpenAI or Bedrock in the cloud. A Workspace can run with no model.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 12s3.5-7 9-7 9 7 9 7-3.5 7-9 7-9-7-9-7z"/><circle cx="12" cy="12" r="3"/></svg><h3>You decide what the model sees</h3><p>Per-Workspace rules for profiles, documents and sample values, internal-only model routing, and usage budgets.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg><h3>Built for teams</h3><p>Owner, Editor and Viewer roles, comments and mentions, notifications, and an audit trail of who changed what.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h16M9 3v2M7 9c1.5 4 5 7 9 8M15 9c-1.3 3.6-4.5 6.8-9 8"/></svg><h3>Arabic-ready</h3><p>Arabic and English documents and PII rules, Hijri calendar attributes, and an assistant that replies in your language.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg><h3>Open source, AGPL-3.0</h3><p>Read every line, run it, change it. Improvements to hosted versions come back to everyone.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap inst">
+    <div class="sh" style="margin:0">
+      <h2>Up and running on your own servers.</h2>
+      <p class="lead">Pick how you want to run it. Every option runs the same DAWAM: the web app, the API, background workers, PostgreSQL with pgvector, and web search for the Assistant.</p>
+      <div class="opts" role="tablist" aria-label="Deployment option" id="opts">
+        <button role="tab" aria-selected="true" data-o="0"><b>Docker Compose</b><span>Try it, or run it on one server. Bring your own model provider.</span></button>
+        <button role="tab" aria-selected="false" data-o="1"><b>All-in-one with local AI</b><span>Adds Ollama with models, a mail catcher and a demo source database. About 10 GB disk and 8 GB RAM.</span></button>
+        <button role="tab" aria-selected="false" data-o="2"><b>NVIDIA GPU</b><span>Either Compose setup, with document AI on the GPU.</span></button>
+        <button role="tab" aria-selected="false" data-o="3"><b>Without Docker</b><span>Run the built app locally, or as systemd services on Linux.</span></button>
+      </div>
+      <p><a class="btn" href="https://github.com/EslamAlaaZaki/dawam/blob/main/deploy/README.md">Full deployment guide</a></p>
+    </div>
+    <div>
+      <ol class="steps" id="isteps">
+        <li><div><b>Clone the repository and create .env</b><div class="cbox"><pre>git clone https://github.com/EslamAlaaZaki/dawam.git
 cd dawam
-cp .env.example .env</code></pre></li>
-        <li><strong>Configure <code>.env</code></strong><p>Generate a key and set <code>DAWAM_ENCRYPTION_KEY</code>, a strong <code>POSTGRES_PASSWORD</code>, and your <code>DAWAM_ADMIN_EMAIL</code> and <code>DAWAM_ADMIN_PASSWORD</code>.</p><pre><code>openssl rand -base64 32</code></pre></li>
-        <li><strong>Start DAWAM</strong><pre><code>docker compose up -d --build</code></pre></li>
+cp .env.example .env</pre><button class="copy">Copy</button></div></div></li>
+        <li><div><b>Fill in .env</b><p>Set <code>DAWAM_ENCRYPTION_KEY</code> (generate it once and back it up), a strong <code>POSTGRES_PASSWORD</code>, <code>SEARXNG_SECRET</code>, and the first admin's <code>DAWAM_ADMIN_EMAIL</code> and <code>DAWAM_ADMIN_PASSWORD</code>.</p><div class="cbox"><pre>openssl rand -base64 32   # encryption key
+openssl rand -hex 32      # SEARXNG_SECRET</pre><button class="copy">Copy</button></div></div></li>
+        <li><div><b id="ist">Start DAWAM</b><p id="isn">Builds the images and starts everything in one step.</p><div class="cbox"><pre id="isc">docker compose up -d --build</pre><button class="copy">Copy</button></div></div></li>
+        <li><div><b>Open it and sign in</b><p id="iso">When <code>app</code>, <code>web</code> and <code>edge</code> show healthy in <code>docker compose ps</code>, open <code>http://localhost:8000</code> and sign in as the admin. Add a model provider in Admin &gt; AI, or run without one.</p></div></li>
       </ol>
-    </section>
-  </main>
-
-  <footer class="site-footer" id="contact">
-    <div class="wrap footer-inner">
-      <div class="footer-links">
-        <strong>Contact</strong>
-        <a data-contact-email hidden>Email</a>
-        <a href="https://www.linkedin.com/in/eslam-alaa-076582172/">LinkedIn</a>
-        <a href="https://github.com/EslamAlaaZaki">GitHub</a>
-        <a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a>
-      </div>
-      <p>DAWAM is licensed under <a href="https://github.com/EslamAlaaZaki/dawam/blob/main/LICENSE">AGPL-3.0</a>. <a href="assets/fonts/OFL.txt">Geist font license</a>.</p>
     </div>
-  </footer>
+  </div>
+</section>
+
+<div class="end">
+  <div class="wrap">
+    <div class="endbox">
+      <div><h2>Build an architecture that lasts.</h2><p>Free and open source. Install it today, or read the code first.</p></div>
+      <div class="cta"><a class="btn w" href="#install">Get started</a><a class="btn" href="https://github.com/EslamAlaaZaki/dawam">View on GitHub</a></div>
+    </div>
+  </div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="g">
+      <div>
+        <a class="brand" href="#top"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="var(--pri)"/><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke="var(--onpri)" stroke-width="2.6" stroke-linecap="round"/></svg>DAWAM</a>
+        <p class="about">Data Analysis and Warehouse Architecture Modeler. Open-source, self-hosted data warehouse design with AI.</p>
+      </div>
+      <div><h4>Product</h4><ul><li><a href="#stages">How it works</a></li><li><a href="#ai">AI</a></li><li><a href="#lineage">Lineage</a></li><li><a href="#control">Security</a></li></ul></div>
+      <div><h4>Resources</h4><ul><li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li><li><a href="https://github.com/EslamAlaaZaki/dawam/releases">Releases</a></li><li><a href="https://github.com/EslamAlaaZaki/dawam">GitHub</a></li><li><a href="#install">Install</a></li></ul></div>
+      <div><h4>Contact</h4><ul><li id="mail">Email</li><li><a href="https://www.linkedin.com/in/eslam-alaa-076582172/">LinkedIn</a></li><li><a href="https://github.com/EslamAlaaZaki">GitHub</a></li></ul></div>
+    </div>
+    <div class="base"><span>DAWAM is licensed under AGPL-3.0.</span><span>Self-hosted. Open source.</span></div>
+  </div>
+</footer>
+
+<script src="js/site.js"></script>
 </body>
 </html>

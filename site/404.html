@@ -1,16 +1,16 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Page not found | DAWAM</title>
-  <meta name="description" content="Return to the DAWAM homepage.">
-  <meta property="og:title" content="Page not found | DAWAM">
-  <meta property="og:description" content="Return to the DAWAM homepage.">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="DAWAM">
-  <meta property="og:url" content="https://eslamalaazaki.github.io/dawam/404.html">
-  <meta name="robots" content="noindex">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found | DAWAM</title>
+<meta name="description" content="Return to the DAWAM homepage.">
+<meta property="og:title" content="Page not found | DAWAM">
+<meta property="og:description" content="Return to the DAWAM homepage.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DAWAM">
+<meta property="og:url" content="https://eslamalaazaki.github.io/dawam/404.html">
+<meta name="robots" content="noindex">
   <script>
     // Pages serves this document at the requested URL, including nested paths.
     if (location.protocol !== "file:" && location.pathname.startsWith("/dawam/")) {
@@ -20,28 +20,39 @@
       document.head.append(base);
     }
   </script>
-  <link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/site.css">
-  <script src="js/site.js"></script>
+<link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/site.css">
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="./"><img src="assets/dawam.svg" width="24" height="24" alt="">DAWAM</a>
+<header class="hdr">
+  <div class="wrap">
+    <div class="hbar">
+      <a class="brand" href="./" aria-label="DAWAM home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="var(--pri)"/><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke="var(--onpri)" stroke-width="2.6" stroke-linecap="round"/></svg>
+        DAWAM
+      </a>
+      <div class="acts" style="margin-left:auto"><a class="btn" href="https://github.com/EslamAlaaZaki/dawam">GitHub</a></div>
     </div>
-  </header>
-  <main class="not-found section wrap" id="main">
-    <h1>Page not found</h1>
-    <div class="actions"><a class="button button-primary" href="./">Return to homepage</a></div>
-    <div hidden>
+  </div>
+</header>
+<main class="wrap nf" id="main">
+  <h1>Page not found</h1>
+  <p class="lead">The page you asked for isn't here. The architecture diagrams now live in the repository docs.</p>
+  <a class="btn p" href="./">Return to the homepage</a>
+  <div hidden>
       <a href="https://github.com/EslamAlaaZaki/dawam/blob/main/docs/architecture/workflow-main-flow-20261027-223614/main-flow.html" data-legacy-path="architecture/main-flow.html">Main flow</a>
       <a href="https://github.com/EslamAlaaZaki/dawam/blob/main/docs/architecture/architecture-system-overview-20261027-211619/system-overview.html" data-legacy-path="architecture/system-overview.html">System overview</a>
       <a href="https://github.com/EslamAlaaZaki/dawam/blob/main/docs/architecture/architecture-llm-layer-20261027-220352/llm-layer.html" data-legacy-path="architecture/llm-layer.html">LLM layer</a>
       <a href="https://github.com/EslamAlaaZaki/dawam/blob/main/docs/architecture/dataflow-rag-pipeline-20261027-220352/rag-pipeline.html" data-legacy-path="architecture/rag-pipeline.html">Retrieval pipeline</a>
-    </div>
-  </main>
-  <footer class="site-footer">
-    <div class="wrap footer-inner"><a href="https://github.com/EslamAlaaZaki/dawam">DAWAM on GitHub</a></div>
-  </footer>
+  </div>
+</main>
+<footer>
+  <div class="wrap"><div class="base" style="margin:0;padding:0;border:0"><span>DAWAM is licensed under AGPL-3.0.</span><a href="https://github.com/EslamAlaaZaki/dawam">DAWAM on GitHub</a></div></div>
+</footer>
+<script>
+  // Old diagram URLs go to their files in the repository.
+  const legacy = [...document.querySelectorAll("[data-legacy-path]")].find(a => new URL(a.dataset.legacyPath, document.baseURI).pathname === location.pathname);
+  if (legacy) location.replace(legacy.href);
+</script>
 </body>
 </html>

@@ -43,4 +43,4 @@ In the table, abbreviated backend paths are below `backend/src/dawam/modules/`, 
 
 ## Website scope
 
-The [product page](../../site/index.html) introduces AI-assisted warehouse design through eight retail demos and a workflow diagram. It includes Workspace AI options, a Docker Compose quick start and links to the repository. [Claim verification](claim-verification.md) records which features the page presents and where each is implemented. Legacy architecture diagram URLs hand off to the corresponding repository files through the 404 page.
+The [product page](../../site/index.html) is one page: an animated hero where the Assistant builds a retail warehouse step by step, six stages (Discover sources, Define KPIs, Design the model, Review quality, Deliver, Evolve with change), the AI features, the "DAWAM does what must be exact, AI does what takes judgment" principle, PII lineage, one demo video slot, the security facts and the deployment options from `deploy/README.md`. [Claim verification](claim-verification.md) maps each claim to its code; the [shot list](shot-list.md) describes the one demo video.

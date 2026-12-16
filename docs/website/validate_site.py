@@ -14,7 +14,6 @@ GITHUB = "https://github.com/EslamAlaaZaki/dawam/"
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 OG_FIELDS = {"title", "description", "type", "site_name", "url"}
 OLD_TERMS = re.compile(r"change sets|apache 2\.0|\bevaluation\b|practice project", re.I)
-DEMO_IDS = ("descriptions", "relationships", "pii", "assistant", "kpis", "models", "ddl", "impact")
 
 
 def require(condition, message):
@@ -133,21 +132,17 @@ def check_page(page, pages):
 
 
 def check_home(page):
-    nav_links = [attrs["href"] for attrs in page.matching("a", inside="data-home-nav")]
-    require(nav_links == ["#features", "#flow", "#install"], "Expected three in-page header links")
-    tabs = page.matching("a", inside="data-tabs")
-    demos = [attrs for attrs in page.matching("section", inside="data-demo-window") if "data-demo" in attrs]
-    require(tuple(panel["id"] for panel in demos) == DEMO_IDS, "Missing or misordered demo panels")
-    require([tab["href"] for tab in tabs] == [f"#{panel['id']}" for panel in demos],
-            "Feature links must target their panels in order")
-    for tab, panel in zip(tabs, demos):
-        require(panel.get("aria-labelledby") == tab["id"] and "hidden" not in panel,
-                f"{panel['id']}: demo needs a label and a visible static fallback")
-    require(len([attrs for attrs in page.matching("button") if "data-playback-button" in attrs]) == 1,
-            "Missing demo playback control")
-    require(len(page.matching("li", inside="data-flow")) == 5, "Expected five workflow stages")
-    require(len([attrs for attrs in page.matching("a") if "data-contact-email" in attrs]) == 1,
-            "Missing the footer contact link")
+    header_links = [attrs["href"] for tag, attrs, parents in page.tags
+                    if tag == "a" and any(p[1].get("id") == "nav" for p in parents)]
+    require(header_links == ["#stages", "#ai", "#lineage", "#control", "#install"], "Unexpected header links")
+    rail = [attrs["href"] for tag, attrs, parents in page.tags
+            if tag == "a" and any(p[1].get("id") == "rail" for p in parents)]
+    require(rail == [f"#s{i}" for i in range(1, 7)], "Expected six stage links")
+    require(all(f"s{i}" in page.ids for i in range(1, 7)), "Missing a stage")
+    for needed in ("lin", "ast", "play", "soon", "mail", "opts", "ddl"):
+        require(needed in page.ids, f"Missing #{needed}")
+    require(len([attrs for tag, attrs, _ in page.tags if tag == "button" and "data-o" in attrs]) == 4,
+            "Expected four deployment options")
 
 
 def main():
@@ -166,8 +161,9 @@ def main():
     styles = css.read_text(encoding="utf-8")
     require("@import" not in styles, "CSS imports external or additional styles")
     for value in re.findall(r"""url\(\s*['"]?([^'")\s]+)""", styles):
-        local_target(css, value, pages)
-    require("prefers-reduced-motion: reduce" in styles, "Missing reduced motion styles")
+        if not value.startswith("data:"):
+            local_target(css, value, pages)
+    require(re.search(r"prefers-reduced-motion:\s*reduce", styles), "Missing reduced motion styles")
 
     sitemap = ElementTree.parse(SITE / "sitemap.xml")
     locations = [el.text for el in sitemap.findall("{*}url/{*}loc")]
@@ -175,7 +171,7 @@ def main():
     require(f"Sitemap: {BASE}sitemap.xml" in (SITE / "robots.txt").read_text(), "Missing robots sitemap reference")
     require((SITE / ".nojekyll").is_file(), "Missing .nojekyll")
 
-    print(f"Validated the homepage and 404, {len(DEMO_IDS)} demos, five workflow stages, links, assets and sitemap.")
+    print("Validated the homepage and 404, six stages, the deployment options, links, assets and sitemap.")
 
 
 if __name__ == "__main__":
