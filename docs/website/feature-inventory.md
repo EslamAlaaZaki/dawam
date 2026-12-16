@@ -1,6 +1,6 @@
 # DAWAM feature inventory
 
-Audited the website worktree's application at `82076927` and the separately implemented Workspace AI-off changes through `31cabd71` (#784). Implementation sources below are repository-relative. The audit also used the relevant headings in `docs/spec.md` and `docs/ai-architecture.md`, the AI roadmap, release notes, deployment guides, and the retail and banking sample scenarios.
+Audited the website worktree's application at `82076927` and the DAWAM 1.8 Workspace AI-off changes (#784) merged into `origin/main` at `3834a952`. Implementation sources below are repository-relative. The audit also used the relevant headings in `docs/spec.md` and `docs/ai-architecture.md`, the AI roadmap, release notes, deployment guides, and the retail and banking sample scenarios.
 
 ## Product capabilities
 
@@ -36,7 +36,7 @@ M = manual, A = AI-assisted, D = deterministic automation. All rows are implemen
 | Admin | Workspace sharing policies for profiles, docs and samples, internal-only model routing | Owners can control which data categories models may receive | M + D | `llm/{workspace_ai,workspace_ai_api,document_ai,role_service}.py`, `files/search.py`, `AiSettingsPanel.tsx` |
 | Admin | Local accounts and sessions, sign-up/invitation options and security event log | Administrators can manage access and review security events | M + D | `auth/{api,service,tables}.py`, `auth/internal/{login_guard,security_events}.py`, `admin/api.py` |
 | Deploy | Self-hosted app and storage, optional local model service | Operators choose where the design and models run | M | `compose.yaml`, `deploy/docker-compose.yaml`, `deploy/README.md`, `docs/install.md` |
-| AI | Entire Workspace without an agent or embedding model | Teams can carry out manual workflows in a model-free Workspace | M + D | Implemented on the #784 branch through `31cabd71`, pending release on the audited baseline. `llm/workspace_ai.py`, `llm/workspace_ai_api.py`, `WorkspaceAiControls.tsx`, jobs and settings tests in that branch |
+| AI | Entire Workspace without an agent or embedding model | Teams can carry out manual workflows in a model-free Workspace | M + D | Implemented for 1.8 and merged at `3834a952`. `llm/workspace_ai.py`, `llm/workspace_ai_api.py`, `WorkspaceAiControls.tsx`, jobs and settings tests in that revision |
 | Implement | dbt project skeleton and load artifacts for execution | Engineers would move from the design into pipeline implementation | Planned | `docs/spec.md` §5 Epic S and §12. Excluded from product claims |
 
 In the table, abbreviated backend paths are below `backend/src/dawam/modules/`, frontend component names are in `frontend/src/workspaces/`, and worker entry points are in `backend/src/dawam/`. Persistence and API contracts were cross-checked against the relevant module `tables.py` and API files, `frontend/src/api/openapi.json`, and the migration that drops pending propagation groups, `20261218_f8b5d1e3a269_drop_pending_propagation_change_sets.py`.

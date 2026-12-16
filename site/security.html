@@ -14,6 +14,7 @@
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="DAWAM, data warehouse architecture">
+  <link rel="canonical" href="security.html">
   <link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/site.css">
   <script src="js/site.js"></script>
@@ -79,7 +80,7 @@
         <div class="stack" data-reveal>
           <h2 class="reveal-item">Scope access to each Workspace.</h2>
           <p>Use local accounts and invitations to give people Owner, Editor or Viewer access. DAWAM uses server-side sessions, encrypts stored source connection credentials and records security events.</p>
-          <a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs/reference.md">Accounts and security reference</a>
+          <a href="https://github.com/EslamAlaaZaki/dawam/blob/main/docs/reference.md">Accounts and security reference</a>
         </div>
         <dl class="rows">
           <div><dt>Workspace audit</dt><dd>Owners can review recorded design activity, who made the change and previous values where captured.</dd></div>
@@ -93,7 +94,7 @@
         <div class="stack" data-reveal>
           <h2 class="reveal-item">Set boundaries for model access.</h2>
           <p>Choose from OpenAI-compatible providers, Anthropic, Azure OpenAI, Google Gemini and AWS Bedrock. Use model roles, usage reporting and budgets to manage how your installation uses AI.</p>
-          <p>Manual modeling, mapping and KPI work use the same Workspace. Workspace AI-off mode is planned for the 1.8 release and supports a Workspace with no assigned models.</p>
+          <p>From DAWAM 1.8, a Workspace can run without assigned models. Manual modeling, mapping and KPI work remain available in that Workspace.</p>
         </div>
         <dl class="rows">
           <div><dt>Internal-only mode</dt><dd>Restrict the Workspace to models from providers that the installation admin has marked Internal.</dd></div>

@@ -5,7 +5,6 @@ name: Deploy GitHub Pages
     branches: [main]
     paths:
       - site/**
-      - docs/architecture/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -37,13 +36,8 @@ jobs:
         env:
           PAGES_OUTPUT: ${{ runner.temp }}/pages-site
         run: |
-          mkdir -p "$PAGES_OUTPUT/architecture"
-          cp -R site/* "$PAGES_OUTPUT/"
-          touch "$PAGES_OUTPUT/.nojekyll"
-          cp docs/architecture/workflow-main-flow-*/main-flow.html "$PAGES_OUTPUT/architecture/main-flow.html"
-          cp docs/architecture/architecture-system-overview-*/system-overview.html "$PAGES_OUTPUT/architecture/system-overview.html"
-          cp docs/architecture/architecture-llm-layer-*/llm-layer.html "$PAGES_OUTPUT/architecture/llm-layer.html"
-          cp docs/architecture/dataflow-rag-pipeline-*/rag-pipeline.html "$PAGES_OUTPUT/architecture/rag-pipeline.html"
+          mkdir -p "$PAGES_OUTPUT"
+          cp -R site/. "$PAGES_OUTPUT/"
 
       - name: Update gh-pages
         shell: bash

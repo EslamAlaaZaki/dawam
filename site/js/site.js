@@ -11,6 +11,17 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    const notFound = document.querySelector("[data-not-found]");
+
+    if (notFound && window.location.protocol !== "file:") {
+      // The 404 document's base points at the project root, even for nested missing URLs.
+      document.querySelector(".skip-link").href = new URL("#main", window.location.href).href;
+      const legacyLink = Array.from(notFound.querySelectorAll("[data-legacy-path]")).find((link) =>
+        new URL(link.dataset.legacyPath, document.baseURI).pathname === window.location.pathname
+      );
+      if (legacyLink) window.location.replace(legacyLink.href);
+    }
+
     const theme = document.querySelector("[data-theme-toggle]");
 
     if (theme) {

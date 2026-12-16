@@ -235,7 +235,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, main:focus-visible
   font-weight: 500;
 }
 .capture-state { color: var(--muted-foreground); font-weight: 400; }
-.capture-stage { display: grid; align-items: center; min-height: 12rem; aspect-ratio: 16 / 9; padding: clamp(.75rem, 3vw, 1.5rem); }
+.capture-stage { display: grid; align-items: center; min-height: 12rem; aspect-ratio: 8 / 5; padding: clamp(.75rem, 3vw, 1.5rem); }
 .capture-stage svg { width: 100%; height: auto; }
 .capture figcaption { padding: .75rem 1rem; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: .875rem; }
 .diagram text { fill: var(--muted-foreground); font: 500 17px var(--sans); }
@@ -303,7 +303,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, main:focus-visible
   .site-nav { grid-column: 1 / -1; justify-self: stretch; padding-block: .5rem 1rem; }
   .site-nav ul { gap: .25rem; }
   .site-nav a { min-height: 2.75rem; }
-  .menu-toggle[aria-expanded="false"] + .site-nav { display: none; }
+  .menu-toggle:not([hidden])[aria-expanded="false"] + .site-nav { display: none; }
 }
 
 @media (max-width: 52rem) {
