@@ -85,9 +85,7 @@ class NamingViolation(BaseModel):
 
 
 class ReviewFlag(BaseModel):
-    code: str = Field(
-        description="`placeholder`, `truncated`, `collision`, `lossy_type` or `fallback_type`."
-    )
+    code: str = Field(description="Identifies the rule that raised the flag.")
     message: str
     reviewed_by: uuid.UUID | None = Field(
         default=None, description="Who kept the generated value (marked the flag reviewed)."

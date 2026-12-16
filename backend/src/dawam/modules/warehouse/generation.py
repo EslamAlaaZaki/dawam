@@ -28,7 +28,10 @@ Indexes (PostgreSQL, SQL Server and Oracle only; elsewhere any the model sends a
 with a note): a new table's create carries its indexes; for an existing table each index it
 lacks (the same columns in the same order) is its own ``dw_index`` item, which needs the
 new-column items it uses; only a ``remove_index`` action removes one. DAWAM names every
-index.
+index. An index column names a foreign key by any name of it the model may guess (its role
+and the table or key it points to, see ``_loose``). An index is optional: one DAWAM can't
+resolve (an unknown or ambiguous column, a column named twice) is left out on its own with an
+``index_left_out`` note (``_Planner.indexes_left_out``), never a problem that costs its table.
 
 ``DwTableHandler``, ``DwColumnHandler`` and ``DwIndexHandler`` apply ``dw_table``,
 ``dw_column`` and ``dw_index`` changes (Core and Mart creates and updates; an index is only
@@ -41,7 +44,7 @@ import base64
 import hashlib
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -87,6 +90,7 @@ from .service import NamingRules
 from .staging_naming import stable_hash
 from .tables import (
     DELETED,
+    FACT_TYPES,
     ColumnMappingRecord,
     DataWarehouseRecord,
     DwColumnRecord,
@@ -213,6 +217,63 @@ def _fk_collision(name: str) -> str:
         "column of the table has that name: rename that column, or give the foreign key a "
         "role name."
     )
+
+
+INDEX_LEFT_OUT = "index_left_out"
+
+_FIELDS = {"references_table_id": "references"}
+"""A column field by the name the model writes it under, where the two differ."""
+
+
+def _fact_fields(
+    spec: GeneratedTable, flags: list[dict[str, str]], record: DwTableRecord | None = None
+) -> dict[str, Any]:
+    """Keep existing fact metadata when omitted. A new fact can have unknown grain, but
+    needs a fact type to apply. Flag missing metadata and explain any default."""
+    grain = (spec.grain or "").strip() or (record.grain if record else None)
+    if not (grain or "").strip():
+        flags.append(
+            {
+                "code": "missing_grain",
+                "message": 'Set `table.grain`, e.g. "one row per account per month".',
+            }
+        )
+    fact_type = spec.fact_type or (record.fact_type if record else None)
+    if not fact_type:
+        fact_type = (
+            "periodic_snapshot" if spec.layer == "mart" and spec.is_aggregate else "transactional"
+        )
+        flags.append(
+            {
+                "code": "default_fact_type",
+                "message": f"No `table.fact_type` was given, so DAWAM used `{fact_type}`. "
+                f"Review it against {', '.join(FACT_TYPES)}.",
+            }
+        )
+    return {"grain": grain, "fact_type": fact_type, "is_aggregate": spec.is_aggregate}
+
+
+def _loose(name: str) -> str:
+    """A column name as an index may guess it: lower-cased, without ``dim`` words or a word
+    said twice in a row, so ``dim_home_dim_branch_key`` and ``home_branch_key`` are one, and
+    ``snapshot_date_date_key`` is ``snapshot_date_key``."""
+    words: list[str] = []
+    for word in name.lower().split("_"):
+        if word != "dim" and (not words or words[-1] != word):
+            words.append(word)
+    return "_".join(words)
+
+
+def _fk_aliases(name: str, declared: str, role: str | None, target: _Target) -> set[str]:
+    """The names (``_loose``) an index may give a foreign key: DAWAM's name, the model's, and
+    ``{role}_{key}`` and ``{role}_{table}_key`` after what it points to (the key alone when it
+    has no role)."""
+    names = {name, declared}
+    if target.key:
+        prefix = f"{role}_" if role else ""
+        table = target.name.rpartition(".")[2]
+        names |= {prefix + target.key, f"{prefix}{table}_key" if table else ""}
+    return {_loose(n) for n in names if n} - {""}
 
 
 def _handles(prefix: str, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -566,8 +627,8 @@ class GenerationService:
     ) -> GenerationPlan:
         """The items that bring the DW Schema to the model's ``tables`` (owners
         and editors). Nothing is changed. 422 ``invalid_generation`` lists every problem the
-        model must fix (a fact without a grain, a measure without an additivity, a foreign
-        key to nothing); notes report what DAWAM decided on its own. With ``layer`` the run
+        model must fix (a foreign key to nothing, for example). Quality issues are review
+        flags on kept items, and notes report what DAWAM decided on its own. With ``layer`` the run
         changes that Layer only: ``tables`` holds its tables, and the other Layer is left as
         it is."""
         self._workspaces.authorize(user, Action.EDIT_DW_SCHEMA, workspace_id)
@@ -677,6 +738,10 @@ class _Planner:
         self._audit = [name for name, _, _ in audit_columns(_rules(model.warehouse))]
         self._problems: list[str] = []
         self._notes: list[GenerationNote] = []
+        self.indexes_left_out: list[tuple[str, GeneratedIndex, str]] = []
+        self._index_of: dict[str, tuple[str, GeneratedIndex]] = {}  # item key -> its index
+        """The indexes left out on their own: (their table, as the plan names it; the index;
+        why)."""
         self._renamed: set[tuple[str, str]] = set()  # (layer, name) a rename of the plan takes
         self._by_id: dict[uuid.UUID, _Target] = {}
 
@@ -792,7 +857,8 @@ class _Planner:
                     )
         items = self._unconform_last(self._after_conformed(items))
         if not self._problems:
-            self._dry_run(items)
+            left = self._dry_run(items)
+            items = [i for i in items if i.key not in left]
         if self._problems:
             raise _invalid(
                 f"The model has {len(self._problems)} problem(s); fix them and call again.",
@@ -1026,10 +1092,11 @@ class _Planner:
             out.append(item)
         return out + last
 
-    def _dry_run(self, items: Sequence[ProposedItem]) -> None:
+    def _dry_run(self, items: Sequence[ProposedItem]) -> set[str]:
         """Apply the items with the real handlers, in the order they are accepted, and roll
-        everything back: whatever an apply would refuse becomes a problem. Planning leaves no
-        trace and holds no lock once it returns.
+        everything back: whatever an apply would refuse becomes a problem, except an existing
+        table's index, which is left out on its own (the keys of those items are returned).
+        Planning leaves no trace and holds no lock once it returns.
 
         No savepoint is ever released: SQLAlchemy runs a session's commit hooks on a
         RELEASE too, and the score trigger's hook then scores the warehouse from another
@@ -1067,6 +1134,9 @@ class _Planner:
                 except ApiError as exc:
                     savepoint.rollback()
                     failed.add(item.key)
+                    if item.key in self._index_of:  # an index never costs its table
+                        self._leave_out_index(*self._index_of[item.key], exc.message)
+                        continue
                     column = exc.details.get("column")
                     self._problem(f"{where}.{column}" if column else where, exc.message)
                 except IntegrityError:
@@ -1075,6 +1145,7 @@ class _Planner:
                     self._problem(where, "A name it uses is already taken.")
         finally:
             db.rollback()  # the whole transaction, with every savepoint: no trace, no lock
+        return failed & self._index_of.keys()
 
     # -- tables to create -----------------------------------------------------------
 
@@ -1272,9 +1343,16 @@ class _Planner:
             add(target, "core", name)
         return out
 
-    def _check_name(self, where: str, layer: str, name: str, *, kind: str | None = None) -> None:
-        """A name the model gives a new or renamed table (``kind``) or column follows the
-        naming rules, or it is a problem to fix. Names a member typed stay warnings."""
+    def _check_name(
+        self,
+        layer: str,
+        name: str,
+        flags: list[dict[str, str]],
+        *,
+        kind: str | None = None,
+    ) -> None:
+        """Flag naming conventions on a new or renamed table (``kind``) or column.
+        Identifier validation and collisions are checked separately."""
         rules = _rules(self._warehouse)
         found = (
             check_table_name(rules, layer=layer, kind=kind, name=name)
@@ -1282,8 +1360,12 @@ class _Planner:
             else check_column_name(rules, layer=layer, name=name)
         )
         if found:
-            self._problem(
-                where, "The name breaks the naming rules: " + " ".join(v.message for v in found)
+            flags.append(
+                {
+                    "code": "naming_convention",
+                    "message": "The name breaks the naming rules: "
+                    + " ".join(v.message for v in found),
+                }
             )
 
     def _key_type_of(self, table: DwTableRecord) -> Mapping[str, Any] | None:
@@ -1345,7 +1427,11 @@ class _Planner:
                 self._problem(where, "Only a foreign key (role fk) references a table.")
             return None
         if not column.references:
-            self._problem(where, "A foreign key names the dimension it references.")
+            self._problem(
+                where,
+                "A foreign key names the dimension it references: set the column's "
+                "`references` (a dimension's name, or `date`).",
+            )
             return None
         target = targets.get(column.references.lower())
         if target is None:
@@ -1379,7 +1465,12 @@ class _Planner:
         if not column.lookup:
             return None
         if layer != "core" or kind != "fact" or target is None:
-            self._problem(where, "Only a Core fact's foreign key has a lookup.")
+            # A lookup is optional here: it never costs the column or its table.
+            self._note(
+                "lookup_not_needed",
+                where,
+                "Only a Core fact's foreign key has a lookup; this one is left out.",
+            )
             return None
         if target.kind == "generated":
             self._note(
@@ -1426,10 +1517,6 @@ class _Planner:
         if new and column.role == "audit":
             self._problem(where, "DAWAM adds the audit columns itself; leave this one out.")
             return None
-        if new and column.role != "fk":
-            self._check_name(where, layer, column.name)
-        if column.role == "measure" and not column.additivity:
-            self._problem(where, "A measure declares its additivity.")
         target = self._reference(where, layer, own_id, column, targets)
         # A foreign key takes its key's type, whatever the model wrote: an integer key to a
         # bigint key overflows and joins across types are slow.
@@ -1452,11 +1539,26 @@ class _Planner:
             )
             check_column_shape(kind, {**fields, "references_table_id": None})
         except ApiError as exc:
-            self._problem(where, exc.message)
+            name = str(exc.details.get("field") or "")
+            name = _FIELDS.get(name, name)
+            self._problem(where, f"{exc.message} (the column's `{name}`)" if name else exc.message)
             return None
         fields["references_table_id"] = str(target.id) if target else None
         if new and target is not None and not self._name_foreign_key(where, target, fields):
             return None
+        flags = fields.setdefault("review_flags", [])
+        if new and column.role != "fk":
+            self._check_name(layer, fields["name"], flags)
+        if not fields["description"]:
+            flags.append({"code": "missing_description", "message": "Add a business description."})
+        if column.role == "measure" and not fields["additivity"]:
+            flags.append(
+                {
+                    "code": "missing_additivity",
+                    "message": "Set the measure's `additivity` (additive, semi_additive or "
+                    "non_additive).",
+                }
+            )
         lookup = self._lookup(where, layer, kind, column, target)
         if lookup is not None:
             fields["lookup"] = lookup
@@ -1510,7 +1612,9 @@ class _Planner:
     ) -> ProposedItem | None:
         table_id, name, flags = create
         where = f"{spec.layer}.{spec.name}"
-        self._check_name(where, spec.layer, name, kind=spec.kind)
+        self._check_name(spec.layer, name, flags, kind=spec.kind)
+        if not spec.description.strip():
+            flags.append({"code": "missing_description", "message": "Add a business description."})
         if spec.layer == "mart" and spec.kind == "dimension":
             copied = next(
                 (
@@ -1521,19 +1625,20 @@ class _Planner:
                 None,
             )
             if copied is not None:
-                self._problem(
-                    where,
-                    f"Core already has core.{copied.name}: reference it from the Mart table "
-                    "instead of copying it.",
+                flags.append(
+                    {
+                        "code": "possible_mart_copy",
+                        "message": f"Core already has core.{copied.name}. Check whether the Mart "
+                        "can use that dimension.",
+                    }
                 )
-        if spec.kind == "fact" and (not spec.grain or not spec.fact_type):
-            self._problem(where, "A fact states its grain and fact type.")
         history = spec.scd_type == 2 or any(c.scd_type_override == 2 for c in spec.columns)
         reserved = self._reserved(spec.kind, name, history)
         columns: list[dict[str, Any]] = []
         depends: list[str] = []
         names: dict[str, str] = {}  # lower-cased name -> role
         finals: dict[str, str] = dict(reserved)  # what an index may name -> the column's name
+        aliases: dict[str, set[str]] = {}  # a guessed name (``_loose``) -> the columns it may be
         roles: set[tuple[uuid.UUID, str]] = set()  # (dimension, role name) of each FK
         for column in spec.columns:
             if column.role == "sk" and spec.kind in ("dimension", "bridge"):
@@ -1570,7 +1675,11 @@ class _Planner:
                     self._problem(col_where, "Two columns have this name.")
                 continue
             names[final] = column.role
-            finals.setdefault(column.name.lower(), fields["name"])
+            if target is None:
+                finals.setdefault(column.name.lower(), fields["name"])
+            else:  # two foreign keys may be declared under one name: never guessed between
+                for alias in _fk_aliases(final, column.name, fields["role_name"], target):
+                    aliases.setdefault(alias, set()).add(fields["name"])
             finals[final] = fields["name"]
             fields["generation_key"] = uuid.uuid4().hex
             columns.append(fields)
@@ -1588,23 +1697,23 @@ class _Planner:
             AUDIT_COLUMNS: True,
             PROVENANCE: GENERATION,
         }
-        indexes = self._new_indexes(where, spec, finals)
+        for final_name in finals.values():  # a plain column may be the one a guess means too
+            aliases.setdefault(_loose(final_name), set()).add(final_name)
+        aliases.pop("", None)
+        indexes = self._new_indexes(where, spec, finals, aliases)
         if indexes:
             payload["indexes"] = indexes
         if spec.kind == "fact":
-            payload |= {
-                "grain": spec.grain,
-                "fact_type": spec.fact_type,
-                "is_aggregate": spec.is_aggregate,
-            }
+            payload |= _fact_fields(spec, flags)
         if spec.kind == "dimension":
             payload |= {
                 "scd_type": 1 if spec.scd_type is None else spec.scd_type,
                 "is_conformed": self._by_id[table_id].is_conformed,
             }
         label = f"{spec.layer}.{name}"
-        if flags:
-            label += f" ({flags[0]['message'].rstrip('.').lower()})"
+        duplicate = next((f["message"] for f in flags if f["code"] == "possible_duplicate"), None)
+        if duplicate:
+            label += f" ({duplicate.rstrip('.').lower()})"
         return ProposedItem(
             key=f"t:{table_id}",
             object_type=TABLE,
@@ -1627,27 +1736,74 @@ class _Planner:
             return ()
         return spec.indexes
 
-    def _index_problem(self, where: str, index: GeneratedIndex, message: str) -> None:
-        self._problem(f"{where} index ({', '.join(index.columns)})", message)
+    def _leave_out_index(self, where: str, index: GeneratedIndex, message: str) -> None:
+        """An index is optional: one DAWAM can't resolve is left out on its own, with a note,
+        and never costs its table."""
+        self._note(INDEX_LEFT_OUT, f"{where} index ({', '.join(index.columns)})", message)
+        self.indexes_left_out.append((where, index, message))
+
+    def _index_columns[T](
+        self,
+        where: str,
+        index: GeneratedIndex,
+        find: Callable[[str], T | None],
+        aliases: Mapping[str, set[str]],
+        columns: Sequence[str],
+    ) -> list[T] | None:
+        """An index's columns, each by a name ``find`` knows or, for a foreign key, by a
+        guess at its name (``aliases``, by ``_loose`` name; one that could be two columns is
+        never guessed). None when one can't be resolved: the index is left out, its reason
+        listing the table's ``columns``."""
+        out: list[T] = []
+        missing: list[str] = []
+        unsure: list[str] = []
+        for ref in index.columns:
+            if not ref.strip():
+                unsure.append("An index column is blank; name each column.")
+                continue
+            found = find(ref)
+            if found is None:
+                hits = sorted(n for n in aliases.get(_loose(ref), set()) if find(n) is not None)
+                if len(hits) > 1:
+                    unsure.append(f"{ref} could be {' or '.join(hits)}; name one.")
+                    continue
+                found = find(hits[0]) if hits else None
+            if found is None:
+                missing.append(ref)
+                continue
+            out.append(found)
+        problems = unsure
+        if missing or not index.columns:
+            problems = [
+                f"{', '.join(missing) or 'Nothing'}: no column of this table; its columns are "
+                f"{', '.join(dict.fromkeys(columns))}.",
+                *unsure,
+            ]
+        if problems:
+            self._leave_out_index(where, index, " ".join(problems))
+            return None
+        return out
 
     def _new_indexes(
-        self, where: str, spec: GeneratedTable, names: Mapping[str, str]
+        self,
+        where: str,
+        spec: GeneratedTable,
+        names: Mapping[str, str],
+        aliases: Mapping[str, set[str]],
     ) -> list[dict[str, Any]]:
         """A new table's indexes: each column by its final name (DAWAM may rename a foreign
         key; its key, history and audit columns may be indexed too)."""
         out: list[dict[str, Any]] = []
         seen: set[tuple[str, ...]] = set()
         for index in self._wanted_indexes(where, spec):
-            columns = [names.get(ref.lower()) for ref in index.columns]
-            missing = [ref for ref, c in zip(index.columns, columns, strict=True) if c is None]
-            if missing or not columns:
-                self._index_problem(
-                    where, index, f"{', '.join(missing) or 'Nothing'}: no column of this table."
-                )
+            columns = self._index_columns(
+                where, index, lambda ref: names.get(ref.lower()), aliases, list(names.values())
+            )
+            if columns is None:
                 continue
-            key = tuple(str(c).lower() for c in columns)
+            key = tuple(c.lower() for c in columns)
             if len(set(key)) != len(key):
-                self._index_problem(where, index, "An index names each column once.")
+                self._leave_out_index(where, index, "An index names each column once.")
                 continue
             if key in seen:
                 continue
@@ -1663,11 +1819,13 @@ class _Planner:
         by_handle: Mapping[str, DwColumnRecord],
         matched: Mapping[str, DwColumnRecord],
         added: Mapping[str, tuple[str, str]],
+        aliases: Mapping[str, set[str]],
     ) -> list[ProposedItem]:
         """An existing table's indexes the model wants and it lacks, one item each. A column
-        is named by handle, by the name the model gives it, or by its name; a column this
-        plan adds is needed first. An index the table has (now or as last generated), or one
-        a user deleted, is no item: a run never removes or changes an index."""
+        is named by handle, by the name the model gives it, or by its name (a foreign key
+        also by a guess at it, ``aliases``); a column this plan adds is needed first. An
+        index the table has (now or as last generated), or one a user deleted, is no item: a
+        run never removes or changes an index."""
         have: set[tuple[uuid.UUID, ...]] = set()
         for index_record, ids in self._model.indexes.get(record.id, []):
             have.add(tuple(ids))
@@ -1677,33 +1835,38 @@ class _Planner:
         current = {c.name.lower(): c for c in self._model.columns[record.id]}
         items: list[ProposedItem] = []
         seen: set[tuple[str, ...]] = set()
+        columns = [c.name for c in self._model.columns[record.id]]
+        columns += [name for name, _ in added.values()]
+        aliases = {k: set(v) for k, v in aliases.items()}
+        for name in columns:  # a plain column may be the one a guess means too
+            aliases.setdefault(_loose(name), set()).add(name)
+        aliases.pop("", None)
+
+        def find(ref: str) -> DwColumnRecord | tuple[str, str] | None:
+            column = by_handle.get(ref) or matched.get(ref.lower())
+            if column is None and ref.lower() in added:
+                return added[ref.lower()]
+            return column or current.get(ref.lower())
+
         for index in self._wanted_indexes(where, spec):
+            found = self._index_columns(where, index, find, aliases, columns)
+            if found is None:
+                continue
             refs: list[dict[str, str]] = []
             names: list[str] = []
             depends: list[str] = []
-            missing: list[str] = []
-            for ref in index.columns:
-                column = by_handle.get(ref) or matched.get(ref.lower())
-                if column is None and ref.lower() in added:
-                    name, needs = added[ref.lower()]
+            for column in found:
+                if isinstance(column, tuple):  # a column this plan adds
+                    name, needs = column
                     refs.append({"name": name})
                     names.append(name)
                     depends.append(needs)
-                    continue
-                column = column or current.get(ref.lower())
-                if column is None:
-                    missing.append(ref)
-                    continue
-                refs.append({"id": str(column.id)})
-                names.append(column.name)
-            if missing or not refs:
-                self._index_problem(
-                    where, index, f"{', '.join(missing) or 'Nothing'}: no column of this table."
-                )
-                continue
+                else:
+                    refs.append({"id": str(column.id)})
+                    names.append(column.name)
             key = tuple(r.get("id") or f"name:{r['name'].lower()}" for r in refs)
             if len(set(key)) != len(key):
-                self._index_problem(where, index, "An index names each column once.")
+                self._leave_out_index(where, index, "An index names each column once.")
                 continue
             if key in seen:
                 continue
@@ -1711,6 +1874,7 @@ class _Planner:
             if not depends and tuple(uuid.UUID(r["id"]) for r in refs) in have:
                 continue
             name = index_name(self._platform, record.name, names)  # type: ignore[arg-type]
+            self._index_of[f"i:{record.id}:{','.join(key)}"] = (where, index)
             items.append(
                 ProposedItem(
                     key=f"i:{record.id}:{','.join(key)}",
@@ -1765,11 +1929,19 @@ class _Planner:
         plain: Mapping[str, Any],
         conflict: Mapping[str, Any],
         depends: Sequence[str],
+        *,
+        flags: Sequence[dict[str, str]] = (),
     ) -> list[ProposedItem]:
         out = []
         for fields, is_conflict in ((plain, False), (conflict, True)):
             if not fields:
                 continue
+            payload = {**fields, PROVENANCE: GENERATION}
+            if flags and fields.keys() - {"is_conformed"}:
+                # Derived changes have no Suggested row. The two groups of real changes
+                # are merged into one row, so carry the flags only once.
+                payload["review_flags"] = list(flags)
+                flags = ()
             out.append(
                 ProposedItem(
                     key=f"u:{record.id}{':conflict' if is_conflict else ''}",
@@ -1777,7 +1949,7 @@ class _Planner:
                     operation="update",
                     object_id=record.id,
                     label=label,
-                    payload={**fields, PROVENANCE: GENERATION},
+                    payload=payload,
                     base_values={f: _plain(getattr(record, f)) for f in fields},
                     depends_on=list(depends) if "references_table_id" in fields else [],
                     is_conflict=is_conflict,
@@ -1790,6 +1962,9 @@ class _Planner:
     ) -> list[ProposedItem]:
         where = f"{spec.layer}.{spec.name}"
         wanted: dict[str, Any] = {"description": spec.description or ""}
+        flags: list[dict[str, str]] = []
+        if not (spec.description.strip() or (record.description or "").strip()):
+            flags.append({"code": "missing_description", "message": "Add a business description."})
         try:
             wanted["name"] = _identifier(self._platform, spec.name, "name", "table name")
         except ApiError as exc:
@@ -1803,15 +1978,10 @@ class _Planner:
             ):
                 self._problem(where, "Another table of this Layer has that name.")
             self._renamed.add(renamed)
-            self._check_name(where, record.layer, wanted["name"], kind=record.kind)
+        if wanted["name"] != record.name:
+            self._check_name(record.layer, wanted["name"], flags, kind=record.kind)
         if spec.kind == "fact":
-            if not spec.grain or not spec.fact_type:
-                self._problem(where, "A fact states its grain and fact type.")
-            wanted |= {
-                "grain": spec.grain,
-                "fact_type": spec.fact_type,
-                "is_aggregate": spec.is_aggregate,
-            }
+            wanted |= _fact_fields(spec, flags, record)
         if spec.kind == "dimension":
             wanted["scd_type"] = 1 if spec.scd_type is None else spec.scd_type
             target = self._by_id[record.id]
@@ -1819,7 +1989,7 @@ class _Planner:
                 wanted["is_conformed"] = target.derived_conformed
         label = f"{record.layer}.{record.name}"
         plain, conflict = self._split(record, wanted)
-        items = self._items(TABLE, record, label, plain, conflict, [])
+        items = self._items(TABLE, record, label, plain, conflict, [], flags=flags)
         existing_columns = self._model.columns[record.id]
         own = {self._model.handle_of[c.id]: c for c in existing_columns if not c.is_system}
         names = {c.name.lower() for c in existing_columns}
@@ -1833,6 +2003,12 @@ class _Planner:
         seen: set[uuid.UUID] = set()
         matched: dict[str, DwColumnRecord] = {}  # the model's name -> the column it keeps
         added: dict[str, tuple[str, str]] = {}  # name -> (the new column's name, its item)
+        aliases: dict[str, set[str]] = {}  # a guessed name (``_loose``) -> the columns it may be
+        for c in existing_columns:
+            to = self._by_id.get(c.references_table_id) if c.references_table_id else None
+            if to is not None:
+                for alias in _fk_aliases(c.name, c.name, c.role_name, to):
+                    aliases.setdefault(alias, set()).add(c.name)
         # Handle matches first, so a name match never takes a column a handle names.
         by_handle_hit: dict[int, DwColumnRecord] = {}
         for index, column in enumerate(spec.columns):
@@ -1878,7 +2054,7 @@ class _Planner:
             )
             if checked is None:
                 continue
-            fields, needs, _ = checked
+            fields, needs, to = checked
             flags: list[dict[str, str]] = list(fields.pop("review_flags", []))
             if column.role == "fk" and fields["name"].lower() in names | set(reserved):
                 self._problem(col_where, _fk_collision(fields["name"]))
@@ -1952,6 +2128,9 @@ class _Planner:
             new_key = f"c:{record.id}:{fields['name'].lower()}"
             added.setdefault(column.name.lower(), (fields["name"], new_key))
             added.setdefault(fields["name"].lower(), (fields["name"], new_key))
+            if to is not None:
+                for alias in _fk_aliases(fields["name"], column.name, fields["role_name"], to):
+                    aliases.setdefault(alias, set()).add(fields["name"])
             items.append(
                 ProposedItem(
                     key=new_key,
@@ -1969,7 +2148,7 @@ class _Planner:
                     depends_on=[needs] if needs else [],
                 )
             )
-        items += self._index_items(where, spec, record, own, matched, added)
+        items += self._index_items(where, spec, record, own, matched, added, aliases)
         audit = self._audit_item(record)
         if audit is not None:
             items.append(audit)
@@ -1990,6 +2169,9 @@ class _Planner:
         if checked is None:
             return []
         fields, needs, _ = checked
+        flags = fields.pop("review_flags")
+        if record.description and not fields["description"]:
+            flags = [flag for flag in flags if flag["code"] != "missing_description"]
         lookup = fields.pop("lookup", None)
         if lookup is not None:
             self._note(
@@ -2004,11 +2186,13 @@ class _Planner:
             self._problem(where, "Another column of this table has that name.")
             return []
         if fields["name"] != record.name:
-            self._check_name(where, table.layer, fields["name"])
+            self._check_name(table.layer, fields["name"], flags)
         wanted = {f: fields[f] for f in GENERATED_COLUMN_FIELDS}
         plain, conflict = self._split(record, wanted)
         label = f"{table.layer}.{table.name}.{record.name}"
-        return self._items(COLUMN, record, label, plain, conflict, [needs] if needs else [])
+        return self._items(
+            COLUMN, record, label, plain, conflict, [needs] if needs else [], flags=flags
+        )
 
 
 # -- handlers ---------------------------------------------------------------------------
@@ -2214,7 +2398,7 @@ class DwTableHandler(_Handler):
     and Mart tables."""
 
     object_type = TABLE
-    _UPDATABLE = (*GENERATED_TABLE_FIELDS, AUDIT_COLUMNS, PROVENANCE)
+    _UPDATABLE = (*GENERATED_TABLE_FIELDS, AUDIT_COLUMNS, PROVENANCE, "review_flags")
 
     def validate(
         self,
@@ -2258,6 +2442,7 @@ class DwTableHandler(_Handler):
                 raise _invalid_item("A table's indexes name their columns, in order.")
             return
 
+        _check_provenance(payload)
         if not payload or any(f not in self._UPDATABLE for f in payload):
             raise _invalid_item(
                 f"A table item changes some of {', '.join(GENERATED_TABLE_FIELDS)}."
@@ -2359,6 +2544,7 @@ class DwTableHandler(_Handler):
                 if payload.get(f) is not None
             },
             at,
+            allow_missing_grain=payload.get(PROVENANCE) == GENERATION,
         )
         table.id = table_id
         table.review_flags = list(payload.get("review_flags") or [])
@@ -2410,7 +2596,7 @@ class DwColumnHandler(_Handler):
     """Creates and updates of columns of existing Core and Mart tables."""
 
     object_type = COLUMN
-    _UPDATABLE = (*GENERATED_COLUMN_FIELDS, PROVENANCE)
+    _UPDATABLE = (*GENERATED_COLUMN_FIELDS, PROVENANCE, "review_flags")
 
     def validate(
         self,
@@ -2426,6 +2612,7 @@ class DwColumnHandler(_Handler):
             if table is None or not {"name", "data_type", "role"} <= set(payload):
                 raise _invalid_item("A column create names its table, name, type and role.")
             return
+        _check_provenance(payload)
         if not payload or any(f not in self._UPDATABLE for f in payload):
             raise _invalid_item(
                 f"A column item changes some of {', '.join(GENERATED_COLUMN_FIELDS)}."

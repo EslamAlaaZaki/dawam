@@ -6,12 +6,14 @@ skipped and says so); a table or column the answer adds is named by its own name
 
 ``plan_actions`` checks each action on its own (its format, its target, objects DAWAM manages),
 then the answer as a whole (a removal and another action on one object, two renames, two values
-for one field), then everything together through the planner and its dry run, so the planner's
-design and name rules apply as before. An invalid action is skipped with its reason, and so is
+for one field), then everything together through the planner and its dry run. Quality rules
+attach review flags to kept suggestions. An invalid action is skipped with its reason, and so is
 every action that depends on it (an ``add_column`` into a skipped ``add_table``, a foreign key to
 it); the rest become the plan. The answer is never refused as a whole. An action that changes
 nothing (an update to the same values, an index the table has, a column removal a table removal
-covers) is dropped without a word. A removal becomes a ``delete`` item of its own.
+covers) is dropped without a word. A removal becomes a ``delete`` item of its own. An optional
+part never costs its action: an index DAWAM can't resolve is left out on its own
+(``ActionPlan.left_out``), and only a bad ``add_index`` is skipped.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from .ddl import has_indexes
 from .generation import (
     COLUMN,
     GENERATION,
+    INDEX_LEFT_OUT,
     PROVENANCE,
     TABLE,
     GeneratedColumn,
@@ -102,6 +105,10 @@ class ActionPlan:
     """The skipped actions (their index in the answer) and why."""
     dropped: frozenset[int]
     """Actions that changed nothing, left out without a word."""
+    left_out: list[tuple[int, DesignAction, str]] = field(default_factory=list)
+    """Optional parts of kept actions DAWAM left out on their own: an index of a table the
+    action ``i`` adds that it can't resolve, as the ``add_index`` that would add it, and why.
+    (A bad ``add_index`` is skipped itself.)"""
 
 
 def plan_actions(
@@ -554,13 +561,45 @@ class _Actions:
                         self._skip(i, JOINT)
                 self._spread()
                 continue
+            left_out, told = self._left_out(planner, exact, active)
             planner.cover(self._cover(model, specs, active), kpis)
             items = [*plan.items, *self._removals(active)]
+            notes = [n for n in plan.notes if n.code != INDEX_LEFT_OUT or n.object not in told]
             return ActionPlan(
-                GenerationPlan(plan.origin, items, plan.notes, self._layer),
+                GenerationPlan(plan.origin, items, notes, self._layer),
                 dict(self.skipped),
                 frozenset(self.dropped),
+                left_out,
             )
+
+    def _left_out(
+        self, planner: _Planner, exact: Mapping[int, set[str]], active: Sequence[int]
+    ) -> tuple[list[tuple[int, DesignAction, str]], set[str]]:
+        """The indexes the planner left out on their own: a bad ``add_index`` is skipped (and
+        nothing needs it); an index of a table the answer adds is that ``add_table``'s
+        left-out part. With the notes they replace."""
+        acts = self._actions
+        out: list[tuple[int, DesignAction, str]] = []
+        told: set[str] = set()
+        for where, index, why in planner.indexes_left_out:
+            named = f"{where} index ({', '.join(index.columns)})"
+            hits = [
+                i for i in active if acts[i].action == "add_index" and named.lower() in exact[i]
+            ]
+            owner = next(
+                (i for i in active if acts[i].action == "add_table" and where.lower() in exact[i]),
+                None,
+            )
+            for i in hits:
+                self._skip(i, why)
+            if not hits and owner is not None:
+                add = DesignAction(
+                    "add_index", acts[owner].target, columns=list(index.columns), why=index.why
+                )
+                out.append((owner, add, why))
+            if hits or owner is not None:
+                told.add(named)
+        return out, told
 
     def _bare(self, active: Sequence[int]) -> ActionPlan:
         """The plan of the answer's removals alone, when nothing else of it can be planned."""
@@ -642,7 +681,8 @@ class _Actions:
     ) -> list[int]:
         """The actions a problem is about: the one on that very object; else, on its table,
         those of its kind (a column's, an index's, the table's own) whose names the problem
-        gives; else those of its kind; only then every action on the table."""
+        gives; else those of its kind; only then every action on the table (never for an
+        index's problem: an index is optional)."""
         hits = [i for i in exact if where in exact[i]]
         if hits:
             return hits
@@ -651,9 +691,9 @@ class _Actions:
         table = ".".join(parts[:2])
         around = [i for i in tables if table in tables[i]]
         acts = self._actions
-        if index:
-            kind = [i for i in around if acts[i].action in INDEX_ACTIONS]
-        elif len(parts) > 2:
+        if index:  # an index never costs its table (the planner leaves a bad one out)
+            return [i for i in around if acts[i].action in INDEX_ACTIONS]
+        if len(parts) > 2:
             kind = [
                 i
                 for i in around

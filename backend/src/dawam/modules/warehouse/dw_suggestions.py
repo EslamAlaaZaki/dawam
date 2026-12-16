@@ -83,8 +83,8 @@ from .tables import (
 
 logger = logging.getLogger(__name__)
 
-DERIVED = frozenset({"is_conformed", PROVENANCE, AUDIT_COLUMNS})
-"""What DAWAM derives or adds: never a suggested change of its own."""
+DERIVED = frozenset({"is_conformed", PROVENANCE, AUDIT_COLUMNS, "review_flags"})
+"""Derived values and suggestion metadata: never a suggested change of their own."""
 
 
 @dataclass(frozen=True)
@@ -121,6 +121,7 @@ class DwSuggestion:
     hand``."""
     column_id: uuid.UUID | None = None
     """The existing column a change is about (its edit-impact preview is keyed by it)."""
+    review_flags: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -288,11 +289,15 @@ def suggestion_rows(
                 continue
             table_id, name, column_name = columns[item.object_id]
         base = dict(item.base_values or {})
+        flags = item.payload.get("review_flags")
         for group in _split_fields(item.payload):
+            changes = {f: item.payload[f] for f in group}
+            if flags:
+                changes["review_flags"] = flags
             merged = changed.get((item.object_type, item.object_id))
             if merged is not None:
                 # The fields a member overrode come as their own item: one row per object.
-                merged.payload = {**merged.payload, **{f: item.payload[f] for f in group}}
+                merged.payload = {**merged.payload, **changes}
                 merged.base_values = {
                     **(merged.base_values or {}),
                     **{f: base.get(f) for f in group},
@@ -307,10 +312,7 @@ def suggestion_rows(
                 table_id=table_id,
                 table_name=name,
                 column_name=column_name,
-                payload={
-                    **{f: item.payload[f] for f in group},
-                    PROVENANCE: item.payload.get(PROVENANCE),
-                },
+                payload={**changes, PROVENANCE: item.payload.get(PROVENANCE)},
                 base_values={f: base.get(f) for f in group},
             )
             changed[(item.object_type, item.object_id)] = row
@@ -1043,6 +1045,7 @@ class _Views:
 
     def _view(self, row: DwSuggestionRecord) -> DwSuggestion:
         payload = row.payload
+        flags = list(payload.get("review_flags") or [])
         table: dict[str, Any] | None = None
         column: dict[str, Any] | None = None
         index: dict[str, Any] | None = None
@@ -1064,7 +1067,13 @@ class _Views:
             }
         elif row.kind == "table":
             table_kind = payload["kind"]
-            columns = [self._column(c) for c in payload.get("columns") or []]
+            specs = payload.get("columns") or []
+            columns = [self._column(c) for c in specs]
+            flags.extend(
+                {"code": flag["code"], "message": f"{spec['name']}: {flag['message']}"}
+                for spec in specs
+                for flag in spec.get("review_flags") or []
+            )
             dawam = self._dawam_columns(payload)
             keys = [c for c in dawam if c["role"] == "sk"]
             table = {
@@ -1136,4 +1145,5 @@ class _Views:
             out_of_date=out_of_date,
             overwrites=None if out_of_date else self._now.overwrites(row),
             column_id=row.object_id if row.object_type == COLUMN and row.kind != "column" else None,
+            review_flags=flags,
         )

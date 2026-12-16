@@ -12,7 +12,7 @@ from dawam.modules.assistant.dw_generation import _design
 from dawam.modules.assistant.internal.agent import ToolCallRecord, call_line
 from dawam.modules.llm import Reply
 from dawam.modules.warehouse import ActionPlan, DesignAction, SkippedActionService
-from dawam.modules.warehouse.generation import _Planner
+from dawam.modules.warehouse.generation import DwIndexHandler, _Planner
 from dawam.modules.warehouse.generation_actions import DEPENDS, JOINT, MALFORMED, MANAGED
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
@@ -137,7 +137,7 @@ def test_core_actions_in_a_mart_run_are_skipped(staged, model, fake_llm):
     assert planned.skipped == {0: "This run changes the Mart Layer only."}
 
 
-def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
+def test_naming_conventions_are_warnings_but_name_clashes_still_skip(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
     planned = plan(
@@ -155,7 +155,9 @@ def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
     )
 
     found = reasons(planned, 5)
-    assert "naming rules" in str(found[0])
+    assert found[0] is None
+    region = next(i for i in planned.plan.items if i.label == "core.region")
+    assert any("naming rules" in flag["message"] for flag in region.payload["review_flags"])
     assert "DAWAM adds a column named dw_created_ts" in str(found[1])  # reserved
     assert "already exists" in str(found[2])
     assert "has that name" in str(found[3])
@@ -163,18 +165,27 @@ def test_names_must_follow_the_rules_and_never_clash(staged, model, fake_llm):
     assert "create core.dim_customer.segment" in items(planned)
 
 
-def test_a_design_rule_skips_only_the_action_that_breaks_it(staged, model, fake_llm):
-    fact = {**sales(), "grain": None}
-    del fact["layer"], fact["name"]
+def test_a_reason_names_the_missing_role_and_its_values():
+    no_role = {"action": "add_column", "target": "core.t.c", "column": {"data_type": TEXT}}
 
-    planned = plan(
-        staged,
-        table("core.dim_customer", **{**customer(), "layer": None}),
-        table("core.fact_sales", **fact),
+    assert _design(no_role) == (
+        "A new column gives its name, data_type and role: set `role` (`role` is one of sk, nk, "
+        "fk, measure, attribute, degenerate_dimension, audit)."
     )
 
-    assert reasons(planned, 2) == [None, "A fact states its grain and fact type."]
-    assert any(i.endswith("core.dim_customer") for i in items(planned))
+
+def test_unknown_keys_are_named_and_a_skipped_fact_gets_a_fact_example(staged, model, fake_llm):
+    fact = {**sales(), "grain": None}
+    fact["columns"][0]["references"] = "core.dim_missing"
+    sent = {**table("core.fact_sales", **fact), "grain": "One row per order."}
+    odd = {**table("core.dim_customer", **customer()), "colour": "blue"}
+
+    run(staged, fake_llm, [odd, sent], [])
+
+    told = results(fake_llm)[1]
+    assert "Unknown key `grain`; did you mean `table.grain`?" in told
+    assert "periodic_snapshot" in told and "one row per account per month" in told
+    assert "unknown_keys" in told and "Unknown key `colour`." in told
 
 
 def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, model, fake_llm):
@@ -183,7 +194,10 @@ def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, mode
 
     planned = plan(
         staged,
-        table("core.region", **dimension()),  # breaks the naming rules
+        table(
+            "core.region",
+            **dimension(columns=[{"name": "dw_created_ts", "data_type": TEXT, "role": "nk"}]),
+        ),
         column("core.region.region_name"),
         index("core.region", "region_name"),
         column("core.fact_sales.region_key", **fk),
@@ -191,7 +205,7 @@ def test_everything_that_depends_on_a_skipped_action_is_skipped_too(staged, mode
     )
 
     found = reasons(planned, 5)
-    assert "naming rules" in str(found[0])
+    assert "DAWAM adds a column named dw_created_ts" in str(found[0])
     assert found[1:4] == [DEPENDS, DEPENDS, DEPENDS]
     assert found[4] is None
 
@@ -318,23 +332,192 @@ def test_a_removed_tables_name_is_not_free_in_the_same_answer(staged, model, fak
     assert "Deleted list until it is purged" in planned.skipped[1]
 
 
+# -- an index is optional: a bad one never costs its table --------------------------------------
+
+
+def roled_sales(*indexes: list[str], seller: bool = False) -> dict[str, Any]:
+    """core.fact_sales whose customer key has the role ``buyer`` (DAWAM names it
+    buyer_dim_customer_key; its date key is order_date_date_key), with these indexes. With
+    ``seller``, a second key to dim_customer, declared under the same name."""
+    spec = sales(indexes=[{"columns": c, "why": "Filtered on."} for c in indexes])
+    key = next(c for c in spec["columns"] if c["name"] == "customer_key")
+    keys = [{**key, "role_name": "buyer"}]
+    if seller:
+        keys.append({**key, "role_name": "seller"})
+    spec["columns"] = [*keys, *(c for c in spec["columns"] if c is not key)]
+    return table("core.fact_sales", **spec)
+
+
+def new_indexes(planned: ActionPlan, label: str) -> list[list[str]]:
+    [created_table] = [
+        i for i in planned.plan.items if i.operation == "create" and i.label == label
+    ]
+    return [i["columns"] for i in created_table.payload.get("indexes", [])]
+
+
+def test_an_index_on_an_unknown_column_is_left_out_and_its_table_kept(staged, model, fake_llm):
+    planned = plan(
+        staged, table("core.dim_customer", **customer()), roled_sales(["nowhere"], ["order_no"])
+    )
+
+    assert planned.skipped == {}
+    assert new_indexes(planned, "core.fact_sales") == [["order_no"]]
+    [(owner, left, why)] = planned.left_out
+    assert owner == 1
+    assert (left.action, left.target, list(left.columns)) == (
+        "add_index",
+        "core.fact_sales",
+        ["nowhere"],
+    )
+    assert why.startswith("nowhere: no column of this table; its columns are ")
+    assert "buyer_dim_customer_key" in why and "order_date_date_key" in why
+    assert not any(n.object.startswith("core.fact_sales index") for n in planned.plan.notes)
+
+
+def test_an_index_names_a_foreign_key_by_its_role_and_target(staged, model, fake_llm):
+    planned = plan(
+        staged,
+        table("core.dim_customer", **customer()),
+        roled_sales(
+            ["dim_buyer_dim_customer_key", "order_date_key"],  # a guess, the declared name
+            ["buyer_customer_key"],
+            ["dim_order_date_date_key"],
+        ),
+    )
+
+    assert planned.skipped == {} and planned.left_out == []
+    assert new_indexes(planned, "core.fact_sales") == [
+        ["buyer_dim_customer_key", "order_date_date_key"],
+        ["buyer_dim_customer_key"],
+        ["order_date_date_key"],
+    ]
+
+
+def test_an_index_column_two_foreign_keys_could_be_is_never_guessed(staged, model, fake_llm):
+    planned = plan(
+        staged,
+        table("core.dim_customer", **customer()),
+        roled_sales(["customer_key"], ["order_no"], seller=True),
+    )
+
+    assert planned.skipped == {}
+    assert new_indexes(planned, "core.fact_sales") == [["order_no"]]
+    [(_, left, why)] = planned.left_out
+    assert list(left.columns) == ["customer_key"]
+    assert "buyer_dim_customer_key or seller_dim_customer_key" in why
+
+
+def test_a_guess_a_plain_column_could_be_too_is_never_resolved(staged, model, fake_llm):
+    spec = roled_sales(["customer_dim_key"], ["", "order_no"])
+    key = next(c for c in spec["table"]["columns"] if c["name"] == "customer_key")
+    key["role_name"] = None
+    plain = {"name": "customer_key", "data_type": TEXT, "role": "degenerate_dimension"}
+    spec["table"]["columns"].append(plain)
+
+    planned = plan(staged, table("core.dim_customer", **customer()), spec)
+
+    assert planned.skipped == {}
+    assert new_indexes(planned, "core.fact_sales") == []
+    whys = [why for _, _, why in planned.left_out]
+    assert whys == [
+        "customer_dim_key could be customer_key or dim_customer_key; name one.",
+        "An index column is blank; name each column.",
+    ]
+
+
+def test_an_index_names_a_foreign_key_the_same_answer_adds_by_role(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fk = {"role": "fk", "references": "date", "data_type": {"type": "integer"}}
+
+    planned = plan(
+        staged,
+        column("core.fact_sales.ship_date_key", role_name="ship_date", **fk),
+        index("core.fact_sales", "dim_ship_date_key"),
+    )
+
+    assert planned.skipped == {}
+    assert "create core.fact_sales (index ix_fact_sales_ship_date_date_key)" in items(planned)
+
+
+def test_an_index_the_dry_run_refuses_skips_only_itself(staged, model, fake_llm, monkeypatch):
+    generate_first(staged, fake_llm)
+
+    def refuse(*_: Any, **__: Any) -> None:
+        raise ApiError(409, "index_exists", "The table has an index on these columns.")
+
+    monkeypatch.setattr(DwIndexHandler, "validate", refuse)
+    planned = plan(staged, index("core.dim_customer", "city"), column("core.dim_customer.segment"))
+
+    assert planned.skipped == {0: "The table has an index on these columns."}
+    assert items(planned) == ["create core.dim_customer.segment"]
+
+
+def test_a_bad_add_index_skips_only_itself(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(
+        staged,
+        table("core.dim_region", **dimension()),
+        index("core.dim_region", "nowhere"),
+        index("core.dim_region", "region_code"),
+        index("core.dim_customer", "nowhere"),
+        index("core.dim_customer", "city"),
+    )
+
+    found = reasons(planned, 5)
+    assert found[0] is None and found[2] is None and found[4] is None
+    assert str(found[1]).startswith("nowhere: no column of this table; its columns are ")
+    assert "region_code" in str(found[1]) and "city" in str(found[3])
+    assert planned.left_out == []
+    assert new_indexes(planned, "core.dim_region") == [["region_code"]]
+    assert "create core.dim_customer (index ix_dim_customer_city)" in items(planned)
+
+
+def test_an_index_on_an_existing_table_names_its_foreign_keys_by_role(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    planned = plan(staged, index("core.fact_sales", "dim_order_date_key", "customer_key"))
+
+    assert planned.skipped == {}
+    assert items(planned) == [
+        "create core.fact_sales (index ix_fact_sales_order_date_date_key_dim_customer_key)"
+    ]
+
+
+def test_a_lookup_on_a_key_that_takes_none_is_dropped_with_a_note(staged, model, fake_llm):
+    lookup = {"nk_inputs": ["x.y"]}
+    fk = {"role": "fk", "references": "core.dim_customer", "data_type": {"type": "bigint"}}
+    region = dimension(
+        columns=[*dimension()["columns"], {"name": "customer_key", "lookup": lookup, **fk}]
+    )
+
+    planned = plan(
+        staged, table("core.dim_customer", **customer()), table("core.dim_region", **region)
+    )
+
+    assert planned.skipped == {}
+    assert any(n.code == "lookup_not_needed" for n in planned.plan.notes)
+
+
 # -- the job: rows, rounds, skips --------------------------------------------------------------
 
 
-def test_a_rename_and_an_update_of_one_object_are_one_row(staged, model, fake_llm):
+def test_a_rename_and_update_share_a_row_with_its_naming_warning(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
-    run(
+    job = run(
         staged,
         fake_llm,
-        [rename("core.dim_customer", "dim_client"), update("core.dim_customer", scd_type=1)],
+        [rename("core.dim_customer", "client"), update("core.dim_customer", scd_type=1)],
     )
 
+    assert job["outcome"] == "1 suggestion."
     [row] = suggested(staged)
     assert row["kind"] == "change"
     assert {c["field"] for c in row["changes"]} == {"name", "scd_type"}
+    assert any(flag["code"] == "naming_convention" for flag in row["review_flags"])
     accept(staged, row["id"])
-    assert tables(staged)["core.dim_client"]["scd_type"] == 1
+    assert tables(staged)["core.client"]["scd_type"] == 1
 
 
 def bad(n: int) -> dict[str, Any]:
@@ -397,6 +580,40 @@ def test_a_fix_round_may_correct_a_skipped_change(staged, model, fake_llm):
 
     told = results(fake_llm)
     assert "Fix round 1 of 2" in told[1] and '"ignored"' not in told[2]
+
+
+def test_a_left_out_index_is_its_own_skipped_action_a_fix_round_may_correct(
+    staged, model, fake_llm
+):
+    bad_index = customer(indexes=[{"columns": ["nowhere"], "why": "Filtered on."}])
+
+    job = run(staged, fake_llm, [bad_index], [index("core.dim_customer", "city")])
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    told = results(fake_llm)
+    assert '"add_index"' in told[1] and "its columns are" in told[1]
+    assert "Fix round 1 of 2" in told[1]
+    assert skips(staged) == []
+    [row] = suggested(staged)
+    assert [i["columns"] for i in row["table"]["indexes"]] == [["city"]]
+
+
+def test_a_left_out_index_sent_again_with_its_table_stays_skipped(staged, model, fake_llm):
+    bad_index = customer(indexes=[{"columns": ["nowhere"], "why": "Filtered on."}])
+
+    job = run(staged, fake_llm, [bad_index], [bad_index])
+
+    assert job["status"] == "succeeded" and job["outcome"].startswith("1 suggestion, 1 skipped")
+    assert skips(staged) == ["add_index core.dim_customer"]
+
+
+def test_a_corrected_index_stops_the_left_out_one_coming_back(staged, model, fake_llm):
+    bad_index = customer(indexes=[{"columns": ["nowhere"], "why": "Filtered on."}])
+
+    job = run(staged, fake_llm, [bad_index], [index("core.dim_customer", "city"), bad_index])
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    assert skips(staged) == []
 
 
 def test_an_empty_fix_round_withdraws_the_skipped_actions(staged, model, fake_llm):

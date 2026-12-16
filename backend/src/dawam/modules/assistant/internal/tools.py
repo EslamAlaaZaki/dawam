@@ -3552,7 +3552,7 @@ GENERATION_NOTE = (
     "send an unchanged object: whatever you leave out stays as it is. A new table or column "
     "whose name already exists is skipped: change the existing one, or choose another name. "
     "Follow the naming rules (`naming_rules`: each "
-    "kind's prefix and the case style); a name that breaks them is refused. Give every table and "
+    "kind's prefix and the case style); a name that breaks them is flagged. Give every table and "
     "every column you send a short business `description`: what it holds, in the business's "
     "words, with units or codes where they matter (Always SAR; active, dormant, closed). Keep "
     "an existing description unless yours is clearly better."

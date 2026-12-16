@@ -9,10 +9,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
 import sqlalchemy as sa
 
-from dawam.platform.errors import ApiError
 from tests.assistant.test_generate_dw import (
     CUSTOMERS,
     accept,
@@ -208,13 +206,20 @@ def update_dim() -> dict[str, Any]:
     return {"action": "update_table", "target": "core.dim_customer", "table": {"scd_type": 2}}
 
 
-def test_an_index_on_no_column_is_a_problem(staged):
-    with pytest.raises(ApiError) as caught:
-        plan(staged, [customer(indexes=[ix("nowhere")])])
+def test_an_index_on_no_column_is_left_out_with_a_note(staged):
+    planned = plan(staged, [customer(indexes=[ix("nowhere"), ix("city"), ix("city", "City")])])
 
-    assert caught.value.details["problems"] == [
-        "core.dim_customer index (nowhere): nowhere: no column of this table."
-    ]
+    [table] = [i for i in planned.items if i.object_type == "dw_table" and i.operation == "create"]
+    assert [i["columns"] for i in table.payload["indexes"]] == [["city"]]
+    left = {n.object: n.message for n in planned.notes if n.code == "index_left_out"}
+    assert left.keys() == {
+        "core.dim_customer index (nowhere)",
+        "core.dim_customer index (city, City)",
+    }
+    assert left["core.dim_customer index (nowhere)"].startswith(
+        "nowhere: no column of this table; its columns are dim_customer_key, "
+    )
+    assert left["core.dim_customer index (city, City)"] == "An index names each column once."
 
 
 def test_platforms_without_indexes_get_no_index_suggestions(staged):

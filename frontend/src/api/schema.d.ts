@@ -8174,6 +8174,11 @@ export interface components {
              * @description What accepting overwrites, shown as a warning: "You edited the name after the last run" or "Made by hand". Accepting is still allowed.
              */
             overwrites?: string | null;
+            /**
+             * Review Flags
+             * @description Review warnings on the suggestion and its columns.
+             */
+            review_flags?: components["schemas"]["ReviewFlag"][];
         };
         /** DwTable */
         DwTable: {
@@ -11979,7 +11984,7 @@ export interface components {
         ReviewFlag: {
             /**
              * Code
-             * @description `placeholder`, `truncated`, `collision`, `lossy_type` or `fallback_type`.
+             * @description Identifies the rule that raised the flag.
              */
             code: string;
             /** Message */

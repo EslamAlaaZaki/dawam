@@ -24,19 +24,27 @@ export function Overwrites({ text }: { text: string }) {
   const said = text.includes("removing it")
     ? `${text}.`
     : `${text}. Accepting overwrites it.`;
+  return <SuggestionWarning reasons={[said]} />;
+}
+
+export function SuggestionWarning({ reasons }: { reasons: string[] }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={said}
+          aria-label={reasons.join(" ")}
           className="inline-flex cursor-help text-warning-strong [&_svg]:size-3.5"
         >
           <TriangleAlert aria-hidden />
         </button>
       </TooltipTrigger>
-      <TooltipContent className="border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
-        {said}
+      <TooltipContent className="max-h-80 max-w-sm overflow-y-auto border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
+        <div className="space-y-1">
+          {reasons.map((reason, i) => (
+            <p key={i}>{reason}</p>
+          ))}
+        </div>
       </TooltipContent>
     </Tooltip>
   );

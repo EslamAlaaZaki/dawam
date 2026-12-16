@@ -29,7 +29,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -120,9 +120,12 @@ name a table or column you add by its own name.
 - Change an existing object only when it is wrong, or lacks what the sources, the KPIs or \
 the rules need. Never reword a description, rename for style, or restate what is already \
 right: a model that looks good gets `actions: []`.
-- DAWAM keeps the valid actions and skips the invalid ones, with everything that depends on \
-them. If it lists skipped actions, send corrected versions of those only (the kept ones stay \
-kept), at most twice; a fix round may add what they need, but its updates, renames and \
+- Every table you add carries a business `description`, and every new column too; every \
+fact you add also its `grain` and `fact_type`. Leaving them out keeps the table with a \
+warning that a person must fix by hand.
+- DAWAM keeps suggestions with quality warnings and skips actions it cannot apply, with \
+everything that depends on them. If it lists skipped actions, correct those only, at most \
+twice; a fix round may add what they need, but its updates, renames and \
 removals of other objects are ignored. Leave out an action you can't fix: it is withdrawn \
 (an empty list withdraws them all).
 - `kpi_gaps` in the inputs are open gaps (KPIs marked Needs redesign, or failing their \
@@ -165,7 +168,7 @@ class _ColumnSpec(BaseModel):
         description="A new column left without it is nullable: false when every row has it.",
     )
     additivity: Literal["additive", "semi_additive", "non_additive"] | None = Field(
-        default=None, description="Required for a measure."
+        default=None, description="A measure only. Omitting it on a measure raises a warning."
     )
     scd_type_override: Literal[0, 1, 2] | None = None
     references: str | None = Field(
@@ -175,24 +178,44 @@ class _ColumnSpec(BaseModel):
         "name of a table this answer adds, or `date`.",
     )
     role_name: str | None = Field(default=None, max_length=128)
-    description: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(
+        default=None, max_length=4000, description="Give this for every new column."
+    )
     semantic_type: str | None = Field(default=None, max_length=64)
     lookup: _GenLookup | None = Field(default=None, description="A new Core fact FK's lookup.")
 
 
 class _TableSpec(BaseModel):
-    """A table to add (kind and columns at least), or the fields of one to change."""
+    """A table to add (kind and columns at least; a fact also its grain and fact_type), or
+    the fields of one to change."""
 
     kind: Literal["fact", "dimension", "bridge"] | None = Field(
         default=None, description="add_table only."
     )
-    description: str | None = Field(default=None, max_length=4000)
-    grain: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Give this for every new table: what one row holds, in business words.",
+    )
+    grain: str | None = Field(
+        default=None,
+        max_length=1000,
+        description='For a fact: what one row is ("one row per account per month"). '
+        "Omitting it raises a warning.",
+    )
     fact_type: (
         Literal["transactional", "periodic_snapshot", "accumulating_snapshot", "factless"] | None
-    ) = None
-    is_aggregate: bool | None = None
-    scd_type: Literal[0, 1, 2] | None = None
+    ) = Field(
+        default=None,
+        description="Give this for every fact. Omitting it raises a warning and defaults to "
+        "periodic_snapshot for a Mart aggregate or transactional otherwise.",
+    )
+    is_aggregate: bool | None = Field(
+        default=None, description="A fact: true for an aggregate (a summary of another fact)."
+    )
+    scd_type: Literal[0, 1, 2] | None = Field(
+        default=None, description="A dimension's SCD type (1 when left out)."
+    )
     columns: list[_ColumnSpec] | None = Field(
         default=None, max_length=300, description="add_table only."
     )
@@ -271,7 +294,8 @@ class _ColumnChange(_ColumnSpec):
 
 
 class _NewTable(_TableSpec):
-    """The table of an add_table: its kind and columns."""
+    """The table of an add_table: its kind and columns; a fact also its grain and
+    fact_type."""
 
     kind: Literal["fact", "dimension", "bridge"]
     columns: list[_NewColumn] = Field(max_length=300)  # type: ignore[assignment]
@@ -425,8 +449,18 @@ def _format(exc: ValidationError) -> str:
 
 
 def _column(spec: _ColumnSpec, name: str | None) -> GeneratedColumn | str:
-    if not name or spec.data_type is None or spec.role is None:
-        return "A new column gives its name, data_type and role."
+    lacks = [
+        f
+        for f, given in (("name", name), ("data_type", spec.data_type), ("role", spec.role))
+        if not given
+    ]
+    if lacks:
+        roles = f" (`role` is one of {', '.join(get_args(_Role))})" if "role" in lacks else ""
+        return (
+            "A new column gives its name, data_type and role: set "
+            + ", ".join(f"`{f}`" for f in lacks)
+            + f"{roles}."
+        )
     bad = _bad_type(spec.data_type)
     if bad:
         return bad
@@ -612,10 +646,77 @@ _EXAMPLES: dict[str, dict[str, Any]] = {
 }
 
 
+_FACT_EXAMPLE = {
+    "action": "add_table",
+    "target": "mart.fact_account_monthly",
+    "table": {
+        "kind": "fact",
+        "grain": "one row per account per month",
+        "fact_type": "periodic_snapshot",
+        "is_aggregate": True,
+        "columns": [
+            {
+                "name": "account_key",
+                "data_type": {"type": "bigint"},
+                "role": "fk",
+                "references": "core.dim_account",
+            },
+            {
+                "name": "month_end_balance",
+                "data_type": {"type": "decimal", "precision": 18, "scale": 2},
+                "role": "measure",
+                "additivity": "semi_additive",
+            },
+        ],
+    },
+}
+
+
+def _example(raw: Any) -> dict[str, Any] | None:
+    """A filled-in action like the skipped one: a fact's for a fact."""
+    action = _shown(raw)[0]
+    table = raw.get("table") if isinstance(raw, Mapping) else None
+    if action == "add_table" and isinstance(table, Mapping) and table.get("kind") == "fact":
+        return _FACT_EXAMPLE
+    return _EXAMPLES.get(action)
+
+
+def _unknown_keys(raw: Any) -> str:
+    """The keys of an action DAWAM does not read, each with where it belongs if that is
+    known (``grain`` next to ``table`` is ``table.grain``); nothing when there are none."""
+    if not isinstance(raw, Mapping):
+        return ""
+    places = {
+        "": set(_Action.model_fields),
+        "table.": set(_TableSpec.model_fields),
+        "column.": set(_ColumnSpec.model_fields),
+    }
+    found: list[str] = []
+
+    def check(where: str, place: str, value: Any) -> None:
+        if not isinstance(value, Mapping):
+            return
+        for key in map(str, value):
+            if key in places[place]:
+                continue
+            fits = [w for w, keys in places.items() if key in keys]
+            hint = f"; did you mean `{fits[0]}{key}`?" if fits else "."
+            found.append(f"Unknown key `{where}{key}`{hint}")
+
+    check("", "", raw)
+    check("table.", "table.", raw.get("table"))
+    check("column.", "column.", raw.get("column"))
+    table = raw.get("table")
+    if isinstance(table, Mapping) and isinstance(table.get("columns"), list):
+        for column in table["columns"]:
+            check("table.columns[].", "column.", column)
+    return " ".join(dict.fromkeys(found))
+
+
 def _skipped_for_model(raw: Any, why: str) -> dict[str, Any]:
     """A skipped action as the model sees it: with a filled-in example of its kind."""
     out: dict[str, Any] = {"action": raw, "reason": why}
-    example = _EXAMPLES.get(_shown(raw)[0])
+    example = _example(raw)
     if example is not None:
         out["example"] = example
     return out
@@ -626,6 +727,18 @@ def _shown(raw: Any) -> tuple[str, str]:
     if isinstance(raw, Mapping):
         return str(raw.get("action") or "unknown")[:64], str(raw.get("target") or "")[:400]
     return "unknown", ""
+
+
+def _without_indexes(raw: Mapping[str, Any], indexes: Sequence[Any]) -> dict[str, Any]:
+    """An ``add_table`` as the model sent it, without these indexes (by their columns)."""
+    gone = {tuple(str(c).lower() for c in i["columns"]) for i in indexes}
+    table = dict(raw["table"])
+    table["indexes"] = [
+        i
+        for i in table.get("indexes") or []
+        if tuple(str(c).lower() for c in i.get("columns") or []) not in gone
+    ]
+    return {**raw, "table": table}
 
 
 def _changes_other(raw: Any, fixing: set[str]) -> bool:
@@ -707,6 +820,9 @@ class ScopedDwTools:
         self.last_result = ""  # the job log's line for the last answer the model sent
         self._kept: list[Any] = []  # the valid actions so far, as the model sent them
         self._skipped: list[tuple[Any, str]] = []  # the last round's skips and why
+        self._trimmed: list[tuple[Any, list[Any]]] = []
+        """Kept ``add_table`` actions as the model sent them, with the indexes DAWAM left out
+        of them (kept without those): sending one again sends those indexes again."""
         self._rounds = 0
         self.done = False
 
@@ -825,7 +941,18 @@ class ScopedDwTools:
         """One round: the new actions with the kept ones, checked and planned together."""
         fix = self._rounds  # 0: the first answer
         self._rounds += 1
-        new = [a for a in actions if a not in self._kept]  # a kept action sent again
+        new: list[Any] = []
+        for a in actions:
+            left = next((idx for sent, idx in self._trimmed if sent == a), None)
+            if left is not None:  # a kept table sent again: its left-out indexes too
+                fixed = {  # unless a corrected index of that table is kept or sent
+                    _shown(k)[1].lower()
+                    for k in [*self._kept, *actions]
+                    if _shown(k)[0] == "add_index"
+                }
+                new += [i for i in left if i not in new and i["target"].lower() not in fixed]
+            elif a not in self._kept:  # a kept action sent again
+                new.append(a)
         ignored: list[Any] = []
         if fix > 0:
             # A fix round corrects the skipped actions: it may add what they need, but it
@@ -855,11 +982,28 @@ class ScopedDwTools:
             ],
         )
         skipped += [(batch[where[k]], why) for k, why in sorted(result.skipped.items())]
-        self._kept = [
-            batch[where[k]]
-            for k in range(len(designs))
-            if k not in result.skipped and k not in result.dropped
-        ]
+        # An index DAWAM left out of a kept table is a skipped add_index of its own, which a
+        # fix round may correct; the table is kept without it.
+        left_out: dict[int, list[Any]] = {}
+        for k, add, why in result.left_out:
+            raw = {"action": add.action, "target": add.target, "columns": list(add.columns)}
+            if add.why:
+                raw["why"] = add.why
+            left_out.setdefault(k, []).append(raw)
+            skipped.append((raw, why))
+        # A key DAWAM does not read is never dropped without a word: a skipped action's
+        # reason names it, a kept one's a note.
+        skipped = [(raw, f"{why} {_unknown_keys(raw)}".strip()) for raw, why in skipped]
+        unread = [(raw, _unknown_keys(raw)) for raw in new]
+        self._kept = []
+        for k in range(len(designs)):
+            if k in result.skipped or k in result.dropped:
+                continue
+            raw = batch[where[k]]
+            if k in left_out:
+                self._trimmed.append((raw, left_out[k]))
+                raw = _without_indexes(raw, left_out[k])
+            self._kept.append(raw)
         # A skipped action the model does not send again is withdrawn: an empty fix round
         # withdraws them all, and ends the rounds.
         same = {(*_shown(r), w) for r, w in skipped} == {(*_shown(r), w) for r, w in self._skipped}
@@ -896,6 +1040,12 @@ class ScopedDwTools:
             {"code": n.code, "object": n.object, "message": n.message}
             for n in plan.notes
             if n.code != "kpi_not_covered"
+        ]
+        failed = {id(raw) for raw, _ in skipped}
+        notes += [
+            {"code": "unknown_keys", "object": _shown(raw)[1], "message": keys}
+            for raw, keys in unread
+            if keys and id(raw) not in failed
         ]
         if notes:
             out["notes"] = notes

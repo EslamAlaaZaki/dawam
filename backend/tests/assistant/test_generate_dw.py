@@ -503,15 +503,15 @@ def test_a_viewer_cannot_accept_or_reject(staged, model, fake_llm):
 
 
 def test_a_skipped_action_goes_back_to_the_model_which_fixes_it(staged, model, fake_llm):
-    bad = sales(grain=None)
-    bad["columns"][3] = {**bad["columns"][3], "additivity": None}
+    bad = sales()
+    bad["columns"][0] = {**bad["columns"][0], "references": "core.dim_missing"}
 
     job = run(staged, fake_llm, [customer(), bad], [sales()])
 
     assert job["status"] == "succeeded"
     first, second = results(fake_llm)[1:]
     assert '"skipped"' in first and "Fix round 1 of 2" in first
-    assert "grain" in first and "additivity" in first
+    assert "core.dim_missing" in first and "which is no table" in first
     assert '"skipped"' not in second and "Done" in second
     assert len(suggested(staged)) == 3
 
@@ -869,6 +869,39 @@ def test_mart_reads_accepted_core_only_and_suggests_mart_only(staged, model, fak
     assert tables(staged)["core.dim_customer"]["is_conformed"] is True
 
 
+@pytest.mark.parametrize(
+    ("is_aggregate", "fact_type", "expected_type"),
+    [
+        (True, None, "periodic_snapshot"),
+        (False, None, "transactional"),
+        (True, "factless", "factless"),
+    ],
+)
+def test_a_mart_fact_without_grain_is_suggested_and_applies(
+    staged, model, fake_llm, is_aggregate, fact_type, expected_type
+):
+    generate_first(staged, fake_llm)
+    fact = mart_sales(grain=None, fact_type=fact_type, is_aggregate=is_aggregate)
+    fact["columns"][1]["additivity"] = None
+
+    job = run(staged, fake_llm, [fact], layer="mart")
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    [row] = suggested(staged, "mart")
+    flags = {flag["code"]: flag["message"] for flag in row["review_flags"]}
+    assert "`table.grain`" in flags["missing_grain"]
+    assert "total:" in flags["missing_additivity"]
+    assert "missing_description" in flags
+    if fact_type is None:
+        assert f"used `{expected_type}`" in flags["default_fact_type"]
+    else:
+        assert "default_fact_type" not in flags
+    assert row["table"]["fact_type"] == expected_type
+    accept(staged, row["id"])
+    accepted = tables(staged)["mart.fact_daily_sales"]
+    assert accepted["grain"] is None and accepted["fact_type"] == expected_type
+
+
 def test_a_layer_run_describes_that_layer_only(staged):
     with pytest.raises(ApiError) as caught:
         plan(staged, [customer(), sales(), mart_sales()], layer="core")
@@ -1075,7 +1108,7 @@ def has_problem(found: list[str], where: str, message: str) -> bool:
         (  # 4: an additivity on a non-measure
             with_columns(customer(), column_of("segment", additivity="additive")),
             "core.dim_customer.segment",
-            "Only a measure has an additivity.",
+            "Only a measure has an additivity. (the column's `additivity`)",
         ),
         (  # 5: an SCD type override off a dimension's attribute
             with_columns(sales(), column_of("channel", scd_type_override=2)),
@@ -1288,13 +1321,14 @@ def test_the_dry_run_releases_its_locks_before_planning_goes_on(staged, monkeypa
     dry_run = _Planner._dry_run
     locked: list[int] = []
 
-    def then_lock(self: Any, items: Any) -> None:
-        dry_run(self, items)
+    def then_lock(self: Any, items: Any) -> set[str]:
+        left = dry_run(self, items)
         # Planning's session is still open: the rows the dry run touched must be free.
         with staged.app.state.engine.connect() as connection:
             for table in ("data_warehouses", "dw_tables", "dw_columns"):
                 rows = connection.execute(sa.text(f"select id from {table} for update nowait"))
                 locked.append(len(rows.all()))
+        return left
 
     monkeypatch.setattr(_Planner, "_dry_run", then_lock)
 
@@ -1764,8 +1798,8 @@ def test_a_core_facts_foreign_key_shows_its_lookup_read_only(staged, model, fake
 # -- names follow the naming rules; Mart builds on Core, never copies it ---------------------
 
 
-def test_a_name_the_model_gives_must_follow_the_naming_rules(staged):
-    found = problems(
+def test_names_that_break_naming_rules_are_flagged(staged):
+    planned = plan(
         staged,
         [
             customer(columns=[*customer()["columns"], numeric("Region")]),
@@ -1773,19 +1807,24 @@ def test_a_name_the_model_gives_must_follow_the_naming_rules(staged):
         ],
     )
 
-    assert has_problem(found, "core.agg_sales", "A fact name should start with 'fact_'")
-    assert has_problem(found, "core.dim_customer.Region", "lower case")
+    rows = {i.payload.get("name"): i.payload for i in planned.items if i.operation == "create"}
+    assert any(
+        "A fact name should start with 'fact_'" in f["message"]
+        for f in rows["agg_sales"]["review_flags"]
+    )
+    region = next(c for c in rows["dim_customer"]["columns"] if c["name"] == "Region")
+    assert any("lower case" in f["message"] for f in region["review_flags"])
 
 
-def test_a_mart_dimension_that_copies_a_core_one_is_refused(staged, model, fake_llm):
+def test_a_mart_dimension_that_may_copy_a_core_one_is_flagged(staged, model, fake_llm):
     generate_first(staged, fake_llm)
     copy = customer(layer="mart")
 
-    with pytest.raises(ApiError) as caught:
-        plan(staged, [copy, mart_sales()], layer="mart")
+    planned = plan(staged, [copy, mart_sales()], layer="mart")
 
-    assert has_problem(
-        caught.value.details["problems"], "mart.dim_customer", "Core already has core.dim_customer"
+    row = next(i for i in planned.items if i.label == "mart.dim_customer")
+    assert any(
+        "Core already has core.dim_customer" in f["message"] for f in row.payload["review_flags"]
     )
 
 

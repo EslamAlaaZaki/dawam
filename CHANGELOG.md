@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 — 2026-12-17
+- Generating a DW layer no longer drops a whole table when one of its indexes names a column the table doesn't have. Only that index is skipped, with the table's real column names in the reason, and the next fix round can correct it.
+- An index can name a foreign key loosely (for example by its role and target), as long as only one column could match. A name that could match more than one column is skipped, never guessed.
+- When generation skips an action, the reason names the field to fix and the values it takes. The fix round shows an example of the same kind, and DAWAM points out unknown or misplaced keys.
+- Core and Mart generation keep suggestions with missing grain, fact type, descriptions, measure additivity or naming issues. The Suggested row shows why it needs review. For a fact without a type, DAWAM uses periodic snapshot for a Mart aggregate and transactional otherwise.
+- DW generation now asks the AI up front for a description on every new table and column, and a grain and fact type on every fact, so fewer suggestions arrive with warnings.
+
 ## 1.8.0 — 2026-12-16
 - A Workspace can now run without an agent model. Choose "None: AI features are off" when you create it, or uncheck every agent model in Settings → AI.
 - With no agent model, AI is off in that Workspace. The header shows a "No registered model" chip, and the Assistant and every button that starts AI work are disabled, with the reason on hover. Suggestions the AI already made can still be accepted or rejected, and past Assistant chats stay readable.
