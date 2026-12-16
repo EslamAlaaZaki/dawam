@@ -120,6 +120,9 @@ name a table or column you add by its own name.
 - Change an existing object only when it is wrong, or lacks what the sources, the KPIs or \
 the rules need. Never reword a description, rename for style, or restate what is already \
 right: a model that looks good gets `actions: []`.
+- Every table you add carries a business `description`, and every new column too; every \
+fact you add also its `grain` and `fact_type`. Leaving them out keeps the table with a \
+warning that a person must fix by hand.
 - DAWAM keeps suggestions with quality warnings and skips actions it cannot apply, with \
 everything that depends on them. If it lists skipped actions, correct those only, at most \
 twice; a fix round may add what they need, but its updates, renames and \
@@ -175,7 +178,9 @@ class _ColumnSpec(BaseModel):
         "name of a table this answer adds, or `date`.",
     )
     role_name: str | None = Field(default=None, max_length=128)
-    description: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(
+        default=None, max_length=4000, description="Give this for every new column."
+    )
     semantic_type: str | None = Field(default=None, max_length=64)
     lookup: _GenLookup | None = Field(default=None, description="A new Core fact FK's lookup.")
 
@@ -187,7 +192,11 @@ class _TableSpec(BaseModel):
     kind: Literal["fact", "dimension", "bridge"] | None = Field(
         default=None, description="add_table only."
     )
-    description: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Give this for every new table: what one row holds, in business words.",
+    )
     grain: str | None = Field(
         default=None,
         max_length=1000,
