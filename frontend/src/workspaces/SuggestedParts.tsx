@@ -41,8 +41,8 @@ export function SuggestionWarning({ reasons }: { reasons: string[] }) {
       </TooltipTrigger>
       <TooltipContent className="max-h-80 max-w-sm overflow-y-auto border border-border bg-surface-raised p-3 leading-normal text-foreground shadow-overlay">
         <div className="space-y-1">
-          {reasons.map((reason) => (
-            <p key={reason}>{reason}</p>
+          {reasons.map((reason, i) => (
+            <p key={i}>{reason}</p>
           ))}
         </div>
       </TooltipContent>
