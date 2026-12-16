@@ -235,14 +235,27 @@ def default_model_id(db: Session, workspace_id: uuid.UUID, role: str) -> uuid.UU
     return db.scalar(query)
 
 
-def require_workspace_agent(db: Session, workspace_id: uuid.UUID) -> None:
-    """Guard the transaction that starts AI work against concurrent model removal."""
-    db.execute(
-        sa.select(WorkspaceAiSettingsRecord.workspace_id)
-        .where(WorkspaceAiSettingsRecord.workspace_id == workspace_id)
-        .with_for_update(read=True)
-    )
-    if default_model_id(db, workspace_id, "agent") is None:
+def lock_model_assignments(db: Session, *, exclusive: bool = False) -> None:
+    """Order model retirement before Workspace settings and Assistant writes that reference
+    models. Take this lock before any settings, model, conversation or run row locks."""
+    lock = sa.func.pg_advisory_xact_lock if exclusive else sa.func.pg_advisory_xact_lock_shared
+    db.execute(sa.select(lock(sa.func.hashtextextended("llm:model_assignments", 0))))
+
+
+def workspace_has_agent(db: Session, workspace_id: uuid.UUID, *, lock: bool = False) -> bool:
+    """For a job or run being queued, keep the answer stable until its transaction commits."""
+    if lock:
+        db.execute(
+            sa.select(WorkspaceAiSettingsRecord.workspace_id)
+            .where(WorkspaceAiSettingsRecord.workspace_id == workspace_id)
+            .with_for_update(read=True)
+        )
+    return default_model_id(db, workspace_id, "agent") is not None
+
+
+def require_workspace_agent(db: Session, workspace_id: uuid.UUID, *, lock: bool = True) -> None:
+    """Refuse work without an agent model. Keep a queue transaction and AI settings serialized."""
+    if not workspace_has_agent(db, workspace_id, lock=lock):
         raise ApiError(
             409,
             "model_role_unassigned",
@@ -525,6 +538,7 @@ def on_workspace_created(
     AI settings and Workspace Models in the transaction that creates it. The embedding
     model is required when the Workspace could choose one. Without an agent model, AI
     starts off. A refused model fails the creation."""
+    lock_model_assignments(db)
     record = new_workspace_settings(db, workspace_id, at)
     db.add(record)
     db.flush()
@@ -584,16 +598,20 @@ class WorkspaceAiService:
         """The Workspace's data-sharing policy, for server-side callers."""
         return self.settings(workspace_id).policy
 
-    def check_chat_model(self, workspace_id: uuid.UUID, model_id: uuid.UUID) -> None:
+    def check_chat_model(
+        self, workspace_id: uuid.UUID, model_id: uuid.UUID, *, db: Session | None = None
+    ) -> None:
         """A model a member may pick for a message: one of the Workspace's agent models.
         422 ``model_not_allowed`` otherwise."""
-        with Session(self._engine) as db:
-            if model_id not in load_settings(db, workspace_id).models.agent:
-                raise _invalid(
-                    "That model is not one of this Workspace's agent models.",
-                    "model_id",
-                    "model_not_allowed",
-                )
+        settings = (
+            load_settings(db, workspace_id) if db is not None else self.settings(workspace_id)
+        )
+        if model_id not in settings.models.agent:
+            raise _invalid(
+                "That model is not one of this Workspace's agent models.",
+                "model_id",
+                "model_not_allowed",
+            )
 
     def usable_model_id(self, workspace_id: uuid.UUID, model_id: uuid.UUID) -> bool:
         """Whether a remembered pick can still be used: a chat model the Workspace may use."""
@@ -603,15 +621,19 @@ class WorkspaceAiService:
             return False
         return True
 
-    def model_names(self, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    def model_names(
+        self, ids: set[uuid.UUID], *, db: Session | None = None
+    ) -> dict[uuid.UUID, str]:
         """Display names of the models that still exist."""
-        with Session(self._engine) as db:
-            return {
-                model_id: name
-                for model_id, name in db.execute(
-                    sa.select(ModelRecord.id, ModelRecord.name).where(ModelRecord.id.in_(ids))
-                )
-            }
+        if db is None:
+            with Session(self._engine) as own:
+                return self.model_names(ids, db=own)
+        return {
+            model_id: name
+            for model_id, name in db.execute(
+                sa.select(ModelRecord.id, ModelRecord.name).where(ModelRecord.id.in_(ids))
+            )
+        }
 
     def get(self, user: User, workspace_id: uuid.UUID) -> WorkspaceAiView:
         """The settings and what an owner may choose from, for any member."""
@@ -637,14 +659,17 @@ class WorkspaceAiService:
         rerank_model_id: uuid.UUID | None = None,
         auto_retrieve: bool | None = None,
         sent_model_fields: set[str] | None = None,
+        confirmed_ai_job_count: int | None = None,
     ) -> WorkspaceAiView:
         """Owners only, while the Workspace is active. Replaces the settings and the
         Workspace Models (``validated_models``). Changing the embedding model of a Workspace
         with indexed documents embeds them again in the background (ADR 0006). A save
-        with no agent model cancels AI work in the same transaction. When
-        ``sent_model_fields`` is provided, omitted models keep their saved value."""
+        with no agent model cancels AI work in the same transaction unless the active job
+        count exceeds ``confirmed_ai_job_count``. When ``sent_model_fields`` is provided,
+        omitted models keep their saved value."""
         self._workspaces.authorize(user, Action.CHANGE_AI_SETTINGS, workspace_id)
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db)
             record = db.scalars(
                 sa.select(WorkspaceAiSettingsRecord)
                 .where(WorkspaceAiSettingsRecord.workspace_id == workspace_id)
@@ -695,6 +720,19 @@ class WorkspaceAiService:
                 vision=vision_model_id,
                 rerank=rerank_model_id,
             )
+            if (
+                not models.agent
+                and confirmed_ai_job_count is not None
+                and self._active_ai_job_count is not None
+            ):
+                active_jobs = self._active_ai_job_count(db, workspace_id)
+                if active_jobs > confirmed_ai_job_count:
+                    raise ApiError(
+                        409,
+                        "ai_jobs_changed",
+                        "More AI jobs are queued or running in this Workspace.",
+                        {"active_ai_jobs": active_jobs},
+                    )
             reembed = models.embedding != current.embedding and has_indexed_documents(
                 db, workspace_id
             )

@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.orm import Session
 
 from dawam.modules.assistant import (
     AI_REVIEW_JOB,
@@ -59,6 +60,7 @@ from dawam.modules.llm import (
     RoleService,
     ai_call_context,
     require_workspace_agent,
+    workspace_has_agent,
 )
 from dawam.modules.sources import (
     CATALOG_SUGGEST_JOB,
@@ -356,7 +358,13 @@ def register_job_handlers(
         except UnknownJobTypeError:
             runner.register(job_type, with_ai_call_context(job_type, handler))
     for job_type in AI_ONLY_JOB_TYPES:
-        # Detect PII queues its two jobs together. Without an agent model its AI
-        # handler exits before calling a provider, and the value scan still runs.
-        if job_type != PII_AI_JOB:
-            runner.on_queue(job_type, require_workspace_agent)
+        runner.on_queue(
+            job_type, _skip_pii_without_agent if job_type == PII_AI_JOB else require_workspace_agent
+        )
+
+
+def _skip_pii_without_agent(db: Session, workspace_id: uuid.UUID) -> str | None:
+    """Detect PII still returns both job results even if only the value scan can run."""
+    if not workspace_has_agent(db, workspace_id, lock=True):
+        return "Skipped: this Workspace has no agent model, so the AI did not review the tables."
+    return None

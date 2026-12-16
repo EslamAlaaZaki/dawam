@@ -48,13 +48,13 @@ export interface Candidate {
   provider: { internal: boolean };
 }
 
-/** The Workspaces a 409 asked a replacement for (`replacement_required` or
- * `replacement_not_allowed`), else none. */
+/** The Workspaces a 409 asks for replacements or a refreshed AI jobs confirmation for. */
 export function neededWorkspaces(error: Error | null): AffectedWorkspace[] {
   if (
     !(error instanceof ApiError) ||
     (error.code !== "replacement_required" &&
-      error.code !== "replacement_not_allowed")
+      error.code !== "replacement_not_allowed" &&
+      error.code !== "ai_jobs_changed")
   )
     return [];
   const list = (error.details as Record<string, unknown> | null | undefined)
@@ -124,6 +124,7 @@ export function ReplacementDialog({
     onConfirm(
       workspaces.map((w) => {
         const entry: WorkspaceReplacement = { workspace_id: w.id };
+        if (turnsAiOff(w)) entry.confirmed_ai_job_count = w.active_ai_jobs ?? 0;
         for (const role of w.roles) {
           const field = REPLACEMENT_KEY[role];
           if (field && !(role === "light" && turnsAiOff(w))) {
@@ -144,7 +145,7 @@ export function ReplacementDialog({
       pending={pending}
       confirmDisabled={Boolean(blocked) || !complete}
       destructive={workspaces.some(turnsAiOff)}
-      error={error}
+      error={error instanceof ApiError && error.code === "ai_jobs_changed" ? null : error}
       onConfirm={confirm}
     >
       {blocked}

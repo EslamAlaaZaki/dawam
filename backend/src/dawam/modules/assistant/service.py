@@ -39,6 +39,7 @@ from dawam.modules.llm import (
     ToolCall,
     WorkspaceAiService,
     ai_call_context,
+    lock_model_assignments,
     require_workspace_agent,
 )
 from dawam.modules.warehouse import (
@@ -504,6 +505,7 @@ def close_lost_runs(
         text = live.text_so_far(conversation_id, run_id)
         now = clock()
         with Session(engine) as db, db.begin():
+            lock_model_assignments(db)
             conversation = db.scalars(
                 sa.select(ConversationRecord)
                 .where(ConversationRecord.id == conversation_id)
@@ -893,6 +895,7 @@ class AssistantService:
         self._workspaces.authorize(user, Action.ASK_ASSISTANT, workspace_id)
         now = self._clock()
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db)
             record = self._load(
                 db, user, workspace_id, conversation_id, access="starter", lock=True
             )
@@ -952,18 +955,19 @@ class AssistantService:
                 f"The effort must be one of: {', '.join(REASONING_EFFORTS)}.",
                 {"field": "effort"},
             )
-        if model_id is not None:
-            self._ai.check_chat_model(workspace_id, model_id)
         mentioned = self._mentioned(user, workspace_id, file_ids)
         self._roles.ensure_within_rate_limit(workspace_id, user.id)
         self._close_lost([conversation_id])
         now = self._clock()
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db)
             record = self._load(
                 db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
             )
             self._ensure_idle(db, conversation_id)
             require_workspace_agent(db, workspace_id)
+            if model_id is not None:
+                self._ai.check_chat_model(workspace_id, model_id, db=db)
             message = MessageRecord(
                 id=uuid.uuid4(),
                 conversation_id=conversation_id,
@@ -1021,6 +1025,7 @@ class AssistantService:
         )
         now = self._clock()
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db)
             record = self._load(
                 db, user, workspace_id, conversation_id, access="post", scope=scope, lock=True
             )
@@ -1789,7 +1794,7 @@ class AssistantService:
             if completed is None:  # closed meanwhile: nothing more to say
                 live.finish(conversation_id, started.run_id)
                 return
-            if light is not None and finished.status == "completed" and finished.text:
+            if light is not None and completed.run.status == "completed" and finished.text:
                 first = history.messages[0] if len(history.messages) == 1 else None
                 if first is not None and history.summary is None:
                     try:
@@ -1851,6 +1856,7 @@ class AssistantService:
         now = self._clock()
         duration_ms = round(seconds * 1000)
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db)
             # The conversation first, then the run: the order delete_conversation locks them in.
             conversation = db.scalars(
                 sa.select(ConversationRecord)
@@ -1863,6 +1869,13 @@ class AssistantService:
             ).one()
             if run.status != "running":
                 return None
+            if run.cancel_requested:
+                finished = replace(
+                    finished, status="cancelled", error_code=None, error_message=None
+                )
+            model_name = self._ai.model_names({model_id}, db=db).get(model_id) if model_id else None
+            if model_name is None:
+                model_id = None  # a retired model may have completed just before it was removed
             answer_id = None
             if finished.text:
                 answer_id = uuid.uuid4()
@@ -1879,7 +1892,7 @@ class AssistantService:
                     )
                 )
                 conversation.updated_at = now
-                if answerer is not None and answerer.moves_pick:  # the member may switch back
+                if model_id is not None and answerer is not None and answerer.moves_pick:
                     conversation.last_model_id = model_id
             run.status = finished.status
             run.tool_calls = [
@@ -1924,9 +1937,13 @@ class AssistantService:
                 "duration_ms": duration_ms,
             },
         )
-        name = self._ai.model_names({model_id}).get(model_id) if model_id else None
-        moved = answer_id is not None and answerer is not None and answerer.moves_pick
-        return Completed(view, answer_id, name, model_id, fell_back, moved)
+        moved = (
+            answer_id is not None
+            and model_id is not None
+            and answerer is not None
+            and answerer.moves_pick
+        )
+        return Completed(view, answer_id, model_name, model_id, fell_back, moved)
 
     def _cancel_requested(self, run_id: uuid.UUID) -> bool:
         with Session(self._engine) as db:

@@ -43,6 +43,7 @@ from .tables import (
     ModelRecord,
     ProviderRecord,
 )
+from .workspace_ai import lock_model_assignments
 
 API_KEY_CONTEXT = "llm.provider.api_key"
 API_KEY_MAX_LENGTH = 1000
@@ -423,6 +424,7 @@ class ProviderService:
 
     def delete_provider(self, provider_id: uuid.UUID) -> None:
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db, exclusive=True)
             record = self._load_provider(db, provider_id)
             db.delete(record)
 
@@ -518,6 +520,7 @@ class ProviderService:
                 tested_provider_state = (provider.base_url, provider.secret_encrypted)
         dimension = _probe_embedding(gateway) if gateway is not None else None
         with Session(self._engine) as db, db.begin():
+            lock_model_assignments(db, exclusive=True)
             record = self._load_model(db, model_id, lock=True)
             if gateway is not None:
                 provider = self._load_provider(db, record.provider_id)
@@ -541,10 +544,6 @@ class ProviderService:
             record.roles = wanted
             record.updated_at = self._clock()
             return _model_view(record)
-
-    def delete_model(self, model_id: uuid.UUID) -> None:
-        with Session(self._engine) as db, db.begin():
-            db.delete(self._load_model(db, model_id))
 
     def test_model(self, model_id: uuid.UUID) -> Model:
         """ "Test connection": run the probe against the provider and record the result.

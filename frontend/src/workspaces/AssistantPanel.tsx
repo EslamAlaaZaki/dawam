@@ -1878,8 +1878,9 @@ export function AssistantPanel({
             className="absolute inset-y-0 right-0 z-20 flex w-60 max-w-[85%] flex-col border-l border-border bg-surface shadow-lg lg:static lg:z-auto lg:w-56 lg:shadow-none"
           >
             {canAsk && !archived && (
-              <div className="p-3">
-                <Button
+              <div className="p-3 [&>span]:w-full">
+                <AiButton
+                  off={aiOff}
                   type="button"
                   className="w-full"
                   disabled={create.isPending}
@@ -1890,7 +1891,7 @@ export function AssistantPanel({
                 >
                   <Plus aria-hidden />
                   New conversation
-                </Button>
+                </AiButton>
               </div>
             )}
             <ConversationSearchBox

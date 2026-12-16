@@ -9,11 +9,13 @@ profile and prove none reaches the prompt, the job or the findings.
 from __future__ import annotations
 
 import json
+import uuid
 
 import pytest
 import sqlalchemy as sa
 from fastapi import FastAPI
 
+from dawam.modules.jobs import JobService
 from dawam.modules.llm import Reply, ToolCall
 from dawam.modules.sources import pii_ai_service
 from dawam.modules.sources.internal import pii as pii_internal
@@ -176,6 +178,28 @@ def test_the_ai_detection_is_skipped_without_an_agent_model(
     sources = {r["source"] for c in tab(roles, system, "suggested").values() for r in c["rules"]}
     assert "ai" not in sources
     assert job(roles, started["job_id"])["status"] == "succeeded"
+
+
+def test_turning_ai_back_on_does_not_start_a_previously_skipped_detection(
+    roles: RoleClients, scratch_source, fake_llm, admin_client, monkeypatch
+):
+    system, tables = seeded_system(roles, scratch_source)
+    state = roles.app.state
+    runner = state.services.jobs
+    monkeypatch.setattr(runner, "inline", False)
+    started = detect(roles, system, [tables["people"]])
+    assert started["ai_status"] == "succeeded"
+    assert "Skipped" in job(roles, started["ai_job_id"])["log"]
+
+    agent = register(admin_client, "pii-model")
+    assert use_models(roles.client("owner"), roles.workspace_id, agent).status_code == 200
+    fake_llm.calls.clear()
+    jobs = JobService(state.engine, runner=runner, clock=state.services.clock)
+    value_scan = jobs.claim_next()
+    assert value_scan is not None and value_scan.id == uuid.UUID(started["job_id"])
+    jobs.execute(value_scan)
+    assert jobs.claim_next() is None
+    assert chats(fake_llm) == []
 
 
 def test_only_owners_and_editors_detect_pii(roles: RoleClients, scratch_source, model):

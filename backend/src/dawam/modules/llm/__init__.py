@@ -122,10 +122,12 @@ from .workspace_ai import (
     WorkspaceAiService,
     WorkspaceAiSettings,
     WorkspaceAiView,
+    lock_model_assignments,
     on_workspace_created,
     require_workspace_agent,
     workspace_document_sharing,
     workspace_embedding_model_id,
+    workspace_has_agent,
     workspace_model_id,
 )
 from .workspace_ai_api import new_workspace_router
@@ -190,10 +192,12 @@ __all__ = [
     "default_ai_feature",
     "document_ai_config",
     "fake_adapter_factory",
+    "lock_model_assignments",
     "on_workspace_created",
     "require_workspace_agent",
     "router",
     "workspace_document_sharing",
     "workspace_embedding_model_id",
+    "workspace_has_agent",
     "workspace_model_id",
 ]

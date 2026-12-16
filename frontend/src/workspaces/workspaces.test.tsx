@@ -112,7 +112,7 @@ function fakeBackend(
     workspaces?: Workspace[];
     pageSize?: number;
     createFails?: boolean;
-    models?: NewWorkspaceModels;
+    models?: NewWorkspaceModels | Promise<NewWorkspaceModels>;
   } = {},
 ) {
   const store = new Map(
@@ -204,7 +204,7 @@ function fakeBackend(
       case "GET /api/v1/me":
         return json(ADA);
       case "GET /api/v1/ai/new-workspace-models":
-        return json(options.models ?? MODELS);
+        return json(await (options.models ?? MODELS));
       case "GET /api/v1/workspaces": {
         const start = Number(url.searchParams.get("cursor") ?? 0);
         const items = sorted().slice(start, start + pageSize);
@@ -380,10 +380,19 @@ const MODELS: NewWorkspaceModels = {
 
 describe("creating a Workspace", () => {
   it("allows no agent model and clears the light model while keeping embedding", async () => {
-    const backend = fakeBackend();
+    let resolveModels!: (choices: NewWorkspaceModels) => void;
+    const models = new Promise<NewWorkspaceModels>((resolve) => {
+      resolveModels = resolve;
+    });
+    const backend = fakeBackend({ models });
     renderApp(backend);
     fireEvent.click(await screen.findByRole("button", { name: "New workspace" }));
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    const create = within(dialog).getByRole("button", { name: "Create Workspace" });
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(backend.requests.some((r) => r.method === "POST")).toBe(false);
+    resolveModels(MODELS);
     const agent = await within(dialog).findByLabelText("Default agent model");
     const light = within(dialog).getByLabelText("Light model");
     selectOption(light, "small (Local)");
@@ -391,7 +400,7 @@ describe("creating a Workspace", () => {
     expect(light).toBeDisabled();
     expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
     fillIn(dialog, "Name", "Retail DW");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create Workspace" }));
+    fireEvent.click(create);
 
     await screen.findByRole("heading", { name: "Retail DW" });
     expect(backend.requests.find((r) => r.method === "POST")?.body).toMatchObject({

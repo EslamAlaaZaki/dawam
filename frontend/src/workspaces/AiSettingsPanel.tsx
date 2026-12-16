@@ -316,6 +316,7 @@ function OwnerForm({
     settings.rerank_model ? [settings.rerank_model] : [],
   );
   const aiOff = agent.ids.length === 0;
+  const jobCountChanged = save.error instanceof ApiError && save.error.code === "ai_jobs_changed";
 
   function chooseAgent(next: Pick) {
     setAgent(next);
@@ -352,7 +353,7 @@ function OwnerForm({
     }
   }
 
-  function saveModels() {
+  function saveModels(confirmedAiJobCount?: number) {
     save
       .mutateAsync({
         internal_only: internalOnly,
@@ -363,13 +364,21 @@ function OwnerForm({
         embedding_model_id: embedding || null,
         vision_model_id: aiOff ? null : vision || null,
         rerank_model_id: aiOff ? null : rerank || null,
+        confirmed_ai_job_count: confirmedAiJobCount,
       })
       .then(
         () => {
           setCancelCount(0);
           toast.success("Saved.");
         },
-        () => {},
+        (error: unknown) => {
+          if (error instanceof ApiError && error.code === "ai_jobs_changed") {
+            const details = error.details as { active_ai_jobs?: number } | undefined;
+            if (typeof details?.active_ai_jobs === "number") {
+              setCancelCount(details.active_ai_jobs);
+            }
+          }
+        },
       );
   }
 
@@ -392,7 +401,7 @@ function OwnerForm({
         setCheckingJobs(false);
       }
     }
-    saveModels();
+    saveModels(aiOff ? 0 : undefined);
   }
 
   return (
@@ -445,8 +454,8 @@ function OwnerForm({
         confirmLabel="Turn AI off and cancel jobs"
         destructive
         pending={save.isPending}
-        error={save.error}
-        onConfirm={saveModels}
+        error={jobCountChanged ? null : save.error}
+        onConfirm={() => saveModels(cancelCount)}
       />
       <ModelMultiSelect
         role="agent"
@@ -506,7 +515,7 @@ function OwnerForm({
         </div>
       </SearchCard>
       {jobCountError && <ErrorText>{jobCountError}</ErrorText>}
-      {save.isError && (
+      {save.isError && !jobCountChanged && (
         <ErrorText>
           {save.error instanceof ApiError
             ? save.error.message
@@ -652,7 +661,7 @@ function ModelMultiSelect({
                 const isDefault = model.id === pick.defaultId;
                 const checkboxId = `${id}-${model.id}`;
                 return (
-                  <li key={model.id} className="flex items-center justify-between gap-2 rounded-md px-2 hover:bg-muted focus-within:bg-muted">
+                  <li key={model.id} className="group flex items-center justify-between gap-2 rounded-md px-2 hover:bg-muted focus-within:bg-muted">
                     <label htmlFor={checkboxId} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2">
                       <Checkbox
                         id={checkboxId}
@@ -672,7 +681,7 @@ function ModelMultiSelect({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="text-primary"
+                        className="text-primary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                         aria-label={`Set ${model.name} as default`}
                         onClick={(event) => {
                           event.currentTarget.closest("li")?.querySelector<HTMLButtonElement>('[role="checkbox"]')?.focus();

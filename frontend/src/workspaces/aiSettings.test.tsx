@@ -50,7 +50,7 @@ function workspace(role: WorkspaceRole): Workspace {
     role,
     permissions:
       role === "owner"
-        ? ["workspace.edit", "workspace.leave", "workspace.view"]
+        ? ["workspace.edit", "workspace.leave", "workspace.view", "assistant.ask"]
         : ["workspace.leave", "workspace.view"],
     status: "active",
     archived_at: null,
@@ -268,20 +268,32 @@ describe("the Workspace AI settings card", () => {
   });
 
   it("opens the Assistant from a job link with message sending disabled", async () => {
-    renderApp(backend("viewer", (r) =>
+    renderApp(backend("owner", (r) =>
       r.path === AI ? json(settings({ agent_models: [], light_models: [] })) : undefined,
     ), `${PATH}?job=99999999-9999-4999-8999-999999999999`);
 
     expect(await screen.findByPlaceholderText("AI is off: this Workspace has no agent model.")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    const showConversations = screen.queryByRole("button", { name: "Show conversations" });
+    if (showConversations) fireEvent.click(showConversations);
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Close Assistant" })).toBeInTheDocument();
   });
 
   it("warns about active AI jobs before saving the last agent model's removal", async () => {
-    let current = settings({ active_ai_jobs: 2 });
+    let current = settings();
+    let saves = 0;
     const requests = renderApp(backend("owner", (r) => {
       if (r.path !== AI) return undefined;
       if (r.method === "PUT") {
+        saves++;
+        if (saves === 1) {
+          return json({ error: {
+            code: "ai_jobs_changed",
+            message: "The number of AI jobs increased.",
+            details: { active_ai_jobs: 2 },
+          } }, 409);
+        }
         current = settings({ agent_models: [], light_models: [] });
       }
       return json(current);
@@ -304,10 +316,11 @@ describe("the Workspace AI settings card", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
     const confirm = await screen.findByRole("dialog", { name: "Turn AI off in this Workspace?" });
     expect(confirm).toHaveTextContent("This cancels 2 AI jobs");
-    expect(requests.some((r) => r.method === "PUT")).toBe(false);
+    expect(requests.filter((r) => r.method === "PUT")).toHaveLength(1);
     fireEvent.click(within(confirm).getByRole("button", { name: "Turn AI off and cancel jobs" }));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
-    expect(requests.find((r) => r.method === "PUT")?.body).toMatchObject({
+    expect(requests.filter((r) => r.method === "PUT").at(-1)?.body).toMatchObject({
+      confirmed_ai_job_count: 2,
       agent_model_ids: [],
       light_model_ids: [],
       vision_model_id: null,

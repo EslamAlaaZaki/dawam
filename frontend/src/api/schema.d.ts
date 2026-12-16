@@ -4559,8 +4559,8 @@ export interface paths {
          *     known context window of at least 32K tokens: 422 `context_window_too_small` otherwise; an
          *     unknown window is allowed with a `warnings` entry. Unticking a role needs a replacement in each
          *     Workspace where the model is the default or only model for it: 409 `replacement_required`
-         *     lists them, `replacement_not_allowed` and `embedding_model_indexed` as for removal; other
-         *     Workspaces just lose it.
+         *     lists them. `replacement_not_allowed`, `embedding_model_indexed` and `ai_jobs_changed`
+         *     work as for removal. Other Workspaces just lose the model for that role.
          */
         put: operations["setLlmModelRoles"];
         post?: never;
@@ -4604,7 +4604,8 @@ export interface paths {
          * @description Remove a model with a replacement per Workspace and role where it is the default or
          *     only model, applied atomically (admins only). 409 `replacement_required` and
          *     `replacement_not_allowed` (naming the Workspaces), 409 `embedding_model_indexed`
-         *     (naming the Workspaces whose documents are indexed with it).
+         *     (naming the Workspaces whose documents are indexed with it). 409 `ai_jobs_changed` returns
+         *     updated Workspace job counts if turning AI off would cancel more jobs than confirmed.
          */
         post: operations["removeLlmModel"];
         delete?: never;
@@ -4914,8 +4915,9 @@ export interface paths {
          *     422 `model_not_allowed` for an external model in an internal-only Workspace;
          *     422 `no_internal_model` when internal-only has no internal agent model to use;
          *     400 `agent_model_required_for_role` if light, vision or rerank is assigned without an
-         *     agent model; 422 `invalid_default_model` when the
-         *     default is not one of the chosen models. A different embedding model once documents are
+         *     agent model; 422 `invalid_default_model` when the default is not one of the chosen models.
+         *     409 `ai_jobs_changed` returns `active_ai_jobs` if turning AI off would cancel more jobs
+         *     than the caller confirmed. A different embedding model once documents are
          *     indexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`).
          */
         put: operations["setWorkspaceAiSettings"];
@@ -10279,6 +10281,11 @@ export interface components {
              * @description An explicit null turns AI off in the Workspace.
              */
             agent_model_id?: string | null;
+            /**
+             * Confirmed Ai Job Count
+             * @description When turning AI off, the maximum number of queued or running AI jobs the caller confirmed cancelling. Omit for an unconditional replacement.
+             */
+            confirmed_ai_job_count?: number | null;
             /** Light Model Id */
             light_model_id?: string | null;
             /** Embedding Model Id */
@@ -14991,6 +14998,11 @@ export interface components {
          * @description Model fields left out keep their current value.
          */
         WorkspaceAiSettingsRequest: {
+            /**
+             * Confirmed Ai Job Count
+             * @description When turning AI off, the maximum number of queued or running AI jobs the caller confirmed cancelling. Omit for an unconditional save.
+             */
+            confirmed_ai_job_count?: number | null;
             /** Internal Only */
             internal_only: boolean;
             /**

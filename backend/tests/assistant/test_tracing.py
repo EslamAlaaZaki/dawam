@@ -28,7 +28,7 @@ EMAIL = "someone.private@example.com"
 
 
 class _Usage:
-    def ensure_within_budget(self, workspace_id: Any) -> None:
+    def ensure_within_budget(self, workspace_id: Any, *, requires_agent: bool = False) -> None:
         pass
 
     def ensure_within_rate_limit(self, workspace_id: Any, user_id: Any) -> None:

@@ -142,7 +142,8 @@ function CreateWorkspaceDialog({
       title="New workspace"
       description="You become its owner and can add members once it exists."
       submitLabel="Create Workspace"
-      onSubmit={(form) =>
+      onSubmit={(form) => {
+        if (models.data === undefined) return;
         create.mutate(
           {
             ...detailsFrom(form),
@@ -154,10 +155,10 @@ function CreateWorkspaceDialog({
             onSuccess: (workspace) =>
               router.push(`/workspaces/${workspace.id}`),
           },
-        )
-      }
-      pending={create.isPending}
-      error={create.error}
+        );
+      }}
+      pending={models.data === undefined || create.isPending}
+      error={create.error ?? models.error}
     >
       <DetailsFields />
       {models.data && <NewWorkspaceModelFields offered={models.data} />}

@@ -138,8 +138,8 @@ class JobRunner(Protocol):
         """Register a check run before a new job is queued or a paused job resumes."""
         ...
 
-    def check_queue(self, db: Session, workspace_id: uuid.UUID, job_type: str) -> None:
-        """Run the type's queue check in the same transaction that queues the job."""
+    def check_queue(self, db: Session, workspace_id: uuid.UUID, job_type: str) -> str | None:
+        """Run the type's queue check and return the reason to skip the job, if any."""
         ...
 
     def on_abandoned(self, job_type: str, hook: AbandonedHook) -> None:
@@ -163,7 +163,7 @@ AbandonedHook = Callable[[Session, Mapping[str, Any], str], None]
 """``hook(db, params, reason)``: a job of the type ended without its handler finishing
 (cancelled before or while it ran, or its worker was lost), in ``db``'s transaction."""
 
-QueueCheck = Callable[[Session, uuid.UUID], None]
+QueueCheck = Callable[[Session, uuid.UUID], str | None]
 
 
 @dataclass(frozen=True)
@@ -207,10 +207,9 @@ class _Handlers:
     def on_queue(self, job_type: str, check: QueueCheck) -> None:
         self._queue_checks.setdefault(job_type, check)
 
-    def check_queue(self, db: Session, workspace_id: uuid.UUID, job_type: str) -> None:
+    def check_queue(self, db: Session, workspace_id: uuid.UUID, job_type: str) -> str | None:
         check = self._queue_checks.get(job_type)
-        if check is not None:
-            check(db, workspace_id)
+        return check(db, workspace_id) if check is not None else None
 
     def register(self, job_type: str, handler: JobHandler) -> None:
         if job_type in self._handlers:
@@ -420,7 +419,8 @@ class JobService:
         worker can see it) only if that transaction commits. Without ``db`` it is queued
         in its own. With the inline runner (tests) the job runs once it is committed, so
         without ``db`` it has finished when this returns; the returned ``Job`` is as it
-        stood then."""
+        stood then. A queue check may mark it succeeded with a skip reason in the log, so
+        the caller gets a terminal job with the usual id without calling its handler."""
         self._runner.handler(job_type)
         record = JobRecord(
             id=uuid.uuid4(),
@@ -438,20 +438,25 @@ class JobService:
         job_id = record.id
         via = "system" if created_by is None else ambient_via()
         if db is not None:
-            self._runner.check_queue(db, workspace_id, job_type)
-            db.add(record)
-            db.flush()
-            _audit_job(db, record, "start", created_by, via, record.created_at)
-            if self._runner.inline:
+            self._store_submission(db, record, via)
+            if self._runner.inline and record.status == "queued":
                 sa.event.listen(db, "after_commit", lambda _: self._run_inline(job_id), once=True)
             return _view(record)
         with Session(self._engine) as own, own.begin():
-            self._runner.check_queue(own, workspace_id, job_type)
-            own.add(record)
-            own.flush()
-            _audit_job(own, record, "start", created_by, via, record.created_at)
+            self._store_submission(own, record, via)
         self._run_inline(job_id)
         return self._load_view(job_id)
+
+    def _store_submission(self, db: Session, record: JobRecord, via: str) -> None:
+        skipped = self._runner.check_queue(db, record.workspace_id, record.type)
+        if skipped is not None:
+            record.status = "succeeded"
+            record.progress = 100
+            record.finished_at = record.created_at
+            record.log = f"{record.created_at.isoformat()} {skipped}\n"
+        db.add(record)
+        db.flush()
+        _audit_job(db, record, "start", record.created_by, via, record.created_at)
 
     def by_ids(self, job_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Job]:
         """The jobs with these ids, with their params (an unknown id is left out). The caller
@@ -674,7 +679,9 @@ class JobService:
                 {"field": "answer"},
             )
         with Session(self._engine) as db, db.begin():
-            self._runner.check_queue(db, workspace_id, job_type)
+            skipped = self._runner.check_queue(db, workspace_id, job_type)
+            if skipped is not None:
+                raise ApiError(409, "job_cannot_resume", skipped)
             record = self._record(db, job_id, lock=True)
             if record.status != "paused":
                 raise ApiError(409, "job_not_paused", "This job is not waiting for an answer.", {})

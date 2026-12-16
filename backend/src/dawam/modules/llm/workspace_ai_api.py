@@ -170,6 +170,12 @@ class WorkspaceAiSettings(BaseModel):
 class WorkspaceAiSettingsRequest(BaseModel):
     """Model fields left out keep their current value."""
 
+    confirmed_ai_job_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="When turning AI off, the maximum number of queued "
+        "or running AI jobs the caller confirmed cancelling. Omit for an unconditional save.",
+    )
     internal_only: bool
     share_profiles: bool | None = Field(
         default=None, description="Left out: keeps the current value (off for a new Workspace)."
@@ -286,8 +292,9 @@ def set_ai_settings(
     422 `model_not_allowed` for an external model in an internal-only Workspace;
     422 `no_internal_model` when internal-only has no internal agent model to use;
     400 `agent_model_required_for_role` if light, vision or rerank is assigned without an
-    agent model; 422 `invalid_default_model` when the
-    default is not one of the chosen models. A different embedding model once documents are
+    agent model; 422 `invalid_default_model` when the default is not one of the chosen models.
+    409 `ai_jobs_changed` returns `active_ai_jobs` if turning AI off would cancel more jobs
+    than the caller confirmed. A different embedding model once documents are
     indexed starts a `reindex_documents` job that embeds them again (`embedding_rebuilding`)."""
     return _out(
         service.update(
@@ -306,6 +313,7 @@ def set_ai_settings(
             vision_model_id=body.vision_model_id,
             rerank_model_id=body.rerank_model_id,
             sent_model_fields=body.model_fields_set,
+            confirmed_ai_job_count=body.confirmed_ai_job_count,
         )
     )
 

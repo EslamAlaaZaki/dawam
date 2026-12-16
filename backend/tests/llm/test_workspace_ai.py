@@ -276,7 +276,13 @@ def test_turning_ai_off_cancels_only_queued_or_running_ai_jobs(
     assert claimed is not None and claimed.id == job_ids["ai_review"]
     assert read(owner, workspace)["active_ai_jobs"] == len(ai_only)
 
-    saved = owner.put(path, json=body(embedding=embed))
+    refused = owner.put(path, json=body(embedding=embed, confirmed_ai_job_count=0))
+    assert (refused.status_code, code(refused)) == (409, "ai_jobs_changed")
+    assert refused.json()["error"]["details"]["active_ai_jobs"] == len(ai_only)
+    assert read(owner, workspace)["agent_models"]
+    assert jobs.by_ids([claimed.id])[claimed.id].status == "running"
+
+    saved = owner.put(path, json=body(embedding=embed, confirmed_ai_job_count=len(ai_only)))
 
     assert saved.status_code == 200, saved.text
     assert saved.json()["agent_models"] == []
@@ -603,6 +609,37 @@ def test_light_calls_fall_back_to_the_default_agent_model(roles: RoleClients, ga
     list(gateway.chat(ASK))
 
     assert gateway.role == "agent" and fake_llm.calls[-1].model == "big"
+
+
+def test_an_existing_agent_gateway_refuses_calls_after_ai_is_turned_off(
+    roles: RoleClients, gateways, fake_llm
+):
+    admin, owner = roles.client("admin"), roles.client("owner")
+    agent = register(admin, "agent", internal=False)
+    embed = register(admin, "embed", internal=False, roles=("embedding",))
+    assert owner.put(settings_path(roles), json=body(agent, embedding=embed)).status_code == 200
+    gateway_for = gateways[0].gateway_for_role
+    cached = gateway_for("agent", workspace_id=roles.workspace_id)
+    counted = []
+
+    def count_tokens(text: str) -> int:
+        counted.append(text)
+        return 999
+
+    fake_llm.token_counter = count_tokens
+    assert cached.count_tokens("hello") == 999
+    fake_llm.calls.clear()
+
+    assert owner.put(settings_path(roles), json=body(embedding=embed)).status_code == 200
+    assert cached.count_tokens("world") < 999
+    assert counted == ["hello"]
+    with pytest.raises(ApiError) as refused:
+        list(cached.chat(ASK))
+    assert refused.value.code == "model_role_unassigned"
+    assert fake_llm.calls == []
+
+    gateway_for("embedding", workspace_id=roles.workspace_id).embed(["text"])
+    assert fake_llm.calls[-1].model == "embed"
 
 
 def test_a_workspace_without_an_embedding_model_has_none_to_call(

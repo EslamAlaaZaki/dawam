@@ -21,7 +21,13 @@ from sqlalchemy.orm import Session
 from dawam.platform.errors import ApiError
 
 from .tables import ModelRecord, WorkspaceAiSettingsRecord, WorkspaceModelRecord
-from .workspace_ai import ActiveAiJobCount, AiTurnedOffHook, load_settings, model_is_internal
+from .workspace_ai import (
+    ActiveAiJobCount,
+    AiTurnedOffHook,
+    load_settings,
+    lock_model_assignments,
+    model_is_internal,
+)
 
 ROLES = ("agent", "light", "embedding", "vision", "rerank")
 OPTIONAL_ROLES = frozenset({"vision", "rerank"})
@@ -66,6 +72,7 @@ class WorkspaceReplacement:
     light: uuid.UUID | None = None
     embedding: uuid.UUID | None = None
     turn_ai_off: bool = False
+    confirmed_ai_job_count: int | None = None
 
 
 def _not_found() -> ApiError:
@@ -210,7 +217,8 @@ def release_roles(
 ) -> None:
     """Free the model of ``roles`` in every Workspace: replace it where it is the default
     or the only model, drop it silently elsewhere. 409 ``embedding_model_indexed`` /
-    ``replacement_required`` / ``replacement_not_allowed``."""
+    ``replacement_required`` / ``replacement_not_allowed`` for replacement failures, or
+    ``ai_jobs_changed`` if turning AI off would cancel more jobs than the caller confirmed."""
     overrides = {w.workspace_id: w for w in workspace_replacements}
     db.execute(
         sa.select(WorkspaceAiSettingsRecord.workspace_id)
@@ -236,11 +244,16 @@ def release_roles(
     unallowed: list[dict[str, object]] = []
     plan: list[tuple[uuid.UUID, str, uuid.UUID]] = []
     ai_off: list[uuid.UUID] = []
+    more_ai_jobs = False
     for workspace in usage.workspaces:
         override = overrides.get(workspace.id)
         turn_ai_off = "agent" in workspace.roles and override is not None and override.turn_ai_off
         if turn_ai_off:
             ai_off.append(workspace.id)
+            assert override is not None
+            confirmed = override.confirmed_ai_job_count
+            if confirmed is not None and workspace.active_ai_jobs > confirmed:
+                more_ai_jobs = True
         absent: list[str] = []
         bad: list[str] = []
         for role in workspace.roles:
@@ -272,6 +285,13 @@ def release_roles(
             "replacement_not_allowed",
             "The replacement is not allowed in these Workspaces: choose another model for each.",
             {"workspaces": unallowed},
+        )
+    if more_ai_jobs:
+        raise ApiError(
+            409,
+            "ai_jobs_changed",
+            "More AI jobs are queued or running in the affected Workspaces.",
+            {"workspaces": [_ref_json(w, w.roles) for w in usage.workspaces]},
         )
     for workspace_id, role, chosen in plan:
         removed = db.get(WorkspaceModelRecord, (workspace_id, model_id, role))
@@ -309,27 +329,36 @@ def remove_model(
     engine: sa.Engine,
     model_id: uuid.UUID,
     *,
-    workspace_replacements: list[WorkspaceReplacement],
+    workspace_replacements: list[WorkspaceReplacement] | None,
     on_ai_turned_off: AiTurnedOffHook,
     active_ai_job_count: ActiveAiJobCount,
     at: datetime,
     actor_id: uuid.UUID,
 ) -> None:
-    """Delete the model, freeing every role in every Workspace first. All or nothing."""
+    """Delete the model atomically. Without replacements, refuse a model in use."""
     with Session(engine) as db, db.begin():
+        lock_model_assignments(db, exclusive=True)
         model = db.get(ModelRecord, model_id, with_for_update=True)
         if model is None:
             raise _not_found()
-        release_roles(
-            db,
-            model_id,
-            ROLES,
-            workspace_replacements,
-            on_ai_turned_off=on_ai_turned_off,
-            active_ai_job_count=active_ai_job_count,
-            at=at,
-            actor_id=actor_id,
-        )
+        if workspace_replacements is None:
+            if _usage(db, model_id).in_use:
+                raise ApiError(
+                    409,
+                    "model_in_use",
+                    "This model is in use: choose a replacement for each role it fills.",
+                )
+        else:
+            release_roles(
+                db,
+                model_id,
+                ROLES,
+                workspace_replacements,
+                on_ai_turned_off=on_ai_turned_off,
+                active_ai_job_count=active_ai_job_count,
+                at=at,
+                actor_id=actor_id,
+            )
         # Conversations whose last pick was this model fall back to the Workspace's agent
         # model: the foreign key nulls the pick.
         db.delete(model)
