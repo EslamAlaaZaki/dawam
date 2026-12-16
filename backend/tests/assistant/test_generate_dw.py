@@ -1288,13 +1288,14 @@ def test_the_dry_run_releases_its_locks_before_planning_goes_on(staged, monkeypa
     dry_run = _Planner._dry_run
     locked: list[int] = []
 
-    def then_lock(self: Any, items: Any) -> None:
-        dry_run(self, items)
+    def then_lock(self: Any, items: Any) -> set[str]:
+        left = dry_run(self, items)
         # Planning's session is still open: the rows the dry run touched must be free.
         with staged.app.state.engine.connect() as connection:
             for table in ("data_warehouses", "dw_tables", "dw_columns"):
                 rows = connection.execute(sa.text(f"select id from {table} for update nowait"))
                 locked.append(len(rows.all()))
+        return left
 
     monkeypatch.setattr(_Planner, "_dry_run", then_lock)
 
