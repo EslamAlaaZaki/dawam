@@ -241,7 +241,7 @@ def _fk_aliases(name: str, declared: str, role: str | None, target: _Target) -> 
         prefix = f"{role}_" if role else ""
         table = target.name.rpartition(".")[2]
         names |= {prefix + target.key, f"{prefix}{table}_key" if table else ""}
-    return {_loose(n) for n in names if n}
+    return {_loose(n) for n in names if n} - {""}
 
 
 def _handles(prefix: str, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -707,6 +707,7 @@ class _Planner:
         self._problems: list[str] = []
         self._notes: list[GenerationNote] = []
         self.indexes_left_out: list[tuple[str, GeneratedIndex, str]] = []
+        self._index_of: dict[str, tuple[str, GeneratedIndex]] = {}  # item key -> its index
         """The indexes left out on their own: (their table, as the plan names it; the index;
         why)."""
         self._renamed: set[tuple[str, str]] = set()  # (layer, name) a rename of the plan takes
@@ -824,7 +825,8 @@ class _Planner:
                     )
         items = self._unconform_last(self._after_conformed(items))
         if not self._problems:
-            self._dry_run(items)
+            left = self._dry_run(items)
+            items = [i for i in items if i.key not in left]
         if self._problems:
             raise _invalid(
                 f"The model has {len(self._problems)} problem(s); fix them and call again.",
@@ -1058,10 +1060,11 @@ class _Planner:
             out.append(item)
         return out + last
 
-    def _dry_run(self, items: Sequence[ProposedItem]) -> None:
+    def _dry_run(self, items: Sequence[ProposedItem]) -> set[str]:
         """Apply the items with the real handlers, in the order they are accepted, and roll
-        everything back: whatever an apply would refuse becomes a problem. Planning leaves no
-        trace and holds no lock once it returns.
+        everything back: whatever an apply would refuse becomes a problem, except an existing
+        table's index, which is left out on its own (the keys of those items are returned).
+        Planning leaves no trace and holds no lock once it returns.
 
         No savepoint is ever released: SQLAlchemy runs a session's commit hooks on a
         RELEASE too, and the score trigger's hook then scores the warehouse from another
@@ -1099,6 +1102,9 @@ class _Planner:
                 except ApiError as exc:
                     savepoint.rollback()
                     failed.add(item.key)
+                    if item.key in self._index_of:  # an index never costs its table
+                        self._leave_out_index(*self._index_of[item.key], exc.message)
+                        continue
                     column = exc.details.get("column")
                     self._problem(f"{where}.{column}" if column else where, exc.message)
                 except IntegrityError:
@@ -1107,6 +1113,7 @@ class _Planner:
                     self._problem(where, "A name it uses is already taken.")
         finally:
             db.rollback()  # the whole transaction, with every savepoint: no trace, no lock
+        return failed & self._index_of.keys()
 
     # -- tables to create -----------------------------------------------------------
 
@@ -1571,7 +1578,7 @@ class _Planner:
         depends: list[str] = []
         names: dict[str, str] = {}  # lower-cased name -> role
         finals: dict[str, str] = dict(reserved)  # what an index may name -> the column's name
-        aliases: dict[str, set[str]] = {}  # a foreign key's guessed name -> its name
+        aliases: dict[str, set[str]] = {}  # a guessed name (``_loose``) -> the columns it may be
         roles: set[tuple[uuid.UUID, str]] = set()  # (dimension, role name) of each FK
         for column in spec.columns:
             if column.role == "sk" and spec.kind in ("dimension", "bridge"):
@@ -1630,6 +1637,9 @@ class _Planner:
             AUDIT_COLUMNS: True,
             PROVENANCE: GENERATION,
         }
+        for final_name in finals.values():  # a plain column may be the one a guess means too
+            aliases.setdefault(_loose(final_name), set()).add(final_name)
+        aliases.pop("", None)
         indexes = self._new_indexes(where, spec, finals, aliases)
         if indexes:
             payload["indexes"] = indexes
@@ -1691,9 +1701,12 @@ class _Planner:
         missing: list[str] = []
         unsure: list[str] = []
         for ref in index.columns:
+            if not ref.strip():
+                unsure.append("An index column is blank; name each column.")
+                continue
             found = find(ref)
             if found is None:
-                hits = sorted(aliases.get(_loose(ref), set()))
+                hits = sorted(n for n in aliases.get(_loose(ref), set()) if find(n) is not None)
                 if len(hits) > 1:
                     unsure.append(f"{ref} could be {' or '.join(hits)}; name one.")
                     continue
@@ -1767,6 +1780,10 @@ class _Planner:
         seen: set[tuple[str, ...]] = set()
         columns = [c.name for c in self._model.columns[record.id]]
         columns += [name for name, _ in added.values()]
+        aliases = {k: set(v) for k, v in aliases.items()}
+        for name in columns:  # a plain column may be the one a guess means too
+            aliases.setdefault(_loose(name), set()).add(name)
+        aliases.pop("", None)
 
         def find(ref: str) -> DwColumnRecord | tuple[str, str] | None:
             column = by_handle.get(ref) or matched.get(ref.lower())
@@ -1800,6 +1817,7 @@ class _Planner:
             if not depends and tuple(uuid.UUID(r["id"]) for r in refs) in have:
                 continue
             name = index_name(self._platform, record.name, names)  # type: ignore[arg-type]
+            self._index_of[f"i:{record.id}:{','.join(key)}"] = (where, index)
             items.append(
                 ProposedItem(
                     key=f"i:{record.id}:{','.join(key)}",
@@ -1922,7 +1940,7 @@ class _Planner:
         seen: set[uuid.UUID] = set()
         matched: dict[str, DwColumnRecord] = {}  # the model's name -> the column it keeps
         added: dict[str, tuple[str, str]] = {}  # name -> (the new column's name, its item)
-        aliases: dict[str, set[str]] = {}  # a foreign key's guessed name -> its name
+        aliases: dict[str, set[str]] = {}  # a guessed name (``_loose``) -> the columns it may be
         for c in existing_columns:
             to = self._by_id.get(c.references_table_id) if c.references_table_id else None
             if to is not None:

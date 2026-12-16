@@ -12,7 +12,7 @@ from dawam.modules.assistant.dw_generation import _design
 from dawam.modules.assistant.internal.agent import ToolCallRecord, call_line
 from dawam.modules.llm import Reply
 from dawam.modules.warehouse import ActionPlan, DesignAction, SkippedActionService
-from dawam.modules.warehouse.generation import _Planner
+from dawam.modules.warehouse.generation import DwIndexHandler, _Planner
 from dawam.modules.warehouse.generation_actions import DEPENDS, JOINT, MALFORMED, MANAGED
 from dawam.modules.workspaces import WorkspaceService
 from dawam.platform.errors import ApiError
@@ -393,6 +393,51 @@ def test_an_index_column_two_foreign_keys_could_be_is_never_guessed(staged, mode
     assert "buyer_dim_customer_key or seller_dim_customer_key" in why
 
 
+def test_a_guess_a_plain_column_could_be_too_is_never_resolved(staged, model, fake_llm):
+    spec = roled_sales(["customer_dim_key"], ["", "order_no"])
+    key = next(c for c in spec["table"]["columns"] if c["name"] == "customer_key")
+    key["role_name"] = None
+    plain = {"name": "customer_key", "data_type": TEXT, "role": "degenerate_dimension"}
+    spec["table"]["columns"].append(plain)
+
+    planned = plan(staged, table("core.dim_customer", **customer()), spec)
+
+    assert planned.skipped == {}
+    assert new_indexes(planned, "core.fact_sales") == []
+    whys = [why for _, _, why in planned.left_out]
+    assert whys == [
+        "customer_dim_key could be customer_key or dim_customer_key; name one.",
+        "An index column is blank; name each column.",
+    ]
+
+
+def test_an_index_names_a_foreign_key_the_same_answer_adds_by_role(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+    fk = {"role": "fk", "references": "date", "data_type": {"type": "integer"}}
+
+    planned = plan(
+        staged,
+        column("core.fact_sales.ship_date_key", role_name="ship_date", **fk),
+        index("core.fact_sales", "dim_ship_date_key"),
+    )
+
+    assert planned.skipped == {}
+    assert "create core.fact_sales (index ix_fact_sales_ship_date_date_key)" in items(planned)
+
+
+def test_an_index_the_dry_run_refuses_skips_only_itself(staged, model, fake_llm, monkeypatch):
+    generate_first(staged, fake_llm)
+
+    def refuse(*_: Any, **__: Any) -> None:
+        raise ApiError(409, "index_exists", "The table has an index on these columns.")
+
+    monkeypatch.setattr(DwIndexHandler, "validate", refuse)
+    planned = plan(staged, index("core.dim_customer", "city"), column("core.dim_customer.segment"))
+
+    assert planned.skipped == {0: "The table has an index on these columns."}
+    assert items(planned) == ["create core.dim_customer.segment"]
+
+
 def test_a_bad_add_index_skips_only_itself(staged, model, fake_llm):
     generate_first(staged, fake_llm)
 
@@ -544,6 +589,15 @@ def test_a_left_out_index_sent_again_with_its_table_stays_skipped(staged, model,
 
     assert job["status"] == "succeeded" and job["outcome"].startswith("1 suggestion, 1 skipped")
     assert skips(staged) == ["add_index core.dim_customer"]
+
+
+def test_a_corrected_index_stops_the_left_out_one_coming_back(staged, model, fake_llm):
+    bad_index = customer(indexes=[{"columns": ["nowhere"], "why": "Filtered on."}])
+
+    job = run(staged, fake_llm, [bad_index], [index("core.dim_customer", "city"), bad_index])
+
+    assert job["status"] == "succeeded" and job["outcome"] == "1 suggestion."
+    assert skips(staged) == []
 
 
 def test_an_empty_fix_round_withdraws_the_skipped_actions(staged, model, fake_llm):

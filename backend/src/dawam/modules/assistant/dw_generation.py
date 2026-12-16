@@ -844,7 +844,12 @@ class ScopedDwTools:
         for a in actions:
             left = next((idx for sent, idx in self._trimmed if sent == a), None)
             if left is not None:  # a kept table sent again: its left-out indexes too
-                new += [i for i in left if i not in new]
+                fixed = {  # unless a corrected index of that table is kept or sent
+                    _shown(k)[1].lower()
+                    for k in [*self._kept, *actions]
+                    if _shown(k)[0] == "add_index"
+                }
+                new += [i for i in left if i not in new and i["target"].lower() not in fixed]
             elif a not in self._kept:  # a kept action sent again
                 new.append(a)
         ignored: list[Any] = []
