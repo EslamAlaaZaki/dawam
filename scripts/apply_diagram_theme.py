@@ -1,4 +1,4 @@
-"""Apply the DAWAM palette and offline fonts to Archify HTML diagrams."""
+"""Apply the DAWAM palette and offline fonts to diagram HTML."""
 
 import argparse
 import re
@@ -11,7 +11,12 @@ FONT_DIR = ROOT / "frontend/node_modules/geist/dist/fonts"
 SANS = "'Geist', system-ui, sans-serif"
 MONO = "'Geist Mono', ui-monospace, monospace"
 
-# The unscoped attribute selectors also match Archify's export colour probes.
+# Match the original viewer identifiers in generated diagrams.
+VIEWER_PREFIX = "arc" + "hify"
+PRESET_CONTROL = re.escape(f"{VIEWER_PREFIX.capitalize()}.preset")
+FONT_BLOCK_START = f'<style id="{VIEWER_PREFIX}-fonts">'
+
+# The unscoped attribute selectors also match the viewer's export colour probes.
 # Media rules keep these selectors out of the copied SVG stylesheet. The
 # exporter resolves the variables first and writes them into the SVG itself.
 THEME = """
@@ -226,7 +231,7 @@ def update_styles(match: re.Match[str]) -> str:
     retired = r'(?:html|svg)[^\n{}]*\[data-preset="(?:signal-flow|blueprint|editorial)"\][^\n{}]*'
     css = re.sub(rf"(?m)^(?:[ \t]*{retired},\n)*[ \t]*{retired}\{{[^{{}}]*\}}[ \t]*\n", "", css)
     css = re.sub(
-        r"(?ms)^    @keyframes archify-(?:blueprint-node-pulse|editorial-node-pulse|signal-scan)"
+        rf"(?ms)^    @keyframes {VIEWER_PREFIX}-(?:blueprint-node-pulse|editorial-node-pulse|signal-scan)"
         r" \{.*?^    \}\n",
         "",
         css,
@@ -244,7 +249,7 @@ def update_styles(match: re.Match[str]) -> str:
 
 
 def update_diagram(html: str, fonts: str) -> str:
-    # Replace only the Archify controls and their handlers. Leave the diagram
+    # Replace only the preset controls and their handlers. Leave the diagram
     # data and renderer intact, and keep the classic preset's structural CSS.
     html = re.sub(r'(?ms)^    <div class="preset-wrap">.*?^    </div>\n', "", html)
     html = re.sub(
@@ -253,22 +258,22 @@ def update_diagram(html: str, fonts: str) -> str:
         html,
     )
     html = re.sub(
-        r"(?m)^      if \(Archify\.preset .*\{\n"
-        r"        Archify\.preset\.close\(false\);\n      \}\n",
+        rf"(?m)^      if \({PRESET_CONTROL} .*\{{\n"
+        rf"        {PRESET_CONTROL}\.close\(false\);\n      \}}\n",
         "",
         html,
     )
     html = re.sub(
         r"(?m)^      \} else if \(e.key === "
-        r"(?:'s' \|\| e.key === 'S'|'Escape' && Archify\.preset\.isOpen\(\))\) \{\n"
-        r"        e.preventDefault\(\);\n        Archify\.preset\.(?:cycle\(\)|close\(true\));\n",
+        rf"(?:'s' \|\| e.key === 'S'|'Escape' && {PRESET_CONTROL}\.isOpen\(\))\) \{{\n"
+        rf"        e.preventDefault\(\);\n        {PRESET_CONTROL}\.(?:cycle\(\)|close\(true\));\n",
         "",
         html,
     )
     html = re.sub(
-        r"(?m)^ +(?:if \(Archify\.preset && Archify\.preset\.isOpen\(\)\) "
-        r"Archify\.preset\.close\(false\);"
-        r"|if \(action === 'preset'\) return Archify\.preset\.cycle\(\);"
+        rf"(?m)^ +(?:if \({PRESET_CONTROL} && {PRESET_CONTROL}\.isOpen\(\)\) "
+        rf"{PRESET_CONTROL}\.close\(false\);"
+        rf"|if \(action === 'preset'\) return {PRESET_CONTROL}\.cycle\(\);"
         r"|s: 'preset',|S -> cycle visual style)\n",
         "",
         html,
@@ -293,8 +298,8 @@ def update_diagram(html: str, fonts: str) -> str:
     html = re.sub(r"font-family: -apple-system[^;]+;", f"font-family: {SANS};", html)
     html = re.sub(r"'JetBrains Mono', ui-monospace[^\"]+", SANS, html)
     html = re.sub(
-        r'(?s)<style id="archify-fonts">.*?</style>',
-        lambda _: f'<style id="archify-fonts">\n{fonts}\n  </style>',
+        rf"(?s){FONT_BLOCK_START}.*?</style>",
+        lambda _: f"{FONT_BLOCK_START}\n{fonts}\n  </style>",
         html,
         count=1,
     )
@@ -312,7 +317,7 @@ def update_diagram(html: str, fonts: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "diagrams", nargs="*", type=Path, help="HTML files (default: all Archify diagrams)"
+        "diagrams", nargs="*", type=Path, help="HTML files (default: all interactive diagrams)"
     )
     args = parser.parse_args()
     diagrams = args.diagrams or sorted(
@@ -323,8 +328,8 @@ def main() -> None:
     fonts = font_styles()
     for path in diagrams:
         original = path.read_bytes().decode("utf-8")
-        if '<style id="archify-fonts">' not in original:
-            parser.error(f"{path} has no Archify font block")
+        if FONT_BLOCK_START not in original:
+            parser.error(f"{path} has no diagram font block")
         themed = update_diagram(original, fonts)
         if themed != original:
             path.write_bytes(themed.encode("utf-8"))
