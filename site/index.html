@@ -1,322 +1,250 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DAWAM</title>
-<meta name="description" content="DAWAM, the Data Analysis & Warehouse Architecture Modeler: analyse source systems and design a data warehouse with an AI assistant. Interactive architecture diagrams.">
-<meta property="og:title" content="DAWAM: Data Analysis & Warehouse Architecture Modeler">
-<meta property="og:description" content="Analyse your source systems and design your data warehouse in one place, with an AI assistant at each step.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='1' y='1' width='22' height='22' rx='6' fill='%230F766E'/%3E%3Cpath d='M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8' fill='none' stroke='%23FFFFFF' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-  /* Tokens from DAWAM's DESIGN.md (Precision minimal). */
-  :root {
-    --background: #FFFFFF; --surface: #FAFAFA; --surface-raised: #FFFFFF; --muted: #F4F4F5;
-    --border: #E6E6E9; --border-strong: #D4D4D8;
-    --foreground: #16161A; --muted-foreground: #5F5F6B; --subtle-foreground: #71717A;
-    --primary: #0F766E; --primary-foreground: #FFFFFF; --primary-subtle: #E6F3F1;
-    --success: #16A34A;
-    --ai-from: #0F766E; --ai-to: #14B8A6; --ai-subtle: var(--primary-subtle);
-    --ai-gradient: linear-gradient(135deg, var(--ai-from), var(--ai-to));
-    --grid: rgba(22, 22, 26, .045);
-    --glow: rgba(15, 118, 110, .16);
-    color-scheme: light;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --background: #0B0B0F; --surface: #111116; --surface-raised: #17171D; --muted: #1C1C23;
-      --border: #25252D; --border-strong: #34343D;
-      --foreground: #EDEDF0; --muted-foreground: #A1A1AA; --subtle-foreground: #8B8B95;
-      --primary: #2DD4BF; --primary-foreground: #0B0B0F; --primary-subtle: #0E2826;
-      --success: #4ADE80;
-      --grid: rgba(237, 237, 240, .05);
-      --glow: rgba(45, 212, 191, .18);
-      color-scheme: dark;
-    }
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0; background: var(--background); color: var(--foreground);
-    font: 16px/1.6 "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
-  a { color: inherit; }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
-
-  /* Top bar */
-  header.bar { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(10px);
-    background: color-mix(in srgb, var(--background) 80%, transparent); border-bottom: 1px solid var(--border); }
-  header.bar .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
-  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; letter-spacing: .14em; font-size: 14px; }
-  .brand svg { width: 22px; height: 22px; }
-  nav.links { display: flex; gap: 20px; font-size: 14px; color: var(--muted-foreground); }
-  nav.links a { text-decoration: none; }
-  nav.links a:hover { color: var(--foreground); }
-
-  /* Hero */
-  .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); }
-  .hero::before { content: ""; position: absolute; inset: 0;
-    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-    background-size: 32px 32px; mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 75%); }
-  .hero::after { content: ""; position: absolute; width: 720px; height: 420px; left: 50%; top: -160px; transform: translateX(-50%);
-    background: radial-gradient(closest-side, var(--glow), transparent); pointer-events: none; }
-  .hero .wrap { position: relative; z-index: 1; padding-top: 88px; padding-bottom: 80px; text-align: center; }
-  .hero-mark { display: block; width: 72px; height: 72px; margin: 0 auto 24px; }
-  .eyebrow { display: inline-block; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted-foreground);
-    border: 1px solid var(--border); background: var(--surface); padding: 4px 12px; border-radius: 999px; margin-bottom: 20px; }
-  h1 { font-size: clamp(40px, 7vw, 64px); line-height: 1.05; letter-spacing: -.02em; margin: 0 0 8px; font-weight: 700; }
-  .tagline { font-size: clamp(16px, 2.2vw, 20px); color: var(--muted-foreground); margin: 0 auto 8px; }
-  .lead { max-width: 640px; margin: 16px auto 32px; font-size: 17px; }
-  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 8px; font-weight: 500;
-    font-size: 15px; text-decoration: none; border: 1px solid var(--border-strong); background: var(--surface-raised); transition: border-color .15s, transform .15s; }
-  .btn:hover { border-color: var(--primary); transform: translateY(-1px); }
-  .btn.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
-  .btn svg { width: 18px; height: 18px; }
-  .chips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
-  .chip { font-size: 13px; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 3px 12px; background: var(--surface); }
-
-  section { padding: 72px 0; border-bottom: 1px solid var(--border); }
-  .section-head { max-width: 640px; margin-bottom: 32px; }
-  .kicker { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--primary); font-weight: 600; }
-  h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.01em; margin: 6px 0 12px; }
-  .section-head p { color: var(--muted-foreground); margin: 0; }
-
-  /* Six-step flow */
-  .flow { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; counter-reset: step; }
-  .step { position: relative; padding: 20px 16px 0 0; }
-  .step::before { counter-increment: step; content: counter(step, decimal-leading-zero);
-    font-family: "Geist Mono", monospace; font-size: 12px; color: var(--primary); display: block; margin-bottom: 10px; }
-  .step::after { content: ""; position: absolute; top: 28px; left: 28px; right: 0; height: 1px;
-    background: linear-gradient(90deg, var(--border-strong), transparent); }
-  .step:last-child::after { display: none; }
-  .step h3 { font-size: 16px; margin: 0 0 4px; }
-  .step p { font-size: 14px; color: var(--muted-foreground); margin: 0; }
-
-  /* Capabilities */
-  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .cap { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-  .cap h3 { font-size: 16px; margin: 0 0 6px; }
-  .cap p { font-size: 14px; color: var(--muted-foreground); margin: 0; }
-  .cap .ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--primary-subtle); color: var(--primary); margin-bottom: 12px; }
-  .cap .ico svg { width: 18px; height: 18px; }
-
-  /* AI block: the only place with the AI gradient and the ✦ mark */
-  .ai { position: relative; border-radius: 16px; padding: 1px; background: var(--ai-gradient); }
-  .ai-inner { border-radius: 15px; background: var(--surface-raised); padding: 32px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px; }
-  .ai h2 .spark { background: var(--ai-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .ai ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
-  .ai li { display: flex; gap: 10px; font-size: 15px; }
-  .ai li::before { content: "✦"; background: var(--ai-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .tools { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
-  .tools span { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--ai-subtle); border: 1px solid var(--border); }
-
-  /* Diagram cards */
-  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-  a.diag { display: flex; flex-direction: column; text-decoration: none; background: var(--surface-raised); border: 1px solid var(--border);
-    border-radius: 12px; overflow: hidden; transition: border-color .15s, transform .15s, box-shadow .15s; }
-  a.diag:hover { border-color: var(--primary); transform: translateY(-2px); box-shadow: 0 12px 32px -16px var(--glow); }
-  .diag .art { height: 132px; background: var(--surface); border-bottom: 1px solid var(--border); display: grid; place-items: center; }
-  .diag .art svg { width: 82%; height: 100px; }
-  .art .n { fill: var(--surface-raised); stroke: var(--border-strong); }
-  .art .p { fill: var(--primary-subtle); stroke: var(--primary); }
-  .art .l { stroke: var(--subtle-foreground); fill: none; stroke-width: 1.5; }
-  .art .la { stroke: var(--primary); fill: none; stroke-width: 1.5; }
-  .art .d { stroke: var(--subtle-foreground); fill: none; stroke-width: 1.5; stroke-dasharray: 4 3; }
-  .diag .body { padding: 18px 20px 20px; }
-  .diag h3 { font-size: 17px; margin: 0 0 4px; }
-  .diag p { font-size: 14px; color: var(--muted-foreground); margin: 0 0 12px; }
-  .diag .go { font-size: 14px; color: var(--primary); font-weight: 500; }
-  .note { margin-top: 20px; font-size: 14px; color: var(--muted-foreground); }
-  .note a { color: var(--primary); }
-
-  footer { padding: 40px 0 56px; color: var(--muted-foreground); font-size: 14px; }
-  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
-  footer a { color: var(--foreground); }
-
-  @media (max-width: 860px) {
-    .flow { grid-template-columns: repeat(2, 1fr); row-gap: 8px; }
-    .step::after { display: none; }
-    .grid3 { grid-template-columns: 1fr; }
-    .grid2 { grid-template-columns: 1fr; }
-    .ai-inner { grid-template-columns: 1fr; padding: 24px; }
-    nav.links { gap: 14px; }
-    nav.links .hide-sm { display: none; }
-  }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DAWAM | Data warehouse architecture platform</title>
+  <meta name="description" content="Discover source systems, design and validate data warehouse models, and trace changes in a self-hosted Workspace with integrated AI.">
+  <meta property="og:title" content="DAWAM | Data warehouse architecture platform">
+  <meta property="og:description" content="Discover source systems, design and validate data warehouse models, and trace changes in a self-hosted Workspace with integrated AI.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAWAM">
+  <meta property="og:url" content="https://eslamalaazaki.github.io/dawam/">
+  <meta property="og:image" content="https://eslamalaazaki.github.io/dawam/assets/social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="DAWAM, data warehouse architecture">
+  <link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/site.css">
+  <script src="js/site.js"></script>
 </head>
 <body>
-
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="mark" viewBox="0 0 24 24" fill="none">
-    <rect x="1" y="1" width="22" height="22" rx="6" style="fill: var(--primary)"/>
-    <path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8"
-          style="stroke: var(--primary-foreground)" stroke-width="2.6" stroke-linecap="round" fill="none"/>
-  </symbol>
-  <symbol id="gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></symbol>
-</svg>
-
-<header class="bar">
-  <div class="wrap">
-    <a class="brand" href="#top"><svg><use href="#mark"/></svg>DAWAM</a>
-    <nav class="links">
-      <a href="#flow">Flow</a>
-      <a href="#ai" class="hide-sm">AI assistant</a>
-      <a href="#diagrams">Diagrams</a>
-      <a href="https://github.com/EslamAlaaZaki/dawam">GitHub</a>
-    </nav>
-  </div>
-</header>
-
-<div class="hero" id="top">
-  <div class="wrap">
-    <svg class="hero-mark"><use href="#mark"/></svg>
-    <div class="eyebrow">Open source · Self-hosted · AGPLv3</div>
-    <h1>DAWAM</h1>
-    <p class="tagline">Data Analysis &amp; Warehouse Architecture Modeler</p>
-    <p class="lead">Analyse your source systems and design your data warehouse in one place, with every design
-      decision traceable to the real source schema and an AI assistant at each step.</p>
-    <div class="cta">
-      <a class="btn primary" href="#diagrams">Explore the architecture</a>
-      <a class="btn" href="https://github.com/EslamAlaaZaki/dawam"><svg><use href="#gh"/></svg>View on GitHub</a>
+  <a class="skip-link button" href="#main">Skip to content</a>
+  <header class="site-header theme-dark">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke-width="2.6" stroke-linecap="round"></path></svg>DAWAM</a>
+      <button type="button" class="button menu-toggle" data-menu-toggle aria-controls="site-navigation" aria-expanded="false" hidden>Menu</button>
+      <nav class="site-nav" id="site-navigation" aria-label="Main">
+        <ul class="plain-list">
+          <li><a href="platform.html">Platform</a></li>
+          <li><a href="intelligence.html">Intelligence</a></li>
+          <li><a href="change-management.html">Change management</a></li>
+          <li><a href="security.html">Security</a></li>
+          <li><a href="open-source.html">Open source</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li>
+          <li><a href="getting-started.html" class="nav-start">Get started</a></li>
+        </ul>
+      </nav>
+      <button type="button" class="button theme-toggle" data-theme-toggle aria-label="Dark theme" aria-pressed="false" hidden>
+        <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"></path></svg>
+        <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"></path></svg>
+      </button>
     </div>
-    <div class="chips">
-      <span class="chip">PostgreSQL · SQL Server · MySQL · Oracle</span>
-      <span class="chip">Kimball modeling</span>
-      <span class="chip">Local or hosted models</span>
-    </div>
-  </div>
-</div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="hero theme-dark" id="top">
+      <div class="wrap split">
+        <div class="stack">
+          <h1>Design the warehouse your data needs.</h1>
+          <p class="lead">DAWAM is an open-source data warehouse architecture platform for data teams. Discover source systems, design together and trace changes through your model, with AI built into the workspace.</p>
+          <div class="actions">
+            <a class="button button-primary" href="getting-started.html">Get started</a>
+            <a class="button" href="platform.html">Explore the platform</a>
+          </div>
+          <p class="hero-qualifier">Self-hosted · AGPL-3.0 · <a href="https://github.com/EslamAlaaZaki/dawam">View on GitHub</a></p>
+        </div>
+        <figure class="capture reveal-item" data-reveal data-capture="workspace">
+          <div class="capture-bar"><span>Workspace overview</span><span class="capture-state">Screenshot placeholder</span></div>
+          <div class="capture-stage">
+            <svg class="diagram" viewBox="0 0 524 290" aria-hidden="true">
+              <path class="wire" pathLength="1" d="M173 140H199Q207 140 207 148V199Q207 207 215 207H248M417 207H441Q450 207 450 198V100"></path>
+              <circle class="junction" cx="207" cy="172" r="4"></circle>
+              <circle class="junction" cx="450" cy="144" r="4"></circle>
+              <rect class="node" x="14" y="101" width="159" height="78" rx="9"></rect>
+              <text x="30" y="131">Source · POS</text>
+              <text class="identifier" x="30" y="155">line_total</text>
+              <rect class="node" x="248" y="168" width="169" height="78" rx="9"></rect>
+              <text x="264" y="198">Staging</text>
+              <text class="identifier" x="264" y="222">line_total</text>
+              <rect class="node accent-node" x="337" y="22" width="173" height="78" rx="9"></rect>
+              <text x="353" y="52">Core · Sales fact</text>
+              <text class="identifier" x="353" y="76">net_amount</text>
+            </svg>
+          </div>
+          <figcaption>Illustrative lineage from a point-of-sale column through Staging to a Core sales fact.</figcaption>
+        </figure>
+      </div>
+    </section>
 
-<main>
-  <section id="flow">
-    <div class="wrap">
-      <div class="section-head">
-        <div class="kicker">How it works</div>
-        <h2>From source systems to a warehouse design</h2>
-        <p>DAWAM links source metadata, KPIs and warehouse models. Review AI proposals in Suggested tabs.
-          Manual edits apply directly. DAWAM shows the impact before you confirm a removal in Source changes.</p>
+    <section class="section" id="flow">
+      <div class="wrap">
+        <div class="section-head stack" data-reveal>
+          <h2 class="reveal-item">Keep the design connected as the work changes.</h2>
+          <p>When schemas, mappings and KPI definitions live in separate files, a source change can leave the whole design out of step. In DAWAM, those dependencies are part of the Workspace.</p>
+        </div>
+        <div data-reveal>
+          <svg class="diagram flow-rail" viewBox="0 0 1200 24" aria-hidden="true">
+            <path class="wire" pathLength="1" d="M100 12H1100"></path>
+            <circle class="junction" cx="100" cy="12" r="5.5" style="--step: 0"></circle>
+            <circle class="junction" cx="300" cy="12" r="5.5" style="--step: 1"></circle>
+            <circle class="junction" cx="500" cy="12" r="5.5" style="--step: 2"></circle>
+            <circle class="junction" cx="700" cy="12" r="5.5" style="--step: 3"></circle>
+            <circle class="junction" cx="900" cy="12" r="5.5" style="--step: 4"></circle>
+            <circle class="junction" cx="1100" cy="12" r="5.5" style="--step: 5"></circle>
+          </svg>
+          <ol class="plain-list flow flow-six">
+            <li><strong>Discover</strong><p>Connect a source or import its schema.</p></li>
+            <li><strong>Understand</strong><p>Profile data and define the KPIs it needs to support.</p></li>
+            <li><strong>Design</strong><p>Model Staging, Core and Mart and map their inputs.</p></li>
+            <li><strong>Validate</strong><p>Run Checks and inspect mapping coverage.</p></li>
+            <li><strong>Deliver</strong><p>Export DDL, mapping sheets and design documentation.</p></li>
+            <li><strong>Evolve</strong><p>Review source changes and apply their downstream effects.</p></li>
+          </ol>
+        </div>
       </div>
-      <div class="flow">
-        <div class="step"><h3>Connect</h3><p>Live connections or a schema file, kept as versioned Snapshots.</p></div>
-        <div class="step"><h3>Documents</h3><p>Upload source documents, specs and ERD images for DAWAM to index.</p></div>
-        <div class="step"><h3>Understand</h3><p>ER diagrams, profiles, PII scans and inferred relationships.</p></div>
-        <div class="step"><h3>KPIs</h3><p>A KPI catalog linked to real source columns.</p></div>
-        <div class="step"><h3>Design</h3><p>Generate Staging and design Core and Mart with mappings and lineage.</p></div>
-        <div class="step"><h3>Checks</h3><p>Run rule-based Checks or a separate AI review. Export DDL and documentation from the Data Warehouse.</p></div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section>
-    <div class="wrap">
-      <div class="section-head">
-        <div class="kicker">Why teams use it</div>
-        <h2>One place instead of scattered drawings and spreadsheets</h2>
+    <section class="section surface">
+      <div class="wrap split align-top">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">See how business definitions reach the source.</h2>
+          <p>Give architects, engineers and analysts a shared place to define KPIs, design dimensions and facts, and follow a measure back through its mappings.</p>
+          <a href="platform.html">Explore platform capabilities</a>
+        </div>
+        <dl class="rows">
+          <div><dt>Build from source evidence</dt><dd>Compare Snapshots, profile connected data and review inferred relationships.</dd></div>
+          <div><dt>Model at column level</dt><dd>Define grain, keys and transformations. Trace a KPI back to the columns it uses.</dd></div>
+          <div><dt>Verify the design</dt><dd>Use rule-based Checks to find gaps in the model, mappings and KPI definitions.</dd></div>
+        </dl>
       </div>
-      <div class="grid3">
-        <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div>
-          <h3>Understand undocumented sources</h3><p>Profile data, find undeclared relationships and review AI-suggested descriptions.</p></div>
-        <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 4.4 3.4 8 8 9 4.6-1 8-4.6 8-9V6l-8-3Z"/></svg></div>
-          <h3>Find personal data early</h3><p>Arabic and English PII rules on names and sampled values, followed through lineage into the warehouse.</p></div>
-        <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.5 6h3a3 3 0 0 1 3 3v.5M8.5 18h3a3 3 0 0 0 3-3v-.5"/></svg></div>
-          <h3>Answer "where does this number come from?"</h3><p>Column-level lineage from any KPI or warehouse column back to its source columns.</p></div>
-        <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z"/></svg></div>
-          <h3>Design a Kimball warehouse</h3><p>Generate Staging from source metadata and model Core and Mart with grain, SCD types and validated mappings.</p></div>
-        <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg></div>
-          <h3>Absorb schema changes safely</h3><p>Extract a new Snapshot and review changes in Staging → Mappings → Source changes.</p></div>
-        <div class="cap"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
-          <h3>Run anywhere, even air-gapped</h3><p>Self-hosted with Docker Compose; use local models (Ollama, vLLM, SGLang) so nothing leaves your network.</p></div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section id="ai">
-    <div class="wrap">
-      <div class="ai"><div class="ai-inner">
-        <div>
-          <div class="kicker">AI assistant</div>
-          <h2><span class="spark">✦</span> An agent that works on real data</h2>
-          <ul>
-            <li>Explores sources through tools that read schema, profiles and live data.</li>
-            <li>Searches your uploaded documents and cites the passages. Configure embeddings to add vector search.</li>
-            <li>Uses your workspace permissions to start jobs and save proposals for review.</li>
-            <li>Runs with OpenAI-compatible servers, Anthropic, Azure OpenAI, Gemini or AWS Bedrock.</li>
+    <section class="section ai-band theme-dark" id="ai">
+      <div class="wrap">
+        <div class="section-head stack" data-reveal>
+          <h2 class="reveal-item"><span class="ai-mark" aria-hidden="true">✦</span> DAWAM Intelligence</h2>
+          <p class="lead">The Assistant works with your actual Workspace. Ask it to inspect a source, trace a KPI or draft mappings, then review the proposed changes where the work lives.</p>
+        </div>
+        <div data-reveal>
+          <svg class="diagram flow-rail" viewBox="0 0 1200 24" aria-hidden="true">
+            <path class="wire" pathLength="1" d="M200 12H1000"></path>
+            <circle class="junction" cx="200" cy="12" r="5.5" style="--step: 0"></circle>
+            <circle class="junction" cx="600" cy="12" r="5.5" style="--step: 1"></circle>
+            <circle class="junction" cx="1000" cy="12" r="5.5" style="--step: 2"></circle>
+          </svg>
+          <ol class="plain-list flow">
+            <li><strong>Work from context</strong><p>Use schemas, KPI definitions, lineage and permitted documents.</p></li>
+            <li><strong>Start a task</strong><p>Let a background job draft changes or ask the Assistant to investigate a design question.</p></li>
+            <li><strong>Review the result</strong><p>Open the relevant review view and decide which proposals to accept.</p></li>
+          </ol>
+        </div>
+        <p class="actions section-compact"><a class="button" href="intelligence.html">Explore DAWAM Intelligence</a></p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap split align-top">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">Change a column with the downstream effects in view.</h2>
+          <p>Compare source Snapshots, decide which changes to adopt in Staging and see what reaches Core, Mart and KPI formulas. Supported changes propagate through the design when you accept them.</p>
+          <a href="change-management.html">Explore change management</a>
+        </div>
+        <div data-reveal>
+          <svg class="diagram flow-rail" viewBox="0 0 1200 24" aria-hidden="true">
+            <path class="wire" pathLength="1" d="M200 12H1000"></path>
+            <circle class="junction" cx="200" cy="12" r="5.5" style="--step: 0"></circle>
+            <circle class="junction" cx="600" cy="12" r="5.5" style="--step: 1"></circle>
+            <circle class="junction" cx="1000" cy="12" r="5.5" style="--step: 2"></circle>
+          </svg>
+          <ol class="plain-list flow">
+            <li><strong>Compare</strong><p>Extract a new Snapshot.</p></li>
+            <li><strong>Review</strong><p>Inspect the change and its impact.</p></li>
+            <li><strong>Apply</strong><p>Accept the change to update the design.</p></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="section surface">
+      <div class="wrap feature-links">
+        <div class="stack">
+          <h3>Design as a team</h3>
+          <p>Share a Workspace with Owner, Editor and Viewer roles. Discuss objects, follow activity and use Audit to see who changed the design.</p>
+          <a href="platform.html#collaboration">Collaboration and audit</a>
+        </div>
+        <div class="stack">
+          <h3>Hand off the model</h3>
+          <p>Give engineers DDL, source-to-target mapping sheets and a documentation pack drawn from the current design.</p>
+          <a href="platform.html#handover">Engineering handover</a>
+        </div>
+        <div class="stack">
+          <h3>Run it on your infrastructure</h3>
+          <p>Deploy DAWAM yourself and configure a supported local or hosted model provider where your team uses AI.</p>
+          <a href="security.html">Security and self-hosting</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="contact">
+      <div class="wrap split split-even align-top">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">Start with a source you know.</h2>
+          <p>Install DAWAM, explore the sample projects or inspect the source code under AGPL-3.0.</p>
+          <div class="actions">
+            <a class="button button-primary" href="getting-started.html">Get started</a>
+            <a class="button" href="open-source.html">Explore the open-source project</a>
+          </div>
+        </div>
+        <div class="stack">
+          <h3>Contact the maintainer</h3>
+          <p>Ask a product question, share feedback or discuss a contribution.</p>
+          <ul class="plain-list inline-list">
+            <li><a data-contact-email hidden>Email</a></li>
+            <li><a href="https://www.linkedin.com/in/eslam-alaa-076582172/">LinkedIn</a></li>
+            <li><a href="https://github.com/EslamAlaaZaki">GitHub</a></li>
           </ul>
         </div>
-        <div class="tools mono" aria-label="Some of the assistant's tools">
-          <span>search_documents</span><span>get_profile</span><span>run_source_query</span><span>explore_graph</span>
-          <span>suggest_kpis</span><span>generate_dw_schema</span><span>draft_core_mappings</span><span>evaluate_dw</span>
-          <span>render_diagram</span><span>generate_file</span><span>describe_image</span><span>start_job</span>
-        </div>
-      </div></div>
-    </div>
-  </section>
-
-  <section id="diagrams">
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
     <div class="wrap">
-      <div class="section-head">
-        <div class="kicker">Architecture</div>
-        <h2>Interactive diagrams</h2>
-        <p>Explore the flows and follow source links inside the diagrams. Zoom, follow a route, or switch to dark mode.</p>
+      <div class="footer-grid">
+        <div class="stack">
+          <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke-width="2.6" stroke-linecap="round"></path></svg>DAWAM</a>
+          <p>Data Analysis &amp; Warehouse Architecture Modeler</p>
+        </div>
+        <nav class="stack" aria-label="Product">
+          <h2>Product</h2>
+          <ul class="plain-list">
+          <li><a href="platform.html">Platform</a></li>
+          <li><a href="intelligence.html">Intelligence</a></li>
+          <li><a href="change-management.html">Change management</a></li>
+          <li><a href="security.html">Security</a></li>
+          <li><a href="open-source.html">Open source</a></li>
+          </ul>
+        </nav>
+        <nav class="stack" aria-label="Project">
+          <h2>Project</h2>
+          <ul class="plain-list">
+          <li><a href="getting-started.html">Get started</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam">Repository</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/releases">Releases</a></li>
+            <li id="diagrams"><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs/architecture">Architecture docs</a></li>
+          </ul>
+        </nav>
+        <nav class="stack" aria-label="Contact">
+          <h2><a href="index.html#contact">Contact</a></h2>
+          <ul class="plain-list">
+            <li><a data-contact-email hidden>Email</a></li>
+          <li><a href="https://www.linkedin.com/in/eslam-alaa-076582172/">LinkedIn</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki">GitHub profile</a></li>
+          </ul>
+        </nav>
       </div>
-      <div class="grid2">
-        <a class="diag" href="architecture/main-flow.html">
-          <div class="art"><svg viewBox="0 0 300 100" aria-hidden="true">
-            <rect class="n" x="6" y="8" width="38" height="18" rx="4"/><rect class="n" x="56" y="8" width="38" height="18" rx="4"/><rect class="n" x="106" y="8" width="38" height="18" rx="4"/><rect class="n" x="156" y="8" width="38" height="18" rx="4"/><rect class="n" x="206" y="8" width="38" height="18" rx="4"/><rect class="n" x="256" y="8" width="38" height="18" rx="4"/>
-            <rect class="p" x="6" y="41" width="38" height="18" rx="4"/><rect class="p" x="56" y="41" width="38" height="18" rx="4"/><rect class="p" x="106" y="41" width="38" height="18" rx="4"/><rect class="p" x="156" y="41" width="38" height="18" rx="4"/><rect class="p" x="206" y="41" width="38" height="18" rx="4"/><rect class="p" x="256" y="41" width="38" height="18" rx="4"/>
-            <path class="la" d="M44 50h12M94 50h12M144 50h12M194 50h12M244 50h12"/>
-            <rect class="n" x="56" y="74" width="38" height="18" rx="4"/><rect class="n" x="106" y="74" width="38" height="18" rx="4"/><rect class="n" x="156" y="74" width="38" height="18" rx="4"/><rect class="n" x="206" y="74" width="38" height="18" rx="4"/><rect class="n" x="256" y="74" width="38" height="18" rx="4"/>
-            <path class="l" d="M25 26v15M75 26v15M125 26v15M175 26v15M225 26v15M275 26v15"/><path class="d" d="M75 74V59M125 74V59M175 74V59M225 74V59M275 74V59"/>
-          </svg></div>
-          <div class="body"><h3>Main flow</h3><p>The whole product in six steps, and what the AI assistant does at each.</p><span class="go">Open diagram →</span></div>
-        </a>
-        <a class="diag" href="architecture/system-overview.html">
-          <div class="art"><svg viewBox="0 0 300 100" aria-hidden="true">
-            <rect class="n" x="6" y="12" width="40" height="18" rx="4"/><rect class="n" x="66" y="12" width="40" height="18" rx="4"/><rect class="n" x="126" y="12" width="40" height="18" rx="4"/>
-            <rect class="p" x="66" y="42" width="140" height="18" rx="4"/><rect class="n" x="226" y="42" width="68" height="18" rx="4"/>
-            <rect class="n" x="66" y="72" width="40" height="18" rx="4"/><rect class="n" x="116" y="72" width="40" height="18" rx="4"/><rect class="n" x="166" y="72" width="40" height="18" rx="4"/>
-            <path class="la" d="M46 21h20M106 21h20M86 30v12M206 51h20"/><path class="l" d="M86 60v12M136 60v12M186 60v12"/>
-          </svg></div>
-          <div class="body"><h3>System overview</h3><p>Services, stores, external systems and the agentic layer.</p><span class="go">Open diagram →</span></div>
-        </a>
-        <a class="diag" href="architecture/llm-layer.html">
-          <div class="art"><svg viewBox="0 0 300 100" aria-hidden="true">
-            <rect class="n" x="40" y="4" width="60" height="14" rx="4"/><rect class="n" x="120" y="4" width="60" height="14" rx="4"/><rect class="n" x="200" y="4" width="60" height="14" rx="4"/>
-            <rect class="p" x="40" y="28" width="220" height="14" rx="4"/><rect class="p" x="40" y="50" width="220" height="14" rx="4"/>
-            <rect class="n" x="40" y="74" width="30" height="14" rx="4"/><rect class="n" x="78" y="74" width="30" height="14" rx="4"/><rect class="n" x="116" y="74" width="30" height="14" rx="4"/><rect class="n" x="154" y="74" width="30" height="14" rx="4"/><rect class="n" x="192" y="74" width="30" height="14" rx="4"/><rect class="n" x="230" y="74" width="30" height="14" rx="4"/>
-            <path class="l" d="M70 18v10M150 18v10M230 18v10"/><path class="la" d="M150 42v8"/><path class="l" d="M55 64v10M93 64v10M131 64v10M169 64v10M207 64v10M245 64v10"/>
-          </svg></div>
-          <div class="body"><h3>LLM layer</h3><p>Model roles, budgets, the metered gateway and adapters for self-hosted and external models.</p><span class="go">Open diagram →</span></div>
-        </a>
-        <a class="diag" href="architecture/rag-pipeline.html">
-          <div class="art"><svg viewBox="0 0 300 100" aria-hidden="true">
-            <rect class="n" x="6" y="20" width="44" height="18" rx="4"/><rect class="n" x="66" y="20" width="44" height="18" rx="4"/><rect class="n" x="126" y="20" width="44" height="18" rx="4"/><rect class="p" x="186" y="20" width="44" height="18" rx="4"/><rect class="n" x="246" y="20" width="48" height="18" rx="4"/>
-            <rect class="n" x="6" y="62" width="44" height="18" rx="4"/><rect class="n" x="66" y="62" width="44" height="18" rx="4"/><rect class="n" x="126" y="62" width="44" height="18" rx="4"/><rect class="n" x="186" y="62" width="44" height="18" rx="4"/><rect class="n" x="246" y="62" width="48" height="18" rx="4"/>
-            <path class="la" d="M50 29h16M110 29h16M170 29h16M230 29h16"/><path class="l" d="M28 38v24M88 62V38M148 38v24M208 62V38M270 38v24"/>
-          </svg></div>
-          <div class="body"><h3>RAG pipeline</h3><p>How uploaded documents are parsed, indexed and retrieved for the assistant.</p><span class="go">Open diagram →</span></div>
-        </a>
-      </div>
-      <p class="note">More diagrams (domain modules, background jobs, source database access, use cases, the agent loop and
-        chat sequences), with their editable sources, are in
-        <a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs/architecture">docs/architecture</a>.</p>
+      <p class="footer-note">DAWAM is licensed under <a href="open-source.html#license">AGPL-3.0</a>. Geist fonts are distributed under the <a href="assets/fonts/OFL.txt">SIL Open Font License</a>.</p>
     </div>
-  </section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <a class="brand" href="https://github.com/EslamAlaaZaki/dawam"><svg><use href="#mark"/></svg>DAWAM</a>
-    <span>AGPLv3 · <a href="https://github.com/EslamAlaaZaki/dawam">github.com/EslamAlaaZaki/dawam</a> · <a href="https://github.com/EslamAlaaZaki/dawam#quick-start">Quick start</a></span>
-  </div>
-</footer>
-
+  </footer>
 </body>
 </html>
