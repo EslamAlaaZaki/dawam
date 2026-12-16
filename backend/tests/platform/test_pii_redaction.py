@@ -37,7 +37,8 @@ def test_redact_text(text: str, expected: str):
 
 
 def test_redact_json_walks_values_and_keys_but_keeps_ids():
-    uid = "12345678-1234-1234-1234-123456789012"
+    # The last two UUID groups also pass the card-number checksum.
+    uid = "abcdefab-abcd-4abc-8111-111111111112"
 
     assert redact_json({"a": [f"x {IBAN}"], "1000000008": uid}) == {
         "a": ["x [redacted: iban]"],

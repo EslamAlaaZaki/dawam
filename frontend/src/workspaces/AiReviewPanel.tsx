@@ -263,11 +263,6 @@ export function AiReviewPanel({
         <Strip>
           Owners and editors can run an AI review. You can read the findings and use Explain.
         </Strip>
-      ) : noModel ? (
-        <Strip>
-          This Workspace has no agent model, so an AI review can&apos;t run. An owner sets one
-          in AI settings.
-        </Strip>
       ) : null}
       {earlier && (
         <Strip action={<LinkButton onClick={() => reset(null)}>Back to latest</LinkButton>}>
