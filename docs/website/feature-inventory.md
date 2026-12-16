@@ -1,0 +1,58 @@
+# DAWAM feature inventory
+
+Audited the website worktree's application at `82076927` and the separately implemented Workspace AI-off changes through `31cabd71` (#784). Implementation sources below are repository-relative. The audit also used the relevant headings in `docs/spec.md` and `docs/ai-architecture.md`, the AI roadmap, release notes, deployment guides, and the retail and banking sample scenarios.
+
+## Product capabilities
+
+M = manual, A = AI-assisted, D = deterministic automation. All rows are implemented on the website baseline unless marked otherwise. Automation here runs against design metadata or explicitly configured sources.
+
+| Stage | Capability | User and problem | Mode | Implementation evidence |
+|---|---|---|---|---|
+| Discover | Live connections to PostgreSQL, SQL Server, MySQL/MariaDB and Oracle, or file-based schema import | Engineers can bring in schemas with or without database access | M + D | `backend/src/dawam/modules/sources/connection_service.py`, `internal/{postgres,sqlserver,mysql,oracle,schema_import}.py` in the same module, `import_service.py` |
+| Discover | Extract and compare Snapshots, reconcile renames | Architects can see schema drift before changing the design | M + D | `sources/{snapshot_service,rename_service}.py`, `sources/internal/{diff,renames}.py`, `frontend/src/workspaces/SnapshotDiffView.tsx` |
+| Discover | Profiles and inferred relationships with review and ER diagrams | Engineers gain evidence for keys and relationships in undocumented systems | D + A + M | `sources/{profiling_service,relationship_service,relationship_ai}.py`, `SourceErDiagram.tsx`, `RelationshipReview.tsx` |
+| Discover | Catalog descriptions, tags, classifications and suggestions | Analysts can enrich metadata and review proposed descriptions | M + A | `sources/{enhancement_service,catalog_suggestion_service,dictionary_service}.py`, `DataCatalogReview.tsx` |
+| Discover | PII scans, manual review and lineage inventory | Governance teams can follow identified personal-data columns into the design | M + D + A | `sources/{pii_scan_service,pii_rule_service,pii_ai_service,pii_service}.py`, `warehouse/pii_propagation.py`, `lineage/pii_inventory.py` |
+| Understand | Workspace and Source System documents, file links, indexing and retrieval | Analysts keep glossary and requirement evidence near their model | M + D + A | `files/{service,link_service,search}.py`, `files/internal/{parsing,ocr,chunking}.py`, `DocumentsPanel.tsx` |
+| Understand | Source and warehouse KPI catalogs, formula SQL, coverage states and column links | Analysts can see which metrics the design can support and what is missing | M + D + A | `kpis/{service,links,formula_check,suggestions,link_suggestions}.py`, `assistant/{kpi_suggestions,kpi_auto_link}.py` |
+| Design | Generate Staging and edit Core/Mart models, dimensions, facts, grain, keys, SCD, indexes and diagrams | Architects design against source metadata and the business questions the model must answer | M + D + A | `warehouse/{staging_service,model_service,indexes,tables,generation}.py`, `assistant/dw_generation.py`, `ModelPanel.tsx`, `ModelDiagram.tsx` |
+| Design | Date and time dimension helpers, fiscal and Hijri calendar attributes | Architects can reuse calendar generation for time-based models | M + D | `warehouse/{calendar,ddl_service}.py` |
+| Design | Column mappings, SQL, lookups, joins, filters and multi-input branches | Engineers can define and review inputs and transformations per target | M + D + A | `warehouse/{mapping_service,mapping_suggestions,validation_service}.py`, `assistant/mapping_drafts.py`, `LayerMappingsPanel.tsx` |
+| Validate | Layer and KPI Checks with findings and fix guidance | Architects can identify design and mapping gaps with repeatable rules | D | `warehouse/{score_checks,scoring,score_service,validation_service}.py`, `kpis/formula_check.py`, `LayerChecksPanel.tsx`, `KpiChecksPanel.tsx` |
+| Validate | Advisory AI review with its own score, dismiss and restore | Architects can triage feedback alongside the rule-based Checks | A + M | `assistant/{ai_review,ai_review_api,ai_review_report}.py`, `warehouse/review_scoring.py`, `AiReviewPanel.tsx` |
+| Evolve | Column and KPI lineage in both directions | Architects and governance teams can inspect sources and downstream dependencies | D + M | `lineage/{api,service}.py`, `warehouse/{lineage_graph,lineage_sql}.py`, `LineagePanel.tsx` |
+| Evolve | Source change rows, impact previews, selective review and downstream propagation | Architects can adopt source changes with visibility into the model and KPI consequences | M + D | `warehouse/{source_changes,staging_api,change_service,downstream}.py`, `propagation/service.py`, `SourceChangesTab.tsx`, `backend/tests/warehouse/test_source_changes.py` |
+| Evolve | Structural edits with impact confirmation where applicable | Architects can see effects on dependent objects before saving edits to the design | M + D | `warehouse/{model_api,staging_api,change_service,downstream}.py`, `kpis/downstream.py`, `backend/tests/propagation/test_direct_apply.py` |
+| Deliver | Target-specific DDL and zipped scripts, XLSX/CSV mapping sheets, XLSX source dictionaries | Engineers receive artifacts tied to the current model | D | `warehouse/{ddl,ddl_service,ddl_api,mapping_export,mapping_export_api}.py`, `sources/dictionary_api.py` |
+| Deliver | Documentation pack as HTML or Markdown ZIP, Checks, AI review and PII reports | Architects and governance teams can share their design and its findings | D + A | `docpack/{service,api}.py`, `warehouse/score_export_api.py`, `assistant/ai_review_report.py`, `lineage/pii_inventory_api.py` |
+| Collaborate | Workspace membership, invitations, Owner/Editor/Viewer roles and permission checks | Teams can share design access and scope edits | M | `workspaces/{api,tables,service}.py`, `auth/internal/invitations.py`, `MembersPanel.tsx` |
+| Collaborate | Comments, mentions, notifications, activity and an owner-visible audit trail | Teams can discuss objects, return to job results and inspect what changed and who changed it | M + D | `collaboration/{api,tables,service}.py`, `notifications/{api,service}.py`, `activity/service.py`, `audit/{service,tables}.py`, `AuditPanel.tsx` |
+| Collaborate | Deleted objects view and separate permanent deletion | Owners can review deleted objects before permanently removing them | M | `deletions/{service,api}.py`, `sources/deletion.py`, `warehouse/deletion.py` |
+| AI | Contextual chat with metadata, lineage and Checks tools, guarded source and file queries | Analysts can investigate a design using real Workspace context | A | `assistant/internal/{agent,tools,file_query}.py`, `sources/source_query_service.py`, `sources/internal/query_guard.py` |
+| AI | Background jobs, progress and questions requiring member input | Architects can follow longer work and provide clarification | A + M | `assistant/{service,api}.py`, `assistant/internal/{agent,tools}.py`, `jobs/{service,tables}.py`, `worker.py`, `job_handlers.py`, `backend/tests/assistant/test_background_runs.py` |
+| AI | Proposal rows for model and mapping drafts, KPI links, catalog descriptions and files | Authors can inspect suggested changes before taking them into the design | A + M | `warehouse/{suggestion_api,mapping_suggestion_api}.py`, `kpis/link_suggestion_api.py`, `sources/catalog_suggestion_api.py`, `files/{api,service}.py`, `MappingSuggestedTab.tsx` |
+| AI | Generate draft documents or exports, show star schema and lineage diagrams in chat | Teams can use current design context to communicate their work | A | `assistant/internal/{tools,diagrams}.py`, `files/service.py`, `backend/tests/assistant/test_file_generation.py` |
+| Admin | Provider and model choices, model roles, usage and budgets, run history | Administrators can choose models and control AI usage | M + D | `llm/{api,service,gateway,role_service,workspace_ai}.py`, `llm/internal/adapters.py`, `assistant/{admin_api,run_explorer}.py` |
+| Admin | Workspace sharing policies for profiles, docs and samples, internal-only model routing | Owners can control which data categories models may receive | M + D | `llm/{workspace_ai,workspace_ai_api,document_ai,role_service}.py`, `files/search.py`, `AiSettingsPanel.tsx` |
+| Admin | Local accounts and sessions, sign-up/invitation options and security event log | Administrators can manage access and review security events | M + D | `auth/{api,service,tables}.py`, `auth/internal/{login_guard,security_events}.py`, `admin/api.py` |
+| Deploy | Self-hosted app and storage, optional local model service | Operators choose where the design and models run | M | `compose.yaml`, `deploy/docker-compose.yaml`, `deploy/README.md`, `docs/install.md` |
+| AI | Entire Workspace without an agent or embedding model | Teams can carry out manual workflows in a model-free Workspace | M + D | Implemented on the #784 branch through `31cabd71`, pending release on the audited baseline. `llm/workspace_ai.py`, `llm/workspace_ai_api.py`, `WorkspaceAiControls.tsx`, jobs and settings tests in that branch |
+| Implement | dbt project skeleton and load artifacts for execution | Engineers would move from the design into pipeline implementation | Planned | `docs/spec.md` §5 Epic S and §12. Excluded from product claims |
+
+In the table, abbreviated backend paths are below `backend/src/dawam/modules/`, frontend component names are in `frontend/src/workspaces/`, and worker entry points are in `backend/src/dawam/`. Persistence and API contracts were cross-checked against the relevant module `tables.py` and API files, `frontend/src/api/openapi.json`, and the migration that drops pending propagation groups, `20261218_f8b5d1e3a269_drop_pending_propagation_change_sets.py`.
+
+## Website plan
+
+The old landing page combines a technical stack summary, AI component descriptions and four hosted architecture diagrams. The deployment workflow copies those diagrams from the technical docs. The new product site links to the repository docs, and old diagram URLs hand off to the corresponding repository files through the 404 page.
+
+Lead with warehouse architecture for architects and engineers. Connect it to KPI definitions for analysts, personal-data lineage and review history for governance, and self-hosting for operators. “DAWAM Intelligence” names the integrated tools and the Assistant. Model-free mode is treated as a release-specific capability.
+
+- **Home** introduces the problem, shared lifecycle, design surface, AI, change management, teams, handover, self-hosting and contact.
+- **Platform** covers source discovery, business context, modeling, mappings and lineage, Checks, collaboration and handover.
+- **DAWAM Intelligence** follows one request through context, tools, a job and proposal review. It also explains model options and sharing controls.
+- **Change management** explains Snapshot differences, review, impact and propagation with a representative column rename.
+- **Security and self-hosting** covers deployment, access and model data boundaries.
+- **Open source** covers the license, releases and contributing.
+- **Getting started** links supported install methods and the sample walkthroughs.
+
+Use the Dal mark, Geist and the app's white/ink/teal tokens. The dark Home hero pairs large, left-aligned type with a framed capture slot and a labeled column-dependency illustration. The internal pages use a narrower introduction, offset text-and-media sections and hairline dividers. Draw dependency paths when they enter view, and use a guided focus overlay for capture slots. Restrict the gradient and sparkle to AI. Support both color schemes and keep all content available with reduced motion or disabled JavaScript.
