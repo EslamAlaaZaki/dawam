@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Change management | DAWAM</title>
+  <meta name="description" content="Compare source Snapshots, review impact and propagate accepted changes through the warehouse design in DAWAM.">
+  <meta property="og:title" content="Change management | DAWAM">
+  <meta property="og:description" content="Compare source Snapshots, review impact and propagate accepted changes through the warehouse design in DAWAM.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAWAM">
+  <meta property="og:url" content="https://eslamalaazaki.github.io/dawam/change-management.html">
+  <meta property="og:image" content="https://eslamalaazaki.github.io/dawam/assets/social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="DAWAM, data warehouse architecture">
+  <link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/site.css">
+  <script src="js/site.js"></script>
+</head>
+<body>
+  <a class="skip-link button" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke-width="2.6" stroke-linecap="round"></path></svg>DAWAM</a>
+      <button type="button" class="button menu-toggle" data-menu-toggle aria-controls="site-navigation" aria-expanded="false" hidden>Menu</button>
+      <nav class="site-nav" id="site-navigation" aria-label="Main">
+        <ul class="plain-list">
+          <li><a href="platform.html">Platform</a></li>
+          <li><a href="intelligence.html">Intelligence</a></li>
+          <li><a href="change-management.html" aria-current="page">Change management</a></li>
+          <li><a href="security.html">Security</a></li>
+          <li><a href="open-source.html">Open source</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li>
+          <li><a href="getting-started.html" class="nav-start">Get started</a></li>
+        </ul>
+      </nav>
+      <button type="button" class="button theme-toggle" data-theme-toggle aria-label="Dark theme" aria-pressed="false" hidden>
+        <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"></path></svg>
+        <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"></path></svg>
+      </button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="page-intro">
+      <div class="wrap stack">
+        <h1>Change the design with its dependencies in view.</h1>
+        <p class="lead">See what changed in a source, review the impact and decide what should carry through your data warehouse design.</p>
+      </div>
+    </section>
+    <nav class="jump-nav surface" aria-label="On this page">
+      <ul class="wrap plain-list inline-list">
+          <li><a href="#review">Source changes</a></li>
+          <li><a href="#propagation">Propagation</a></li>
+          <li><a href="#manual-edits">Manual edits</a></li>
+      </ul>
+    </nav>
+
+    <section class="section surface" id="review">
+      <div class="wrap">
+        <div class="section-head stack" data-reveal>
+          <h2 class="reveal-item">Move from detection to a deliberate change.</h2>
+          <p>Open <strong>Staging → Mappings → Source changes</strong> after a new source Snapshot. Review the rows that affect Staging and their downstream impact.</p>
+        </div>
+        <div data-reveal>
+          <svg class="diagram flow-rail" viewBox="0 0 1200 24" aria-hidden="true">
+            <path class="wire" pathLength="1" d="M150 12H1050"></path>
+            <circle class="junction" cx="150" cy="12" r="5.5" style="--step: 0"></circle>
+            <circle class="junction" cx="450" cy="12" r="5.5" style="--step: 1"></circle>
+            <circle class="junction" cx="750" cy="12" r="5.5" style="--step: 2"></circle>
+            <circle class="junction" cx="1050" cy="12" r="5.5" style="--step: 3"></circle>
+          </svg>
+          <ol class="plain-list flow flow-four">
+            <li><strong>Detect</strong><p>Extract a Snapshot and compare it with the earlier schema.</p></li>
+            <li><strong>Propose</strong><p>Review new, changed, renamed or removed objects that affect the Staging design.</p></li>
+            <li><strong>Decide</strong><p>Inspect the proposed update and accept or reject the rows you choose.</p></li>
+            <li><strong>Propagate</strong><p>Acceptance updates the design and applies supported downstream effects.</p></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="propagation">
+      <div class="wrap split">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">Follow a rename through the warehouse.</h2>
+          <p>When a source column is renamed, mapped direct copies and references can be updated through Staging, Core and Mart. Affected KPI formulas can follow the rename.</p>
+          <p>For removals, inspect what would be deleted, unmapped or unlinked before confirming. Propagation updates the Workspace design and its lineage.</p>
+        </div>
+        <figure class="capture reveal-item" data-reveal data-capture="change" data-walkthrough>
+          <div class="capture-bar"><span>Source changes and downstream impact</span><span class="capture-state">Loop video placeholder</span></div>
+          <div class="capture-stage walk-art">
+            <div class="walk-view">
+            <svg class="diagram" viewBox="0 0 524 134" aria-hidden="true">
+              <path class="wire" pathLength="1" d="M162 66H186M330 66H354"></path>
+              <g class="step-target target-0"><rect class="node" x="18" y="28" width="144" height="76" rx="8"></rect><text x="90" y="59" text-anchor="middle">Compare</text><text class="identifier" x="90" y="84" text-anchor="middle">Snapshot</text></g>
+              <g class="step-target target-1"><rect class="node" x="186" y="28" width="144" height="76" rx="8"></rect><text x="258" y="59" text-anchor="middle">Inspect</text><text class="identifier" x="258" y="84" text-anchor="middle">Impact</text></g>
+              <g class="step-target target-2"><rect class="node" x="354" y="28" width="144" height="76" rx="8"></rect><text x="426" y="59" text-anchor="middle">Apply</text><text class="identifier" x="426" y="84" text-anchor="middle">Accept</text></g>
+            </svg>
+            </div>
+          </div>
+          <div class="walkthrough-controls" data-step-controls role="group" aria-label="Source changes and downstream impact walkthrough" hidden>
+            <button type="button" class="step" data-step data-caption="Compare Snapshots to identify a source column rename from line_total to receipt_total." aria-pressed="true">Compare Snapshots</button>
+            <button type="button" class="step" data-step data-caption="Inspect the Staging change and which mapping references or KPI formulas depend on the renamed column." aria-pressed="false">Inspect impact</button>
+            <button type="button" class="step" data-step data-caption="Accept the change to update the Staging design and supported downstream references." aria-pressed="false">Accept the row</button>
+          </div>
+          <figcaption class="walkthrough-caption" data-step-caption aria-live="polite">Illustrative walkthrough of a source column rename.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section surface" id="manual-edits">
+      <div class="wrap split align-top">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">See the impact of edits you make yourself.</h2>
+          <p>Preview downstream effects for structural edits where they apply. Saving a confirmed change updates the affected design objects together.</p>
+        </div>
+        <dl class="rows">
+          <div><dt>Before saving</dt><dd>Inspect which layers, mappings and KPIs read the object. Review direct updates and derived mappings that need a closer look.</dd></div>
+          <div><dt>After saving</dt><dd>Use lineage to follow the resulting dependencies and Audit to see recorded changes and their attribution.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section section-compact">
+      <div class="wrap split align-top">
+        <h2>See the model those changes flow through.</h2>
+        <div class="actions">
+          <a class="button button-primary" href="platform.html#mapping">Explore mapping and lineage</a>
+          <a class="button" href="getting-started.html">Get started</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="stack">
+          <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke-width="2.6" stroke-linecap="round"></path></svg>DAWAM</a>
+          <p>Data Analysis &amp; Warehouse Architecture Modeler</p>
+        </div>
+        <nav class="stack" aria-label="Product">
+          <h2>Product</h2>
+          <ul class="plain-list">
+          <li><a href="platform.html">Platform</a></li>
+          <li><a href="intelligence.html">Intelligence</a></li>
+          <li><a href="change-management.html">Change management</a></li>
+          <li><a href="security.html">Security</a></li>
+          <li><a href="open-source.html">Open source</a></li>
+          </ul>
+        </nav>
+        <nav class="stack" aria-label="Project">
+          <h2>Project</h2>
+          <ul class="plain-list">
+          <li><a href="getting-started.html">Get started</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam">Repository</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/releases">Releases</a></li>
+            <li id="diagrams"><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs/architecture">Architecture docs</a></li>
+          </ul>
+        </nav>
+        <nav class="stack" aria-label="Contact">
+          <h2><a href="index.html#contact">Contact</a></h2>
+          <ul class="plain-list">
+            <li><a data-contact-email hidden>Email</a></li>
+          <li><a href="https://www.linkedin.com/in/eslam-alaa-076582172/">LinkedIn</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki">GitHub profile</a></li>
+          </ul>
+        </nav>
+      </div>
+      <p class="footer-note">DAWAM is licensed under <a href="open-source.html#license">AGPL-3.0</a>. Geist fonts are distributed under the <a href="assets/fonts/OFL.txt">SIL Open Font License</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>

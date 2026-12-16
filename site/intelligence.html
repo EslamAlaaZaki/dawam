@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DAWAM Intelligence | DAWAM</title>
+  <meta name="description" content="Explore contextual AI for warehouse discovery, background jobs, mapping drafts, reviewable proposals and advisory AI review.">
+  <meta property="og:title" content="DAWAM Intelligence | DAWAM">
+  <meta property="og:description" content="Explore contextual AI for warehouse discovery, background jobs, mapping drafts, reviewable proposals and advisory AI review.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAWAM">
+  <meta property="og:url" content="https://eslamalaazaki.github.io/dawam/intelligence.html">
+  <meta property="og:image" content="https://eslamalaazaki.github.io/dawam/assets/social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="DAWAM, data warehouse architecture">
+  <link rel="icon" href="assets/dawam.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/site.css">
+  <script src="js/site.js"></script>
+</head>
+<body>
+  <a class="skip-link button" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke-width="2.6" stroke-linecap="round"></path></svg>DAWAM</a>
+      <button type="button" class="button menu-toggle" data-menu-toggle aria-controls="site-navigation" aria-expanded="false" hidden>Menu</button>
+      <nav class="site-nav" id="site-navigation" aria-label="Main">
+        <ul class="plain-list">
+          <li><a href="platform.html">Platform</a></li>
+          <li><a href="intelligence.html" aria-current="page">Intelligence</a></li>
+          <li><a href="change-management.html">Change management</a></li>
+          <li><a href="security.html">Security</a></li>
+          <li><a href="open-source.html">Open source</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li>
+          <li><a href="getting-started.html" class="nav-start">Get started</a></li>
+        </ul>
+      </nav>
+      <button type="button" class="button theme-toggle" data-theme-toggle aria-label="Dark theme" aria-pressed="false" hidden>
+        <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"></path></svg>
+        <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"></path></svg>
+      </button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="page-intro ai-intro">
+      <div class="wrap stack">
+        <h1><span class="ai-mark" aria-hidden="true">✦</span> DAWAM Intelligence</h1>
+        <p class="lead">An Assistant that can work with your warehouse design. Explore the evidence behind a model, delegate focused tasks and bring proposals back to your team for review.</p>
+      </div>
+    </section>
+    <nav class="jump-nav surface" aria-label="On this page">
+      <ul class="wrap plain-list inline-list">
+          <li><a href="#workflow">Workflow</a></li>
+          <li><a href="#capabilities">Capabilities</a></li>
+          <li><a href="#reviews">AI review</a></li>
+          <li><a href="#control">Model and data controls</a></li>
+      </ul>
+    </nav>
+
+    <section class="section theme-dark" id="workflow">
+      <div class="wrap">
+        <div class="section-head stack" data-reveal>
+          <h2 class="reveal-item">From a design question to a proposal.</h2>
+          <p>For a request such as drafting mappings for a Core fact, the Assistant can open relevant Workspace context and start the mapping job. You can follow its progress and open the proposed rows when the job finishes.</p>
+        </div>
+        <div data-reveal>
+          <svg class="diagram flow-rail" viewBox="0 0 1200 24" aria-hidden="true">
+            <path class="wire" pathLength="1" d="M200 12H1000"></path>
+            <circle class="junction" cx="200" cy="12" r="5.5" style="--step: 0"></circle>
+            <circle class="junction" cx="600" cy="12" r="5.5" style="--step: 1"></circle>
+            <circle class="junction" cx="1000" cy="12" r="5.5" style="--step: 2"></circle>
+          </svg>
+          <ol class="plain-list flow">
+            <li><strong>Investigate</strong><p>Use the Workspace schema, definitions and lineage to orient the task.</p></li>
+            <li><strong>Run a task</strong><p>Call a supported tool or start a background job. Longer tasks can ask for clarification.</p></li>
+            <li><strong>Review</strong><p>Open the result and accept or reject proposed rows in the relevant view.</p></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="section surface" id="capabilities">
+      <div class="wrap split">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">Put intelligence to work inside the design.</h2>
+          <p>Investigate sources with schema, profile and lineage tools. Search permitted documents and run guarded read-only queries on supported live sources when Workspace policy allows samples.</p>
+          <p>Draft Core or Mart designs, SQL mappings, KPI definitions and links, or catalog descriptions. Ask for Markdown documents or diagrams based on the current model. Proposals stay in the relevant review view until a team member acts.</p>
+        </div>
+        <figure class="capture reveal-item" data-reveal data-capture="assistant" data-walkthrough>
+          <div class="capture-bar"><span>Assistant and mapping proposals</span><span class="capture-state">Loop video placeholder</span></div>
+          <div class="capture-stage walk-art">
+            <div class="walk-view">
+            <svg class="diagram" viewBox="0 0 524 134" aria-hidden="true">
+              <path class="wire" pathLength="1" d="M162 66H186M330 66H354"></path>
+              <g class="step-target target-0"><rect class="node" x="18" y="28" width="144" height="76" rx="8"></rect><text x="90" y="59" text-anchor="middle">Request</text><text class="identifier" x="90" y="84" text-anchor="middle">Draft</text></g>
+              <g class="step-target target-1"><rect class="node" x="186" y="28" width="144" height="76" rx="8"></rect><text x="258" y="59" text-anchor="middle">Background job</text><text class="identifier" x="258" y="84" text-anchor="middle">Mappings</text></g>
+              <g class="step-target target-2"><rect class="node" x="354" y="28" width="144" height="76" rx="8"></rect><text x="426" y="59" text-anchor="middle">Suggested tab</text><text class="identifier" x="426" y="84" text-anchor="middle">Review</text></g>
+            </svg>
+            </div>
+          </div>
+          <div class="walkthrough-controls" data-step-controls role="group" aria-label="Assistant and mapping proposals walkthrough" hidden>
+            <button type="button" class="step" data-step data-caption="Ask the Assistant to draft mappings for the Core sales fact." aria-pressed="true">Request</button>
+            <button type="button" class="step" data-step data-caption="Follow job progress while the Assistant uses the Workspace schema and existing model." aria-pressed="false">Follow the job</button>
+            <button type="button" class="step" data-step data-caption="Open Core → Mappings → Suggested and inspect the proposed mappings before deciding what to accept." aria-pressed="false">Review the draft</button>
+          </div>
+          <figcaption class="walkthrough-caption" data-step-caption aria-live="polite">Illustrative walkthrough of an Assistant request and a mapping proposal.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="reviews">
+      <div class="wrap split align-top">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">Review the architecture with two kinds of evidence.</h2>
+          <p>Use rule-based Checks for a repeatable view of the design. Run an AI review to surface advisory findings about the model and KPIs.</p>
+        </div>
+        <dl class="rows">
+          <div><dt>Checks</dt><dd>Read the result of a defined rule, the affected objects and guidance for fixing the issue.</dd></div>
+          <div><dt>AI review</dt><dd>Inspect advisory findings, dismiss or restore them, and track a separate score calculated from active findings.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section surface" id="control">
+      <div class="wrap split align-top">
+        <div class="stack" data-reveal>
+          <h2 class="reveal-item">Choose how models work in your Workspace.</h2>
+          <p>Administrators approve providers and models and manage usage and budgets. Workspace owners choose allowed models and control sharing for profiles, documents and samples.</p>
+          <a href="security.html#ai-policy">Review the model and data controls</a>
+        </div>
+        <dl class="rows">
+          <div><dt>Local and hosted models</dt><dd>Use supported OpenAI-compatible servers such as Ollama or a supported hosted provider.</dd></div>
+          <div><dt>Document search</dt><dd>Use full-text retrieval, with vector retrieval when you configure a permitted embedding model. Assistant document access follows the Workspace policy.</dd></div>
+          <div><dt>Manual workflows</dt><dd>Use the manual modeling, mapping and KPI tools directly. Workspace AI-off mode, planned for DAWAM 1.8, allows a Workspace to run without model assignments.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section section-compact">
+      <div class="wrap split align-top">
+        <h2>Try it with a real design workflow.</h2>
+        <div class="actions">
+          <a class="button button-primary" href="getting-started.html#samples">Try the sample projects</a>
+          <a class="button" href="platform.html">Explore the platform</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="stack">
+          <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9 6.2C13.2 7.6 16.8 10.2 16.8 13.7 16.8 16.6 14.4 17.8 7.2 17.8" fill="none" stroke-width="2.6" stroke-linecap="round"></path></svg>DAWAM</a>
+          <p>Data Analysis &amp; Warehouse Architecture Modeler</p>
+        </div>
+        <nav class="stack" aria-label="Product">
+          <h2>Product</h2>
+          <ul class="plain-list">
+          <li><a href="platform.html">Platform</a></li>
+          <li><a href="intelligence.html">Intelligence</a></li>
+          <li><a href="change-management.html">Change management</a></li>
+          <li><a href="security.html">Security</a></li>
+          <li><a href="open-source.html">Open source</a></li>
+          </ul>
+        </nav>
+        <nav class="stack" aria-label="Project">
+          <h2>Project</h2>
+          <ul class="plain-list">
+          <li><a href="getting-started.html">Get started</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs">Docs</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam">Repository</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki/dawam/releases">Releases</a></li>
+            <li id="diagrams"><a href="https://github.com/EslamAlaaZaki/dawam/tree/main/docs/architecture">Architecture docs</a></li>
+          </ul>
+        </nav>
+        <nav class="stack" aria-label="Contact">
+          <h2><a href="index.html#contact">Contact</a></h2>
+          <ul class="plain-list">
+            <li><a data-contact-email hidden>Email</a></li>
+          <li><a href="https://www.linkedin.com/in/eslam-alaa-076582172/">LinkedIn</a></li>
+          <li><a href="https://github.com/EslamAlaaZaki">GitHub profile</a></li>
+          </ul>
+        </nav>
+      </div>
+      <p class="footer-note">DAWAM is licensed under <a href="open-source.html#license">AGPL-3.0</a>. Geist fonts are distributed under the <a href="assets/fonts/OFL.txt">SIL Open Font License</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>
