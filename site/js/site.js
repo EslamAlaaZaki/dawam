@@ -1,6 +1,5 @@
 (() => {
   const root = document.documentElement;
-  const colorPreference = window.matchMedia("(prefers-color-scheme: dark)");
   const storageKey = "dawam-site-theme";
 
   try {
@@ -11,7 +10,7 @@
   }
 
   function initTheme(button) {
-    const isDark = () => (root.dataset.theme || (colorPreference.matches ? "dark" : "light")) === "dark";
+    const isDark = () => root.dataset.theme === "dark";
     const updateButton = () => button.setAttribute("aria-pressed", String(isDark()));
 
     button.addEventListener("click", () => {
@@ -23,8 +22,30 @@
       }
       updateButton();
     });
-    colorPreference.addEventListener("change", updateButton);
     updateButton();
+    button.hidden = false;
+  }
+
+  function initDemoVideo(demo) {
+    const button = demo.querySelector("[data-video-play]");
+    const video = demo.querySelector("video");
+    const status = demo.querySelector("[data-video-status]");
+
+    button.addEventListener("click", () => {
+      const source = demo.dataset.videoSrc.trim();
+      if (!source) {
+        status.textContent = "Demo video coming soon. Stay tuned.";
+        return;
+      }
+
+      video.src = source;
+      video.hidden = false;
+      video.focus();
+      button.hidden = true;
+      video.play().catch(() => {
+        // The native controls remain available if playback is blocked.
+      });
+    });
     button.hidden = false;
   }
 
@@ -175,6 +196,9 @@
   document.addEventListener("DOMContentLoaded", () => {
     const theme = document.querySelector("[data-theme-toggle]");
     if (theme) initTheme(theme);
+
+    const demoVideo = document.querySelector("[data-video-src]");
+    if (demoVideo) initDemoVideo(demoVideo);
 
     for (const link of document.querySelectorAll("[data-contact-email]")) {
       const mailbox = ["eslam", "alaa", "zaki"].join(".");

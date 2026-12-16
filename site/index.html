@@ -50,6 +50,18 @@
       <p class="hero-note">Self-hosted · Open source · AGPL-3.0</p>
     </section>
 
+    <!-- When the recording is ready, set data-video-src to assets/captures/demo.mp4. -->
+    <figure class="demo-video wrap" data-video-src="">
+      <div class="video-frame">
+        <button type="button" class="button button-primary" data-video-play hidden>
+          <span aria-hidden="true">&#9654;</span> Watch the demo
+        </button>
+        <video controls preload="none" tabindex="0" aria-label="DAWAM demo" hidden></video>
+      </div>
+      <p class="video-status" data-video-status aria-live="polite"></p>
+      <figcaption>Follow the workflow from connecting a source to previewing the impact of a change.</figcaption>
+    </figure>
+
     <section class="section features" id="features" aria-labelledby="features-title">
       <div class="wrap">
         <div class="section-heading">

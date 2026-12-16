@@ -1,7 +1,7 @@
-# Product capture list
+# Demo video
 
-The live page uses HTML and CSS illustrations based on the [Rimal Retail sample](../../samples/retail/README.md). They cover all eight demos and the workflow diagram. The hero currently uses type only.
+- File `assets/captures/demo.mp4` (relative to `site/`)
+- Resolution 1920 × 1080 (16:9)
+- Duration 60–120 seconds
 
-| Optional slot | Screen | Framing |
-|---|---|---|
-| Hero | Rimal Retail Workspace overview | Show the Workspace name, source systems and Warehouse layers at the app’s default zoom. Use a 1440 × 900 WebP or the same aspect ratio. Keep account details, connection settings, provider keys and personal values outside the frame. |
+Use the [Rimal Retail sample](../../samples/retail/README.md). Connect a source and inspect its schema, draft the Core and Mart models, then preview the downstream impact of a source change.

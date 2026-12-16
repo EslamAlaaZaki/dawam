@@ -15,7 +15,7 @@
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --background: light-dark(#FFFFFF, #0B0B0F);
   --surface: light-dark(#FAFAFA, #111116);
   --surface-raised: light-dark(#FFFFFF, #17171D);
@@ -51,7 +51,6 @@
   --gutter: clamp(var(--s4), 4vw, var(--s12));
 }
 
-:root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -138,6 +137,26 @@ a:hover { color: var(--primary-hover); }
 .lead { max-width: 46ch; margin: var(--s5) auto 0; color: var(--muted-foreground); font-size: 1.125rem; text-wrap: pretty; }
 .hero .actions { justify-content: center; margin-top: var(--s6); }
 .hero-note { margin-top: var(--s4); color: var(--muted-foreground); font-size: .8125rem; }
+
+.demo-video {
+  max-width: 48rem;
+  margin: 0 auto var(--s12);
+  text-align: center;
+}
+
+.video-frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--panel);
+  background: var(--surface);
+}
+
+.video-frame .button { gap: var(--s2); }
+.video-frame video { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: inherit; }
+.demo-video figcaption { margin-top: var(--s3); color: var(--muted-foreground); font-size: .875rem; }
+.video-status:not(:empty) { margin-top: var(--s2); }
 
 .section { padding-block: clamp(var(--s12), 7vw, 6rem); }
 .section-heading > p { max-width: 54ch; margin-top: var(--s3); color: var(--muted-foreground); }
