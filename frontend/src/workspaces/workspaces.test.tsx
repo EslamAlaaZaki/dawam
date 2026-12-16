@@ -420,7 +420,7 @@ describe("creating a Workspace", () => {
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
     const agent = await within(dialog).findByLabelText("Default agent model");
     expect(agent).toHaveTextContent("big (Local)");
-    expect(within(dialog).getByLabelText("Light model")).toHaveTextContent("None: light tasks use the agent model");
+    expect(within(dialog).getByLabelText("Light model")).toHaveTextContent("None: the light-role features are off");
     expect(within(dialog).getByLabelText("Embedding model")).toHaveTextContent("bge-small (Local)");
     expect(dialog).toHaveTextContent("only internal models are offered");
     fillIn(dialog, "Name", "Retail DW");

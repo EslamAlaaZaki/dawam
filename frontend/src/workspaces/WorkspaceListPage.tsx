@@ -207,7 +207,7 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
             value={lightId}
             onValueChange={setLightId}
             disabled={!agentId}
-            options={[{ value: "", label: agentId ? "None: light tasks use the agent model" : "None" }, ...light.map(option)]}
+            options={[{ value: "", label: agentId ? "None: the light-role features are off" : "None" }, ...light.map(option)]}
           />
         </div>
       )}
@@ -233,9 +233,6 @@ function NewWorkspaceModelFields({ offered }: { offered: NewWorkspaceModels }) {
           No model has the Embedding role yet, so document search is unavailable
           until an owner sets an embedding model.
         </Hint>
-      )}
-      {light.length > 0 && (
-        <Hint>Picking “None” for the agent model locks the light model to None. The embedding model stays.</Hint>
       )}
     </>
   );
