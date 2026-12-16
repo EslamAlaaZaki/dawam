@@ -14,6 +14,7 @@ GITHUB = "https://github.com/EslamAlaaZaki/dawam/"
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 OG_FIELDS = {"title", "description", "type", "site_name", "url"}
 OLD_TERMS = re.compile(r"change sets|apache 2\.0|\bevaluation\b|practice project", re.I)
+DEMO_IDS = ("descriptions", "relationships", "pii", "assistant", "kpis", "models", "ddl", "impact")
 
 
 def require(condition, message):
@@ -32,20 +33,20 @@ class Page(HTMLParser):
         self.source = path.read_text(encoding="utf-8")
         self.feed(self.source)
         self.close()
-        require(not self.stack, f"{path.name}: unclosed tags {self.stack}")
+        require(not self.stack, f"{path.name}: unclosed tags {[tag for tag, _ in self.stack]}")
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
         require(len(attrs) == len(fields), f"{self.path.name}: duplicate attribute on {tag}")
-        self.tags.append((tag, fields))
+        self.tags.append((tag, fields, tuple(self.stack)))
         if tag not in VOID:
-            self.stack.append(tag)
+            self.stack.append((tag, fields))
         if id_value := fields.get("id"):
             require(id_value not in self.ids, f"{self.path.name}: duplicate id {id_value}")
             self.ids.add(id_value)
 
     def handle_endtag(self, tag):
-        require(self.stack and self.stack[-1] == tag, f"{self.path.name}: unexpected </{tag}>")
+        require(self.stack and self.stack[-1][0] == tag, f"{self.path.name}: unexpected </{tag}>")
         self.stack.pop()
 
     def handle_startendtag(self, tag, attrs):
@@ -54,11 +55,16 @@ class Page(HTMLParser):
             self.handle_endtag(tag)
 
     def handle_data(self, data):
-        if self.stack and self.stack[-1] == "title":
+        if self.stack and self.stack[-1][0] == "title":
             self.title += data
 
-    def matching(self, tag):
-        return [attrs for name, attrs in self.tags if name == tag]
+    def matching(self, tag, inside=None, parent=None):
+        return [
+            attrs for name, attrs, parents in self.tags
+            if name == tag
+            and (inside is None or any(inside in fields for _, fields in parents))
+            and (parent is None or (parents and parents[-1][0] == parent))
+        ]
 
 
 def local_target(path, value, pages):
@@ -86,8 +92,10 @@ def check_page(page, pages):
     label = path.name
     require(page.source.lower().startswith("<!doctype html>"), f"{label}: missing doctype")
     require(page.matching("html") == [{"lang": "en"}], f"{label}: missing page language")
-    for tag in ("head", "body", "header", "main", "h1", "footer", "title"):
+    for tag in ("head", "body", "main", "h1", "title"):
         require(len(page.matching(tag)) == 1, f"{label}: expected one {tag}")
+    for tag in ("header", "footer"):
+        require(len(page.matching(tag, parent="body")) == 1, f"{label}: expected one page-level {tag}")
 
     meta = {attrs.get("name") or attrs.get("property"): attrs.get("content") for attrs in page.matching("meta")}
     require(page.title.strip() and meta.get("description") and meta.get("viewport"), f"{label}: missing title, description or viewport")
@@ -106,7 +114,7 @@ def check_page(page, pages):
 
     require(not OLD_TERMS.search(page.source), f"{label}: retired or disallowed terminology")
     require(not re.search(r"eslam\.alaa\.zaki@gmail\.com", page.source, re.I), f"{label}: raw email address")
-    for tag, attrs in page.tags:
+    for tag, attrs, _ in page.tags:
         for name in ("src", "href", "poster"):
             value = attrs.get(name)
             if value is None:
@@ -124,10 +132,35 @@ def check_page(page, pages):
             require("alt" in attrs, f"{label}: missing image alt")
 
 
+def check_home(page):
+    nav_links = [attrs["href"] for attrs in page.matching("a", inside="data-home-nav")]
+    require(nav_links == ["#features", "#flow", "#install"], "Expected three in-page header links")
+    tabs = page.matching("a", inside="data-tabs")
+    demos = [attrs for attrs in page.matching("section", inside="data-demo-window") if "data-demo" in attrs]
+    require(tuple(panel["id"] for panel in demos) == DEMO_IDS, "Missing or misordered demo panels")
+    require([tab["href"] for tab in tabs] == [f"#{panel['id']}" for panel in demos],
+            "Feature links must target their panels in order")
+    for tab, panel in zip(tabs, demos):
+        require(panel.get("aria-labelledby") == tab["id"] and "hidden" not in panel,
+                f"{panel['id']}: demo needs a label and a visible static fallback")
+    require(len([attrs for attrs in page.matching("button") if "data-playback-button" in attrs]) == 1,
+            "Missing demo playback control")
+    require(len(page.matching("li", inside="data-flow")) == 5, "Expected five workflow stages")
+    require(len([attrs for attrs in page.matching("a") if "data-contact-email" in attrs]) == 1,
+            "Missing the footer contact link")
+
+
 def main():
-    pages = {path: Page(path) for path in sorted(SITE.glob("*.html"))}
+    paths = sorted(SITE.rglob("*.html"))
+    primary_pages = {path.name for path in paths if path.parent == SITE}
+    require(primary_pages == {"index.html", "404.html"}, "Expected one product page and the 404 page")
+    require(all(path.parent == SITE or path.parent == SITE / "architecture" for path in paths),
+            "Only legacy architecture redirects may have additional HTML")
+    pages = {path: Page(path) for path in paths}
     for page in pages.values():
-        check_page(page, pages)
+        if page.path.parent == SITE:
+            check_page(page, pages)
+    check_home(pages[SITE / "index.html"])
 
     css = SITE / "css/site.css"
     styles = css.read_text(encoding="utf-8")
@@ -138,16 +171,11 @@ def main():
 
     sitemap = ElementTree.parse(SITE / "sitemap.xml")
     locations = [el.text for el in sitemap.findall("{*}url/{*}loc")]
-    expected = {BASE if path.name == "index.html" else BASE + path.name for path in pages if path.name != "404.html"}
-    require(len(locations) == len(expected) and set(locations) == expected, "Sitemap pages do not match indexable HTML")
+    require(locations == [BASE], "The sitemap must contain only the homepage")
     require(f"Sitemap: {BASE}sitemap.xml" in (SITE / "robots.txt").read_text(), "Missing robots sitemap reference")
-    require((SITE / ".nojekyll").is_file() and not (SITE / "architecture").exists(), "Unwanted Pages processing or diagram copies")
+    require((SITE / ".nojekyll").is_file(), "Missing .nojekyll")
 
-    shot_list = (REPO / "docs/website/shot-list.md").read_text(encoding="utf-8")
-    slots = [attrs["data-capture"] for page in pages.values() for tag, attrs in page.tags if tag == "figure" and "data-capture" in attrs]
-    tracked_slots = re.findall(r"^\| ([a-z]+) \|.*`assets/captures/", shot_list, re.M)
-    require(len(slots) == len(set(slots)) and set(slots) == set(tracked_slots), "Capture placeholders and shot list differ")
-    print(f"Validated {len(pages)} HTML documents, {len(locations)} sitemap URLs and {len(slots)} documented capture slots.")
+    print(f"Validated the homepage and 404, {len(DEMO_IDS)} demos, five workflow stages, links, assets and sitemap.")
 
 
 if __name__ == "__main__":

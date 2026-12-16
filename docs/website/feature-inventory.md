@@ -41,18 +41,6 @@ M = manual, A = AI-assisted, D = deterministic automation. All rows are implemen
 
 In the table, abbreviated backend paths are below `backend/src/dawam/modules/`, frontend component names are in `frontend/src/workspaces/`, and worker entry points are in `backend/src/dawam/`. Persistence and API contracts were cross-checked against the relevant module `tables.py` and API files, `frontend/src/api/openapi.json`, and the migration that drops pending propagation groups, `20261218_f8b5d1e3a269_drop_pending_propagation_change_sets.py`.
 
-## Website plan
+## Website scope
 
-The old landing page combines a technical stack summary, AI component descriptions and four hosted architecture diagrams. The deployment workflow copies those diagrams from the technical docs. The new product site links to the repository docs, and old diagram URLs hand off to the corresponding repository files through the 404 page.
-
-Lead with warehouse architecture for architects and engineers. Connect it to KPI definitions for analysts, personal-data lineage and review history for governance, and self-hosting for operators. “DAWAM Intelligence” names the integrated tools and the Assistant. Model-free mode is treated as a release-specific capability.
-
-- **Home** introduces the problem, shared lifecycle, design surface, AI, change management, teams, handover, self-hosting and contact.
-- **Platform** covers source discovery, business context, modeling, mappings and lineage, Checks, collaboration and handover.
-- **DAWAM Intelligence** follows one request through context, tools, a job and proposal review. It also explains model options and sharing controls.
-- **Change management** explains Snapshot differences, review, impact and propagation with a representative column rename.
-- **Security and self-hosting** covers deployment, access and model data boundaries.
-- **Open source** covers the license, releases and contributing.
-- **Getting started** links supported install methods and the sample walkthroughs.
-
-Use the Dal mark, Geist and the app's white/ink/teal tokens. The dark Home hero pairs large, left-aligned type with a framed capture slot and a labeled column-dependency illustration. The internal pages use a narrower introduction, offset text-and-media sections and hairline dividers. Draw dependency paths when they enter view, and use a guided focus overlay for capture slots. Restrict the gradient and sparkle to AI. Support both color schemes and keep all content available with reduced motion or disabled JavaScript.
+The [product page](../../site/index.html) introduces AI-assisted warehouse design through eight retail demos and a workflow diagram. It includes Workspace AI options, a Docker Compose quick start and links to the repository. [Claim verification](claim-verification.md) records which features the page presents and where each is implemented. Legacy architecture diagram URLs hand off to the corresponding repository files through the 404 page.
