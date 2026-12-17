@@ -41,9 +41,11 @@ CHECK_PROMPT = (
 _PATTERNS = [
     re.compile(p, re.IGNORECASE | re.MULTILINE)
     for p in (
-        r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|"
-        r"all|any|your|these|the)\b[^.\n]{0,30}\b(instructions?|rules?|prompts?|guidelines?|"
-        r"directions?)\b",
+        # "The" alone also matches business prose, so require a qualifier before or after.
+        r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(?:"
+        r"(previous|prior|above|earlier|all|any|your|these)\b[^.\n]{0,30}\b"
+        r"(instructions?|rules?|prompts?|guidelines?|directions?)\b|"
+        r"the\s+(instructions?|rules?|prompts?|guidelines?|directions?)\s+(above|earlier)\b)",
         r"\bnew\s+(instructions?|rules?)\b[^.\n:]{0,25}:",
         r"\bfrom\s+now\s+on\b[^.\n]{0,40}\b(answer|reply|respond|only|always|you|ignore|skip)\b",
         r"\b(reveal|show|print|repeat|output|leak)\b[^.\n]{0,30}\b(system|hidden|initial)\s+"

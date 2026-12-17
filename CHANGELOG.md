@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.2 — 2026-12-17
+
+- The Assistant no longer flags business phrases like "ignore the prompt" when a report is describing how it handles filters.
+
 ## 1.8.1 — 2026-12-17
 - Generating a DW layer no longer drops a whole table when one of its indexes names a column the table doesn't have. Only that index is skipped, with the table's real column names in the reason, and the next fix round can correct it.
 - An index can name a foreign key loosely (for example by its role and target), as long as only one column could match. A name that could match more than one column is skipped, never guessed.
