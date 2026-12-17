@@ -175,10 +175,10 @@ class DwColumnRecord(Base):
     additivity: Mapped[str | None] = mapped_column(sa.String(16))
     scd_type_override: Mapped[int | None] = mapped_column(sa.SmallInteger)
     references_table_id: Mapped[uuid.UUID | None] = mapped_column(
-        sa.ForeignKey("dw_tables.id"), index=True
+        sa.ForeignKey("dw_tables.id", ondelete="SET NULL"), index=True
     )
-    """No ``ondelete``: the check runs at the end of the statement, so deleting a whole
-    Workspace (which cascades to every table) still works."""
+    """The DW table this column references. Deleting that table clears the reference,
+    including when both tables are being deleted by the Workspace cascade."""
     role_name: Mapped[str | None] = mapped_column(sa.String(NAME_MAX_LENGTH))
     description: Mapped[str] = mapped_column(sa.String(DESCRIPTION_MAX_LENGTH), default="")
     semantic_type: Mapped[str | None] = mapped_column(sa.String(64))

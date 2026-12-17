@@ -329,7 +329,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "b41e6f27ca03"
+  "c52f7a38db14"
  ],
  "modules": [
   {
@@ -5931,7 +5931,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "references_table_id",
      "app_default": null,
-     "description": "No ``ondelete``: the check runs at the end of the statement, so deleting a whole\nWorkspace (which cascades to every table) still works.",
+     "description": "The DW table this column references. Deleting that table clears the reference,\nincluding when both tables are being deleted by the Workspace cascade.",
      "pk": false,
      "fk": [
       {
@@ -6171,7 +6171,7 @@ a.tlink:hover { text-decoration: underline; }
       "id"
      ],
      "on_update": "NO ACTION",
-     "on_delete": "NO ACTION"
+     "on_delete": "SET NULL"
     },
     {
      "name": "fk_dw_columns_table_id_dw_tables",
@@ -6225,7 +6225,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "references_table_id"
      ],
-     "definition": "FOREIGN KEY (references_table_id) REFERENCES dw_tables(id)"
+     "definition": "FOREIGN KEY (references_table_id) REFERENCES dw_tables(id) ON DELETE SET NULL"
     },
     {
      "name": "fk_dw_columns_table_id_dw_tables",
@@ -9667,7 +9667,7 @@ a.tlink:hover { text-decoration: underline; }
      "in_orm": true,
      "attribute": "source_system_id",
      "app_default": null,
-     "description": "The Source System the KPI is documented under; ``None``: the Data Warehouse.",
+     "description": "The Source System the KPI is documented under; ``None``: the Data Warehouse.\nA Source System purge re-homes KPIs linked to DW columns and deletes the rest.\nThe FK can clear the reference during a Workspace delete, which deletes the KPI too.",
      "pk": false,
      "fk": [
       {
@@ -10115,7 +10115,7 @@ a.tlink:hover { text-decoration: underline; }
       "id"
      ],
      "on_update": "NO ACTION",
-     "on_delete": "NO ACTION"
+     "on_delete": "SET NULL"
     },
     {
      "name": "fk_kpis_workspace_id_workspaces",
@@ -10169,7 +10169,7 @@ a.tlink:hover { text-decoration: underline; }
      "columns": [
       "source_system_id"
      ],
-     "definition": "FOREIGN KEY (source_system_id) REFERENCES source_systems(id)"
+     "definition": "FOREIGN KEY (source_system_id) REFERENCES source_systems(id) ON DELETE SET NULL"
     },
     {
      "name": "fk_kpis_workspace_id_workspaces",
@@ -23106,7 +23106,7 @@ a.tlink:hover { text-decoration: underline; }
    ],
    "cardinality": "N:1",
    "optional": true,
-   "on_delete": "NO ACTION",
+   "on_delete": "SET NULL",
    "on_update": "NO ACTION"
   },
   {
@@ -23496,7 +23496,7 @@ a.tlink:hover { text-decoration: underline; }
    ],
    "cardinality": "N:1",
    "optional": true,
-   "on_delete": "NO ACTION",
+   "on_delete": "SET NULL",
    "on_update": "NO ACTION"
   },
   {

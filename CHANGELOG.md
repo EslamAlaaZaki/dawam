@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.3 — 2026-12-17
+
+- Deleting a Workspace no longer fails with an error when its Data Warehouse design has foreign keys or its KPIs are linked to a Source System.
+
 ## 1.8.2 — 2026-12-17
 
 - The Assistant no longer flags business phrases like "ignore the prompt" when a report is describing how it handles filters.
