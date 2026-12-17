@@ -236,13 +236,7 @@ def _delete_tables(
         db.scalars(sa.select(DwColumnRecord.id).where(DwColumnRecord.table_id.in_(ids)))
     )
     purge_edges_reading(db, column_ids)
-    # A foreign key left pointing at a table that goes (only deleted tables can still have
-    # one) is cleared: the reference has no ``ondelete``.
-    db.execute(
-        sa.update(DwColumnRecord)
-        .where(DwColumnRecord.references_table_id.in_(ids), DwColumnRecord.table_id.not_in(ids))
-        .values(references_table_id=None)
-    )
+    # The database clears references from surviving columns when their target is deleted.
     for table in tables:
         record_audit(
             db,

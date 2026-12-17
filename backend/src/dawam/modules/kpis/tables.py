@@ -48,8 +48,12 @@ class KpiRecord(Base):
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         sa.ForeignKey("workspaces.id", ondelete="CASCADE")
     )
-    source_system_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("source_systems.id"))
-    """The Source System the KPI is documented under; ``None``: the Data Warehouse."""
+    source_system_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("source_systems.id", ondelete="SET NULL")
+    )
+    """The Source System the KPI is documented under; ``None``: the Data Warehouse.
+    A Source System purge re-homes KPIs linked to DW columns and deletes the rest.
+    The FK can clear the reference during a Workspace delete, which deletes the KPI too."""
     name: Mapped[str] = mapped_column(sa.String(NAME_MAX_LENGTH))
     definition: Mapped[str] = mapped_column(sa.String(TEXT_MAX_LENGTH))
     """The business definition."""

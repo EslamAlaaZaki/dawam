@@ -14,7 +14,9 @@ import sqlalchemy as sa
 
 from dawam.modules.auth import SecurityEventRecorder
 from dawam.modules.workspaces import WORKSPACE_ACTIONS, Action, WorkspaceScope, can
+from tests.kpis.test_kpis import a_system, created
 from tests.roles import RoleClients
+from tests.warehouse.test_core_mart_model import column, dimension, fact
 
 
 def path(roles: RoleClients, suffix: str = "") -> str:
@@ -234,6 +236,40 @@ def test_an_owner_deletes_the_workspace_with_its_members_and_it_is_recorded(
         "was_archived": False,
         "as_member": True,
     }
+
+
+def test_an_owner_deletes_a_workspace_with_dw_foreign_keys_and_source_kpis(app, roles: RoleClients):
+    owner = roles.client("owner")
+    warehouse = owner.post(path(roles, "/data-warehouse"), json={"target_platform": "postgresql"})
+    assert warehouse.status_code == 201, warehouse.text
+    dates = dimension(roles, name="dim_date")
+    sales = fact(roles)
+    date_key = column(
+        roles,
+        sales["id"],
+        name="order_date_key",
+        data_type={"type": "integer"},
+        role="fk",
+        references_table_id=dates["id"],
+    )
+    system_id = a_system(roles)
+    kpi = created(roles, name="Sales count", source_system_id=system_id)
+
+    response = delete(roles)
+
+    assert response.status_code == 204, response.text
+    assert owner.get(path(roles)).status_code == 404
+    with app.state.engine.connect() as conn:
+        for table_name, row_id in (
+            ("data_warehouses", warehouse.json()["id"]),
+            ("dw_tables", dates["id"]),
+            ("dw_tables", sales["id"]),
+            ("dw_columns", date_key["id"]),
+            ("source_systems", system_id),
+            ("kpis", kpi["id"]),
+        ):
+            table = sa.table(table_name, sa.column("id", sa.Uuid()))
+            assert conn.scalar(sa.select(table.c.id).where(table.c.id == uuid.UUID(row_id))) is None
 
 
 def test_an_owner_deletes_an_archived_workspace_too(roles: RoleClients):
