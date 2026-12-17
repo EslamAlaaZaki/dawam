@@ -978,6 +978,7 @@ dependencies = [
     { name = "sqlglot" },
     { name = "tiktoken" },
     { name = "tokenizers" },
+    { name = "torch" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "weasyprint" },
 ]
@@ -1049,6 +1050,7 @@ requires-dist = [
     { name = "testcontainers", extras = ["postgres", "mssql", "mysql", "redis"], marker = "extra == 'dev'", specifier = ">=4.15" },
     { name = "tiktoken", specifier = ">=0.8" },
     { name = "tokenizers", specifier = ">=0.20" },
+    { name = "torch", specifier = "<2.16" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
     { name = "weasyprint", specifier = ">=68" },
 ]

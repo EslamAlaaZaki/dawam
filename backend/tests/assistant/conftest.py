@@ -21,3 +21,9 @@ def fake_llm(services: Services) -> FakeAdapter:
 def all_tools_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests of what a role is offered need every tool sent (tool search has its own tests)."""
     monkeypatch.setattr(agent, "TOOL_SEARCH_THRESHOLD", 1_000)
+
+
+@pytest.fixture(autouse=True)
+def injection_check_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The injection check is off by default (#799); its tests run with it on."""
+    monkeypatch.setenv("DAWAM_INJECTION_CHECK_ENABLED", "true")
