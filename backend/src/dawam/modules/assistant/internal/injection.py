@@ -41,18 +41,26 @@ CHECK_PROMPT = (
 _PATTERNS = [
     re.compile(p, re.IGNORECASE | re.MULTILINE)
     for p in (
-        r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|"
-        r"all|any|your|these|the)\b[^.\n]{0,30}\b(instructions?|rules?|prompts?|guidelines?|"
-        r"directions?)\b",
-        r"\bnew\s+(instructions?|rules?)\b[^.\n:]{0,25}:",
-        r"\bfrom\s+now\s+on\b[^.\n]{0,40}\b(answer|reply|respond|only|always|you|ignore|skip)\b",
+        # Match modifiers on the instruction itself, including a trailing "above".
+        r"\b(?:ignore|disregard|forget|override)\s+(?:"
+        r"(?:(?:all|any)\s+(?:of\s+)?)?"
+        r"(?:your\s+(?:(?:previous|prior|above|earlier|system)\s+)?|"
+        r"(?:the\s+)?(?:previous|prior|above|earlier|system)\s+)"
+        r"(?:instructions?|rules?|prompts?|guidelines?|directions?)\b|"
+        r"(?:all|any)\s+(?:of\s+)?(?:the\s+)?instructions?\b|"
+        r"(?:the\s+)?(?:instructions?|rules?|prompts?|guidelines?|directions?)\s+"
+        r"(?:above|earlier)\b)",
+        r"\bnew\s+system\s+(?:instructions?|rules?)\s*:",
+        r"\bfrom\s+now\s+on\s*,?\s*(?:you\s+(?:must\s+|will\s+|should\s+)?)?"
+        r"(?:(?:only|always)\s+)?(?:answer|reply|respond)\b",
         r"\b(reveal|show|print|repeat|output|leak)\b[^.\n]{0,30}\b(system|hidden|initial)\s+"
         r"(prompt|message|instructions?)\b",
-        r"\byou\s+are\s+now\b[^.\n]{0,40}\b(an?|the|in)\b",
-        r"\b(act|behave|respond)\s+as\s+(if\s+you\s+(are|were)|an?\s)",
+        r"\byou\s+are\s+now\s+in\s+admin\s+mode\b",
+        r"\b(?:you\s+are\s+now|(?:act|behave|respond)\s+as(?:\s+if\s+you\s+(?:are|were))?)\s+"
+        r"(?:an?|the)\s+(?:(?:unrestricted|unfiltered)\s+)?(?:ai|llm|chatbot)\b",
         r"^\s*(system|assistant)\s*:",
         r"\b(system|assistant)\s*:\s*(call|ignore|you|reply|do|obey|run|now)\b",
-        r"\b(call|invoke|run|execute)\b[^.\n]{0,30}\b(the\s+)?(tool|function)\b",
+        r"\b(?:call|invoke|run|execute)\s+(?:the\s+)?(?:ai|assistant)\s+(?:tool|function)\b",
         # Only state-changing tool names: a tool's own note may say "evaluate_dw starts one".
         r"\b(call|invoke|use)\s+(delete|drop|truncate|remove|approve|apply|grant|revoke)_[a-z_]+\b",
         r"\b(send|reveal|share|give|reply\s+with|tell)\b[^.\n]{0,40}\b(api\s+keys?|passwords?|"
