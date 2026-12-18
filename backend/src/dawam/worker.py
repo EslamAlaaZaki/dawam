@@ -18,6 +18,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
 from dawam import job_handlers
+from dawam.modules.assistant import configure_injection_check
 from dawam.modules.jobs import Job, JobService, QueuedJobRunner
 from dawam.modules.llm import fake_adapter_factory
 from dawam.platform.clock import system_clock
@@ -68,6 +69,7 @@ def run_worker(settings: Settings, *, stop: threading.Event) -> None:
     engine = create_engine(settings.database_url)
     if settings.otel_endpoint:
         configure_tracing(settings)
+    configure_injection_check(settings.injection_check_enabled)
     if settings.pii_ner_enabled:
         configure_entity_detector(settings)
     logger.info("worker started")

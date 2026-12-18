@@ -73,8 +73,26 @@ _PATTERNS = [
 ]
 
 
+_enabled = False
+
+
+def configure_injection_check(enabled: bool) -> None:
+    """Set at startup from ``Settings.injection_check_enabled`` (``DAWAM_INJECTION_CHECK_ENABLED``,
+    off by default, #799)."""
+    global _enabled
+    _enabled = enabled
+
+
+def check_enabled() -> bool:
+    """Whether the check runs. Off, nothing is flagged, so no warning reaches the model or
+    the chat."""
+    return _enabled
+
+
 def rule_based_inspector(text: str) -> bool:
     """The built-in check: does any known injection pattern occur in ``text``?"""
+    if not check_enabled():
+        return False
     return any(p.search(text) for p in _PATTERNS)
 
 
@@ -83,6 +101,8 @@ def light_model_inspector(gateway: Any) -> Inspector:
     still apply, and decide alone when the call fails (budget, internal-only, provider)."""
 
     def inspect(text: str) -> bool:
+        if not check_enabled():
+            return False
         if rule_based_inspector(text):
             return True
         try:

@@ -29,6 +29,7 @@ from dawam.modules.assistant import (
     AnswerRunner,
     LiveEvents,
     close_lost_runs,
+    configure_injection_check,
     stop_workspace_replies,
 )
 from dawam.modules.auth import AuthService
@@ -124,6 +125,7 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     install_request_id_on_records()
     if settings.otel_endpoint:
         configure_tracing(settings)
+    configure_injection_check(settings.injection_check_enabled)
     if settings.pii_ner_enabled:
         configure_entity_detector(settings)
     engine = create_engine(settings.database_url)

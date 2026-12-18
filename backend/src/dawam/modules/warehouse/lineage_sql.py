@@ -201,7 +201,12 @@ def is_group_safe(sql: str, parts: BranchParts, platform: str) -> bool:
 def _column_safe(
     column: exp.Column, root: exp.Expression, parts: BranchParts, platform: str
 ) -> bool:
-    if ColumnRef((column.table or "").lower() or None, column.name.lower()) in parts.group_columns:
+    name, table = column.name.lower(), (column.table or "").lower() or None
+    # A grouped column counts whether the GROUP BY or the output qualifies it or not.
+    if any(
+        g.column == name and (None in (g.table, table) or g.table == table)
+        for g in parts.group_columns
+    ):
         return True
     node: exp.Expression | None = column
     while node is not None:

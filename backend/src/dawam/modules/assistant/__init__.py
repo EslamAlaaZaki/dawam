@@ -61,6 +61,7 @@ from .assembly import build_assistant_service
 from .dw_generation import DW_GENERATE_JOB, DwGenerationJobs
 from .dw_generation_api import router as dw_generation_router
 from .internal.agent import DEFAULT_MAX_JOB_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS
+from .internal.injection import configure_injection_check
 from .internal.tools import ASSISTANT_JOB, ToolRegistry, ToolServices
 from .kpi_auto_link import KPI_AUTO_LINK_JOB, KpiAutoLinkJobs
 from .kpi_job_api import auto_link_router
@@ -129,6 +130,7 @@ __all__ = [
     "ToolServices",
     "build_assistant_service",
     "close_lost_runs",
+    "configure_injection_check",
     "router",
     "stop_workspace_replies",
 ]

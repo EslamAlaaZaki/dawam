@@ -18,8 +18,8 @@ WORKDIR /app
 
 # torch first, so the dependencies below keep it (plain PyPI torch is the CUDA build).
 RUN case "$ACCELERATOR" in \
-      cpu) pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu ;; \
-      cuda) pip install torch torchvision ;; \
+      cpu) pip install 'torch<2.16' 'torchvision<0.30' --index-url https://download.pytorch.org/whl/cpu ;; \
+      cuda) pip install 'torch<2.16' 'torchvision<0.30' ;; \
       *) echo "ACCELERATOR must be cpu or cuda, not '$ACCELERATOR'" >&2; exit 1 ;; \
     esac
 

@@ -109,3 +109,14 @@ def test_text_that_is_not_one_expression_is_unparsable(sql):
 def test_names_differing_only_in_case_are_one_column():
     parsed = parse_expression("T.A || t.a", "postgresql")
     assert parsed.value == refs(("t", "a"))
+
+
+@pytest.mark.parametrize(
+    "group_by, sql",
+    [("region", "s.region"), ("s.region", "region"), ("S.Region", "region")],
+)
+def test_a_grouped_column_counts_whether_or_not_either_side_qualifies_it(group_by, sql):
+    parts = parse_branch("shop s", "", "", group_by, None, PG)
+
+    assert is_group_safe(sql, parts, PG)
+    assert not is_group_safe("s.amount", parts, PG)

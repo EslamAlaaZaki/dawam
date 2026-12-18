@@ -206,6 +206,8 @@ class Settings(DatabaseSettings):
     """Add prompts, answers and tool arguments/results to the spans, redacted. Off by default:
     spans then carry metadata only (model, tokens, latency, tool name)."""
     otel_service_name: str = "dawam"
+    injection_check_enabled: bool = False
+    """Screen retrieved text and tool results for possible Assistant prompt injection."""
     pii_ner_enabled: bool = False
     """Also mask person names and addresses (Arabic and English) in answers and saved text,
     with Presidio, spaCy and CAMeL Tools on this server (#385). Needs the ``ner`` extra and
