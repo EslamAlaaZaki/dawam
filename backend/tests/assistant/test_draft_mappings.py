@@ -561,3 +561,35 @@ def test_a_table_run_takes_only_tables_of_its_layer(staged, model, fake_llm):
         f"{dw(staged)}/mapping-drafts/mart", json={"tables": ["dim_customer"]}
     )
     assert response.status_code in (409, 422), response.text
+
+
+def read_inputs(roles, fake_llm, table: str = "dim_customer") -> str:
+    """What the model is shown when it reads the inputs of ``table``."""
+    fake_llm.script(
+        Reply(tool_calls=(tool("draft_mappings", "r0", tables=[table]),)),
+        Reply(text="Read."),
+    )
+    roles.app.state.services.clock.advance(timedelta(seconds=1))
+    response = roles.client("editor").post(f"{dw(roles)}/mapping-drafts/core", json=None)
+    assert response.status_code == 202, response.text
+    answers = [m.content or "" for m in fake_llm.calls[-1].messages if m.role == "tool"]
+    return answers[0]
+
+
+def test_the_model_sees_each_staging_table_s_source_system_and_must_cover_them_all(
+    staged, model, fake_llm
+):
+    generate_first(staged, fake_llm)
+
+    shown = read_inputs(staged, fake_llm)
+
+    assert '"source_system": "shop"' in shown
+    assert "each source system" in shown  # a mapped table may still lack a system's branch
+
+
+def test_the_aggregate_rule_is_part_of_what_the_model_reads(staged, model, fake_llm):
+    generate_first(staged, fake_llm)
+
+    shown = read_inputs(staged, fake_llm)
+
+    assert "or inside an aggregate" in shown

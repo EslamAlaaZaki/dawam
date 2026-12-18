@@ -298,6 +298,7 @@ class MappingDraftService:
             )
             .order_by(DwTableRecord.layer, DwTableRecord.name, DwColumnRecord.ordinal)
         ).all()
+        systems = self._staging_systems(db, warehouse) if "staging" in layers else {}
         tables: dict[tuple[str, str], dict[str, Any]] = {}
         for table, column in rows:
             if column.role == "audit" or column.is_system:
@@ -306,11 +307,28 @@ class MappingDraftService:
                 (table.layer, table.name),
                 {"layer": table.layer, "name": table.name, "kind": table.kind, "columns": []},
             )
+            if table.id in systems:  # which system a staging table holds the data of
+                entry["source_system"] = systems[table.id]
             if len(entry["columns"]) < MAX_SOURCE_COLUMNS:
                 entry["columns"].append(
                     {"name": column.name, "type": _type(column.data_type), "role": column.role}
                 )
         return list(tables.values())[:MAX_SOURCE_TABLES]
+
+    @staticmethod
+    def _staging_systems(db: Session, warehouse: DataWarehouseRecord) -> dict[uuid.UUID, str]:
+        """Each Staging Table's Source System name (the sources module's tables, by SQL)."""
+        rows = db.execute(
+            sa.text(
+                "select t.id, y.name from dw_tables t"
+                " join src_tables s on s.id = t.source_table_id"
+                " join src_db_schemas d on d.id = s.db_schema_id"
+                " join source_systems y on y.id = d.source_system_id"
+                " where t.data_warehouse_id = :w and t.layer = 'staging'"
+            ),
+            {"w": warehouse.id},
+        )
+        return {i: name for i, name in rows}
 
     @staticmethod
     def _layer_tables(

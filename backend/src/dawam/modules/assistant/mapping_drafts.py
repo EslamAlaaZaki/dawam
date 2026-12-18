@@ -105,7 +105,14 @@ MAPPING_DRAFT_NOTE = (
     "branch again with them, or `not_in_branch`); keep a mapping that is right as it is "
     "(`mapped` shows it): a different value is suggested as a change, and a member's edit is "
     "never overwritten unless they accept. A branch that leaves a column unmapped is skipped. "
-    "A table that is mapped right as it is: send it with `branches: []` (no changes)."
+    "An aggregate table (`is_aggregate`): every direct or derived column is in the branch's "
+    "`group_by` or inside an aggregate (SUM, COUNT, MAX ...), with no exception; a `group_by` "
+    "column of the table maps to itself. A conformed table (a dimension several systems hold) "
+    "needs a branch for each source system that holds its entity: each `sources` staging "
+    "table names its `source_system`, so check every system, even when the table already "
+    "has a branch (a branch for another system is added; a mapped branch stays). "
+    "A table that is mapped right as it is, with a branch for each system that holds its "
+    "entity: send it with `branches: []` (no changes)."
 )
 
 JOB_PROMPT = """\
