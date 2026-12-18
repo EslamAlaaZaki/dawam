@@ -9,7 +9,6 @@ reaches the model, wrapped with a warning, and the UI marks the document.
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -74,11 +73,20 @@ _PATTERNS = [
 ]
 
 
+_enabled = False
+
+
+def configure_injection_check(enabled: bool) -> None:
+    """Set at startup from ``Settings.injection_check_enabled`` (``DAWAM_INJECTION_CHECK_ENABLED``,
+    off by default, #799)."""
+    global _enabled
+    _enabled = enabled
+
+
 def check_enabled() -> bool:
-    """Whether the check runs: ``DAWAM_INJECTION_CHECK_ENABLED``, off by default (#799).
-    Off, nothing is flagged, so no warning reaches the model or the chat."""
-    value = os.environ.get("DAWAM_INJECTION_CHECK_ENABLED", "")
-    return value.strip().lower() in ("1", "true", "yes", "on")
+    """Whether the check runs. Off, nothing is flagged, so no warning reaches the model or
+    the chat."""
+    return _enabled
 
 
 def rule_based_inspector(text: str) -> bool:

@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from dawam.app import Services
-from dawam.modules.assistant.internal import agent
+from dawam.modules.assistant.internal import agent, injection
 from dawam.modules.llm import FakeAdapter
 
 
@@ -26,4 +26,5 @@ def all_tools_sent(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def injection_check_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """The injection check is off by default (#799); its tests run with it on."""
-    monkeypatch.setenv("DAWAM_INJECTION_CHECK_ENABLED", "true")
+    monkeypatch.setenv("DAWAM_INJECTION_CHECK_ENABLED", "true")  # apps built from Settings
+    monkeypatch.setattr(injection, "_enabled", True)
