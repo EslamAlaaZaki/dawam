@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0 — 2026-12-18
+
+- The Assistant's prompt-injection check is now off by default, so its warning no longer appears in the chat. Set `DAWAM_INJECTION_CHECK_ENABLED=true` to turn it back on.
+- Auto-link now shows its suggestions as soon as the job finishes, without reloading the page.
+- Mapping drafts handle Mart tables with totals better: valid `GROUP BY` mappings are no longer skipped when only one side names the table.
+- Mapping drafts now propose a branch from each source system for a shared table (for example a customer table fed by both Core Banking and CRM), not just from the first one.
+- Arabic and English name detection keeps working: the server stays on a PyTorch version that can load its name model.
+
 ## 1.8.3 — 2026-12-17
 
 - Deleting a Workspace no longer fails with an error when its Data Warehouse design has foreign keys or its KPIs are linked to a Source System.
