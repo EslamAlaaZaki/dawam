@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0 — 2026-12-18
+## 1.8.4 — 2026-12-18
 
 - The Assistant's prompt-injection check is now off by default, so its warning no longer appears in the chat. Set `DAWAM_INJECTION_CHECK_ENABLED=true` to turn it back on.
 - Auto-link now shows its suggestions as soon as the job finishes, without reloading the page.
