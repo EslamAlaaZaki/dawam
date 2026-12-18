@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -47,7 +48,8 @@ const SKIPPED_SCOPE = { source: "auto_link", layer: "kpi" } as const;
 /** The Workspace's newest Auto-link job (owners and editors); refreshed while it runs. */
 export function useAutoLinkJob(workspaceId: string, enabled: boolean) {
   const client = useApiClient();
-  return useQuery({
+  const queryClient = useQueryClient();
+  const job = useQuery({
     queryKey: jobKey(workspaceId),
     enabled,
     retry: false,
@@ -64,6 +66,20 @@ export function useAutoLinkJob(workspaceId: string, enabled: boolean) {
       return data.job ?? null;
     },
   });
+  // When a run ends, its suggestions, skipped list and the KPIs load again.
+  const running = isAutoLinkRunning(job.data);
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      void queryClient.invalidateQueries({
+        queryKey: kpisKey(workspaceId),
+        predicate: (query) => query.queryKey.at(-1) !== "auto-link",
+      });
+      void queryClient.invalidateQueries({ queryKey: skippedKey(workspaceId) });
+    }
+    wasRunning.current = running;
+  }, [running, queryClient, workspaceId]);
+  return job;
 }
 
 /**
