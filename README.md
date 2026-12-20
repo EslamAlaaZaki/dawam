@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://eslamalaazaki.github.io/dawam">
+<a href="https://dawam-ai.com/">
   <img src="docs/assets/dawam-banner.svg" alt="DAWAM" width="320">
 </a>
 
@@ -14,7 +14,7 @@ design decision traceable to the real source schema and an AI assistant at each 
 ![Self-hosted](https://img.shields.io/badge/deploy-self--hosted-informational)
 
 [Quick start](#quick-start) · [Use cases](#use-cases) · [Features](#features) ·
-[AI providers](#ai-providers) · [Architecture diagrams](https://eslamalaazaki.github.io/dawam/) · [Deployment](deploy/README.md) ·
+[AI providers](#ai-providers) · [Architecture diagrams](https://dawam-ai.com/) · [Deployment](deploy/README.md) ·
 [Documentation](#documentation) ·
 [Contributing](CONTRIBUTING.md)
 
@@ -27,11 +27,11 @@ design decision traceable to the real source schema and an AI assistant at each 
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="https://eslamalaazaki.github.io/dawam/#demo-overview"><img src="site/assets/video-overview.jpg" alt="Watch the DAWAM overview (7 minutes)" width="420"></a><br>
+      <a href="https://dawam-ai.com/#demo-overview"><img src="site/assets/video-overview.jpg" alt="Watch the DAWAM overview (7 minutes)" width="420"></a><br>
       <b>Overview</b> · 7 min
     </td>
     <td align="center" width="50%">
-      <a href="https://eslamalaazaki.github.io/dawam/#demo-full"><img src="site/assets/video-full-demo.jpg" alt="Watch the DAWAM full demo (32 minutes)" width="420"></a><br>
+      <a href="https://dawam-ai.com/#demo-full"><img src="site/assets/video-full-demo.jpg" alt="Watch the DAWAM full demo (32 minutes)" width="420"></a><br>
       <b>Full demo</b> · 32 min
     </td>
   </tr>
@@ -78,7 +78,7 @@ changes in Staging > Mappings > Source changes.
 ## Features
 
 DAWAM follows the stages of a warehouse project (see the interactive
-[main flow diagram](https://eslamalaazaki.github.io/dawam/architecture/main-flow.html)):
+[main flow diagram](https://dawam-ai.com/architecture/main-flow.html)):
 
 | Stage | What happens | Outputs |
 |-------|--------------|---------|
@@ -110,7 +110,7 @@ Across all stages:
 Add a provider in **Admin > AI > Language models** and pick its **Type**. Then add its models
 there, and assign them to roles in **Admin > AI > Roles, budgets & usage**. The Workspace's
 owner chooses which models to use under **Settings > AI models**. The
-[LLM layer diagram](https://eslamalaazaki.github.io/dawam/architecture/llm-layer.html) shows how roles, budgets and adapters fit together:
+[LLM layer diagram](https://dawam-ai.com/architecture/llm-layer.html) shows how roles, budgets and adapters fit together:
 
 | Type | Covers | Base URL | API key field | Model name | Embeddings |
 |------|--------|----------|---------------|------------|------------|
@@ -148,10 +148,10 @@ flowchart LR
 ```
 
 Interactive diagrams with links to the source code:
-[system overview](https://eslamalaazaki.github.io/dawam/architecture/system-overview.html) ·
-[main flow](https://eslamalaazaki.github.io/dawam/architecture/main-flow.html) ·
-[LLM layer](https://eslamalaazaki.github.io/dawam/architecture/llm-layer.html) ·
-[RAG pipeline](https://eslamalaazaki.github.io/dawam/architecture/rag-pipeline.html).
+[system overview](https://dawam-ai.com/architecture/system-overview.html) ·
+[main flow](https://dawam-ai.com/architecture/main-flow.html) ·
+[LLM layer](https://dawam-ai.com/architecture/llm-layer.html) ·
+[RAG pipeline](https://dawam-ai.com/architecture/rag-pipeline.html).
 More diagrams, with their editable sources, are in [`docs/architecture/`](docs/architecture/README.md).
 
 | Layer | Technology |
@@ -222,7 +222,7 @@ Only `DAWAM_ENCRYPTION_KEY` is required.
 | [`docs/reference.md`](docs/reference.md) | Accounts, security controls, email, Workspaces, files and their API endpoints |
 | [`docs/spec.md`](docs/spec.md) | The full product specification (large; search it by heading) |
 | [`docs/ai-architecture.md`](docs/ai-architecture.md) | How the AI side works today: gateway, agent loop, tools, RAG, safety |
-| [`docs/architecture/`](docs/architecture/README.md) | Interactive architecture diagrams ([hosted versions](https://eslamalaazaki.github.io/dawam/)): system, use cases and the AI layer |
+| [`docs/architecture/`](docs/architecture/README.md) | Interactive architecture diagrams ([hosted versions](https://dawam-ai.com/)): system, use cases and the AI layer |
 | [`docs/ai-enhancements.md`](docs/ai-enhancements.md) | The AI roadmap and the status of each item |
 | [`DESIGN.md`](DESIGN.md) | The UI design system |
 | [`CONTEXT.md`](CONTEXT.md) | The domain glossary: Workspace, Source System, Snapshot… |

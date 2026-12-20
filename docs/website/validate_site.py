@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 
 REPO = Path(__file__).resolve().parents[2]
 SITE = REPO / "site"
-BASE = "https://eslamalaazaki.github.io/dawam/"
+BASE = "https://dawam-ai.com/"
 GITHUB = "https://github.com/EslamAlaaZaki/dawam/"
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 OG_FIELDS = {"title", "description", "type", "site_name", "url"}
@@ -139,7 +139,7 @@ def check_home(page):
             if tag == "a" and any(p[1].get("id") == "rail" for p in parents)]
     require(rail == [f"#s{i}" for i in range(1, 7)], "Expected six stage links")
     require(all(f"s{i}" in page.ids for i in range(1, 7)), "Missing a stage")
-    for needed in ("lin", "ast", "play", "soon", "mail", "opts", "ddl", "contact", "cform", "sent"):
+    for needed in ("lin", "ast", "play", "vbox", "mail", "opts", "ddl", "contact", "cform", "sent"):
         require(needed in page.ids, f"Missing #{needed}")
     require(len([attrs for tag, attrs, _ in page.tags if tag == "button" and "data-o" in attrs]) == 4,
             "Expected four deployment options")

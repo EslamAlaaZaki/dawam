@@ -232,7 +232,7 @@ describe("the sign-in pages", () => {
       );
       expect(screen.getByRole("link", { name: "Website" })).toHaveAttribute(
         "href",
-        "https://eslamalaazaki.github.io/dawam/",
+        "https://dawam-ai.com/",
       );
       expect(screen.getByText(/© 2026 DAWAM/)).toBeInTheDocument();
     },
@@ -255,7 +255,7 @@ describe("the signed-in shell", () => {
     );
     expect(within(sidebar).getByRole("link", { name: "DAWAM website" })).toHaveAttribute(
       "href",
-      "https://eslamalaazaki.github.io/dawam/",
+      "https://dawam-ai.com/",
     );
     expect(within(header).queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
   });
