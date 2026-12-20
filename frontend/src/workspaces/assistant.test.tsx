@@ -277,13 +277,20 @@ describe("the assistant's chat panel", () => {
 
     await ask("What is Net Revenue?");
 
-    const answer = await within(
-      await screen.findByRole("list", { name: "Conversation" }),
-    ).findByRole("listitem", { name: /DAWAM/ });
-    await waitFor(() =>
-      expect(answer).toHaveTextContent("Net Revenue is a KPI."),
+    // Look the answer up again on every try: the reloaded conversation can render a
+    // new list item for it, and the one first found would keep showing "Thinking…".
+    const answerItem = () =>
+      within(screen.getByRole("list", { name: "Conversation" })).getByRole(
+        "listitem",
+        { name: /DAWAM/ },
+      );
+    await waitFor(
+      () => expect(answerItem()).toHaveTextContent("Net Revenue is a KPI."),
+      { timeout: 5000 },
     );
-    expect(within(answer).getByText("Net Revenue").tagName).toBe("STRONG");
+    expect(within(answerItem()).getByText("Net Revenue").tagName).toBe(
+      "STRONG",
+    );
     expect(screen.queryByText(/tool used/)).not.toBeInTheDocument();
     expect(screen.queryByText("get_object")).not.toBeInTheDocument();
     const sent = requests.find(
