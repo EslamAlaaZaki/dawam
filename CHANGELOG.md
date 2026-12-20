@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1 — 2026-12-20
+
+- The website moved to its own address, https://dawam-ai.com. The old address forwards there, and the app's Website link points to the new one.
+
 ## 1.9.0 — 2026-12-20
 
 - The README now shows the same animated app preview as the website, playing automatically at the top of the page.

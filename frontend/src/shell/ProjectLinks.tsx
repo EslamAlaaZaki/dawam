@@ -8,7 +8,7 @@ import {
 } from "../components/ui/tooltip";
 
 export const GITHUB_URL = "https://github.com/EslamAlaaZaki/dawam";
-export const WEBSITE_URL = "https://eslamalaazaki.github.io/dawam/";
+export const WEBSITE_URL = "https://dawam-ai.com/";
 const SOURCE_LABEL = "Source code (AGPLv3)";
 
 /** GitHub's mark; lucide no longer ships brand icons. */

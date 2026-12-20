@@ -9,14 +9,13 @@
 <meta property="og:description" content="Return to the DAWAM homepage.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="DAWAM">
-<meta property="og:url" content="https://eslamalaazaki.github.io/dawam/404.html">
+<meta property="og:url" content="https://dawam-ai.com/404.html">
 <meta name="robots" content="noindex">
   <script>
     // Pages serves this document at the requested URL, including nested paths.
-    if (location.protocol !== "file:" && location.pathname.startsWith("/dawam/")) {
-      const depth = location.pathname.slice("/dawam/".length).split("/").length - 1;
+    if (location.protocol !== "file:") {
       const base = document.createElement("base");
-      base.href = "../".repeat(depth) || "./";
+      base.href = "/";
       document.head.append(base);
     }
   </script>
