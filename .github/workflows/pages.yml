@@ -44,7 +44,8 @@ jobs:
         env:
           PAGES_OUTPUT: ${{ runner.temp }}/pages-site
         run: |
-          rsync -a --delete --exclude='/.git' "$PAGES_OUTPUT/" gh-pages/
+          # --checksum: compare contents, not size and time (a same-length edit was skipped once)
+          rsync -a --checksum --delete --exclude='/.git' "$PAGES_OUTPUT/" gh-pages/
           cd gh-pages
           git add --all
           if git diff --cached --quiet; then
