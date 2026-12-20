@@ -210,17 +210,25 @@ $('#ddlv').addEventListener('enter', () => showDDL('PostgreSQL', true));
   });
   $('#fagain').addEventListener('click', () => { f.reset(); sent.classList.remove('on'); f.elements.name.focus(); });
 }
-$('#play').addEventListener('click', () => {
-  const box = $('.video'), src = (box.dataset.videoSrc || '').trim();
-  if (src) {
-    const v = document.createElement('video');
-    v.src = src; v.controls = true; v.playsInline = true;
-    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:#000';
-    box.append(v); v.play().catch(() => {});
-    return;
-  }
-  const s = $('#soon'); s.textContent = ''; setTimeout(() => { s.textContent = 'Demo video coming soon. Stay tuned.'; }, 60);
-});
+{
+  /* two YouTube videos: the picker swaps the poster; play loads the player in place */
+  const box = $('#vbox'), thumb = $('#vthumb'), picks = $$('.vpick button');
+  let id = picks[0].dataset.video;
+  const reset = () => { const f = box.querySelector('iframe'); if (f) f.remove(); box.classList.remove('on'); };
+  picks.forEach(b => b.addEventListener('click', () => {
+    picks.forEach(o => { const on = o === b; o.classList.toggle('p', on); o.setAttribute('aria-pressed', on); });
+    id = b.dataset.video; thumb.src = b.dataset.thumb; reset();
+  }));
+  /* links such as #demo-full (README) open the section with that video chosen */
+  const pick = { '#demo-overview': 0, '#demo-full': 1 }[location.hash];
+  if (pick !== undefined) { picks[pick].click(); $('#demo').scrollIntoView(); }
+  $('#play').addEventListener('click', () => {
+    const f = document.createElement('iframe');
+    f.src = 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&rel=0&cc_load_policy=1&cc_lang_pref=en';
+    f.title = 'DAWAM video'; f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true;
+    box.append(f); box.classList.add('on');
+  });
+}
 
 /* deployment options */
 const OPTS = [
