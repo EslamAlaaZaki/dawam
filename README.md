@@ -18,6 +18,25 @@ design decision traceable to the real source schema and an AI assistant at each 
 [Documentation](#documentation) ·
 [Contributing](CONTRIBUTING.md)
 
+<br>
+
+<img src="docs/assets/dawam-hero.gif" alt="The DAWAM app building a retail warehouse: sources, Staging, Core and Mart, with the Assistant beside it" width="880">
+
+### Watch the videos
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://eslamalaazaki.github.io/dawam/#demo-overview"><img src="site/assets/video-overview.jpg" alt="Watch the DAWAM overview (7 minutes)" width="420"></a><br>
+      <b>Overview</b> · 7 min
+    </td>
+    <td align="center" width="50%">
+      <a href="https://eslamalaazaki.github.io/dawam/#demo-full"><img src="site/assets/video-full-demo.jpg" alt="Watch the DAWAM full demo (32 minutes)" width="420"></a><br>
+      <b>Full demo</b> · 32 min
+    </td>
+  </tr>
+</table>
+
 </div>
 
 ---

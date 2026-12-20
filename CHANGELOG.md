@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0 — 2026-12-20
+
+- The README now shows the same animated app preview as the website, playing automatically at the top of the page.
+- Two demo videos are out: a 7-minute overview and a 32-minute full demo. The website plays both, and the README links to them.
+
 ## 1.8.4 — 2026-12-18
 
 - The Assistant's prompt-injection check is now off by default, so its warning no longer appears in the chat. Set `DAWAM_INJECTION_CHECK_ENABLED=true` to turn it back on.

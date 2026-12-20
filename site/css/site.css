@@ -323,12 +323,15 @@ pre.code{margin:0;padding:16px 18px;font:13px/1.65 "Geist Mono",monospace;backgr
 /* video */
 .video{position:relative;aspect-ratio:16/9;border-radius:20px;overflow:hidden;border:1px solid var(--border);background:linear-gradient(160deg,var(--prisub),var(--surface) 60%);box-shadow:var(--shadow);display:grid;place-items:center}
 .video::before{content:"";position:absolute;inset:0;background-image:radial-gradient(var(--grid) 1.2px,transparent 1.2px);background-size:22px 22px}
-.video .in{position:relative;display:grid;justify-items:center;gap:16px;text-align:center;padding:24px}
 .play{width:84px;height:84px;border-radius:50%;border:0;background:var(--pri);color:var(--onpri);display:grid;place-items:center;cursor:pointer;box-shadow:0 0 0 10px color-mix(in srgb,var(--pri) 16%,transparent);transition:transform .2s,box-shadow .2s}
 .play:hover{transform:scale(1.06);box-shadow:0 0 0 16px color-mix(in srgb,var(--pri) 12%,transparent)}
 .play svg{width:30px;height:30px;margin-left:4px}
-.video b{font-size:20px;letter-spacing:-.02em}
-.video .soon{min-height:1.6em;font-weight:500;color:var(--pri);transition:opacity .3s}
+.vpick{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:0 0 24px}
+.vpick .vlen{font-size:13px;opacity:.75}
+.vthumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.video .play{position:relative;z-index:1}
+.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;z-index:2;background:#000}
+.video.on .play,.video.on .vthumb{visibility:hidden}
 
 /* control grid */
 .ctl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-top:1px solid var(--border)}
