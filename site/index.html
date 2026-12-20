@@ -429,14 +429,14 @@
 
 <section id="demo" style="padding-top:0">
   <div class="wrap">
-    <div class="sh c"><h2>See DAWAM build a warehouse.</h2><p class="lead">From connecting a source to accepting a schema change, in a few minutes.</p></div>
-    <!-- When the recording is ready, set data-video-src="assets/captures/demo.mp4". -->
-    <div class="video" data-video-src="">
-      <div class="in">
-        <button class="play" id="play" aria-describedby="soon"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Play the demo video</span></button>
-        <b>Watch the demo</b>
-        <span class="soon" id="soon" aria-live="polite"></span>
-      </div>
+    <div class="sh c"><h2>See DAWAM build a warehouse.</h2><p class="lead">Start with the 7-minute overview, or watch every step in the full demo.</p></div>
+    <div class="vpick" role="group" aria-label="Choose a video">
+      <button class="btn p" type="button" data-video="gqcS4-pTeh4" data-thumb="assets/video-overview.jpg" aria-pressed="true"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>Overview <span class="vlen">7 min</span></button>
+      <button class="btn" type="button" data-video="CjOksqJF_So" data-thumb="assets/video-full-demo.jpg" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>Full demo <span class="vlen">32 min</span></button>
+    </div>
+    <div class="video" id="vbox">
+      <img class="vthumb" id="vthumb" src="assets/video-overview.jpg" alt="" width="1280" height="720" loading="lazy">
+      <button class="play" id="play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Play the video</span></button>
     </div>
   </div>
 </section>
