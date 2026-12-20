@@ -18,6 +18,10 @@ design decision traceable to the real source schema and an AI assistant at each 
 [Documentation](#documentation) ·
 [Contributing](CONTRIBUTING.md)
 
+<br>
+
+<img src="docs/assets/dawam-hero.gif" alt="The DAWAM app building a retail warehouse: sources, Staging, Core and Mart, with the Assistant beside it" width="880">
+
 </div>
 
 ---
