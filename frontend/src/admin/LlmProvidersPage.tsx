@@ -236,7 +236,7 @@ export function LlmProvidersPage() {
         {providers.isError && (
           <ErrorText>Could not load the providers: {providers.error.message}</ErrorText>
         )}
-        {providers.isSuccess && (
+        {providers.data && (
           <>
             <TabsContent value="models" forceMount hidden={tab !== "models"}>
               <ModelsTable models={models} />
@@ -245,9 +245,7 @@ export function LlmProvidersPage() {
               <ProvidersTable providers={list} />
             </TabsContent>
             <TabsContent value="fallbacks" forceMount hidden={tab !== "fallbacks"}>
-              <div className="flex flex-col gap-4">
-                <LlmFallbacks providers={list} />
-              </div>
+              <LlmFallbacks providers={list} />
             </TabsContent>
           </>
         )}

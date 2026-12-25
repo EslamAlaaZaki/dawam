@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Pencil, Plus, Shield, Trash2, TriangleAlert, X } from "lucide-react";
+import { Pencil, Plus, Shield, Trash2, TriangleAlert } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -15,12 +15,12 @@ import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityRowMenu } from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { FieldSelect } from "../components/ui/field-select";
 import { toast } from "../components/ui/sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/tabs";
 import { Switch } from "../components/ui/switch";
 import { relativeTime } from "../lib/relativeTime";
 import { Loading } from "../shell/Loading";
+import { OrderList } from "./OrderList";
 import { ErrorText, h3Classes } from "./parts";
 import { SettingsCard, SettingsPageHeading } from "./SettingsSection";
 import { ProviderDialog } from "./WebProviderDialog";
@@ -158,8 +158,8 @@ function OrderForm({saved,reading}:TabProps) {
         }
       >
         <div className="divide-y divide-border">
-          <OrderList reading={reading} providers={providers} order={normal} setOrder={setNormal} />
-          <OrderList reading={reading} internal providers={providers} order={internal} setOrder={setInternal} />
+          <ProviderOrder reading={reading} providers={providers} order={normal} setOrder={setNormal} />
+          <ProviderOrder reading={reading} internal providers={providers} order={internal} setOrder={setInternal} />
         </div>
         {save.isError && <div className="px-5 pb-4"><ErrorText>{save.error.message}</ErrorText></div>}
       </SettingsCard>
@@ -167,74 +167,31 @@ function OrderForm({saved,reading}:TabProps) {
   );
 }
 
-function OrderList({reading,internal, providers, order, setOrder}: {
+function ProviderOrder({reading,internal, providers, order, setOrder}: {
   reading: boolean;
   internal?: boolean;
   providers: WebProvider[];
   order: string[];
   setOrder: (order: string[]) => void;
 }) {
-  const free = providers.filter(p => !order.includes(p.kind) && (!internal || p.internal));
+  const entries = providers.map(({ kind, label, internal }) => ({ id: kind, label, internal }));
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const free = entries.filter((entry) => !order.includes(entry.id) && (!internal || entry.internal));
   const pick = order.length ? "Add a backup" : reading ? "Pick a reader" : "Pick a provider";
   const title = (reading ? "Reading" : "Search") + (internal ? " for internal-only Workspaces" : " for Workspaces");
 
-  function move(index: number, delta: number) {
-    const next = [...order];
-    const item = next[index];
-    if (item === undefined) return;
-    next.splice(index, 1);
-    next.splice(index + delta, 0, item);
-    setOrder(next);
-  }
-
   return (
-    <section aria-label={title} className="flex items-start gap-6 px-5 py-4">
-      <div className="flex-1">
-        <h3 className="font-medium">{title}</h3>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          {reading
-            ? internal ? "Only internal readers can be picked." : "Used by every Workspace that is not internal-only. If a reader fails, finds too little text or cannot read a PDF, the next one is tried."
-            : internal ? "Only internal providers can be picked." : "Used by every Workspace that is not internal-only. If the first provider fails, the next one is tried."}
-        </p>
-      </div>
-      <div className="flex w-85 shrink-0 flex-col gap-2">
-        {order.length ? (
-          <ol className="divide-y divide-border rounded-md border border-border">
-            {order.map((kind, i) => {
-              const provider = providers.find(p => p.kind === kind);
-              if (!provider) return null;
-              const {label} = provider;
-              return (
-                <li key={kind} className="flex h-10 items-center gap-2 ps-2.5 pe-1.5">
-                  <span className="w-13 shrink-0 text-xs text-subtle-foreground">
-                    {!i ? "First" : order.length > 2 ? "Backup " + i : "Backup"}
-                  </span>
-                  <span className="flex-1 truncate" title={label}>{label}</span>
-                  <Badge variant="outline" className="bg-surface ring-border">{provider.internal ? "Internal" : "External"}</Badge>
-                  <div className="flex">
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-6" disabled={!i}
-                      aria-label={`Move ${label} up`} onClick={() => move(i, -1)}><ArrowUp /></Button>
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-6" disabled={i === order.length - 1}
-                      aria-label={`Move ${label} down`} onClick={() => move(i, 1)}><ArrowDown /></Button>
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-6"
-                      aria-label={`Take ${label} out`} onClick={() => setOrder(order.filter(k => k !== kind))}><X /></Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        ) : (
-          <p className="rounded-md border border-dashed border-border-strong p-2.5 text-sm text-muted-foreground">
-            {reading ? "None: no page reading" : internal ? "None: no web access" : "None: no web search"}
-          </p>
-        )}
-        {free.length > 0 && (
-          <FieldSelect aria-label={pick} placeholder={pick} value="" className="h-8 w-full"
-            onValueChange={kind => { if (kind) setOrder([...order, kind]); }}
-            options={free.map(p => ({value:p.kind, label:`${p.label} (${p.internal ? "internal" : "external"})`}))} />
-        )}
-      </div>
-    </section>
+    <OrderList
+      title={title}
+      description={reading
+        ? internal ? "Only internal readers can be picked." : "Used by every Workspace that is not internal-only. If a reader fails, finds too little text or cannot read a PDF, the next one is tried."
+        : internal ? "Only internal providers can be picked." : "Used by every Workspace that is not internal-only. If the first provider fails, the next one is tried."}
+      entries={order.flatMap((kind) => byId.get(kind) ?? [])}
+      candidates={free}
+      setOrder={setOrder}
+      emptyText={reading ? "None: no page reading" : internal ? "None: no web access" : "None: no web search"}
+      placeholder={pick}
+    />
   );
 }
 
