@@ -50,6 +50,11 @@ const LANGSEARCH: WebProvider = {
 
 const OFF: WebSettings = {
   enabled: false,
+  readers:[
+    {...SEARXNG,kind:"builtin",label:"Built-in reader",base_url:"",config:null,key_from_env:false,url_from_env:false},
+    {...LANGSEARCH,kind:"jina",label:"Jina Reader",has_api_key:false,config:null,key_from_env:false,url_from_env:false},
+  ],
+  normal_readers:["builtin","jina"],internal_readers:["builtin"],reader_presets:[],
   normal_provider: null,
   internal_provider: null,
   providers: [],
@@ -171,13 +176,12 @@ describe("web access admin page", () => {
   });
 
   it("turns web access on and picks the provider of each kind of Workspace", async () => {
-    const both = { ...OFF, providers: [LANGSEARCH, SEARXNG] };
+    let both = { ...OFF, providers: [LANGSEARCH, SEARXNG] };
     const requests = renderApp(
       as((r) => {
         if (r.path !== "/api/v1/admin/web") return undefined;
-        return r.method === "PUT"
-          ? json({ ...both, ...(r.body as object), updated_at: "2026-01-06T09:00:00Z" })
-          : json(both);
+        if (r.method === "PUT") both = {...both,...(r.body as object)};
+        return json(both);
       }),
       "/admin/web",
     );
@@ -185,7 +189,7 @@ describe("web access admin page", () => {
     const form = await screen.findByRole("form", { name: "Web access" });
     const internalGroup = within(form).getByRole("region",{name:"Search for internal-only Workspaces"});
     const internalOnly = within(internalGroup).getByRole("combobox",{name:"Pick a provider"});
-    fireEvent.click(within(form).getByRole("switch"));
+    fireEvent.click(screen.getByRole("switch"));
     // Internal-only Workspaces are offered internal providers only.
     fireEvent.click(internalOnly);
     expect(screen.queryByRole("option", { name: /LangSearch/ })).toBeNull();
@@ -206,7 +210,6 @@ describe("web access admin page", () => {
         query: {},
         csrf: CSRF_TOKEN,
         body: {
-          enabled: true,
           normal_provider: "langsearch",
           normal_backups: ["searxng"],
           internal_backups: [],
@@ -285,4 +288,86 @@ it("shows a preset from the server and forgets the draft result when the key cha
   await waitFor(() => expect(dialog.queryByText("Example title")).toBeNull());
   fireEvent.click(dialog.getByRole("button", {name: "Save"}));
   await waitFor(() => expect(requests.at(-1)?.body).toEqual({api_key: "second"}));
+});
+
+function selectTab(name: string) {
+  fireEvent.mouseDown(screen.getByRole("tab",{name}), {button:0});
+}
+
+it("uses the deployment token only while the deployment URL is untouched", async () => {
+  const browser = {
+    ...SEARXNG, kind:"crawl4ai", label:"Crawl4AI", base_url:"http://browser",
+    has_api_key:true, key_from_env:true, url_from_env:true, config:null,
+  };
+  const settings = {...OFF,readers:[...OFF.readers,browser]};
+  const requests = renderApp(as(r => {
+    if (r.path === "/api/v1/admin/web") return json(settings);
+    if (r.path === "/api/v1/admin/web/readers/test") return json({
+      error:"No page", results:[], warning:null, answer:null, test_token:"receipt",
+    });
+    if (r.path === "/api/v1/admin/web/readers/crawl4ai") return json(settings);
+  }),"/admin/web");
+  await screen.findByRole("tab",{name:"Page reading"});
+  selectTab("Page reading");
+  expect(screen.getByText("URL and API key from .env")).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("button",{name:"Actions for Crawl4AI"}),{key:"Enter"});
+  fireEvent.click(await screen.findByRole("menuitem",{name:"Edit"}));
+  const dialog = within(await screen.findByRole("dialog",{name:"Edit Crawl4AI"}));
+  fireEvent.click(dialog.getByRole("button",{name:"Test"}));
+  expect(await dialog.findByText("No page")).toBeVisible();
+  expect(requests.at(-1)?.body).toEqual({kind:"crawl4ai"});
+  const address = dialog.getByLabelText("Crawl4AI URL");
+  fireEvent.input(address,{target:{value:"http://other"}});
+  fireEvent.input(address,{target:{value:browser.base_url}});
+  fireEvent.click(dialog.getByRole("button",{name:"Save"}));
+  await waitFor(()=>expect(requests.at(-1)?.body).toEqual({base_url:browser.base_url}));
+});
+
+it("keeps the orders separate from each other and the switch", async () => {
+  const saved = {...OFF,providers:[LANGSEARCH],normal_provider:"langsearch"};
+  const requests = renderApp(as(r => r.path === "/api/v1/admin/web"
+    ? json({...saved,...(r.body as object)}) : undefined),"/admin/web");
+  fireEvent.click(await screen.findByLabelText("Take LangSearch out"));
+  selectTab("Page reading");
+  const row = within(screen.getByRole("region",{name:"Built-in reader"}));
+  expect(row.getByText(/DAWAM opens the page itself/)).toBeVisible();
+  expect(row.getAllByRole("button")).toHaveLength(1);
+  expect(screen.getByText("No key: 20 pages a minute")).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Move Jina Reader up"));
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(()=>expect(requests.at(-1)?.body).toEqual({enabled:true}));
+  selectTab("Search");
+  expect(screen.getByText("None: no web search")).toBeVisible();
+  selectTab("Page reading");
+  fireEvent.click(screen.getByRole("button",{name:"Save"}));
+  await waitFor(()=>expect(requests.at(-1)?.body).toEqual({
+    normal_readers:["jina","builtin"],internal_readers:["builtin"],
+  }));
+});
+
+it("tests and saves a plain text reader with the link in its address",async()=>{
+  const requests=renderApp(as(r=>{
+    if(r.path==="/api/v1/admin/web/readers/test")return json({
+      results:[{title:"Policy",url:"https://www.postgresql.org/",snippet:"Sample"}],
+      error:null,warning:null,answer:"Sample",test_token:"receipt",
+    });
+    if(r.path==="/api/v1/admin/web"||r.path==="/api/v1/admin/web/readers")return json(OFF);
+  }),"/admin/web");
+  await screen.findByRole("tab",{name:"Page reading"});
+  selectTab("Page reading");
+  fireEvent.click(screen.getByRole("button",{name:"Add reader"}));
+  expect(screen.getByRole("button",{name:/Jina Reader/})).toBeDisabled();
+  expect(screen.getByRole("button",{name:/Crawl4AI/})).toBeEnabled();
+  fireEvent.click(screen.getByRole("button",{name:/Custom/}));
+  const dialog=within(screen.getByRole("dialog",{name:"Add a custom reader"}));
+  fireEvent.change(dialog.getByLabelText("Name"),{target:{value:"Reader"}});
+  fireEvent.change(dialog.getByLabelText("Address"),{target:{value:"https://example.org/{url}"}});
+  selectOption(dialog.getByRole("combobox",{name:"The service answers with"}),"Plain text");
+  fireEvent.click(dialog.getByRole("button",{name:"Test"}));
+  expect(await dialog.findByText("Read 6 characters of a sample page")).toBeVisible();
+  fireEvent.click(dialog.getByRole("button",{name:"Save"}));
+  await waitFor(()=>expect(requests.at(-1)).toMatchObject({
+    method:"POST",path:"/api/v1/admin/web/readers",
+    body:{test_token:"receipt",config:{format:"text",method:"POST",query_field:""}},
+  }));
 });
