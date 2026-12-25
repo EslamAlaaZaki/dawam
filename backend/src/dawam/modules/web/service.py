@@ -39,7 +39,13 @@ from dawam.platform.pii_validators import redact_text
 from .internal.config import PRESETS, READER_PRESETS, ReaderConfig, SearchConfig, origin
 from .internal.crawl4ai import READER as CRAWL4AI_READER
 from .internal.crawl4ai import read_through_crawl4ai
-from .internal.fetch import FetchedPage, FetchError, checked_addresses, fetch_checked
+from .internal.fetch import (
+    MIN_USEFUL_TEXT_CHARS,
+    FetchedPage,
+    FetchError,
+    checked_addresses,
+    fetch_checked,
+)
 from .internal.jina import READER as JINA_READER
 from .internal.jina import READER_TIMEOUT_SECONDS as JINA_TIMEOUT_SECONDS
 from .internal.jina import read_through_jina
@@ -724,14 +730,19 @@ class WebService:
         return provider, label
 
     def fetch(self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str) -> FetchedPage:
-        """Check the original URL once. Stop on an unsafe redirect, keep a thin page
-        unless a later read improves it, and preserve the first failure for recovery."""
+        """Check the original URL once after checking whether the readers may accept it.
+        Stop on an unsafe redirect, keep a thin page unless a later read improves it,
+        and preserve the first failure for recovery."""
         deadline = monotonic() + FETCH_BUDGET_SECONDS
-        with Session(self._engine) as db:
-            order = list(self._reader_order(db, self._internal_only(workspace_id)))
-        if not order:
-            raise ApiError(403, "web_fetch_off", "Web fetch is not available here.")
         target = url.strip().partition("#")[0]
+        has_query = "?" in target
+        with Session(self._engine) as db:
+            readers = self._reader_order(db, self._internal_only(workspace_id))
+            order = list(readers)
+            if not order:
+                raise ApiError(403, "web_fetch_off", "Web fetch is not available here.")
+            if has_query and not any(_internal(record) for record in readers.values()):
+                raise _query_reader_required()
         try:
             addresses = checked_addresses(self._network, target, deadline - monotonic())
         except FetchError as exc:
@@ -739,13 +750,19 @@ class WebService:
         thin: FetchedPage | None = None
         error: ApiError | None = None
         pdf = False
+        skipped_query = False
+        allowed_reader = False
         for kind in order:
             if pdf and kind in ("builtin", "crawl4ai"):
                 continue
             with Session(self._engine) as db:
                 record = self._reader_order(db, self._internal_only(workspace_id)).get(kind)
-                if record is None or ("?" in target and not _internal(record)):
+                if record is None:
                     continue
+                if has_query and not _internal(record):
+                    skipped_query = True
+                    continue
+                allowed_reader = True
                 try:
                     draft = self._stored_reader(record)
                 except ApiError as exc:
@@ -775,7 +792,7 @@ class WebService:
             elif thin:
                 if len(page.text) > len(thin.text):
                     return page
-            elif page.thin:
+            elif page.thin or (kind != "builtin" and len(page.text) < MIN_USEFUL_TEXT_CHARS):
                 thin = page
             else:
                 return page
@@ -785,6 +802,8 @@ class WebService:
             raise ApiError(
                 502, "pdf", "This page is a PDF and no reader in the list could read it."
             )
+        if skipped_query and not allowed_reader:
+            raise _query_reader_required()
         raise error or ApiError(502, "reader_failed", "No eligible reader could read this page.")
 
     def _read(
@@ -987,3 +1006,11 @@ def _provider_view(record: WebProviderRecord) -> WebProvider:
 
 def _fetch_error(exc: FetchError) -> ApiError:
     return ApiError(403 if exc.code == "address_blocked" else 502, exc.code, exc.message)
+
+
+def _query_reader_required() -> ApiError:
+    return ApiError(
+        403,
+        "reader_ineligible",
+        "Only internal page readers can receive a URL with a query string.",
+    )

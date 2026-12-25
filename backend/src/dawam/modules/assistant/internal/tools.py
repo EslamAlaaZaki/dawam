@@ -3865,9 +3865,7 @@ def _web_search(ctx: ToolContext, args: _WebSearch) -> Any:
     )
 
 
-_FAILED_READS = frozenset(
-    {"http_error", "timeout", "unreachable", "empty_page", "blocked_page", "reader_failed", "pdf"}
-)
+_FAILED_READS = frozenset({"http_error", "timeout", "unreachable", "empty_page", "reader_failed"})
 RECOVERY_CHARS = 1500
 """The most a failed read's reply to the model holds, the failure code and reason included."""
 RECOVERY_RESULTS = 3
@@ -3954,9 +3952,10 @@ def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
         try:
             page = _web(ctx).fetch(ctx.user.id, ctx.workspace_id, url)
         except ApiError as exc:
-            if exc.code not in _FAILED_READS:
+            if exc.code in _FAILED_READS:
+                ctx.web_failed[host] = (exc.code, exc.message)
+            elif exc.code != "pdf":
                 raise  # address_blocked, web_fetch_off and the like keep their own reply
-            ctx.web_failed[host] = (exc.code, exc.message)
             raise _recovery(ctx, url, exc.code, exc.message) from None
         ctx.web_pages[key] = page
         ctx.web_pages.setdefault(_url_key(page.url), page)

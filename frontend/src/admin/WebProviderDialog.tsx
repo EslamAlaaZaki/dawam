@@ -103,7 +103,7 @@ function Result({result,reading}: {result: DraftResult;reading:boolean}) {
       ) : (
         <div className="flex items-center gap-2">
           <Badge variant="success" dot>Test passed</Badge>
-          <span className="text-sm text-muted-foreground">{reading ? `Read ${result.results[0]?.snippet.length ?? 0} characters of a sample page` : `${result.results.length} results for “latest PostgreSQL version”`}</span>
+          <span className="text-sm text-muted-foreground">{reading ? "Read a sample page" : `${result.results.length} results for “latest PostgreSQL version”`}</span>
         </div>
       )}
       {result.warning && <WarningNote>{result.warning}</WarningNote>}

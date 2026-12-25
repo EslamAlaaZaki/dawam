@@ -652,6 +652,16 @@ def test_html_under_the_useful_minimum_is_thin_and_at_it_is_not():
     assert not page_of("<p>" + "a" * MIN_USEFUL + "</p>").thin
 
 
+@pytest.mark.parametrize("title", ["MySQL: Access denied for user", "What is a CAPTCHA?"])
+def test_a_full_article_about_a_block_phrase_is_read(title):
+    article = "Here is how this works. " * 100
+    page = page_of(f"<title>{title}</title><article>{article}</article>")
+
+    assert page.title == title
+    assert page.text == article.strip()
+    assert not page.thin
+
+
 def test_the_minimum_is_measured_before_the_cut_and_only_for_html():
     assert not page_of("<p>" + "a" * (LIMIT + 500) + "</p>").thin
     for content_type, body in [

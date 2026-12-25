@@ -872,7 +872,7 @@ CRAWL4AI = "http://crawl4ai:11235"
 QUERY_URL = f"{GUARDED}?year=2026"
 
 
-def crawl4ai_page(text="Read by the browser.", *, title="Report", **fields):
+def crawl4ai_page(text="Read by the browser. " * 80, *, title="Report", **fields):
     result = {
         "url": GUARDED,
         "success": True,
@@ -1275,6 +1275,33 @@ def test_a_thin_page_goes_on_to_jina_when_crawl4ai_returns_less(
 
     assert chain_order(browser) == ["own", "crawl4ai", "jina"]
     assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "jina"
+
+
+@pytest.mark.parametrize(
+    ("jina_text", "winner", "attempts"),
+    [
+        ("The fuller article came from Jina.", "jina", ["crawl4ai", "jina"]),
+        ("Shorter.", "crawl4ai", ["crawl4ai", "jina", "own"]),
+    ],
+)
+def test_first_short_reader_text_is_kept_unless_a_later_reader_returns_more(
+    admin_client, roles, model, fake_llm, browser, jina_text, winner, attempts
+):
+    configure(admin_client)
+    assert (
+        admin_client.put(WEB, json={"normal_readers": ["crawl4ai", "jina", "builtin"]}).status_code
+        == 200
+    )
+    browser.pages[GUARDED] = reply("Forbidden", status=403)
+    browser.pages[f"{CRAWL4AI}/crawl"] = crawl4ai_page("A short browser read.")
+    browser.pages[f"{JINA}{GUARDED}"] = jina_page(jina_text)
+
+    events = read_guarded(fake_llm, roles)
+
+    assert chain_order(browser) == attempts
+    assert statuses(events) == ["ok"]
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == winner
+    assert (jina_text if winner == "jina" else "A short browser read.") in tool_reply(fake_llm, 1)
 
 
 @pytest.mark.parametrize(
@@ -2024,13 +2051,50 @@ def test_link_checked_before_any_reader(
     assert browser.sent == []
 
 
-def test_pdf_failure_says_why(admin_client, roles, model, fake_llm, browser):
+def test_pdf_failure_returns_recovery_and_does_not_block_the_host(
+    admin_client, roles, model, fake_llm, browser
+):
     configure(admin_client)
-    admin_client.put(WEB, json={"normal_readers": ["builtin", "crawl4ai"]})
+    assert (
+        admin_client.put(WEB, json={"normal_readers": ["builtin", "crawl4ai"]}).status_code == 200
+    )
+    searched(browser, ("Report", GUARDED, "The annual report."), ("Summary", AFTER, "Summary."))
     browser.pages[GUARDED] = reply(b"%PDF-1.7", content_type="application/octet-stream")
-    read_guarded(fake_llm, roles)
-    assert chain_order(browser) == ["own"]
-    assert "PDF" in tool_reply(fake_llm, 1) and "no reader" in tool_reply(fake_llm, 1)
+    browser.pages[AFTER] = reply("Summary text.", content_type="text/plain")
+
+    events = recovery_run(fake_llm, roles, GUARDED, AFTER)
+
+    assert statuses(events) == ["ok", "error", "ok"]
+    assert chain_order(browser) == ["own", "own"]
+    recovery = tool_reply(fake_llm, 2)
+    assert recovery.startswith("pdf: This page is a PDF and no reader")
+    assert "The annual report." in recovery
+    assert "Summary text." in tool_reply(fake_llm, 3)
+
+
+def test_a_query_link_with_only_external_readers_is_refused_without_blocking_the_host(
+    admin_client, roles, model, fake_llm, guarded, monkeypatch
+):
+    configure(admin_client)
+    assert admin_client.put(WEB, json={"normal_readers": ["jina"]}).status_code == 200
+    searched(guarded, ("Query", QUERY_URL, "A query."), ("Report", GUARDED, "Report."))
+    lookups = []
+    resolve = guarded.resolve
+
+    def record_lookup(host, port):
+        lookups.append(host)
+        return resolve(host, port)
+
+    monkeypatch.setattr(guarded, "resolve", record_lookup)
+
+    events = recovery_run(fake_llm, roles, QUERY_URL, GUARDED)
+
+    assert statuses(events) == ["ok", "refused", "ok"]
+    assert tool_reply(fake_llm, 2) == (
+        "reader_ineligible: Only internal page readers can receive a URL with a query string."
+    )
+    assert lookups.count("guarded.example") == 1  # only for the query-free URL
+    assert [request.url for request in jina_calls(guarded)] == [f"{JINA}{GUARDED}"]
 
 
 def test_empty_order_hides_fetch(admin_client, roles, model, fake_llm, guarded):
@@ -2045,7 +2109,7 @@ def test_parts_use_original_or_final_url_and_count_towards_limit(
     from dawam.modules.assistant.internal import tools
 
     assert tools.MAX_WEB_READS == 10
-    monkeypatch.setattr(tools, "MAX_WEB_READS", 3)
+    monkeypatch.setattr(tools, "MAX_WEB_READS", 2)
     configure(admin_client)
     final = GUARDED + "/final"
     guarded.pages[GUARDED] = reply(status=302, headers={"location": final})
@@ -2053,20 +2117,35 @@ def test_parts_use_original_or_final_url_and_count_towards_limit(
     fake_llm.script(
         *(
             Reply(tool_calls=(tool("web_fetch", f"r{i}", url=url, start=start),))
-            for i, (url, start) in enumerate(
-                [(GUARDED, 0), (final, 12000), (GUARDED, 12004), (final, 0)]
-            )
+            for i, (url, start) in enumerate([(GUARDED, 0), (final, 12000), (final, 0)])
         ),
         Reply(text="done"),
     )
     owner = roles.client("owner")
     events = ask(owner, roles, conversation(owner, roles), ASK_GUARDED)
-    assert statuses(events) == ["ok", "ok", "error", "refused"]
+    assert statuses(events) == ["ok", "ok", "refused"]
     assert "next_start" in tool_reply(fake_llm, 1) and "last" not in tool_reply(fake_llm, 1)
     assert "last" in tool_reply(fake_llm, 2)
-    assert "past the end" in tool_reply(fake_llm, 3)
-    assert "Answer now" in tool_reply(fake_llm, 4)
+    assert "Answer now" in tool_reply(fake_llm, 3)
     assert len(guarded.sent) == 2
+
+
+def test_a_part_starting_past_the_end_of_the_cached_page_is_rejected(
+    admin_client, roles, model, fake_llm, guarded
+):
+    configure(admin_client)
+    guarded.pages[GUARDED] = reply("last", content_type="text/plain")
+    fake_llm.script(
+        Reply(tool_calls=(tool("web_fetch", "first", url=GUARDED),)),
+        Reply(tool_calls=(tool("web_fetch", "past_end", url=GUARDED, start=4),)),
+        Reply(text="done"),
+    )
+    owner = roles.client("owner")
+    events = ask(owner, roles, conversation(owner, roles), ASK_GUARDED)
+
+    assert statuses(events) == ["ok", "error"]
+    assert "past the end" in tool_reply(fake_llm, 2)
+    assert len(guarded.sent) == 1
 
 
 def test_custom_reader_first_and_external_query_exclusion(
@@ -2075,7 +2154,7 @@ def test_custom_reader_first_and_external_query_exclusion(
     configure(admin_client)
     endpoint = "https://reader.example/read"
     guarded.hosts["reader.example"] = [PUBLIC]
-    guarded.pages[endpoint] = reply("Article")
+    guarded.pages[endpoint] = reply("Article detail. " * 100, content_type="text/plain")
     body = admin_client.post(
         f"{WEB}/readers",
         json={

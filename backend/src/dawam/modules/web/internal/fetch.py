@@ -39,7 +39,7 @@ MAX_TEXT_CHARS = 500_000
 MAX_TITLE_CHARS = 300
 """What of a title a reader's answer may set."""
 MIN_USEFUL_TEXT_CHARS = 1500
-"""An HTML page whose cleaned text is shorter than this is thin: the reader may know more (#547)."""
+"""The minimum useful length of cleaned text, except for built-in non-HTML reads."""
 TEXT_TYPES = (
     "text/html",
     "application/xhtml+xml",
@@ -292,8 +292,6 @@ def fetch_checked(
         raw = decoded(got)
         is_html = "html" in content_type
         title, text = _html_text(raw) if is_html else (None, raw.strip())
-        if looks_blocked(title, text):
-            raise FetchError("blocked_page", "The site returned a block page.", reader_may_try=True)
         truncated = got.truncated or len(text) > MAX_TEXT_CHARS
         thin = is_html and len(text) < MIN_USEFUL_TEXT_CHARS
         return FetchedPage(

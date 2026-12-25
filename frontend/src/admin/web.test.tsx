@@ -364,7 +364,7 @@ it("tests and saves a plain text reader with the link in its address",async()=>{
   fireEvent.change(dialog.getByLabelText("Address"),{target:{value:"https://example.org/{url}"}});
   selectOption(dialog.getByRole("combobox",{name:"The service answers with"}),"Plain text");
   fireEvent.click(dialog.getByRole("button",{name:"Test"}));
-  expect(await dialog.findByText("Read 6 characters of a sample page")).toBeVisible();
+  expect(await dialog.findByText("Read a sample page")).toBeVisible();
   fireEvent.click(dialog.getByRole("button",{name:"Save"}));
   await waitFor(()=>expect(requests.at(-1)).toMatchObject({
     method:"POST",path:"/api/v1/admin/web/readers",

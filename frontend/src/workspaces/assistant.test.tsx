@@ -439,7 +439,7 @@ describe("the assistant's chat panel", () => {
       arguments: { url: "https://ifrs.example/9" },
       status: "ok",
       duration_ms: 40,
-      result: { url: "https://ifrs.example/9", title: "IFRS 9", reader: "dawam" },
+      result: { url: "https://ifrs.example/9", title: "IFRS 9", reader: "builtin", reader_label: "Built-in reader" },
     };
     const throughReader = {
       ...fetched,
