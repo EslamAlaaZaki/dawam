@@ -203,6 +203,8 @@ def test_run_pages_and_totals(app, roles, model, fake_llm, admin_client):  # noq
             ]
         )
 
+    # a client starts the app, which closes the running runs without a heartbeat
+    app.state.assistant_live.beat(running)
     admin = roles.client("admin")
 
     def page(**params):

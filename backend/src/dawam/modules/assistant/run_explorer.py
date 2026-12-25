@@ -221,8 +221,8 @@ class RunExplorer:
             )
         prices = {p.model_name: p for p in self._roles.prices()}
         with Session(self._engine) as db:
-            rows = db.execute(page_query).tuples().all()
-            page = list(rows[:limit])
+            rows = db.execute(page_query).all()
+            page = [(run, workspace, sender) for run, workspace, sender in rows[:limit]]
             ids = [run.id for run, _, _ in page]
             votes = _votes(db, ids)
             answers = _answer_models(db, ids)
