@@ -11,8 +11,7 @@ Public interface. Other modules import only what is re-exported here:
   contain ``params`` (one job per object, e.g. per Source System; the caller authorizes);
   ``by_ids(job_ids)`` the jobs with those ids, with their params (the caller authorizes);
   ``paused(workspace_id, job_type)`` the Workspace's jobs of a type waiting for an answer;
-  ``of_types(job_types, ..., limit=)`` the ids and creation times of the jobs of those types,
-  newest first (the caller authorizes).
+  ``listing_columns()`` a lightweight job projection for joined listings (the caller authorizes).
   The worker uses ``claim_next``, ``execute``, ``heartbeat`` and ``fail_lost``.
   ``Job`` and ``JobPage`` are what it returns.
 - ``JobRunner`` (the handlers by job type): a module registers ``handler(params, ctx)``

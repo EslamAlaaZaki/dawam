@@ -17,6 +17,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from itertools import groupby
 from typing import Any
 
 import sqlalchemy as sa
@@ -27,26 +28,22 @@ from dawam.modules.jobs import Job
 from dawam.modules.workspaces import INSTALLATION, Action, WorkspaceService, can
 from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
+from dawam.platform.pagination import DEFAULT_PAGE_SIZE, decode_cursor, encode_cursor
 
 from .call_context import FEATURES, UNKNOWN_FEATURE
 from .role_service import ModelPrice, RoleService, call_cost
 from .tables import UsageRecord
 
-JOB_LIST_LIMIT = 100
 FAILED_CALLS_LIMIT = 100
-STATUS_CANDIDATES = 1000
-"""With a status filter, how many of the newest rows the status is worked out for."""
 LISTED_FEATURES = (*(f for f in FEATURES if f != "assistant"), UNKNOWN_FEATURE)
 """The assistant's own calls are its runs, in the run explorer."""
-CALLLESS_BATCHES = 10
-"""How many batches of the newest jobs are read to find those without a call."""
 JOB_STATUSES = ("completed", "partial", "failed", "running")
+ACTIVE_JOB_STATUSES = ("queued", "running", "paused")
+FAILED_JOB_STATUSES = ("failed", "cancelled")
 SEARCH = "search"
 
 JobLookup = Callable[[Collection[uuid.UUID]], Mapping[uuid.UUID, Job]]
-UserLookup = Callable[[uuid.UUID], User | None]
-JobFinder = Callable[..., list[tuple[uuid.UUID, datetime]]]
-"""``JobService.of_types``: the ids and creation times of the jobs of some types."""
+UserLookup = Callable[[Iterable[uuid.UUID]], Mapping[uuid.UUID, User]]
 
 
 @dataclass(frozen=True)
@@ -81,6 +78,25 @@ class AiJobSummary:
     output_tokens: int
     cost: AiCost | None
     models: list[str]
+
+
+@dataclass(frozen=True)
+class AiJobTotals:
+    jobs: int
+    calls: int
+    failed_calls: int
+    input_tokens: int
+    output_tokens: int
+    cost: AiCost | None
+    mixed_currencies: bool
+    priced_jobs: int
+
+
+@dataclass(frozen=True)
+class AiJobPage:
+    items: list[AiJobSummary]
+    next_cursor: str | None
+    totals: AiJobTotals | None
 
 
 @dataclass(frozen=True)
@@ -148,8 +164,8 @@ class AiJobExplorer:
         jobs: JobLookup,
         users: UserLookup,
         clock: Clock,
-        job_features: Mapping[str, str] | None = None,
-        job_finder: JobFinder | None = None,
+        job_features: Mapping[str, str],
+        job_listing: Callable[[], sa.Subquery],
     ) -> None:
         self._engine = engine
         self._workspaces = workspaces
@@ -157,9 +173,9 @@ class AiJobExplorer:
         self._jobs = jobs
         self._users = users
         self._clock = clock
-        self._job_finder: JobFinder = job_finder or (lambda *_, **__: [])
+        self._job_listing = job_listing
         # the job types listed before (or without) a model call, and each one's feature
-        self._job_features = {t: f for t, f in (job_features or {}).items() if f != "assistant"}
+        self._job_features = {t: f for t, f in job_features.items() if f != "assistant"}
 
     def list_jobs(
         self,
@@ -170,83 +186,164 @@ class AiJobExplorer:
         status: str | None = None,
         started_from: datetime | None = None,
         started_to: datetime | None = None,
-    ) -> list[AiJobSummary]:
-        """Newest first, at most ``JOB_LIST_LIMIT``; 403 unless an admin."""
+        cursor: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+    ) -> AiJobPage:
+        """Newest jobs and search days, with totals over all matches on the first page."""
         _require_admin(user)
         if feature is not None and feature not in LISTED_FEATURES:
             raise ApiError(422, "invalid_feature", "That is not a feature of background AI.")
         if status is not None and status not in JOB_STATUSES:
             raise ApiError(422, "invalid_status", "That is not a job status.")
-        where: list[sa.ColumnElement[bool]] = []
-        if workspace_id is not None:
-            where.append(UsageRecord.workspace_id == workspace_id)
-        if feature is not None:
-            where.append(UsageRecord.feature == feature)
-        calls = _calls(*where)
-        started = sa.func.min(calls.c.created_at)
-        query = (
-            sa.select(calls.c.job_id, calls.c.group_workspace_id, calls.c.day, started)
-            .group_by(calls.c.job_id, calls.c.group_workspace_id, calls.c.day)
-            .order_by(started.desc(), calls.c.job_id, calls.c.group_workspace_id, calls.c.day)
-        )
-        if started_from is not None:
-            query = query.having(started >= started_from)
-        if started_to is not None:
-            query = query.having(started < started_to)
-        # The status is known only once the job is read: with one, it filters the newest
-        # ``STATUS_CANDIDATES`` rows.
-        limit = JOB_LIST_LIMIT if status is None else STATUS_CANDIDATES
-        query = query.limit(limit)
-        with Session(self._engine) as db:
-            found = [(row[3], _Key.of(*row[:3])) for row in db.execute(query)]
-            found += self._callless(db, workspace_id, feature, started_from, started_to, limit)
-            found.sort(key=lambda f: (-f[0].timestamp(), f[1].job_id is None, f[1].text()))
-            keys = [k for _, k in found[:limit]]
-            summaries = [s for s, _ in self._read(db, keys)]
-        if status is not None:
-            summaries = [s for s in summaries if s.status == status]
-        return summaries[:JOB_LIST_LIMIT]
 
-    def _callless(
-        self,
-        db: Session,
-        workspace_id: uuid.UUID | None,
-        feature: str | None,
-        started_from: datetime | None,
-        started_to: datetime | None,
-        limit: int,
-    ) -> list[tuple[datetime, _Key]]:
-        """The background AI jobs that have made no call (yet), by creation time, which
-        stands in for the first call's."""
+        calls = _calls()
+        listed = self._listing(calls, workspace_id, feature)
+        query = sa.select(listed)
+        if started_from is not None:
+            query = query.where(listed.c.started >= started_from)
+        if started_to is not None:
+            query = query.where(listed.c.started < started_to)
+        if status is not None:
+            query = query.where(
+                _job_status(listed.c.job_status, listed.c.calls, listed.c.failed) == status
+            )
+        matching = query.cte()
+        key = matching.c.key.collate("C")
+        page = (
+            sa.select(matching.c.started, matching.c.key)
+            .order_by(matching.c.started.desc(), key)
+            .limit(limit + 1)
+        )
+        if cursor is not None:
+            after_at, after_key = decode_cursor(cursor, 2)
+            try:
+                at = datetime.fromisoformat(after_at)
+                parsed = _Key.parse(after_key)
+                if at.tzinfo is None or parsed is None or parsed.text() != after_key:
+                    raise ValueError
+            except ValueError:
+                raise ApiError(422, "invalid_cursor", "The cursor is not valid.") from None
+            page = page.where(
+                (matching.c.started < at) | ((matching.c.started == at) & (key > after_key))
+            )
+        prices = {p.model_name: p for p in self._roles.prices()}
+        with Session(self._engine) as db:
+            rows = db.execute(page).all()
+            keys = []
+            for _, k in rows[:limit]:
+                parsed_key = _Key.parse(k)
+                assert parsed_key is not None
+                keys.append(parsed_key)
+            items = [summary for summary, _ in self._read(db, keys, prices=prices)]
+            totals = self._totals(db, matching, calls, prices) if cursor is None else None
+        next_cursor = None
+        if len(rows) > limit:
+            last_at, last_key = rows[limit - 1]
+            next_cursor = encode_cursor(last_at.isoformat(), last_key)
+        return AiJobPage(items, next_cursor, totals)
+
+    def _listing(
+        self, calls: sa.Subquery, workspace_id: uuid.UUID | None, feature: str | None
+    ) -> sa.Subquery:
+        """Merge job IDs and search days with calls, and background jobs with none.
+
+        Workspace/feature filters select the first matching call for ordering and date
+        filters. Status and summary figures still use every call of the selected job.
+        A callless job uses its own Workspace, type and creation time.
+        """
+        jobs = self._job_listing()
+        first_call = sa.func.min(calls.c.created_at)
+        call_filters = []
+        if workspace_id is not None:
+            call_filters.append(calls.c.workspace_id == workspace_id)
+        if feature is not None:
+            call_filters.append(calls.c.feature == feature)
+        started = first_call.filter(*call_filters) if call_filters else first_call
+        key = _group_key(calls)
+        called = (
+            sa.select(
+                key.label("key"),
+                started.label("started"),
+                jobs.c.status.label("job_status"),
+                sa.func.count().label("calls"),
+                sa.func.count().filter(calls.c.status == "failed").label("failed"),
+                sa.func.sum(calls.c.prompt_tokens).label("input_tokens"),
+                sa.func.sum(calls.c.completion_tokens).label("output_tokens"),
+            )
+            .select_from(calls)
+            .outerjoin(jobs, jobs.c.id == calls.c.job_id)
+            .group_by(key, jobs.c.status)
+            .having(started.is_not(None))
+        )
         types = [t for t, f in self._job_features.items() if feature is None or f == feature]
-        found: list[tuple[datetime, _Key]] = []
-        if not types:
-            return found
-        # the jobs are read newest first in batches, since the ones with calls are not wanted
-        for batch in range(CALLLESS_BATCHES):
-            candidates = self._job_finder(
-                types,
-                workspace_id=workspace_id,
-                created_from=started_from,
-                created_to=started_to,
-                limit=limit,
-                offset=batch * limit,
-            )
-            with_calls = set(
-                db.scalars(
-                    sa.select(UsageRecord.job_id).where(
-                        UsageRecord.job_id.in_([job_id for job_id, _ in candidates])
-                    )
+        callless = sa.select(
+            sa.cast(jobs.c.id, sa.Text),
+            jobs.c.created_at,
+            jobs.c.status,
+            sa.literal(0),
+            sa.literal(0),
+            sa.literal(0),
+            sa.literal(0),
+        ).where(
+            jobs.c.type.in_(types),
+            ~sa.select(UsageRecord.job_id).where(UsageRecord.job_id == jobs.c.id).exists(),
+        )
+        if workspace_id is not None:
+            callless = callless.where(jobs.c.workspace_id == workspace_id)
+        return called.union_all(callless).subquery()
+
+    @staticmethod
+    def _totals(
+        db: Session, matching: sa.CTE, calls: sa.Subquery, prices: Mapping[str, ModelPrice]
+    ) -> AiJobTotals:
+        jobs, call_count, failed, prompt, completion = db.execute(
+            sa.select(
+                sa.func.count(),
+                sa.func.coalesce(sa.func.sum(matching.c.calls), 0),
+                sa.func.coalesce(sa.func.sum(matching.c.failed), 0),
+                sa.func.coalesce(sa.func.sum(matching.c.input_tokens), 0),
+                sa.func.coalesce(sa.func.sum(matching.c.output_tokens), 0),
+            ).select_from(matching)
+        ).one()
+        amounts: dict[str, Decimal] = {}
+        priced_jobs = 0
+        if prices and call_count:
+            # Match the detail's grouping before pricing cached tokens. A row is priced
+            # only when all of its model groups are priced in the same currency.
+            key = _group_key(calls)
+            groups = db.execute(
+                sa.select(
+                    matching.c.key,
+                    calls.c.model_name,
+                    sa.func.sum(calls.c.prompt_tokens).label("prompt"),
+                    sa.func.sum(calls.c.completion_tokens).label("completion"),
+                    sa.func.sum(calls.c.cache_read_tokens).label("cache_read"),
                 )
+                .select_from(calls)
+                .join(matching, matching.c.key == key)
+                .group_by(matching.c.key, calls.c.feature, calls.c.role, calls.c.model_name)
+                .order_by(matching.c.key)
+                .execution_options(yield_per=500)
             )
-            found += [
-                (at, _Key.of(job_id, None, None))
-                for job_id, at in candidates
-                if job_id not in with_calls
-            ]
-            if len(found) >= limit or len(candidates) < limit:
-                break
-        return found[:limit]
+            for _, rows in groupby(groups, key=lambda r: r.key):
+                cost = _total([_usage_cost(r, prices.get(r.model_name)) for r in rows])
+                if cost is not None:
+                    priced_jobs += 1
+                    amounts[cost.currency] = amounts.get(cost.currency, Decimal(0)) + cost.amount
+        cost = None
+        if len(amounts) == 1:
+            ((currency, amount),) = amounts.items()
+            cost = AiCost(amount, currency)
+        return AiJobTotals(
+            jobs,
+            int(call_count),
+            int(failed),
+            int(prompt),
+            int(completion),
+            cost,
+            len(amounts) > 1,
+            priced_jobs,
+        )
 
     def get_job(self, user: User, key: str) -> AiJobDetail:
         """The job (or day of searches) with its calls per role and model and its failed
@@ -254,8 +351,10 @@ class AiJobExplorer:
         no model call."""
         _require_admin(user)
         parsed = _Key.parse(key)
+        if parsed is None:
+            raise ApiError(404, "not_found", "No model call was made for that job.")
         with Session(self._engine) as db:
-            found = self._read(db, [parsed]) if parsed is not None else []
+            found = self._read(db, [parsed])
             if not found:
                 raise ApiError(404, "not_found", "No model call was made for that job.")
             [(summary, models)] = found
@@ -272,7 +371,9 @@ class AiJobExplorer:
             [FailedCall(r.created_at, r.error_code, r.role, r.model_name) for r in failed],
         )
 
-    def _read(self, db: Session, keys: list[_Key]) -> list[tuple[AiJobSummary, list[ModelCalls]]]:
+    def _read(
+        self, db: Session, keys: list[_Key], *, prices: Mapping[str, ModelPrice] | None = None
+    ) -> list[tuple[AiJobSummary, list[ModelCalls]]]:
         """Each key's summary and calls per role and model, in the order of ``keys``; a key
         without calls is left out unless it is a background AI job."""
         if not keys:
@@ -309,7 +410,14 @@ class AiJobExplorer:
         for row in rows:
             by_key.setdefault(_Key.of(row.job_id, row.group_workspace_id, row.day), []).append(row)
         jobs = self._jobs({k.job_id for k in keys if k.job_id is not None})
-        prices = {p.model_name: p for p in self._roles.prices()}
+        if prices is None:
+            prices = {p.model_name: p for p in self._roles.prices()}
+        starters = {job.id: _starter_ids(job) for job in jobs.values()}
+        users = self._users({user_id for ids in starters.values() for user_id in ids})
+        started_by = {
+            job_id: next((users[i].email for i in ids if i in users), "Scheduled")
+            for job_id, ids in starters.items()
+        }
         workspace_ids = {k.workspace_id for k in by_key} | {j.workspace_id for j in jobs.values()}
         names = self._workspaces.names_by_id(w for w in workspace_ids if w is not None)
         out = []
@@ -320,7 +428,7 @@ class AiJobExplorer:
             models = [_model_calls(r, prices.get(r.model_name)) for r in by_key.get(key, [])]
             models.sort(key=lambda m: (-m.calls, m.role, m.model_name))
             summary = self._summary(
-                key, job, by_key.get(key, []), models, members.get(key, 0), names
+                key, job, by_key.get(key, []), models, members.get(key, 0), names, started_by
             )
             out.append((summary, models))
         return out
@@ -333,6 +441,7 @@ class AiJobExplorer:
         models: list[ModelCalls],
         members: int,
         names: Mapping[uuid.UUID, str],
+        starters: Mapping[uuid.UUID, str],
     ) -> AiJobSummary:
         calls = sum(r.calls for r in rows)
         failed = sum(r.failed for r in rows)
@@ -345,10 +454,12 @@ class AiJobExplorer:
             duration = int(sum(r.duration for r in rows))
         if first_call is None and job is not None:
             first_call = job.created_at
+        started_at = (job.started_at if job is not None else None) or first_call
+        assert started_at is not None  # _read includes a row only when it has calls or a job.
         if key.job_id is None:
             started_by = f"{members} member" + ("" if members == 1 else "s")
         else:
-            started_by = self._started_by(job)
+            started_by = starters.get(key.job_id, "Scheduled")
         return AiJobSummary(
             key=key.text(),
             feature=(
@@ -362,7 +473,7 @@ class AiJobExplorer:
             workspace_name=names.get(workspace_id) if workspace_id else None,
             started_by=started_by,
             member_count=members if key.job_id is None else None,
-            started_at=job.started_at if job is not None and job.started_at else first_call,
+            started_at=started_at,
             status=_status(job, calls, failed),
             error=job.error if job is not None else None,
             calls=calls,
@@ -374,24 +485,13 @@ class AiJobExplorer:
             models=list(dict.fromkeys(m.model_name for m in models)),
         )
 
-    def _started_by(self, job: Job | None) -> str:
-        """The member who started the job (its creator, else the member it names in its
-        params), else ``Scheduled``."""
-        if job is None:
-            return "Scheduled"
-        candidates = [job.created_by, *(_param_id(job, k) for k in ("user_id", "requested_by"))]
-        for user_id in candidates:
-            if user_id is not None and (member := self._users(user_id)) is not None:
-                return member.email
-        return "Scheduled"
-
 
 def _require_admin(user: User) -> None:
     if not can(user, Action.VIEW_ASSISTANT_RUNS, INSTALLATION):
         raise ApiError(403, "forbidden", "Only admins can do this.")
 
 
-def _calls(*where: sa.ColumnElement[bool]) -> sa.Subquery:
+def _calls() -> sa.Subquery:
     """The calls the explorer lists: a background job's (not the assistant's, which are its
     runs) and searches', each with its UTC ``day`` when it has no job."""
     day = sa.cast(sa.func.timezone(sa.literal_column("'UTC'"), UsageRecord.created_at), sa.Date)
@@ -408,10 +508,22 @@ def _calls(*where: sa.ColumnElement[bool]) -> sa.Subquery:
             sa.or_(
                 UsageRecord.job_id.is_not(None) & (UsageRecord.feature != "assistant"),
                 UsageRecord.job_id.is_(None) & (UsageRecord.feature == SEARCH),
-            ),
-            *where,
+            )
         )
         .subquery()
+    )
+
+
+def _group_key(calls: sa.Subquery) -> sa.ColumnElement[str]:
+    """The same key as ``_Key.text()``; ascending sorts jobs before searches at a tie."""
+    return sa.func.coalesce(
+        sa.cast(calls.c.job_id, sa.Text),
+        sa.func.concat(
+            "search:",
+            sa.func.coalesce(sa.cast(calls.c.group_workspace_id, sa.Text), "none"),
+            ":",
+            sa.func.to_char(calls.c.day, "YYYY-MM-DD"),
+        ),
     )
 
 
@@ -442,12 +554,15 @@ def _matching(keys: Iterable[_Key], calls: sa.Subquery) -> sa.ColumnElement[bool
     return sa.or_(*conditions) if conditions else sa.false()
 
 
-def _model_calls(row: Any, price: ModelPrice | None) -> ModelCalls:
-    cost = (
+def _usage_cost(row: Any, price: ModelPrice | None) -> AiCost | None:
+    return (
         AiCost(call_cost(price, row.prompt, row.completion, row.cache_read), price.currency)
         if price is not None
         else None
     )
+
+
+def _model_calls(row: Any, price: ModelPrice | None) -> ModelCalls:
     return ModelCalls(
         role=row.role,
         model_name=row.model_name,
@@ -456,7 +571,7 @@ def _model_calls(row: Any, price: ModelPrice | None) -> ModelCalls:
         avg_latency_ms=round(row.latency) if row.latency is not None else None,
         input_tokens=int(row.prompt),
         output_tokens=int(row.completion),
-        cost=cost,
+        cost=_usage_cost(row, price),
     )
 
 
@@ -471,13 +586,26 @@ def _total(costs: list[AiCost | None]) -> AiCost | None:
 
 
 def _status(job: Job | None, calls: int, failed: int) -> str:
-    if job is not None and job.status in ("queued", "running", "paused"):
+    if job is not None and job.status in ACTIVE_JOB_STATUSES:
         return "running"
-    if job is not None and job.status in ("failed", "cancelled"):
+    if job is not None and job.status in FAILED_JOB_STATUSES:
         return "failed"
     if failed == 0:
         return "completed"
     return "failed" if failed == calls else "partial"
+
+
+def _job_status(
+    status: sa.ColumnElement[str], calls: sa.ColumnElement[int], failed: sa.ColumnElement[int]
+) -> sa.ColumnElement[str]:
+    """The listing form of ``_status``, applied before the cursor and page limit."""
+    return sa.case(
+        (status.in_(ACTIVE_JOB_STATUSES), "running"),
+        (status.in_(FAILED_JOB_STATUSES), "failed"),
+        (failed == 0, "completed"),
+        (failed == calls, "failed"),
+        else_="partial",
+    )
 
 
 def _target(job: Job | None) -> str | None:
@@ -494,3 +622,9 @@ def _param_id(job: Job, name: str) -> uuid.UUID | None:
         return uuid.UUID(str((job.params or {})[name]))
     except (KeyError, ValueError):
         return None
+
+
+def _starter_ids(job: Job) -> list[uuid.UUID]:
+    """The creator first, then the members the job names in its params."""
+    candidates = [job.created_by, _param_id(job, "user_id"), _param_id(job, "requested_by")]
+    return [user_id for user_id in candidates if user_id is not None]

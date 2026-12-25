@@ -16,6 +16,7 @@ from dawam.modules.auth import AuthService, CurrentUser, User
 from dawam.modules.llm import ProviderService, RoleService, WorkspaceAiService
 from dawam.modules.workspaces import INSTALLATION, Action, WorkspaceService, can
 from dawam.platform.errors import ApiError
+from dawam.platform.pagination import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 
 from .run_explorer import RunCost, RunDetail, RunExplorer, RunStep, RunSummary
 
@@ -47,7 +48,7 @@ def run_explorer(request: Request) -> RunExplorer:
         workspaces=workspaces,
         roles=RoleService(state.engine, providers=providers, clock=clock),
         ai=WorkspaceAiService(state.engine, workspaces=workspaces, clock=clock),
-        users=AuthService(state.engine, state.settings, clock=clock).get_user,
+        users=AuthService(state.engine, state.settings, clock=clock).users_by_id,
     )
 
 
@@ -79,8 +80,20 @@ class RunSummaryOut(BaseModel):
     started_at: datetime
 
 
+class RunTotalsOut(BaseModel):
+    runs: int
+    incomplete: int
+    average_duration_ms: int | None
+    cost: RunCostOut | None
+    mixed_currencies: bool
+    thumbs_up: int
+    thumbs_down: int
+
+
 class RunListOut(BaseModel):
     items: list[RunSummaryOut]
+    next_cursor: str | None
+    totals: RunTotalsOut | None = Field(description="Totals across the filters, on the first page.")
 
 
 class StepResultOut(BaseModel):
@@ -170,8 +183,10 @@ def list_runs(
     started_to: Annotated[
         datetime | None, Query(description="Only runs started before this time.")
     ] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
 ) -> RunListOut:
-    """Assistant runs across all Workspaces, newest first, at most 100 (admins only). A
+    """Assistant runs across all Workspaces, newest first (admins only). A
     time without a time zone is UTC."""
     runs = explorer.list_runs(
         admin,
@@ -180,8 +195,16 @@ def list_runs(
         status=status,
         started_from=_utc(started_from),
         started_to=_utc(started_to),
+        cursor=cursor,
+        limit=limit,
     )
-    return RunListOut(items=[_summary(r) for r in runs])
+    return RunListOut(
+        items=[_summary(r) for r in runs.items],
+        next_cursor=runs.next_cursor,
+        totals=RunTotalsOut.model_validate(asdict(runs.totals))
+        if runs.totals is not None
+        else None,
+    )
 
 
 @router.get("/runs/{run_id}", operation_id="getAssistantRun")

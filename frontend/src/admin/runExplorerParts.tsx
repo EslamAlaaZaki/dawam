@@ -1,10 +1,12 @@
 "use client";
 
+import { hashKey, useQueryClient, type InfiniteData, type QueryKey } from "@tanstack/react-query";
 import { RefreshCw, X } from "lucide-react";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "../components/ui/button";
 import { SheetClose, SheetDescription, SheetTitle } from "../components/ui/sheet";
+import { TableCell, TableRow } from "../components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 
@@ -57,6 +59,120 @@ export interface Stat {
   label: string;
   value: ReactNode;
   hint: string;
+}
+
+/** A filter change starts at page one even when the target filter was used earlier. */
+export function useExplorerFilters<Form>(initial: Form, keyFor: (form: Form) => QueryKey) {
+  const [form, setForm] = useState(initial);
+  const client = useQueryClient();
+  return [form, (next: Form) => {
+    const key = keyFor(next);
+    if (hashKey(key) !== hashKey(keyFor(form))) {
+      const cached = client.getQueryState<InfiniteData<unknown>>(key);
+      if (cached?.data) {
+        void client.cancelQueries({ queryKey: key, exact: true });
+        if (cached.data.pages.length > 1) {
+          client.setQueryData(key, {
+            pages: cached.data.pages.slice(0, 1),
+            pageParams: cached.data.pageParams.slice(0, 1),
+          }, { updatedAt: cached.dataUpdatedAt });
+        }
+      }
+    }
+    setForm(next);
+  }] as const;
+}
+
+export function LoadPageError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+      <span role="alert" className="text-sm text-danger">{message}</span>
+      <Button size="sm" onClick={retry}>Try again</Button>
+    </div>
+  );
+}
+
+/** The table's sentinel, loading indicator and retry for an older page. */
+export function OlderPageRow({
+  query,
+  columns,
+}: {
+  query: {
+    hasNextPage: boolean;
+    isFetching: boolean;
+    isFetchingNextPage: boolean;
+    isFetchNextPageError: boolean;
+    isPlaceholderData: boolean;
+    error: Error | null;
+    fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<unknown>;
+  };
+  columns: number;
+}) {
+  const [sentinel, setSentinel] = useState<HTMLTableRowElement | null>(null);
+  const { fetchNextPage, hasNextPage, isFetchNextPageError } = query;
+  const canLoad = hasNextPage && !query.isFetching && !query.isPlaceholderData && !isFetchNextPageError;
+  useEffect(() => {
+    if (!sentinel || !canLoad) return;
+    let requested = false;
+    const load = () => {
+      if (requested) return;
+      requested = true;
+      void fetchNextPage({ cancelRefetch: false });
+    };
+    if (typeof IntersectionObserver === "undefined") {
+      // Capture scrolls from the page and from any scrolling container around the table.
+      const check = () => {
+        const row = sentinel.getBoundingClientRect();
+        let top = 0;
+        let bottom = window.innerHeight;
+        for (let parent = sentinel.parentElement; parent; parent = parent.parentElement) {
+          if (!/auto|scroll|hidden|clip/.test(getComputedStyle(parent).overflowY)) continue;
+          const bounds = parent.getBoundingClientRect();
+          top = Math.max(top, bounds.top);
+          bottom = Math.min(bottom, bounds.bottom);
+        }
+        if (top < bottom && row.bottom > top && row.top < bottom) load();
+      };
+      window.addEventListener("scroll", check, true);
+      window.addEventListener("resize", check);
+      check();
+      return () => {
+        requested = true;
+        window.removeEventListener("scroll", check, true);
+        window.removeEventListener("resize", check);
+      };
+    }
+    // An implicit root takes clipping by the table and page scroll containers into account.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load();
+      },
+      { rootMargin: "0px 0px 96px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => {
+      requested = true;
+      observer.disconnect();
+    };
+  }, [sentinel, canLoad, fetchNextPage]);
+
+  if (!hasNextPage) return null;
+  return (
+    <TableRow ref={setSentinel} aria-hidden={!(isFetchNextPageError || query.isFetchingNextPage)}>
+      <TableCell colSpan={columns} className="h-auto p-0">
+        {query.isFetchingNextPage ? (
+          <div role="status" className="px-3 py-2 text-xs text-muted-foreground">Loading more…</div>
+        ) : isFetchNextPageError ? (
+          <LoadPageError
+            message={`Could not load more: ${query.error?.message}`}
+            retry={() => void fetchNextPage({ cancelRefetch: false })}
+          />
+        ) : (
+          <div className="h-px" />
+        )}
+      </TableCell>
+    </TableRow>
+  );
 }
 
 /** The summary row: one cell per stat. */
