@@ -363,3 +363,78 @@ def test_invalid_config_fields():
     for fields in ({"prefix": "prefix\r\n"}, {"fixed": [{"name": "x", "value": "bad\0"}]}):
         with pytest.raises(ValueError):
             custom(FakeNetwork(), **fields)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.org",
+        "https://admin:pw@example.org",
+        "https://example.org/#token",
+        "https://example.org:99999",
+        "https://example.org/\npath",
+    ],
+)
+def test_unsafe_generic_addresses_never_reach_the_network(url):
+    network = FakeNetwork({"example.org": ["1.1.1.1"]})
+    provider = GenericSearch(url, PRESETS["brave"].config, "fake", network, internal=False)
+    with pytest.raises(SearchError):
+        provider.search("test", limit=1)
+    assert not network.sent
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"key_name": "hOSt"},
+        {"key_name": "X\nKey"},
+        {"key_place": "body"},
+        {"query_list": True},
+        {"key_name": "q", "key_place": "url"},
+        {"fixed": [{"place": "header", "name": "X", "value": "x\r\ny"}]},
+    ],
+)
+def test_unsafe_or_incompatible_get_fields_are_refused(fields):
+    with pytest.raises(ValueError):
+        SearchConfig.model_validate({**PRESETS["brave"].config.model_dump(), **fields})
+
+
+def test_preview_and_results_remove_echoes_before_the_character_cut():
+    key = "a+ /?"
+    data = {
+        "items": [{"title": key, "url": "https://a", "text": "a%2B%20%2F%3F"}],
+        "echo": "a%2b+%2f%3f",
+        "padding": " " * 5000,
+    }
+    network = FakeNetwork(
+        {"example.org": ["8.8.8.8"]}, {"https://example.org": reply(json.dumps(data))}
+    )
+    preview = []
+    provider = GenericSearch(
+        "https://example.org", custom(network).config, key, network, internal=False, preview=preview
+    )
+    result = provider.search("test", limit=1)
+    assert result[0].snippet == result[0].title == "[redacted]"
+    assert len(preview[0]) == 4000 and preview[0].count("[redacted]") == 3
+
+
+def test_a_slow_lookup_exhausts_the_budget_without_sending_the_key():
+    from threading import Event
+
+    release = Event()
+    timed_out = Event()
+
+    class SlowDns(FakeNetwork):
+        def resolve(self, host, port):
+            if not release.wait(timeout=2):
+                timed_out.set()
+            return ["1.1.1.1"]
+
+    network = SlowDns()
+    try:
+        with pytest.raises(SearchError):
+            custom(network).search("test", limit=1, timeout=0.01)
+        assert not timed_out.is_set()
+    finally:
+        release.set()
+    assert not network.sent

@@ -667,6 +667,31 @@ ROWS: list[Row] = [
         json=lambda roles: {"enabled": False},
     ),
     Row(
+        "POST",
+        "/api/v1/admin/web/providers",
+        "create a custom search provider",
+        admin_only(),
+        json=lambda roles: {
+            "name": "Test",
+            "base_url": "https://example.org",
+            "config": {
+                "method": "GET",
+                "query_field": "q",
+                "results_path": "items",
+                "link_path": "url",
+                "title_path": "title",
+                "text_path": "text",
+            },
+        },
+    ),
+    Row(
+        "POST",
+        "/api/v1/admin/web/providers/test",
+        "test a search provider draft",
+        admin_only(),
+        json=lambda roles: {"kind": "searxng", "base_url": "http://127.0.0.1:9"},
+    ),
+    Row(
         "PUT",
         "/api/v1/admin/web/providers/{kind}",
         "register a search provider",

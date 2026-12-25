@@ -329,7 +329,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "c52f7a38db14"
+  "e9ac7b03d612"
  ],
  "modules": [
   {
@@ -21446,6 +21446,66 @@ a.tlink:hover { text-decoration: underline; }
      "description": null,
      "pk": false,
      "fk": []
+    },
+    {
+     "name": "name",
+     "type": "character varying(100)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "name",
+     "app_default": null,
+     "description": "Admin's display name for a custom provider.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "internal",
+     "type": "boolean",
+     "nullable": false,
+     "default": "false",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "internal",
+     "app_default": null,
+     "description": "Runs inside the installation's network and may serve internal-only Workspaces.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "config",
+     "type": "json",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "config",
+     "app_default": null,
+     "description": "Non-secret request fields and answer paths for a custom JSON search API.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "test_warning",
+     "type": "text",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "test_warning",
+     "app_default": null,
+     "description": "Engines SearXNG reported as blocked, even if others returned results.",
+     "pk": false,
+     "fk": []
     }
    ],
    "primary_key": [
@@ -21557,6 +21617,36 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "updated_at",
      "app_default": null,
      "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "normal_backups",
+     "type": "json",
+     "nullable": false,
+     "default": "'[]'::json",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "normal_backups",
+     "app_default": null,
+     "description": "Remaining search providers in order for normal Workspaces.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "internal_backups",
+     "type": "json",
+     "nullable": false,
+     "default": "'[]'::json",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "internal_backups",
+     "app_default": null,
+     "description": "Remaining internal search providers in order for internal-only Workspaces.",
      "pk": false,
      "fk": []
     }

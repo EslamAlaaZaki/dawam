@@ -42,7 +42,7 @@ class HttpRequest:
     """The IP address to connect to; ``None``: resolve the URL's host as usual."""
     whole_exchange: bool = False
     """``timeout`` bounds the whole exchange, not each wait for the server. Search, web fetch and
-    Crawl4AI ask for it, to keep within their time limit; other callers keep each wait's own timeout."""
+    Crawl4AI use it. Other callers keep each wait's own timeout."""
 
 
 @dataclass(frozen=True)
@@ -152,6 +152,8 @@ class _PinnedHttp(http.client.HTTPConnection):
 
 
 class _PinnedHttps(http.client.HTTPSConnection):
+    _context: ssl.SSLContext  # initialized by HTTPSConnection
+
     def __init__(self, host: str, port: int, address: str | None, *, timeout: float) -> None:
         super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
         self._address = address

@@ -237,7 +237,7 @@ service, go to **Admin > AI > Web access**, add a SearXNG provider with base URL
 `http://searxng:8080`, test it, and pick it as the provider. It counts as internal,
 so internal-only Workspaces can use it too.
 
-SearXNG depends on public search engines (Google, Brave, DuckDuckGo and others) that can block it with rate limits or CAPTCHAs. Register a second provider (LangSearch, with an API key) in the same place and DAWAM falls back to it when SearXNG cannot answer. Internal-only Workspaces never use it.
+Public engines can block SearXNG with rate limits or CAPTCHAs. In **Web access**, add and test a backup such as LangSearch, Brave, Exa, Perplexity, Parallel, Serper or a custom JSON service. Use **Add a backup** in each search order and **Save**. DAWAM tries only listed services. Internal-only Workspaces can use SearXNG and custom services you mark internal. Mark a service internal only if it runs inside your network.
 
 **A browser for refused pages:** see [Crawl4AI](#crawl4ai-a-browser-for-pages-web-fetch-cant-read).
 

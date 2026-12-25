@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any, Protocol
@@ -12,6 +14,9 @@ from .config import PRESETS, SearchConfig, origin
 from .fetch import is_public_address
 from .network import HttpRequest, Network, NetworkError
 
+# Socket deadlines cannot interrupt a blocked resolver (including the implicit
+# lookup in the two dedicated adapters). Limit both the wait and outstanding workers.
+_SEARCH_IO = ThreadPoolExecutor(max_workers=16, thread_name_prefix="web-search")
 SEARCH_TIMEOUT_SECONDS = 8.0
 MAX_SEARCH_BYTES = 1_000_000
 MAX_SNIPPET_CHARS = 600
@@ -50,6 +55,31 @@ class SearchProvider(Protocol):
     ) -> list[SearchResult]: ...
 
 
+def _wait[T](pending: Future[T], timeout: float) -> T:
+    try:
+        return pending.result(timeout=timeout)
+    except TimeoutError:
+        pending.cancel()
+        raise SearchError("The service took too long to respond.") from None
+
+
+def _key_forms(key: str) -> list[str]:
+    forms = {key, json.dumps(key)[1:-1], quote(key, safe=""), quote_plus(key), quote(key)}
+    forms.update(re.sub(r"%[A-F0-9]{2}", lambda m: m[0].lower(), form) for form in list(forms))
+    return sorted(forms, key=len, reverse=True)
+
+
+def _redact(value: Any, forms: list[str]) -> Any:
+    if isinstance(value, dict):
+        return {_redact(k, forms): _redact(v, forms) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v, forms) for v in value]
+    if isinstance(value, str):
+        for form in forms:
+            value = value.replace(form, "[redacted]")
+    return value
+
+
 def _json(
     network: Network,
     request: HttpRequest,
@@ -60,33 +90,22 @@ def _json(
 ) -> Any:
     """The provider's JSON answer; ``denied`` is the error for a 401 or 403."""
     try:
-        got = network.send(request)
+        got = _wait(_SEARCH_IO.submit(network.send, request), request.timeout)
     except NetworkError:
         # Even the URL may contain the credential. Never forward a transport diagnostic.
         raise SearchError(f"{label} could not be reached.") from None
     try:
         data = json.loads(got.body)
-        if key or preview is not None:
-            # Normalize JSON escapes before redacting echoed credentials in keys and values.
-            raw = json.dumps(data, ensure_ascii=False)
-            if key:
-                for form in {
-                    json.dumps(key, ensure_ascii=False)[1:-1],
-                    quote(key, safe=""),
-                    quote_plus(key),
-                    quote(key),
-                }:
-                    raw = raw.replace(form, "[redacted]")
-                data = json.loads(raw)
-            if preview is not None:
-                preview.append(raw[:4000])
+        # Decode JSON escapes first. Redact before extracting fields, building diagnostics
+        # or truncating the preview, including when the service echoes the request URL.
+        if key:
+            data = _redact(data, _key_forms(key))
+        if preview is not None:
+            preview.append(json.dumps(data, ensure_ascii=False)[:4000])
     except (ValueError, RecursionError):
         if preview is not None:
             raw = got.body.decode(errors="replace")
-            if key:
-                for form in {key, quote(key, safe=""), quote_plus(key), quote(key)}:
-                    raw = raw.replace(form, "[redacted]")
-            preview.append(raw[:4000])
+            preview.append(_redact(raw, _key_forms(key))[:4000] if key else raw[:4000])
         data = None
     if got.status in (401, 403):
         raise SearchError(denied)
@@ -274,7 +293,7 @@ class GenericSearch:
         deadline = monotonic() + timeout
         try:
             _, host, port = origin(self.url, internal=self.internal)
-            addresses = self._network.resolve(host, port)
+            addresses = _wait(_SEARCH_IO.submit(self._network.resolve, host, port), timeout)
         except (NetworkError, ValueError):
             raise SearchError("Check the service address and HTTPS setting.") from None
         if not addresses or not all(
@@ -325,7 +344,7 @@ class GenericSearch:
         items = _at(data, c.results_path)
         if not isinstance(items, list):
             path = _list_path(data)
-            hint = f" The answer has a list at `{path}`." if path else ""
+            hint = f" The answer has a list at `{path[:300]}`." if path else ""
             raise SearchError(f"No list of results at `{c.results_path}`.{hint}")
         results = []
         for item in items:

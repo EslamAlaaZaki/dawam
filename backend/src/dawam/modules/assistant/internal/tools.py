@@ -3845,7 +3845,12 @@ def _web_search(ctx: ToolContext, args: _WebSearch) -> Any:
             "results": [dataclasses.asdict(r) for r in found.results],
             "note": WEB_NOTE,
         },
-        {"query": found.query, "provider": found.provider, "results": len(found.results)},
+        {
+            "query": found.query,
+            "provider": found.provider,
+            "provider_label": found.provider_label,
+            "results": len(found.results),
+        },
     )
 
 

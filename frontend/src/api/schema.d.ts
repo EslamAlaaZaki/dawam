@@ -5046,6 +5046,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/web/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Provider
+         * @description Register a custom provider and assign its permanent key.
+         */
+        post: operations["createWebProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/web/providers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Draft
+         * @description Test an unsaved provider. A matching save can use the receipt for five minutes.
+         */
+        post: operations["testWebDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/web/providers/{kind}": {
         parameters: {
             query?: never;
@@ -5063,8 +5103,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Provider
-         * @description Remove a search provider (admins only); Workspaces that used it have none until
-         *     another is picked. 404 `web_provider_not_found`.
+         * @description Remove a provider and promote its first backup. 404 `web_provider_not_found`.
          */
         delete: operations["deleteWebProvider"];
         options?: never;
@@ -7893,6 +7932,19 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** DraftResult */
+        DraftResult: {
+            /** Results */
+            results: components["schemas"]["SearchResult"][];
+            /** Error */
+            error: string | null;
+            /** Warning */
+            warning: string | null;
+            /** Answer */
+            answer: string | null;
+            /** Test Token */
+            test_token: string;
+        };
         /** DwColumn */
         DwColumn: {
             /**
@@ -8695,6 +8747,19 @@ export interface components {
              * @description The Source System's name, or `Data Warehouse`.
              */
             name: string;
+        };
+        /** FixedField */
+        FixedField: {
+            /**
+             * Place
+             * @default request
+             * @enum {string}
+             */
+            place: "header" | "request";
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
         };
         /** ForcedReset */
         ForcedReset: {
@@ -11529,6 +11594,18 @@ export interface components {
             /** Items */
             items: components["schemas"]["Platform"][];
         };
+        /** Preset */
+        Preset: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** About */
+            about: string;
+            /** Base Url */
+            base_url: string;
+            config: components["schemas"]["SearchConfig"];
+        };
         /** ProblemOut */
         ProblemOut: {
             /**
@@ -12317,6 +12394,52 @@ export interface components {
              */
             created_at: string;
         };
+        /** SearchConfig */
+        SearchConfig: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "GET" | "POST";
+            /**
+             * Key Place
+             * @default header
+             * @enum {string}
+             */
+            key_place: "header" | "url" | "body";
+            /**
+             * Key Name
+             * @default
+             */
+            key_name: string;
+            /**
+             * Prefix
+             * @default
+             */
+            prefix: string;
+            /** Query Field */
+            query_field: string;
+            /**
+             * Query List
+             * @default false
+             */
+            query_list: boolean;
+            /**
+             * Count Field
+             * @default
+             */
+            count_field: string;
+            /** Fixed */
+            fixed?: components["schemas"]["FixedField"][];
+            /** Results Path */
+            results_path: string;
+            /** Link Path */
+            link_path: string;
+            /** Title Path */
+            title_path: string;
+            /** Text Path */
+            text_path: string;
+        };
         /** SearchHit */
         SearchHit: {
             /**
@@ -12348,6 +12471,15 @@ export interface components {
              * @enum {string}
              */
             status: "present" | "source_removed" | "out_of_scope" | "deleted";
+        };
+        /** SearchResult */
+        SearchResult: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Snippet */
+            snippet: string;
         };
         /** SearchResults */
         SearchResults: {
@@ -14794,26 +14926,52 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** WebProviderIn */
-        WebProviderIn: {
+        /** WebDraftIn */
+        WebDraftIn: {
+            /** Name */
+            name?: string | null;
+            /** Internal */
+            internal?: boolean;
+            config?: components["schemas"]["SearchConfig"] | null;
+            /** Test Token */
+            test_token?: string | null;
             /**
              * Base Url
-             * @description SearXNG: the server's URL (JSON output must be on in its settings.yml).
+             * @description SearXNG server URL or custom JSON endpoint.
              */
             base_url?: string | null;
             /**
              * Api Key
-             * @description LangSearch: the API key. Left out: the stored one is kept.
+             * @description Omit the key to keep it at the same origin.
+             */
+            api_key?: string | null;
+            /** Kind */
+            kind: string;
+        };
+        /** WebProviderIn */
+        WebProviderIn: {
+            /** Name */
+            name?: string | null;
+            /** Internal */
+            internal?: boolean;
+            config?: components["schemas"]["SearchConfig"] | null;
+            /** Test Token */
+            test_token?: string | null;
+            /**
+             * Base Url
+             * @description SearXNG server URL or custom JSON endpoint.
+             */
+            base_url?: string | null;
+            /**
+             * Api Key
+             * @description Omit the key to keep it at the same origin.
              */
             api_key?: string | null;
         };
         /** WebProviderOut */
         WebProviderOut: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "searxng" | "langsearch";
+            /** Kind */
+            kind: string;
             /** Label */
             label: string;
             /**
@@ -14825,6 +14983,9 @@ export interface components {
             base_url: string;
             /** Has Api Key */
             has_api_key: boolean;
+            config: components["schemas"]["SearchConfig"] | null;
+            /** Test Warning */
+            test_warning: string | null;
             /**
              * Test Ok
              * @description Null: not tested since it was saved.
@@ -14844,13 +15005,17 @@ export interface components {
         WebSettingsIn: {
             /** Enabled */
             enabled: boolean;
+            /** Normal Backups */
+            normal_backups?: string[] | null;
+            /** Internal Backups */
+            internal_backups?: string[] | null;
             /** Normal Provider */
-            normal_provider?: ("searxng" | "langsearch") | null;
+            normal_provider?: string | null;
             /**
              * Internal Provider
-             * @description An internal provider only (`searxng`), else 422 `invalid_web_config`.
+             * @description An internal provider only, else 422 `invalid_web_config`.
              */
-            internal_provider?: ("searxng" | "langsearch") | null;
+            internal_provider?: string | null;
         };
         /** WebSettingsOut */
         WebSettingsOut: {
@@ -14863,12 +15028,18 @@ export interface components {
              * Normal Provider
              * @description The search provider of Workspaces that are not internal-only.
              */
-            normal_provider: ("searxng" | "langsearch") | null;
+            normal_provider: string | null;
             /**
              * Internal Provider
              * @description The search provider of internal-only Workspaces (internal providers only).
              */
-            internal_provider: ("searxng" | "langsearch") | null;
+            internal_provider: string | null;
+            /** Normal Backups */
+            normal_backups: string[];
+            /** Internal Backups */
+            internal_backups: string[];
+            /** Presets */
+            presets: components["schemas"]["Preset"][];
             /** Providers */
             providers: components["schemas"]["WebProviderOut"][];
             /** Updated At */
@@ -26926,12 +27097,96 @@ export interface operations {
             };
         };
     };
+    createWebProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebProviderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebSettingsOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    testWebDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftResult"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     saveWebProvider: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                kind: "searxng" | "langsearch";
+                kind: string;
             };
             cookie?: never;
         };
@@ -26975,7 +27230,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "searxng" | "langsearch";
+                kind: string;
             };
             cookie?: never;
         };
@@ -27013,7 +27268,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "searxng" | "langsearch";
+                kind: string;
             };
             cookie?: never;
         };

@@ -18318,6 +18318,110 @@
         }
       }
     },
+    "/api/v1/admin/web/providers": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Create Provider",
+        "description": "Register a custom provider and assign its permanent key.",
+        "operationId": "createWebProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebProviderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/web/providers/test": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Test Draft",
+        "description": "Test an unsaved provider. A matching save can use the receipt for five minutes.",
+        "operationId": "testWebDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebDraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/web/providers/{kind}": {
       "put": {
         "tags": [
@@ -18332,11 +18436,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "searxng",
-                "langsearch"
-              ],
               "type": "string",
+              "maxLength": 16,
               "title": "Kind"
             }
           }
@@ -18389,7 +18490,7 @@
           "web"
         ],
         "summary": "Delete Provider",
-        "description": "Remove a search provider (admins only); Workspaces that used it have none until\nanother is picked. 404 `web_provider_not_found`.",
+        "description": "Remove a provider and promote its first backup. 404 `web_provider_not_found`.",
         "operationId": "deleteWebProvider",
         "parameters": [
           {
@@ -18397,11 +18498,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "searxng",
-                "langsearch"
-              ],
               "type": "string",
+              "maxLength": 16,
               "title": "Kind"
             }
           }
@@ -18447,11 +18545,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "searxng",
-                "langsearch"
-              ],
               "type": "string",
+              "maxLength": 16,
               "title": "Kind"
             }
           }
@@ -25781,6 +25876,63 @@
         ],
         "title": "DownstreamItemOut"
       },
+      "DraftResult": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "test_token": {
+            "type": "string",
+            "title": "Test Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results",
+          "error",
+          "warning",
+          "answer",
+          "test_token"
+        ],
+        "title": "DraftResult"
+      },
       "DwColumn": {
         "properties": {
           "id": {
@@ -27591,6 +27743,36 @@
           "name"
         ],
         "title": "FileSourceOut"
+      },
+      "FixedField": {
+        "properties": {
+          "place": {
+            "type": "string",
+            "enum": [
+              "header",
+              "request"
+            ],
+            "title": "Place",
+            "default": "request"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "FixedField"
       },
       "ForcedReset": {
         "properties": {
@@ -33990,6 +34172,38 @@
         ],
         "title": "PlatformList"
       },
+      "Preset": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "config": {
+            "$ref": "#/components/schemas/SearchConfig"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "label",
+          "about",
+          "base_url",
+          "config"
+        ],
+        "title": "Preset"
+      },
       "ProblemOut": {
         "properties": {
           "severity": {
@@ -35783,6 +35997,99 @@
         ],
         "title": "ScoreRun"
       },
+      "SearchConfig": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST"
+            ],
+            "title": "Method"
+          },
+          "key_place": {
+            "type": "string",
+            "enum": [
+              "header",
+              "url",
+              "body"
+            ],
+            "title": "Key Place",
+            "default": "header"
+          },
+          "key_name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Key Name",
+            "default": ""
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Prefix",
+            "default": ""
+          },
+          "query_field": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Query Field"
+          },
+          "query_list": {
+            "type": "boolean",
+            "title": "Query List",
+            "default": false
+          },
+          "count_field": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Count Field",
+            "default": ""
+          },
+          "fixed": {
+            "items": {
+              "$ref": "#/components/schemas/FixedField"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Fixed"
+          },
+          "results_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Results Path"
+          },
+          "link_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Link Path"
+          },
+          "title_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title Path"
+          },
+          "text_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "query_field",
+          "results_path",
+          "link_path",
+          "title_path",
+          "text_path"
+        ],
+        "title": "SearchConfig"
+      },
       "SearchHit": {
         "properties": {
           "kind": {
@@ -35852,6 +36159,29 @@
           "status"
         ],
         "title": "SearchHit"
+      },
+      "SearchResult": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "snippet": {
+            "type": "string",
+            "title": "Snippet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "snippet"
+        ],
+        "title": "SearchResult"
       },
       "SearchResults": {
         "properties": {
@@ -41667,8 +41997,46 @@
         ],
         "title": "VersionInfo"
       },
-      "WebProviderIn": {
+      "WebDraftIn": {
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Token"
+          },
           "base_url": {
             "anyOf": [
               {
@@ -41680,7 +42048,7 @@
               }
             ],
             "title": "Base Url",
-            "description": "SearXNG: the server's URL (JSON output must be on in its settings.yml)."
+            "description": "SearXNG server URL or custom JSON endpoint."
           },
           "api_key": {
             "anyOf": [
@@ -41693,7 +42061,85 @@
               }
             ],
             "title": "Api Key",
-            "description": "LangSearch: the API key. Left out: the stored one is kept."
+            "description": "Omit the key to keep it at the same origin."
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "WebDraftIn"
+      },
+      "WebProviderIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Token"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url",
+            "description": "SearXNG server URL or custom JSON endpoint."
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "Omit the key to keep it at the same origin."
           }
         },
         "type": "object",
@@ -41703,10 +42149,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": [
-              "searxng",
-              "langsearch"
-            ],
+            "maxLength": 16,
             "title": "Kind"
           },
           "label": {
@@ -41725,6 +42168,27 @@
           "has_api_key": {
             "type": "boolean",
             "title": "Has Api Key"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Warning"
           },
           "test_ok": {
             "anyOf": [
@@ -41774,6 +42238,8 @@
           "internal",
           "base_url",
           "has_api_key",
+          "config",
+          "test_warning",
           "test_ok",
           "test_error",
           "last_tested_at",
@@ -41787,14 +42253,41 @@
             "type": "boolean",
             "title": "Enabled"
           },
+          "normal_backups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normal Backups"
+          },
+          "internal_backups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Backups"
+          },
           "normal_provider": {
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
@@ -41806,17 +42299,14 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
               }
             ],
             "title": "Internal Provider",
-            "description": "An internal provider only (`searxng`), else 422 `invalid_web_config`."
+            "description": "An internal provider only, else 422 `invalid_web_config`."
           }
         },
         "type": "object",
@@ -41836,10 +42326,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
@@ -41852,10 +42339,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
@@ -41863,6 +42347,27 @@
             ],
             "title": "Internal Provider",
             "description": "The search provider of internal-only Workspaces (internal providers only)."
+          },
+          "normal_backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Normal Backups"
+          },
+          "internal_backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Internal Backups"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/Preset"
+            },
+            "type": "array",
+            "title": "Presets"
           },
           "providers": {
             "items": {
@@ -41889,6 +42394,9 @@
           "enabled",
           "normal_provider",
           "internal_provider",
+          "normal_backups",
+          "internal_backups",
+          "presets",
           "providers",
           "updated_at"
         ],

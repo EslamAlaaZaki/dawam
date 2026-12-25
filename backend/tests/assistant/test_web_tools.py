@@ -74,7 +74,15 @@ def configure(admin_client, *, enabled=True, normal="langsearch", internal=None)
     admin_client.put(f"{WEB}/providers/searxng", json={"base_url": SEARX})
     admin_client.put(f"{WEB}/providers/langsearch", json={"api_key": "sk-lang"})
     response = admin_client.put(
-        WEB, json={"enabled": enabled, "normal_provider": normal, "internal_provider": internal}
+        WEB,
+        json={
+            "enabled": enabled,
+            "normal_provider": normal,
+            "internal_provider": internal,
+            "normal_backups": ["searxng" if normal == "langsearch" else "langsearch"]
+            if normal
+            else [],
+        },
     )
     assert response.status_code == 200, response.text
 
@@ -1724,19 +1732,18 @@ def test_a_workspace_that_turns_internal_only_before_the_failover_call_never_lea
     from dawam.modules.web import WebService
 
     state = {"internal": False}
-    init, order = WebService.__init__, WebService._search_order
+    init = WebService.__init__
 
     def init_with_flag(self, *args, **kwargs):
         init(self, *args, **{**kwargs, "internal_only": lambda _workspace_id: state["internal"]})
 
-    def order_then_flip(self, chosen):
-        state["internal"] = True  # after the first check, before the failover call
-        return order(self, chosen)
+    def flip_on_first_call(request):
+        state["internal"] = True
+        return json_reply(BLOCKED)
 
     monkeypatch.setattr(WebService, "__init__", init_with_flag)
-    monkeypatch.setattr(WebService, "_search_order", order_then_flip)
     configure(admin_client, normal="searxng")
-    network.pages[f"{SEARX}/search"] = json_reply(BLOCKED)
+    network.pages[f"{SEARX}/search"] = flip_on_first_call
 
     search_once(roles, fake_llm)
 
@@ -1926,3 +1933,48 @@ def test_a_refusal_does_not_mark_the_host_as_failed(roles, model, fake_llm, refu
     assert tool_reply(fake_llm, 1).startswith("url_not_given: ")
     assert "Sunny, 34 degrees." in tool_reply(fake_llm, 2)  # the same host still goes out
     assert tool_reply(fake_llm, 3).startswith("address_blocked: ")
+
+
+def test_search_only_tries_listed_backups_within_one_budget(
+    admin_client, app, roles, model, fake_llm, network, web_clock
+):
+    configure(admin_client)
+    saved = admin_client.post(
+        f"{WEB}/providers",
+        json={
+            "name": "Local Search",
+            "base_url": "http://lookup",
+            "internal": True,
+            "config": {
+                "method": "GET",
+                "query_field": "q",
+                "results_path": "items",
+                "link_path": "link",
+                "title_path": "title",
+                "text_path": "text",
+            },
+        },
+    ).json()
+    custom = next(p["kind"] for p in saved["providers"] if p["label"] == "Local Search")
+    network.hosts["lookup"] = ["10.0.0.1"]
+    network.pages[LANGSEARCH] = spends(web_clock, 8, reply("no", status=429))
+    network.pages[f"{SEARX}/search"] = spends(web_clock, 8, json_reply(BLOCKED))
+    network.pages["http://lookup"] = json_reply({"items": []})
+    body = {"enabled": True, "normal_provider": "langsearch", "normal_backups": ["searxng", custom]}
+    assert admin_client.put(WEB, json=body).status_code == 200
+    events = search_once(roles, fake_llm)
+    assert hosts(network) == [LANGSEARCH, f"{SEARX}/search", "http://lookup"]
+    assert [r.timeout for r in network.sent[:2]] == [8, 8]
+    assert 0 < network.sent[2].timeout <= 4 and all(r.whole_exchange for r in network.sent)
+    assert len(audit_rows(app, "web_search")) == 3
+    assert done(events)["run"]["tool_calls"][0]["result"]["provider_label"] == "Local Search"
+
+
+def test_registration_alone_does_not_enable_failover(admin_client, roles, model, fake_llm, network):
+    configure(admin_client)
+    admin_client.put(
+        WEB, json={"enabled": True, "normal_provider": "langsearch", "normal_backups": []}
+    )
+    network.pages[LANGSEARCH] = reply("no", status=500)
+    search_once(roles, fake_llm)
+    assert hosts(network) == [LANGSEARCH]
