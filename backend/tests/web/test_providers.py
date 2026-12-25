@@ -99,6 +99,19 @@ def test_langsearch_is_called_with_the_bearer_key():
     ]
 
 
+@pytest.mark.parametrize("data", [{}, {"webPages": None}, {"webPages": {"value": None}}])
+def test_langsearch_without_pages_is_an_empty_result(data):
+    network = FakeNetwork(pages={"https://example.org": reply(json.dumps({"data": data}))})
+    assert LangSearch("key", network, "https://example.org").search("test", limit=3) == []
+
+
+@pytest.mark.parametrize("body", [{}, {"data": None}, {"data": []}, {"data": {"webPages": 1}}])
+def test_langsearch_rejects_malformed_answers(body):
+    network = FakeNetwork(pages={"https://example.org": reply(json.dumps(body))})
+    with pytest.raises(SearchError, match="LangSearch"):
+        LangSearch("key", network, "https://example.org").search("test", limit=3)
+
+
 def test_a_rejected_langsearch_key_is_a_search_error_without_the_key():
     network = FakeNetwork(
         pages={"https://api.langsearch.com/v1/web-search": reply("{}", status=401)}
@@ -279,7 +292,22 @@ def custom(network, *, internal=False, **fields):
         text_path="text",
         **fields,
     )
-    return GenericSearch("https://example.org", config, "a+b", network, internal=internal)
+    return GenericSearch(
+        "https://example.org", config, "a+b", network, internal=internal, label="NewSearch"
+    )
+
+
+def test_partial_results_keep_the_link_even_when_fields_only_appear_after_the_limit():
+    items = [
+        {"url": "https://a", "title": None, "text": "First"},
+        {"url": "https://b"},
+        {"url": "https://c", "title": "C"},
+    ]
+    network = FakeNetwork(
+        {"example.org": ["1.1.1.1"]}, {"https://example.org": reply(json.dumps({"items": items}))}
+    )
+    results = custom(network).search("test", limit=2)
+    assert [(r.title, r.snippet) for r in results] == [("https://a", "First"), ("https://b", "")]
 
 
 def test_internal_json_post_body_key_fixed_header_and_client_side_limits():
@@ -314,8 +342,8 @@ def test_internal_json_post_body_key_fixed_header_and_client_side_limits():
     ],
 )
 def test_one_unsafe_address_blocks_the_whole_request(internal, blocked):
-    network = FakeNetwork({"example.org": ["8.8.8.8", blocked]})
-    with pytest.raises(SearchError, match="blocked"):
+    network = FakeNetwork({"example.org": ["8.8.8.8", "1.1.1.1", "9.9.9.9", blocked]})
+    with pytest.raises(SearchError, match="NewSearch resolves to a blocked address"):
         custom(network, internal=internal).search("test", limit=3)
     assert not network.sent
 
@@ -324,9 +352,14 @@ def test_one_unsafe_address_blocks_the_whole_request(internal, blocked):
     ("page", "message"),
     [
         (reply("{}", status=302), "302"),
+        (reply("{}", status=400), "HTTP 400. Check the API key and the settings."),
         (reply("{}", status=401), "API key"),
+        (reply("{}", status=422), "HTTP 422. Check the API key and the settings."),
         (reply("html"), "JSON"),
-        (reply('{"data":{"results":[]}}'), "data.results"),
+        (
+            reply('{"data":{"results":[]}}'),
+            "No list of results at `items`. The answer has a list at `data.results`.",
+        ),
         (reply('{"items":[{"link":"a","a%2Bb":"a+b"}]}'), "link"),
         (reply('{"items":[{"url":"https://a"}]}'), "title"),
         (reply('{"items":[{"url":"https://a","title":"A"}]}'), "text"),
@@ -334,21 +367,39 @@ def test_one_unsafe_address_blocks_the_whole_request(internal, blocked):
     ],
 )
 def test_connector_errors(page, message):
-    network = FakeNetwork({"example.org": ["8.8.8.8"]}, {"https://example.org": page})
-    with pytest.raises(SearchError, match=message) as error:
+    network = FakeNetwork({"example.org": ["8.8.8.8", "1.1.1.1"]}, {"https://example.org": page})
+    with pytest.raises(SearchError) as error:
         custom(network).search("test", limit=1)
+    assert str(error.value).startswith("NewSearch") and message in str(error.value)
     assert "a%2Bb" not in str(error.value) and "a+b" not in str(error.value)
     assert len(network.sent) == 1
 
 
-def test_network_error_quoting_url_stays_private():
-    def fail(request):
-        raise NetworkError(request.url)
+def test_connection_failure_tries_the_next_checked_address_with_the_remaining_time():
+    def respond(request):
+        if request.address == "8.8.8.8":
+            raise NetworkError(request.url)
+        return reply('{"items":[]}')
 
-    network = FakeNetwork({"example.org": ["8.8.8.8"]}, {"https://example.org": fail})
-    with pytest.raises(SearchError, match="could not be reached") as error:
+    addresses = ["8.8.8.8", "1.1.1.1", "9.9.9.9"]
+    network = FakeNetwork({"example.org": addresses}, {"https://example.org": respond})
+    assert custom(network).search("test", limit=1, timeout=2) == []
+    assert [r.address for r in network.sent] == addresses[:2]
+    assert 0 < network.sent[1].timeout <= network.sent[0].timeout <= 2
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_network_error_quoting_url_stays_private(timeout):
+    def fail(request):
+        raise NetworkError(request.url, timeout=timeout)
+
+    addresses = ["8.8.8.8", "1.1.1.1", "9.9.9.9", "8.8.4.4"]
+    network = FakeNetwork({"example.org": addresses}, {"https://example.org": fail})
+    message = "took too long to respond" if timeout else "could not be reached"
+    with pytest.raises(SearchError, match=f"NewSearch {message}") as error:
         custom(network, key_place="url").search("test", limit=1)
     assert "a%2Bb" not in str(error.value)
+    assert [r.address for r in network.sent] == addresses[: 1 if timeout else 3]
 
 
 @pytest.mark.parametrize(
@@ -377,8 +428,10 @@ def test_invalid_config_fields():
 )
 def test_unsafe_generic_addresses_never_reach_the_network(url):
     network = FakeNetwork({"example.org": ["1.1.1.1"]})
-    provider = GenericSearch(url, PRESETS["brave"].config, "fake", network, internal=False)
-    with pytest.raises(SearchError):
+    provider = GenericSearch(
+        url, PRESETS["brave"].config, "fake", network, internal=False, label="NewSearch"
+    )
+    with pytest.raises(SearchError, match="NewSearch: Check the service address"):
         provider.search("test", limit=1)
     assert not network.sent
 
@@ -432,7 +485,7 @@ def test_a_slow_lookup_exhausts_the_budget_without_sending_the_key():
 
     network = SlowDns()
     try:
-        with pytest.raises(SearchError):
+        with pytest.raises(SearchError, match="NewSearch took too long to respond"):
             custom(network).search("test", limit=1, timeout=0.01)
         assert not timed_out.is_set()
     finally:

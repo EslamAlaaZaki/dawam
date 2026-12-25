@@ -240,6 +240,22 @@ def test_order_legacy_update_promotion_and_externalization(admin_client):
     assert admin_client.get(WEB).json()["normal_provider"] == "searxng"
 
 
+def test_preset_draft_only_shows_the_redacted_answer_on_failure(admin_client, network):
+    url = "https://api.search.brave.com/res/v1/web/search"
+    network.hosts["api.search.brave.com"] = ["1.1.1.1"]
+    body = {"kind": "brave", "api_key": "a+b"}
+    error = {"code": "SUBSCRIPTION_TOKEN_INVALID", "echo": "a+b a%2Bb", "padding": "x" * 5000}
+    network.pages[url] = reply(json.dumps({"error": error}), status=422)
+    failed = admin_client.post(f"{WEB}/providers/test", json=body).json()
+    assert failed["error"] == "Brave answered with HTTP 422. Check the API key and the settings."
+    assert "SUBSCRIPTION_TOKEN_INVALID" in failed["answer"] and len(failed["answer"]) == 4000
+    assert "a+b" not in failed["answer"] and "a%2Bb" not in failed["answer"]
+
+    network.pages[url] = reply('{"web":{"results":[]}}')
+    passed = admin_client.post(f"{WEB}/providers/test", json=body).json()
+    assert passed["error"] is None and passed["answer"] is None
+
+
 def test_presets_cannot_be_made_internal_and_custom_limit_is_enforced(admin_client):
     body = admin_client.put(f"{WEB}/providers/brave", json={**CUSTOM, "internal": True}).json()
     assert not body["providers"][0]["internal"]
@@ -270,7 +286,7 @@ def test_failed_draft_and_saved_test_keep_echoed_keys_out_of_diagnostics(admin_c
     network.hosts["example.org"] = ["1.1.1.1"]
     network.pages[CUSTOM["base_url"]] = reply('{"a%2Bb%20%2F%3F":{"a+b /?":[]}}')
     draft = admin_client.post(f"{WEB}/providers/test", json={"kind": "custom", **CUSTOM})
-    assert "No list of results" in draft.json()["error"]
+    assert draft.json()["error"].startswith("My Search: No list of results at `items`.")
     assert "a+b /?" not in draft.text and "a%2Bb" not in draft.text
     body = {**CUSTOM, "test_token": draft.json()["test_token"]}
     saved = admin_client.post(f"{WEB}/providers", json=body).json()["providers"][0]

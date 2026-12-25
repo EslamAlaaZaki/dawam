@@ -421,14 +421,14 @@ class WebService:
         with Session(self._engine) as db:
             draft = self._draft(db, kind, **fields)
         preview: list[str] = []
-        provider = self._provider(draft, preview if draft.config else None)
+        provider = self._provider(draft, preview)
         results, error, warning = _test(provider)
         receipt = json.dumps([self._clock().isoformat(), error, warning])
         return DraftResult(
             results,
             error,
             warning,
-            preview[0] if preview else None,
+            preview[0] if preview and (draft.config or error) else None,
             self._box.encrypt(receipt, context=draft.context()),
         )
 
@@ -726,7 +726,7 @@ class WebService:
             draft.key,
             self._network,
             internal=draft.internal,
-            label=preset.label if preset else "The service",
+            label=preset.label if preset else draft.name or draft.kind,
             preview=preview,
         )
 

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Any, Protocol
 from urllib.parse import quote, quote_plus, urlencode, urlsplit
 
 from .config import PRESETS, SearchConfig, origin
-from .fetch import is_public_address
+from .fetch import MAX_ADDRESS_ATTEMPTS, is_public_address
 from .network import HttpRequest, Network, NetworkError
 
 # Socket deadlines cannot interrupt a blocked resolver (including the implicit
@@ -55,12 +56,16 @@ class SearchProvider(Protocol):
     ) -> list[SearchResult]: ...
 
 
-def _wait[T](pending: Future[T], timeout: float) -> T:
+def _wait[T](pending: Future[T], timeout: float, label: str) -> T:
     try:
         return pending.result(timeout=timeout)
     except TimeoutError:
         pending.cancel()
-        raise SearchError("The service took too long to respond.") from None
+        raise SearchError(f"{label} took too long to respond.") from None
+    except NetworkError as exc:
+        if exc.timeout:
+            raise SearchError(f"{label} took too long to respond.") from None
+        raise
 
 
 def _key_forms(key: str) -> list[str]:
@@ -87,11 +92,24 @@ def _json(
     denied: str,
     key: str = "",
     preview: list[str] | None = None,
+    *,
+    bad_request_hint: str = "",
+    addresses: Sequence[str | None] = (None,),
+    deadline: float | None = None,
 ) -> Any:
-    """The provider's JSON answer; ``denied`` is the error for a 401 or 403."""
-    try:
-        got = _wait(_SEARCH_IO.submit(network.send, request), request.timeout)
-    except NetworkError:
+    """Read the JSON answer, trying checked addresses within one deadline.
+    ``denied`` replaces the 401/403 error, and ``bad_request_hint`` explains a 400/422."""
+    for address in addresses[:MAX_ADDRESS_ATTEMPTS]:
+        left = deadline - monotonic() if deadline is not None else request.timeout
+        if left <= 0:
+            raise SearchError(f"{label} took too long to respond.")
+        attempt = replace(request, address=address, timeout=left)
+        try:
+            got = _wait(_SEARCH_IO.submit(network.send, attempt), left, label)
+            break  # Any HTTP reply ends the attempts.
+        except NetworkError:
+            continue
+    else:
         # Even the URL may contain the credential. Never forward a transport diagnostic.
         raise SearchError(f"{label} could not be reached.") from None
     try:
@@ -110,7 +128,8 @@ def _json(
     if got.status in (401, 403):
         raise SearchError(denied)
     if not 200 <= got.status < 300:
-        raise SearchError(f"{label} answered with HTTP {got.status}.")
+        hint = bad_request_hint if got.status in (400, 422) else ""
+        raise SearchError(f"{label} answered with HTTP {got.status}.{hint}")
     if data is None:
         raise SearchError(f"{label} did not answer with JSON.")
     return data
@@ -229,7 +248,15 @@ class LangSearch:
             "LangSearch rejected the API key.",
             self._api_key,
         )
-        pages = _at(data, "data.webPages.value")
+        payload = _at(data, "data")
+        if not isinstance(payload, dict):
+            raise SearchError("LangSearch did not answer with search results.")
+        web_pages = payload.get("webPages")
+        if web_pages is None:
+            return []
+        pages = _at(web_pages, "value")
+        if isinstance(web_pages, dict) and pages is None:
+            return []
         if not isinstance(pages, list):
             raise SearchError("LangSearch did not answer with search results.")
         found = [
@@ -266,7 +293,7 @@ def _field_value(value: str) -> Any:
 
 
 class GenericSearch:
-    """A single GET or JSON POST. Only the custom draft test collects an answer preview."""
+    """GET or JSON POST. Draft tests can preview the redacted answer."""
 
     def __init__(
         self,
@@ -293,13 +320,17 @@ class GenericSearch:
         deadline = monotonic() + timeout
         try:
             _, host, port = origin(self.url, internal=self.internal)
-            addresses = _wait(_SEARCH_IO.submit(self._network.resolve, host, port), timeout)
+            addresses = _wait(
+                _SEARCH_IO.submit(self._network.resolve, host, port), timeout, self.label
+            )
         except (NetworkError, ValueError):
-            raise SearchError("Check the service address and HTTPS setting.") from None
+            raise SearchError(
+                f"{self.label}: Check the service address and HTTPS setting."
+            ) from None
         if not addresses or not all(
             is_public_address(a, allow_private=self.internal) for a in addresses
         ):
-            raise SearchError("The service resolves to a blocked address.")
+            raise SearchError(f"{self.label} resolves to a blocked address.")
         c = self.config
         post = c.method == "POST"
         fields: dict[str, Any] = {c.query_field: [query] if c.query_list else query}
@@ -320,16 +351,11 @@ class GenericSearch:
         url = self.url
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params, quote_via=quote)
-        left = deadline - monotonic()
-        if left <= 0:
-            raise SearchError("The service took too long to respond.")
         request = HttpRequest(
             c.method,
             url,
             headers=headers,
             body=json.dumps(fields).encode() if post else None,
-            address=addresses[0],
-            timeout=left,
             whole_exchange=True,
             max_bytes=MAX_SEARCH_BYTES,
         )
@@ -340,17 +366,31 @@ class GenericSearch:
             f"{self.label} rejected the API key.",
             self._key,
             self.preview,
+            bad_request_hint=" Check the API key and the settings.",
+            addresses=addresses,
+            deadline=deadline,
         )
         items = _at(data, c.results_path)
         if not isinstance(items, list):
             path = _list_path(data)
             hint = f" The answer has a list at `{path[:300]}`." if path else ""
-            raise SearchError(f"No list of results at `{c.results_path}`.{hint}")
+            raise SearchError(f"{self.label}: No list of results at `{c.results_path}`.{hint}")
+        if items:
+            sample = items[0]
+            for field, path in (
+                ("link", c.link_path),
+                ("title", c.title_path),
+                ("text", c.text_path),
+            ):
+                if not any(_at(item, path) is not None for item in items):
+                    names = ", ".join(sample)[:300] if isinstance(sample, dict) else ""
+                    hint = f" They have: {names}." if names else ""
+                    raise SearchError(
+                        f"{self.label}: The results have no `{path}` field for the {field}.{hint}"
+                    )
         results = []
         for item in items:
             link, title, text = (_at(item, p) for p in (c.link_path, c.title_path, c.text_path))
-            if link is None or title is None or text is None:
-                continue
             if isinstance(text, list):
                 text = " ".join(map(str, text))
             hit = _result(title, link, text)
@@ -359,15 +399,5 @@ class GenericSearch:
                 if len(results) >= limit:
                     break
         if items and not results:
-            sample = items[0]
-            for field, path in (
-                ("link", c.link_path),
-                ("title", c.title_path),
-                ("text", c.text_path),
-            ):
-                if _at(sample, path) is None:
-                    names = ", ".join(sample)[:300] if isinstance(sample, dict) else ""
-                    hint = f" They have: {names}." if names else ""
-                    raise SearchError(f"The results have no `{path}` field for the {field}.{hint}")
-            raise SearchError("The results have no usable HTTP or HTTPS links.")
+            raise SearchError(f"{self.label}: The results have no usable HTTP or HTTPS links.")
         return results

@@ -89,6 +89,7 @@ class WebSettingsIn(BaseModel):
 
 class WebProviderIn(BaseModel):
     name: str | None = Field(default=None, max_length=100)
+    # An explicit False default makes the generated TypeScript client require this field.
     internal: bool = Field(default_factory=bool)
     config: SearchConfig | None = None
     test_token: str | None = Field(default=None, max_length=32000, repr=False)
