@@ -71,7 +71,7 @@ export function OrderList({
           <ol className="divide-y divide-border overflow-hidden rounded-md border border-border">
             {first && (
               <li className="flex min-h-10 items-center gap-2 bg-surface px-2.5 py-1.5 text-sm text-muted-foreground">
-                <span className="w-13 shrink-0 text-xs text-subtle-foreground">First</span>
+                <span className="w-15 shrink-0 text-xs whitespace-nowrap text-subtle-foreground">First</span>
                 <span>{first}</span>
               </li>
             )}
@@ -79,7 +79,7 @@ export function OrderList({
               const position = first ? index + 1 : index;
               return (
                 <li key={id} className="flex min-h-10 items-center gap-2 py-1.5 ps-2.5 pe-1.5">
-                  <span className="w-13 shrink-0 text-xs text-subtle-foreground">
+                  <span className="w-15 shrink-0 text-xs whitespace-nowrap text-subtle-foreground">
                     {position === 0 ? "First" : backups > 1 ? `Backup ${position}` : "Backup"}
                   </span>
                   <span
