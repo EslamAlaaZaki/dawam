@@ -176,6 +176,21 @@ def test_a_table_becomes_a_staging_table_with_audit_columns(warehouse: RoleClien
     assert columns["source_system"]["data_type"]["type"] == "string"
 
 
+def test_generating_scores_staging_and_writes_its_ddl_files(warehouse: RoleClients):
+    def staging_score() -> dict:
+        response = warehouse.client("viewer").get(f"{base(warehouse)}/score")
+        assert response.status_code == 200, response.text
+        return next(layer for layer in response.json()["layers"] if layer["layer"] == "staging")
+
+    seed(warehouse, add_system(warehouse), "dbo", {"orders": [("id", "integer")]})
+    assert staging_score()["scored"] is False  # the run stored before generation
+
+    assert generate(warehouse).status_code == 200
+
+    assert staging_score()["scored"] is True
+    assert query(warehouse, "select count(*) from dw_ddl_files") == [(1,)]
+
+
 def test_every_source_column_gets_a_direct_mapping_and_a_lineage_edge(warehouse: RoleClients):
     system = add_system(warehouse)
     ids = seed(warehouse, system, "dbo", {"orders": [("amount", "numeric(12,2)")]})

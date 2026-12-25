@@ -31,6 +31,7 @@ from dawam.platform.clock import Clock
 from dawam.platform.errors import ApiError
 
 from .platforms import TargetPlatform
+from .score_trigger import touch
 from .service import NamingRules
 from .staging_naming import needs_placeholder
 from .staging_rows import StagingFlag, build_staging, write_rows
@@ -176,6 +177,7 @@ class StagingService:
         )
         write_rows(db, rows)
         if rows.tables:
+            touch(db, "warehouse", warehouse_id)  # a bulk insert is not seen as a flush
             warehouse = db.get(DataWarehouseRecord, warehouse_id)
             assert warehouse is not None
             schema = warehouse.layer_physical_schemas.get("staging") or "staging"
