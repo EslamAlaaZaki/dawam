@@ -1,21 +1,18 @@
-"""The web search port and its providers (ADR 0008).
-
-``SearchProvider`` is the port: ``search(query, limit) -> results``. Two adapters exist,
-both free: **SearXNG** (self-hosted, internal: the admin's URL, no key) and **LangSearch**
-(a cloud API, external: an API key). Another provider is one more adapter here and one
-more entry in ``KINDS``. Each adapter speaks HTTP through the ``Network`` port only.
-"""
+"""Search adapters behind the Network port (ADR 0008)."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any, Protocol
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, quote_plus, urlencode, urlsplit
 
+from .config import PRESETS, SearchConfig, origin
+from .fetch import is_public_address
 from .network import HttpRequest, Network, NetworkError
 
-SEARCH_TIMEOUT_SECONDS = 15.0
+SEARCH_TIMEOUT_SECONDS = 8.0
 MAX_SEARCH_BYTES = 1_000_000
 MAX_SNIPPET_CHARS = 600
 LANGSEARCH_URL = "https://api.langsearch.com/v1/web-search"
@@ -30,6 +27,7 @@ class ProviderKind:
 
 
 KINDS: dict[str, ProviderKind] = {
+    **{k: ProviderKind(k, p.label, False) for k, p in PRESETS.items()},
     "searxng": ProviderKind("searxng", "SearXNG", internal=True),
     "langsearch": ProviderKind("langsearch", "LangSearch", internal=False),
 }
@@ -47,27 +45,63 @@ class SearchResult:
 
 
 class SearchProvider(Protocol):
-    def search(self, query: str, *, limit: int) -> list[SearchResult]: ...
+    def search(
+        self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
+    ) -> list[SearchResult]: ...
 
 
-def _json(network: Network, request: HttpRequest, label: str, denied: str) -> Any:
+def _json(
+    network: Network,
+    request: HttpRequest,
+    label: str,
+    denied: str,
+    key: str = "",
+    preview: list[str] | None = None,
+) -> Any:
     """The provider's JSON answer; ``denied`` is the error for a 401 or 403."""
     try:
         got = network.send(request)
-    except NetworkError as exc:
-        raise SearchError(f"{label} could not be reached: {exc}") from None
+    except NetworkError:
+        # Even the URL may contain the credential. Never forward a transport diagnostic.
+        raise SearchError(f"{label} could not be reached.") from None
+    try:
+        data = json.loads(got.body)
+        if key or preview is not None:
+            # Normalize JSON escapes before redacting echoed credentials in keys and values.
+            raw = json.dumps(data, ensure_ascii=False)
+            if key:
+                for form in {
+                    json.dumps(key, ensure_ascii=False)[1:-1],
+                    quote(key, safe=""),
+                    quote_plus(key),
+                    quote(key),
+                }:
+                    raw = raw.replace(form, "[redacted]")
+                data = json.loads(raw)
+            if preview is not None:
+                preview.append(raw[:4000])
+    except (ValueError, RecursionError):
+        if preview is not None:
+            raw = got.body.decode(errors="replace")
+            if key:
+                for form in {key, quote(key, safe=""), quote_plus(key), quote(key)}:
+                    raw = raw.replace(form, "[redacted]")
+            preview.append(raw[:4000])
+        data = None
     if got.status in (401, 403):
         raise SearchError(denied)
-    if got.status >= 400:
+    if not 200 <= got.status < 300:
         raise SearchError(f"{label} answered with HTTP {got.status}.")
-    try:
-        return json.loads(got.body)
-    except ValueError:
-        raise SearchError(f"{label} did not answer with JSON.") from None
+    if data is None:
+        raise SearchError(f"{label} did not answer with JSON.")
+    return data
 
 
 def _result(title: Any, url: Any, snippet: Any) -> SearchResult | None:
-    if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https"):
+    try:
+        if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https"):
+            return None
+    except ValueError:
         return None
     return SearchResult(
         str(title or url).strip(), url, " ".join(str(snippet or "").split())[:MAX_SNIPPET_CHARS]
@@ -78,11 +112,11 @@ MAX_ENGINES_SHOWN = 8
 MAX_ENGINE_TEXT_CHARS = 80
 
 
-def _blocked_engines(raw: Any) -> str:
+def _blocked_engines(raw: Any) -> tuple[int, str]:
     """The engines SearXNG reports as unresponsive, as ``name (reason)`` text safe to show.
     The JSON field is a list of ``[name, reason]`` pairs; any other shape is skipped."""
     if not isinstance(raw, list):
-        return ""
+        return 0, ""
     shown: list[str] = []
     for entry in raw:
         if isinstance(entry, (list, tuple)) and entry:
@@ -97,7 +131,7 @@ def _blocked_engines(raw: Any) -> str:
             shown.append(f"{name} ({reason})" if reason else name)
     extra = len(shown) - MAX_ENGINES_SHOWN
     text = ", ".join(shown[:MAX_ENGINES_SHOWN])
-    return f"{text} and {extra} more" if extra > 0 else text
+    return len(shown), f"{text} and {extra} more" if extra > 0 else text
 
 
 class Searxng:
@@ -105,23 +139,27 @@ class Searxng:
     ``json`` under ``search.formats``."""
 
     def __init__(self, base_url: str, network: Network) -> None:
+        self.warning: str | None = None
         self._base_url = base_url.rstrip("/")
         self._network = network
 
-    def search(self, query: str, *, limit: int) -> list[SearchResult]:
+    def search(
+        self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
+    ) -> list[SearchResult]:
         data = _json(
             self._network,
             HttpRequest(
                 "GET",
                 f"{self._base_url}/search?{urlencode({'q': query, 'format': 'json'})}",
                 headers={"Accept": "application/json"},
-                timeout=SEARCH_TIMEOUT_SECONDS,
+                timeout=timeout,
+                whole_exchange=True,
                 max_bytes=MAX_SEARCH_BYTES,
             ),
             "SearXNG",
             "SearXNG refused the JSON format: add `json` to `search.formats` in its settings.yml.",
         )
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise SearchError("SearXNG did not answer with search results.")
         found = [
             _result(item.get("title"), item.get("url"), item.get("content"))
@@ -129,9 +167,12 @@ class Searxng:
             if isinstance(item, dict)
         ]
         results = [r for r in found if r is not None][:limit]
-        if not results:
-            blocked = _blocked_engines(data.get("unresponsive_engines"))
-            if blocked:
+        count, blocked = _blocked_engines(data.get("unresponsive_engines"))
+        self.warning = None
+        if blocked:
+            engines = "engine is" if count == 1 else "engines are"
+            self.warning = f"{count} search {engines} blocked: {blocked}. Results may be fewer."
+            if not results:
                 raise SearchError(
                     f"SearXNG found nothing because its search engines are unavailable: {blocked}."
                 )
@@ -146,7 +187,9 @@ class LangSearch:
         self._network = network
         self._url = url
 
-    def search(self, query: str, *, limit: int) -> list[SearchResult]:
+    def search(
+        self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
+    ) -> list[SearchResult]:
         body = {"query": query, "count": limit, "summary": True, "freshness": "noLimit"}
         data = _json(
             self._network,
@@ -159,18 +202,153 @@ class LangSearch:
                     "Accept": "application/json",
                 },
                 body=json.dumps(body).encode(),
-                timeout=SEARCH_TIMEOUT_SECONDS,
+                timeout=timeout,
+                whole_exchange=True,
                 max_bytes=MAX_SEARCH_BYTES,
             ),
             "LangSearch",
             "LangSearch rejected the API key.",
+            self._api_key,
         )
-        if not isinstance(data, dict):
+        pages = _at(data, "data.webPages.value")
+        if not isinstance(pages, list):
             raise SearchError("LangSearch did not answer with search results.")
-        pages = ((data.get("data") or {}).get("webPages") or {}).get("value") or []
         found = [
             _result(item.get("name"), item.get("url"), item.get("summary") or item.get("snippet"))
             for item in pages
             if isinstance(item, dict)
         ]
         return [r for r in found if r is not None][:limit]
+
+
+def _at(data: Any, path: str) -> Any:
+    for part in path.split("."):
+        if not isinstance(data, dict):
+            return None
+        data = data.get(part)
+    return data
+
+
+def _list_path(data: Any, prefix: str = "") -> str | None:
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, list):
+                return prefix + k
+            if path := _list_path(v, prefix + k + "."):
+                return path
+    return None
+
+
+def _field_value(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        return value
+
+
+class GenericSearch:
+    """A single GET or JSON POST. Only the custom draft test collects an answer preview."""
+
+    def __init__(
+        self,
+        url: str,
+        config: SearchConfig,
+        api_key: str,
+        network: Network,
+        *,
+        internal: bool,
+        label: str = "The service",
+        preview: list[str] | None = None,
+    ):
+        self.url = url
+        self.config = config
+        self._key = api_key
+        self._network = network
+        self.internal = internal
+        self.label = label
+        self.preview = preview
+
+    def search(
+        self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
+    ) -> list[SearchResult]:
+        deadline = monotonic() + timeout
+        try:
+            _, host, port = origin(self.url, internal=self.internal)
+            addresses = self._network.resolve(host, port)
+        except (NetworkError, ValueError):
+            raise SearchError("Check the service address and HTTPS setting.") from None
+        if not addresses or not all(
+            is_public_address(a, allow_private=self.internal) for a in addresses
+        ):
+            raise SearchError("The service resolves to a blocked address.")
+        c = self.config
+        post = c.method == "POST"
+        fields: dict[str, Any] = {c.query_field: [query] if c.query_list else query}
+        if c.count_field:
+            fields[c.count_field] = limit
+        headers = {"Accept": "application/json"}
+        if post:
+            headers["Content-Type"] = "application/json"
+        for f in c.fixed:
+            if f.place == "header":
+                headers[f.name] = f.value
+            else:
+                fields[f.name] = _field_value(f.value) if post else f.value
+        params = {} if post else fields
+        if self._key:
+            target = {"header": headers, "body": fields, "url": params}[c.key_place]
+            target[c.key_name] = f"{c.prefix} {self._key}" if c.prefix else self._key
+        url = self.url
+        if params:
+            url += ("&" if "?" in url else "?") + urlencode(params, quote_via=quote)
+        left = deadline - monotonic()
+        if left <= 0:
+            raise SearchError("The service took too long to respond.")
+        request = HttpRequest(
+            c.method,
+            url,
+            headers=headers,
+            body=json.dumps(fields).encode() if post else None,
+            address=addresses[0],
+            timeout=left,
+            whole_exchange=True,
+            max_bytes=MAX_SEARCH_BYTES,
+        )
+        data = _json(
+            self._network,
+            request,
+            self.label,
+            f"{self.label} rejected the API key.",
+            self._key,
+            self.preview,
+        )
+        items = _at(data, c.results_path)
+        if not isinstance(items, list):
+            path = _list_path(data)
+            hint = f" The answer has a list at `{path}`." if path else ""
+            raise SearchError(f"No list of results at `{c.results_path}`.{hint}")
+        results = []
+        for item in items:
+            link, title, text = (_at(item, p) for p in (c.link_path, c.title_path, c.text_path))
+            if link is None or title is None or text is None:
+                continue
+            if isinstance(text, list):
+                text = " ".join(map(str, text))
+            hit = _result(title, link, text)
+            if hit:
+                results.append(hit)
+                if len(results) >= limit:
+                    break
+        if items and not results:
+            sample = items[0]
+            for field, path in (
+                ("link", c.link_path),
+                ("title", c.title_path),
+                ("text", c.text_path),
+            ):
+                if _at(sample, path) is None:
+                    names = ", ".join(sample)[:300] if isinstance(sample, dict) else ""
+                    hint = f" They have: {names}." if names else ""
+                    raise SearchError(f"The results have no `{path}` field for the {field}.{hint}")
+            raise SearchError("The results have no usable HTTP or HTTPS links.")
+        return results

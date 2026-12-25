@@ -12,7 +12,8 @@ Public interface. Other modules import only what is re-exported here:
   returns ``FetchedPage``). The Workspace's internal-only flag reaches it as the
   ``internal_only`` port, which the composition root fills from the llm module.
 - ``SearchProvider``: the port each search provider implements; ``Searxng`` (internal,
-  self-hosted) and ``LangSearch`` (external, API key) are the adapters.
+  self-hosted) and LangSearch (external, API key) have their own adapters. GenericSearch
+  runs the JSON presets and custom configurations.
 - ``Network`` (``HttpRequest``, ``HttpReply``, ``NetworkError``): the network as a port;
   ``SystemNetwork`` is the real one, tests fake it, so CI never reaches a provider.
   ``fetch_page`` and ``is_public_address`` are the fetch and its SSRF guard;
@@ -26,22 +27,33 @@ and ``workspaces`` (for the admin policy).
 """
 
 from .api import router
+from .internal.config import PRESETS, SearchConfig
 from .internal.crawl4ai import read_through_crawl4ai
 from .internal.fetch import FetchedPage, FetchError, fetch_page, is_public_address
 from .internal.jina import read_through_jina
 from .internal.network import HttpReply, HttpRequest, Network, NetworkError, SystemNetwork
-from .internal.providers import LangSearch, SearchError, SearchProvider, SearchResult, Searxng
+from .internal.providers import (
+    GenericSearch,
+    LangSearch,
+    SearchError,
+    SearchProvider,
+    SearchResult,
+    Searxng,
+)
 from .internal.strip import strip_values
 from .service import WebProvider, WebSearch, WebService, WebSettings
 
 __all__ = [
+    "PRESETS",
     "FetchError",
     "FetchedPage",
+    "GenericSearch",
     "HttpReply",
     "HttpRequest",
     "LangSearch",
     "Network",
     "NetworkError",
+    "SearchConfig",
     "SearchError",
     "SearchProvider",
     "SearchResult",

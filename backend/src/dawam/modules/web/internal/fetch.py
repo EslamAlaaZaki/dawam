@@ -104,10 +104,11 @@ def looks_blocked(title: str | None, text: str) -> bool:
     return any(phrase in head for phrase in BLOCK_PHRASES)
 
 
-def is_public_address(address: str) -> bool:
+def is_public_address(address: str, *, allow_private: bool = False) -> bool:
     """Is ``address`` on the public internet? Private, loopback, link-local (cloud
     metadata), shared, reserved and multicast ranges are not, nor is an IPv6 address that
-    embeds one (IPv4-mapped, NAT64, 6to4, Teredo)."""
+    embeds one (IPv4-mapped, NAT64, 6to4, Teredo). Internal search may also use
+    private network addresses."""
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
@@ -118,8 +119,14 @@ def is_public_address(address: str) -> bool:
             embedded = ip.teredo[1]
         if ip in _NAT64:
             embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-        if embedded is not None and not is_public_address(str(embedded)):
+        if embedded is not None and not is_public_address(
+            str(embedded), allow_private=allow_private
+        ):
             return False
+        if allow_private and ip.ipv4_mapped:
+            return True  # the embedded address has passed the same checks
+    if allow_private and ip.is_private and not ip.is_reserved:
+        return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast)
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 

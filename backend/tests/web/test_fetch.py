@@ -543,7 +543,7 @@ class _SlowServer:
         self.server.shutdown()
 
 
-def test_by_default_the_timeout_is_each_wait_as_for_search_providers_and_jina():
+def test_by_default_the_timeout_is_each_wait_as_for_jina():
     with _SlowServer(0.3) as url:
         got = SystemNetwork().send(HttpRequest("GET", url, timeout=0.5))
 

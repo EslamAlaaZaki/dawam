@@ -32,17 +32,17 @@ class NetworkError(Exception):
 @dataclass(frozen=True)
 class HttpRequest:
     method: str
-    url: str
+    url: str = field(repr=False)  # a search key may be a query parameter
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)  # may hold an API key
-    body: bytes | None = None
+    body: bytes | None = field(default=None, repr=False)
     timeout: float = 10.0
     max_bytes: int = 1_000_000
     """Read at most this many bytes of the body (``HttpReply.truncated`` says if more came)."""
     address: str | None = None
     """The IP address to connect to; ``None``: resolve the URL's host as usual."""
     whole_exchange: bool = False
-    """``timeout`` bounds the whole exchange, not each wait for the server. Web fetch and Crawl4AI
-    ask for it, to keep within their time limit; other callers keep each wait's own timeout."""
+    """``timeout`` bounds the whole exchange, not each wait for the server. Search, web fetch and
+    Crawl4AI ask for it, to keep within their time limit; other callers keep each wait's own timeout."""
 
 
 @dataclass(frozen=True)
