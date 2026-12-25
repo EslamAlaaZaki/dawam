@@ -14,9 +14,10 @@ export function useLlmFallbacks() {
   const client = useApiClient();
   return useQuery({
     queryKey: fallbacksKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error, response } = await client.GET(
         "/api/v1/admin/llm/fallbacks",
+        { signal },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
@@ -47,6 +48,18 @@ export function useSetLlmFallbacks() {
       }
       return data;
     },
-    onSuccess: (data) => queryClient.setQueryData(fallbacksKey, data),
+    onSuccess: async (data, { role }) => {
+      if (!data) return;
+      const updated = data.roles.find((entry) => entry.role === role);
+      if (!updated) return;
+      // Discard a refresh that may still have the orders from before this save.
+      await queryClient.cancelQueries({ queryKey: fallbacksKey, exact: true });
+      // A PUT returns both roles. Apply only the one this request saved.
+      queryClient.setQueryData<LlmFallbackList>(fallbacksKey, (previous) => ({
+        roles: previous
+          ? [...previous.roles.filter((entry) => entry.role !== role), updated]
+          : data.roles,
+      }));
+    },
   });
 }

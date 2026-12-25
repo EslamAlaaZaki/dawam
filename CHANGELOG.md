@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.1 — 2026-12-25
+
+- **Web access: more search services.** Admins can add Brave, Exa, Perplexity, Parallel, Serper or any custom JSON search service, test it before saving, and set the order in which they are tried. If one fails, the next one is used.
+- **Web access: page readers.** A new Page reading tab shows what reads web pages for the Assistant: the built-in reader, Crawl4AI, Jina Reader, and now Firecrawl, Tavily, Exa, Parallel or a custom service. Add, test and order them the same way as search.
+- Workspaces that are internal-only have their own order for search and for page reading, and only ever use services inside your network.
+- The Assistant can read long web pages part by part instead of stopping at the first one, reads up to 10 pages per answer, and keeps table cells apart.
+- PDF links can now be read when a reader that supports PDFs, such as Jina Reader, is in the order.
+- `DAWAM_JINA_API_KEY`, `DAWAM_CRAWL4AI_URL` and `DAWAM_CRAWL4AI_API_TOKEN` still work, as defaults that an admin can change on the page.
+- Language models: the Fallback models tab uses the same ordered lists, and long model names wrap.
+- Core and Mart columns that come from accepted PII now show the PII icon in Tables, in Mappings and in the table details opened from the diagram.
+
 ## 1.9.0 — 2026-12-20
 
 - The README now shows the same animated app preview as the website, playing automatically at the top of the page.

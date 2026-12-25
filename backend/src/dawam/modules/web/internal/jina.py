@@ -1,10 +1,10 @@
-"""Jina Reader: an outside service that reads a page DAWAM's own fetch could not (ADR 0008).
+"""Jina Reader: an outside service that reads a public page (ADR 0008).
 
 The URL leaves the installation, so this is the caller's decision, not this adapter's: only
 a URL that passed the address checks, has no query string and belongs to a Workspace that is
 not internal-only comes here (``WebService.fetch``). Works without a key; the optional key
 goes in the ``Authorization`` header and nowhere else. Jina answers HTTP 200 even when the
-site refused it, so a ``Warning:`` line above the text or no text at all is a failed read.
+site refused it, so a target error warning or no text at all is a failed read.
 """
 
 from __future__ import annotations
@@ -15,13 +15,16 @@ from .fetch import (
     MAX_FETCH_BYTES,
     MAX_TEXT_CHARS,
     MAX_TITLE_CHARS,
-    MAX_URL_LENGTH,
     USER_AGENT,
     FetchedPage,
     FetchError,
     decoded,
+    final_url,
+    looks_blocked,
+    reject_pdf,
 )
-from .network import HttpReply, HttpRequest, Network, NetworkError
+from .network import HttpReply, HttpRequest, Network, NetworkError, bounded
+from .redaction import redacted
 
 READER = "jina"
 READER_URL = "https://r.jina.ai/"
@@ -36,7 +39,7 @@ NOISE_HEADERS = {
 }
 
 _CONTENT_MARKER = re.compile(r"^Markdown Content:[ \t]*\r?$", re.MULTILINE)
-_WARNING = re.compile(r"^Warning:", re.MULTILINE)
+_WARNING = re.compile(r"^Warning:[ \t]*Target URL returned error\b", re.MULTILINE | re.IGNORECASE)
 _TITLE = re.compile(r"^Title:[ \t]*(.*?)[ \t]*\r?$", re.MULTILINE)
 _SOURCE = re.compile(r"^URL Source:[ \t]*(\S*)[ \t]*\r?$", re.MULTILINE)
 
@@ -58,14 +61,18 @@ def read_through_jina(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     try:
-        got = network.send(
-            HttpRequest(
-                "GET",
-                f"{READER_URL}{url}",
-                headers=headers,
-                timeout=timeout,
-                max_bytes=MAX_FETCH_BYTES,
-            )
+        got = bounded(
+            lambda: network.send(
+                HttpRequest(
+                    "GET",
+                    f"{READER_URL}{url}",
+                    headers=headers,
+                    timeout=timeout,
+                    whole_exchange=True,
+                    max_bytes=MAX_FETCH_BYTES,
+                )
+            ),
+            min(timeout, READER_TIMEOUT_SECONDS),
         )
     except NetworkError as exc:
         raise _failed(
@@ -73,11 +80,12 @@ def read_through_jina(
         ) from None
     if got.status != 200:
         raise _failed(f"it answered with HTTP {got.status}")
-    return _page(got, url)
+    reject_pdf(got)
+    return _page(got, url, api_key)
 
 
-def _page(got: HttpReply, url: str) -> FetchedPage:
-    raw = decoded(got)
+def _page(got: HttpReply, url: str, key: str | None) -> FetchedPage:
+    raw = redacted(decoded(got), key)
     marker = _CONTENT_MARKER.search(raw)
     if marker is None:
         raise _failed("it returned no text")
@@ -88,20 +96,15 @@ def _page(got: HttpReply, url: str) -> FetchedPage:
     if not text:
         raise _failed("it returned no text")
     title = _TITLE.search(header)
+    if looks_blocked(title.group(1) if title else None, text):
+        raise _failed("the site refused it")
+    source = _SOURCE.search(header)
     return FetchedPage(
-        _source(header) or url,
+        final_url(source.group(1) if source else None, url),
         "text/markdown",
         (title.group(1)[:MAX_TITLE_CHARS] or None) if title else None,
         text[:MAX_TEXT_CHARS],
         got.truncated or len(text) > MAX_TEXT_CHARS,
         reader=READER,
+        reader_label="Jina Reader",
     )
-
-
-def _source(header: str) -> str | None:
-    """Where Jina says it read the page, if that is a web address."""
-    match = _SOURCE.search(header)
-    source = match.group(1) if match else ""
-    if source.startswith(("http://", "https://")) and len(source) <= MAX_URL_LENGTH:
-        return source
-    return None

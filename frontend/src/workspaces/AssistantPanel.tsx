@@ -560,14 +560,16 @@ function webOf(tools: readonly ToolCall[]): WebStep[] {
       return [
         {
           kind: "search",
-          label: `Searched the web (${SEARCH_PROVIDERS[provider] ?? provider})`,
+          label: `Searched the web (${tool.result.provider_label ?? SEARCH_PROVIDERS[provider] ?? provider})`,
           detail: tool.result.query,
         },
       ];
     }
     if (tool.name === "web_fetch" && typeof tool.result?.url === "string") {
       const label =
-        tool.result.reader === "jina"
+        tool.result.reader !== "builtin" && typeof tool.result.reader_label === "string"
+          ? `Read a web page (${tool.result.reader_label})`
+          : tool.result.reader === "jina"
           ? "Read a web page (Jina)"
           : tool.result.reader === "crawl4ai"
             ? "Read a web page (Crawl4AI)"

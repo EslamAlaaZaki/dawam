@@ -115,6 +115,7 @@ export function ModelDiagram({
         tables={new Map(tables.map((t) => [t.id, t]))}
         onClose={() => setOpenId(null)}
         onOpenTable={setOpenId}
+        pii={pii}
         platform={warehouse.data?.target_platform ?? undefined}
         onEdit={
           tables.find((t) => t.id === openId)?.layer === layer

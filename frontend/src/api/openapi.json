@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "DAWAM",
-    "version": "1.9.0"
+    "version": "1.9.1"
   },
   "paths": {
     "/api/v1/version": {
@@ -18272,7 +18272,7 @@
           "web"
         ],
         "summary": "Update Settings",
-        "description": "Turn web access on or off and pick the providers (admins only). 422\n`invalid_web_config` for a provider that is not registered, or an external one for\ninternal-only Workspaces.",
+        "description": "Change the switch or orders independently. Omitted settings keep their values.",
         "operationId": "updateWebSettings",
         "requestBody": {
           "content": {
@@ -18318,6 +18318,110 @@
         }
       }
     },
+    "/api/v1/admin/web/providers": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Create Provider",
+        "description": "Register a custom provider and assign its permanent key.",
+        "operationId": "createWebProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebProviderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/web/providers/test": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Test Draft",
+        "description": "Test an unsaved provider. A matching save can use the receipt for five minutes.",
+        "operationId": "testWebDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebDraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/web/providers/{kind}": {
       "put": {
         "tags": [
@@ -18332,11 +18436,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "searxng",
-                "langsearch"
-              ],
               "type": "string",
+              "maxLength": 16,
               "title": "Kind"
             }
           }
@@ -18389,7 +18490,7 @@
           "web"
         ],
         "summary": "Delete Provider",
-        "description": "Remove a search provider (admins only); Workspaces that used it have none until\nanother is picked. 404 `web_provider_not_found`.",
+        "description": "Remove a provider and promote its first backup. 404 `web_provider_not_found`.",
         "operationId": "deleteWebProvider",
         "parameters": [
           {
@@ -18397,11 +18498,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "searxng",
-                "langsearch"
-              ],
               "type": "string",
+              "maxLength": 16,
               "title": "Kind"
             }
           }
@@ -18447,11 +18545,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "searxng",
-                "langsearch"
-              ],
               "type": "string",
+              "maxLength": 16,
               "title": "Kind"
             }
           }
@@ -18463,6 +18558,273 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WebProviderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/web/readers": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Create Reader",
+        "description": "Register a custom reader with a permanent identifier.",
+        "operationId": "createWebReader",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebReaderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/web/readers/test": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Test Reader Draft",
+        "description": "Read the sample page and issue a five-minute receipt for this exact draft.",
+        "operationId": "testWebReaderDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebReaderDraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/web/readers/{kind}": {
+      "put": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Save Reader",
+        "description": "Register a preset or update a reader without changing the order.",
+        "operationId": "saveWebReader",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 16,
+              "title": "Kind"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebReaderIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Delete Reader",
+        "description": "Remove a reader and its entries in both orders.",
+        "operationId": "deleteWebReader",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 16,
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/web/readers/{kind}/test": {
+      "post": {
+        "tags": [
+          "web"
+        ],
+        "summary": "Test Reader",
+        "description": "Read the sample page with one registered reader and record its test status.",
+        "operationId": "testWebReader",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 16,
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
                 }
               }
             }
@@ -25781,6 +26143,63 @@
         ],
         "title": "DownstreamItemOut"
       },
+      "DraftResult": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "test_token": {
+            "type": "string",
+            "title": "Test Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results",
+          "error",
+          "warning",
+          "answer",
+          "test_token"
+        ],
+        "title": "DraftResult"
+      },
       "DwColumn": {
         "properties": {
           "id": {
@@ -27591,6 +28010,36 @@
           "name"
         ],
         "title": "FileSourceOut"
+      },
+      "FixedField": {
+        "properties": {
+          "place": {
+            "type": "string",
+            "enum": [
+              "header",
+              "request"
+            ],
+            "title": "Place",
+            "default": "request"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "FixedField"
       },
       "ForcedReset": {
         "properties": {
@@ -33990,6 +34439,38 @@
         ],
         "title": "PlatformList"
       },
+      "Preset": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "config": {
+            "$ref": "#/components/schemas/SearchConfig"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "label",
+          "about",
+          "base_url",
+          "config"
+        ],
+        "title": "Preset"
+      },
       "ProblemOut": {
         "properties": {
           "severity": {
@@ -34198,6 +34679,117 @@
           "status"
         ],
         "title": "ProfilingStarted"
+      },
+      "ReaderConfig": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST"
+            ],
+            "title": "Method"
+          },
+          "key_place": {
+            "type": "string",
+            "enum": [
+              "header",
+              "url",
+              "body"
+            ],
+            "title": "Key Place",
+            "default": "header"
+          },
+          "key_name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Key Name",
+            "default": ""
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Prefix",
+            "default": ""
+          },
+          "query_field": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Query Field",
+            "default": ""
+          },
+          "query_list": {
+            "type": "boolean",
+            "title": "Query List",
+            "default": false
+          },
+          "fixed": {
+            "items": {
+              "$ref": "#/components/schemas/FixedField"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Fixed"
+          },
+          "title_path": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title Path",
+            "default": ""
+          },
+          "text_path": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Text Path",
+            "default": ""
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "text"
+            ],
+            "title": "Format",
+            "default": "json"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method"
+        ],
+        "title": "ReaderConfig"
+      },
+      "ReaderPreset": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ReaderConfig"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "label",
+          "about",
+          "base_url",
+          "config"
+        ],
+        "title": "ReaderPreset"
       },
       "ReassignOwnerRequest": {
         "properties": {
@@ -35783,6 +36375,99 @@
         ],
         "title": "ScoreRun"
       },
+      "SearchConfig": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST"
+            ],
+            "title": "Method"
+          },
+          "key_place": {
+            "type": "string",
+            "enum": [
+              "header",
+              "url",
+              "body"
+            ],
+            "title": "Key Place",
+            "default": "header"
+          },
+          "key_name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Key Name",
+            "default": ""
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Prefix",
+            "default": ""
+          },
+          "query_field": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Query Field"
+          },
+          "query_list": {
+            "type": "boolean",
+            "title": "Query List",
+            "default": false
+          },
+          "fixed": {
+            "items": {
+              "$ref": "#/components/schemas/FixedField"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Fixed"
+          },
+          "title_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title Path"
+          },
+          "text_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text Path"
+          },
+          "count_field": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Count Field",
+            "default": ""
+          },
+          "results_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Results Path"
+          },
+          "link_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Link Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "query_field",
+          "title_path",
+          "text_path",
+          "results_path",
+          "link_path"
+        ],
+        "title": "SearchConfig"
+      },
       "SearchHit": {
         "properties": {
           "kind": {
@@ -35852,6 +36537,29 @@
           "status"
         ],
         "title": "SearchHit"
+      },
+      "SearchResult": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "snippet": {
+            "type": "string",
+            "title": "Snippet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "snippet"
+        ],
+        "title": "SearchResult"
       },
       "SearchResults": {
         "properties": {
@@ -41667,8 +42375,36 @@
         ],
         "title": "VersionInfo"
       },
-      "WebProviderIn": {
+      "WebDraftIn": {
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "test_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Token"
+          },
           "base_url": {
             "anyOf": [
               {
@@ -41680,7 +42416,7 @@
               }
             ],
             "title": "Base Url",
-            "description": "SearXNG: the server's URL (JSON output must be on in its settings.yml)."
+            "description": "Server URL or custom service endpoint."
           },
           "api_key": {
             "anyOf": [
@@ -41693,7 +42429,95 @@
               }
             ],
             "title": "Api Key",
-            "description": "LangSearch: the API key. Left out: the stored one is kept."
+            "description": "Omit the key to keep it at the same origin."
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "WebDraftIn"
+      },
+      "WebProviderIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "test_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Token"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url",
+            "description": "Server URL or custom service endpoint."
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "Omit the key to keep it at the same origin."
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -41703,10 +42527,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": [
-              "searxng",
-              "langsearch"
-            ],
+            "maxLength": 16,
             "title": "Kind"
           },
           "label": {
@@ -41725,6 +42546,17 @@
           "has_api_key": {
             "type": "boolean",
             "title": "Has Api Key"
+          },
+          "test_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Warning"
           },
           "test_ok": {
             "anyOf": [
@@ -41765,6 +42597,16 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -41774,27 +42616,353 @@
           "internal",
           "base_url",
           "has_api_key",
+          "test_warning",
           "test_ok",
           "test_error",
           "last_tested_at",
-          "updated_at"
+          "updated_at",
+          "config"
         ],
         "title": "WebProviderOut"
+      },
+      "WebReaderDraftIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "test_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Token"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url",
+            "description": "Server URL or custom service endpoint."
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "Omit the key to keep it at the same origin."
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "WebReaderDraftIn"
+      },
+      "WebReaderIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "test_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Token"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url",
+            "description": "Server URL or custom service endpoint."
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "Omit the key to keep it at the same origin."
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "WebReaderIn"
+      },
+      "WebReaderOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal",
+            "description": "Runs inside the installation's network: the only kind internal-only Workspaces may use."
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "title": "Has Api Key"
+          },
+          "test_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Warning"
+          },
+          "test_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Ok",
+            "description": "Null: not tested since it was saved."
+          },
+          "test_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Error"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url_from_env": {
+            "type": "boolean",
+            "title": "Url From Env"
+          },
+          "key_from_env": {
+            "type": "boolean",
+            "title": "Key From Env"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "label",
+          "internal",
+          "base_url",
+          "has_api_key",
+          "test_warning",
+          "test_ok",
+          "test_error",
+          "last_tested_at",
+          "updated_at",
+          "config",
+          "url_from_env",
+          "key_from_env"
+        ],
+        "title": "WebReaderOut"
       },
       "WebSettingsIn": {
         "properties": {
           "enabled": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Enabled"
+          },
+          "normal_readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normal Readers"
+          },
+          "internal_readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Readers"
+          },
+          "normal_backups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normal Backups"
+          },
+          "internal_backups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Backups"
           },
           "normal_provider": {
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
@@ -41806,27 +42974,49 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
               }
             ],
             "title": "Internal Provider",
-            "description": "An internal provider only (`searxng`), else 422 `invalid_web_config`."
+            "description": "An internal provider only, else 422 `invalid_web_config`."
           }
         },
         "type": "object",
-        "required": [
-          "enabled"
-        ],
         "title": "WebSettingsIn"
       },
       "WebSettingsOut": {
         "properties": {
+          "normal_readers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Normal Readers"
+          },
+          "internal_readers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Internal Readers"
+          },
+          "readers": {
+            "items": {
+              "$ref": "#/components/schemas/WebReaderOut"
+            },
+            "type": "array",
+            "title": "Readers"
+          },
+          "reader_presets": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderPreset"
+            },
+            "type": "array",
+            "title": "Reader Presets"
+          },
           "enabled": {
             "type": "boolean",
             "title": "Enabled",
@@ -41836,10 +43026,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
@@ -41852,10 +43039,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "searxng",
-                  "langsearch"
-                ]
+                "maxLength": 16
               },
               {
                 "type": "null"
@@ -41863,6 +43047,27 @@
             ],
             "title": "Internal Provider",
             "description": "The search provider of internal-only Workspaces (internal providers only)."
+          },
+          "normal_backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Normal Backups"
+          },
+          "internal_backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Internal Backups"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/Preset"
+            },
+            "type": "array",
+            "title": "Presets"
           },
           "providers": {
             "items": {
@@ -41886,9 +43091,16 @@
         },
         "type": "object",
         "required": [
+          "normal_readers",
+          "internal_readers",
+          "readers",
+          "reader_presets",
           "enabled",
           "normal_provider",
           "internal_provider",
+          "normal_backups",
+          "internal_backups",
+          "presets",
           "providers",
           "updated_at"
         ],

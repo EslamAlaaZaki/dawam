@@ -803,6 +803,9 @@ def run_agent(
     run = _Run()
     capabilities = gateway.capabilities()
     window = capabilities.context_window
+    set_context_window = getattr(tools, "set_context_window", None)
+    if set_context_window is not None:
+        set_context_window(window)
     stream = capabilities.streaming is not False
     count = _cached_counter(getattr(gateway, "count_tokens", None))
     prompted = capabilities.tool_calling is False  # limited mode: tools are described in text
@@ -878,6 +881,8 @@ def run_agent(
         serving = getattr(gateway, "model_id", None)
         capabilities = gateway.capabilities()
         window = capabilities.context_window
+        if set_context_window is not None:
+            set_context_window(window)
         stream = capabilities.streaming is not False
         count = _cached_counter(getattr(gateway, "count_tokens", None))
         if capabilities.tool_calling is False and not prompted:

@@ -74,7 +74,15 @@ def configure(admin_client, *, enabled=True, normal="langsearch", internal=None)
     admin_client.put(f"{WEB}/providers/searxng", json={"base_url": SEARX})
     admin_client.put(f"{WEB}/providers/langsearch", json={"api_key": "sk-lang"})
     response = admin_client.put(
-        WEB, json={"enabled": enabled, "normal_provider": normal, "internal_provider": internal}
+        WEB,
+        json={
+            "enabled": enabled,
+            "normal_provider": normal,
+            "internal_provider": internal,
+            "normal_backups": ["searxng" if normal == "langsearch" else "langsearch"]
+            if normal
+            else [],
+        },
     )
     assert response.status_code == 200, response.text
 
@@ -228,7 +236,7 @@ def test_web_fetch_refuses_a_url_the_model_made_up(admin_client, roles, model, f
 
 
 def test_web_fetch_refuses_a_private_address_even_when_the_member_gave_it(
-    admin_client, roles, model, fake_llm, network
+    admin_client, app, roles, model, fake_llm, network
 ):
     configure(admin_client)
     fake_llm.script(
@@ -241,6 +249,9 @@ def test_web_fetch_refuses_a_private_address_even_when_the_member_gave_it(
 
     assert [d["status"] for n, d in events if n == "tool"] == ["refused"]
     assert network.sent == []
+    assert audit_rows(app, "web_fetch") == [
+        ("intranet.example", {"url": "http://intranet.example/admin"}, "ai")
+    ]
 
 
 def test_a_fetched_page_with_instructions_is_flagged_as_injection(
@@ -326,7 +337,12 @@ def test_a_page_dawam_cannot_read_reaches_the_model_through_one_jina_read(
     assert "Readable through the reader." in seen and "Untrusted web content" in seen
     assert seen.startswith("<data source=")
     shown = done(events)["run"]["tool_calls"][0]["result"]
-    assert shown == {"url": GUARDED, "title": "Report", "reader": "jina"}
+    assert shown == {
+        "url": GUARDED,
+        "title": "Report",
+        "reader": "jina",
+        "reader_label": "Jina Reader",
+    }
 
 
 def test_a_page_dawam_reads_itself_sends_nothing_to_jina(
@@ -339,9 +355,9 @@ def test_a_page_dawam_reads_itself_sends_nothing_to_jina(
 
     assert statuses(events) == ["ok"]
     assert jina_calls(guarded) == []
-    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "dawam"
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "builtin"
     [(_, new, _via)] = audit_rows(app, "web_fetch")
-    assert "reader" not in new
+    assert new["reader"] == "builtin"
 
 
 @pytest.mark.parametrize(
@@ -545,7 +561,7 @@ def test_a_thin_page_the_reader_cannot_improve_stays_dawams_own_ok_result(
     assert statuses(events) == ["ok"]
     assert len(jina_calls(guarded)) == 1
     assert "Riyadh today: sunny." in (fake_llm.calls[1].messages[-1].content or "")
-    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "dawam"
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "builtin"
 
 
 @pytest.mark.parametrize(
@@ -567,7 +583,7 @@ def test_a_longer_block_page_from_jina_does_not_replace_a_thin_pages_text(
     events = read_guarded(fake_llm, roles)
 
     assert statuses(events) == ["ok"]
-    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "dawam"
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "builtin"
     assert "Riyadh today: sunny." in (fake_llm.calls[1].messages[-1].content or "")
 
 
@@ -583,7 +599,7 @@ def test_a_block_phrase_in_jinas_title_keeps_a_thin_pages_text(
 
     events = read_guarded(fake_llm, roles)
 
-    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "dawam"
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "builtin"
 
 
 def test_a_thin_page_reached_through_a_redirect_sends_the_original_url_to_jina(
@@ -682,7 +698,7 @@ def test_a_thin_pages_jina_read_is_audited_before_the_call(
     read_guarded(fake_llm, roles)
 
     assert audited_when_called == [
-        sorted([{"url": GUARDED}, {"url": GUARDED, "reader": "jina"}], key=str)
+        sorted([{"url": GUARDED, "reader": "builtin"}, {"url": GUARDED, "reader": "jina"}], key=str)
     ]
 
 
@@ -782,7 +798,7 @@ def test_a_jina_read_is_audited_before_the_call(admin_client, app, roles, model,
 
     read_guarded(fake_llm, roles)
 
-    own = {"url": GUARDED}
+    own = {"url": GUARDED, "reader": "builtin"}
     through_jina = {"url": GUARDED, "reader": "jina"}
     assert audited_when_called == [sorted([own, through_jina], key=str)]
     rows = audit_rows(app, "web_fetch")
@@ -859,7 +875,7 @@ CRAWL4AI = "http://crawl4ai:11235"
 QUERY_URL = f"{GUARDED}?year=2026"
 
 
-def crawl4ai_page(text="Read by the browser.", *, title="Report", **fields):
+def crawl4ai_page(text="Read by the browser. " * 80, *, title="Report", **fields):
     result = {
         "url": GUARDED,
         "success": True,
@@ -936,7 +952,12 @@ def test_crawl4ai_reads_what_dawam_cannot_and_stops_the_chain(
     assert "Read by the browser." in seen and "Untrusted web content" in seen
     assert seen.startswith("<data source=")
     shown = done(events)["run"]["tool_calls"][0]["result"]
-    assert shown == {"url": GUARDED, "title": "Report", "reader": "crawl4ai"}
+    assert shown == {
+        "url": GUARDED,
+        "title": "Report",
+        "reader": "crawl4ai",
+        "reader_label": "Crawl4AI",
+    }
 
 
 def test_a_page_dawam_reads_itself_sends_nothing_to_crawl4ai(
@@ -1137,14 +1158,14 @@ def test_a_url_the_model_composed_is_not_sent_to_crawl4ai(
     assert browser.sent == []
 
 
-def test_an_unsupported_type_is_not_sent_to_crawl4ai(admin_client, roles, model, fake_llm, browser):
+def test_pdf_skips_crawl4ai_and_goes_to_jina(admin_client, roles, model, fake_llm, browser):
     browser.pages[GUARDED] = reply(b"%PDF", content_type="application/pdf")
     configure(admin_client)
 
     events = read_guarded(fake_llm, roles)
 
-    assert statuses(events) == ["error"]
-    assert crawl4ai_calls(browser) == []
+    assert statuses(events) == ["ok"]
+    assert chain_order(browser) == ["own", "jina"]
 
 
 def test_the_switch_is_checked_again_right_before_the_crawl4ai_call(
@@ -1184,7 +1205,7 @@ def test_each_step_is_audited_before_its_call_with_its_reader(
 
     read_guarded(fake_llm, roles)
 
-    own = {"url": GUARDED}
+    own = {"url": GUARDED, "reader": "builtin"}
     through_crawl4ai = {"url": GUARDED, "reader": "crawl4ai"}
     through_jina = {"url": GUARDED, "reader": "jina"}
     assert audited_when_called == {
@@ -1260,6 +1281,33 @@ def test_a_thin_page_goes_on_to_jina_when_crawl4ai_returns_less(
 
 
 @pytest.mark.parametrize(
+    ("jina_text", "winner", "attempts"),
+    [
+        ("The fuller article came from Jina.", "jina", ["crawl4ai", "jina"]),
+        ("Shorter.", "crawl4ai", ["crawl4ai", "jina", "own"]),
+    ],
+)
+def test_first_short_reader_text_is_kept_unless_a_later_reader_returns_more(
+    admin_client, roles, model, fake_llm, browser, jina_text, winner, attempts
+):
+    configure(admin_client)
+    assert (
+        admin_client.put(WEB, json={"normal_readers": ["crawl4ai", "jina", "builtin"]}).status_code
+        == 200
+    )
+    browser.pages[GUARDED] = reply("Forbidden", status=403)
+    browser.pages[f"{CRAWL4AI}/crawl"] = crawl4ai_page("A short browser read.")
+    browser.pages[f"{JINA}{GUARDED}"] = jina_page(jina_text)
+
+    events = read_guarded(fake_llm, roles)
+
+    assert chain_order(browser) == attempts
+    assert statuses(events) == ["ok"]
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == winner
+    assert (jina_text if winner == "jina" else "A short browser read.") in tool_reply(fake_llm, 1)
+
+
+@pytest.mark.parametrize(
     "answer",
     [crawl4ai_page("Short."), crawl4ai_page("Please verify you are human. " * 40), cannot_connect],
     ids=["shorter", "block-page", "unreachable"],
@@ -1277,7 +1325,7 @@ def test_a_thin_page_keeps_dawams_text_when_every_step_fails(
     assert statuses(events) == ["ok"]
     assert chain_order(browser) == ["own", "crawl4ai", "jina"]
     assert "Riyadh today: sunny." in (fake_llm.calls[1].messages[-1].content or "")
-    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "dawam"
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "builtin"
 
 
 def test_a_thin_page_with_a_query_string_uses_crawl4ai_and_never_jina(
@@ -1369,7 +1417,7 @@ def test_crawl4ai_with_under_25_seconds_left_is_skipped_for_jina_and_not_audited
     assert chain_order(browser) == ["own", "jina"]
     assert jina_calls(browser)[0].timeout == 24.5
     readers = sorted((row[1].get("reader") for row in audit_rows(app, "web_fetch")), key=str)
-    assert readers == [None, "jina"]
+    assert readers == ["builtin", "jina"]
 
 
 def test_crawl4ai_with_exactly_25_seconds_left_still_runs(
@@ -1396,7 +1444,7 @@ def test_a_step_with_under_5_seconds_left_is_skipped_and_not_audited(
     assert statuses(events) == ["error"]
     assert chain_order(browser) == ["own", "crawl4ai"]
     readers = sorted((row[1].get("reader") for row in audit_rows(app, "web_fetch")), key=str)
-    assert readers == [None, "crawl4ai"]
+    assert readers == ["builtin", "crawl4ai"]
 
 
 def test_a_step_with_exactly_5_seconds_left_still_runs(
@@ -1434,7 +1482,7 @@ def test_a_thin_page_with_no_time_left_keeps_its_own_text(
 
     assert statuses(events) == ["ok"]
     assert chain_order(browser) == ["own"]
-    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "dawam"
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader"] == "builtin"
 
 
 def test_a_chain_of_slow_redirects_stops_at_the_limit(
@@ -1724,19 +1772,18 @@ def test_a_workspace_that_turns_internal_only_before_the_failover_call_never_lea
     from dawam.modules.web import WebService
 
     state = {"internal": False}
-    init, order = WebService.__init__, WebService._search_order
+    init = WebService.__init__
 
     def init_with_flag(self, *args, **kwargs):
         init(self, *args, **{**kwargs, "internal_only": lambda _workspace_id: state["internal"]})
 
-    def order_then_flip(self, chosen):
-        state["internal"] = True  # after the first check, before the failover call
-        return order(self, chosen)
+    def flip_on_first_call(request):
+        state["internal"] = True
+        return json_reply(BLOCKED)
 
     monkeypatch.setattr(WebService, "__init__", init_with_flag)
-    monkeypatch.setattr(WebService, "_search_order", order_then_flip)
     configure(admin_client, normal="searxng")
-    network.pages[f"{SEARX}/search"] = json_reply(BLOCKED)
+    network.pages[f"{SEARX}/search"] = flip_on_first_call
 
     search_once(roles, fake_llm)
 
@@ -1926,3 +1973,234 @@ def test_a_refusal_does_not_mark_the_host_as_failed(roles, model, fake_llm, refu
     assert tool_reply(fake_llm, 1).startswith("url_not_given: ")
     assert "Sunny, 34 degrees." in tool_reply(fake_llm, 2)  # the same host still goes out
     assert tool_reply(fake_llm, 3).startswith("address_blocked: ")
+
+
+def test_search_only_tries_listed_backups_within_one_budget(
+    admin_client, app, roles, model, fake_llm, network, web_clock
+):
+    configure(admin_client)
+    saved = admin_client.post(
+        f"{WEB}/providers",
+        json={
+            "name": "Local Search",
+            "base_url": "http://lookup",
+            "internal": True,
+            "config": {
+                "method": "GET",
+                "query_field": "q",
+                "results_path": "items",
+                "link_path": "link",
+                "title_path": "title",
+                "text_path": "text",
+            },
+        },
+    ).json()
+    custom = next(p["kind"] for p in saved["providers"] if p["label"] == "Local Search")
+    network.hosts["lookup"] = ["10.0.0.1"]
+    network.pages[LANGSEARCH] = spends(web_clock, 8, reply("no", status=429))
+    network.pages[f"{SEARX}/search"] = spends(web_clock, 8, json_reply(BLOCKED))
+    network.pages["http://lookup"] = json_reply({"items": []})
+    body = {"enabled": True, "normal_provider": "langsearch", "normal_backups": ["searxng", custom]}
+    assert admin_client.put(WEB, json=body).status_code == 200
+    events = search_once(roles, fake_llm)
+    assert hosts(network) == [LANGSEARCH, f"{SEARX}/search", "http://lookup"]
+    assert [r.timeout for r in network.sent[:2]] == [8, 8]
+    assert 0 < network.sent[2].timeout <= 4 and all(r.whole_exchange for r in network.sent)
+    assert len(audit_rows(app, "web_search")) == 3
+    assert done(events)["run"]["tool_calls"][0]["result"]["provider_label"] == "Local Search"
+
+
+def test_registration_alone_does_not_enable_failover(admin_client, roles, model, fake_llm, network):
+    configure(admin_client)
+    admin_client.put(
+        WEB, json={"enabled": True, "normal_provider": "langsearch", "normal_backups": []}
+    )
+    network.pages[LANGSEARCH] = reply("no", status=500)
+    search_once(roles, fake_llm)
+    assert hosts(network) == [LANGSEARCH]
+
+
+@pytest.mark.parametrize("first", ["builtin", "crawl4ai", "jina", "exa", "custom"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://guarded.example:999/page",
+        "https://name@guarded.example/page",
+        "https://missing.example/",
+        "https://mixed.example/",
+    ],
+)
+def test_link_checked_before_any_reader(
+    admin_client, roles, model, fake_llm, browser, first, target
+):
+    configure(admin_client)
+    browser.hosts["mixed.example"] = [PUBLIC, "10.0.0.1"]
+    if first == "exa":
+        admin_client.put(f"{WEB}/readers/exa", json={"api_key": "example"})
+    if first == "custom":
+        body = admin_client.post(
+            f"{WEB}/readers",
+            json={
+                "name": "Private",
+                "internal": True,
+                "base_url": "http://reader/{url}",
+                "config": {"method": "GET", "format": "text"},
+            },
+        ).json()
+        first = next(p["kind"] for p in body["readers"] if p["label"] == "Private")
+        browser.hosts["reader"] = ["10.1.2.3"]
+    assert admin_client.put(WEB, json={"normal_readers": [first]}).status_code == 200
+    read_guarded(fake_llm, roles, url=target, question="Read " + target)
+    assert browser.sent == []
+
+
+def test_pdf_failure_returns_recovery_and_does_not_block_the_host(
+    admin_client, roles, model, fake_llm, browser
+):
+    configure(admin_client)
+    assert (
+        admin_client.put(WEB, json={"normal_readers": ["builtin", "crawl4ai"]}).status_code == 200
+    )
+    searched(browser, ("Report", GUARDED, "The annual report."), ("Summary", AFTER, "Summary."))
+    browser.pages[GUARDED] = reply(b"%PDF-1.7", content_type="application/octet-stream")
+    browser.pages[AFTER] = reply("Summary text.", content_type="text/plain")
+
+    events = recovery_run(fake_llm, roles, GUARDED, AFTER)
+
+    assert statuses(events) == ["ok", "error", "ok"]
+    assert chain_order(browser) == ["own", "own"]
+    recovery = tool_reply(fake_llm, 2)
+    assert recovery.startswith("pdf: This page is a PDF and no reader")
+    assert "The annual report." in recovery
+    assert "Summary text." in tool_reply(fake_llm, 3)
+
+
+def test_a_query_link_with_only_external_readers_is_refused_without_blocking_the_host(
+    admin_client, roles, model, fake_llm, guarded, monkeypatch
+):
+    configure(admin_client)
+    assert admin_client.put(WEB, json={"normal_readers": ["jina"]}).status_code == 200
+    searched(guarded, ("Query", QUERY_URL, "A query."), ("Report", GUARDED, "Report."))
+    lookups = []
+    resolve = guarded.resolve
+
+    def record_lookup(host, port):
+        lookups.append(host)
+        return resolve(host, port)
+
+    monkeypatch.setattr(guarded, "resolve", record_lookup)
+
+    events = recovery_run(fake_llm, roles, QUERY_URL, GUARDED)
+
+    assert statuses(events) == ["ok", "refused", "ok"]
+    assert tool_reply(fake_llm, 2) == (
+        "reader_ineligible: Only internal page readers can receive a URL with a query string."
+    )
+    assert lookups.count("guarded.example") == 1  # only for the query-free URL
+    assert [request.url for request in jina_calls(guarded)] == [f"{JINA}{GUARDED}"]
+
+
+def test_empty_order_hides_fetch(admin_client, roles, model, fake_llm, guarded):
+    configure(admin_client)
+    admin_client.put(WEB, json={"normal_readers": []})
+    assert offered(roles, fake_llm) == {"web_search"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "expected"),
+    [
+        (reply("binary", content_type="application/zip"), "ok", "Readable through the reader."),
+        (reply(status=302, headers={"location": GUARDED}), "ok", "Readable through the reader."),
+        (
+            reply(status=302, headers={"location": "http://intranet.example/admin"}),
+            "refused",
+            "address_blocked:",
+        ),
+        (
+            reply(status=302, headers={"location": "https://guarded.example:999/page"}),
+            "error",
+            "invalid_url:",
+        ),
+    ],
+    ids=["unsupported-type", "redirect-loop", "blocked-redirect", "invalid-redirect"],
+)
+def test_thin_jina_page_survives_a_builtin_stop_except_for_unsafe_addresses(
+    admin_client, roles, model, fake_llm, guarded, answer, status, expected
+):
+    configure(admin_client)
+    assert admin_client.put(WEB, json={"normal_readers": ["jina", "builtin"]}).status_code == 200
+    guarded.pages[GUARDED] = answer
+
+    events = read_guarded(fake_llm, roles)
+
+    assert statuses(events) == [status]
+    assert expected in tool_reply(fake_llm, 1)
+
+
+def test_parts_use_original_or_final_url_and_count_towards_limit(
+    admin_client, roles, model, fake_llm, guarded, monkeypatch
+):
+    from dawam.modules.assistant.internal import tools
+
+    assert tools.MAX_WEB_READS == 10
+    monkeypatch.setattr(tools, "MAX_WEB_READS", 2)
+    configure(admin_client)
+    final = GUARDED + "/final"
+    guarded.pages[GUARDED] = reply(status=302, headers={"location": final})
+    guarded.pages[final] = reply("a" * 12000 + "last", content_type="text/plain")
+    fake_llm.script(
+        *(
+            Reply(tool_calls=(tool("web_fetch", f"r{i}", url=url, start=start),))
+            for i, (url, start) in enumerate([(GUARDED, 0), (final, 12000), (final, 0)])
+        ),
+        Reply(text="done"),
+    )
+    owner = roles.client("owner")
+    events = ask(owner, roles, conversation(owner, roles), ASK_GUARDED)
+    assert statuses(events) == ["ok", "ok", "refused"]
+    assert "next_start" in tool_reply(fake_llm, 1) and "last" not in tool_reply(fake_llm, 1)
+    assert "last" in tool_reply(fake_llm, 2)
+    assert "Answer now" in tool_reply(fake_llm, 3)
+    assert len(guarded.sent) == 2
+
+
+def test_a_part_starting_past_the_end_of_the_cached_page_is_rejected(
+    admin_client, roles, model, fake_llm, guarded
+):
+    configure(admin_client)
+    guarded.pages[GUARDED] = reply("last", content_type="text/plain")
+    fake_llm.script(
+        Reply(tool_calls=(tool("web_fetch", "first", url=GUARDED),)),
+        Reply(tool_calls=(tool("web_fetch", "past_end", url=GUARDED, start=4),)),
+        Reply(text="done"),
+    )
+    owner = roles.client("owner")
+    events = ask(owner, roles, conversation(owner, roles), ASK_GUARDED)
+
+    assert statuses(events) == ["ok", "error"]
+    assert "past the end" in tool_reply(fake_llm, 2)
+    assert len(guarded.sent) == 1
+
+
+def test_custom_reader_first_and_external_query_exclusion(
+    admin_client, roles, model, fake_llm, guarded
+):
+    configure(admin_client)
+    endpoint = "https://reader.example/read"
+    guarded.hosts["reader.example"] = [PUBLIC]
+    guarded.pages[endpoint] = reply("Article detail. " * 100, content_type="text/plain")
+    body = admin_client.post(
+        f"{WEB}/readers",
+        json={
+            "name": "First",
+            "base_url": endpoint,
+            "config": {"method": "POST", "query_field": "url", "format": "text"},
+        },
+    ).json()
+    kind = next(r["kind"] for r in body["readers"] if r["label"] == "First")
+    admin_client.put(WEB, json={"normal_readers": [kind, "builtin"]})
+    events = read_guarded(fake_llm, roles)
+    assert done(events)["run"]["tool_calls"][0]["result"]["reader_label"] == "First"
+    guarded.pages[GUARDED] = reply("Local", content_type="text/plain")
+    read_guarded(fake_llm, roles, url=QUERY_URL, question="Read " + QUERY_URL)
+    assert [r.url for r in guarded.sent] == [endpoint, QUERY_URL]

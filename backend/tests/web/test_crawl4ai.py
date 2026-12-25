@@ -68,6 +68,13 @@ def test_the_url_is_where_the_browser_ended_up():
     assert page.url == "https://docs.example.com/moved"
 
 
+def test_the_decoded_title_and_markdown_are_safe_to_serialize():
+    page = read(service(crawl_reply(result("Read\x00 me", title="雪\ud800"))))
+
+    assert page.title == "雪\ufffd"
+    assert page.text == "Read\ufffd me"
+
+
 @pytest.mark.parametrize("where", ["file:///etc/passwd", "x" * 3000, None, 7])
 def test_an_unusable_redirect_url_is_replaced_by_the_one_asked_for(where):
     page = read(service(crawl_reply(result(redirected_url=where))))
@@ -200,9 +207,9 @@ def test_a_token_is_sent_as_a_bearer_token_and_not_shown_in_the_request_repr():
 
 
 def test_the_text_is_cut_to_the_limit_and_flagged():
-    page = read(service(crawl_reply(result("x" * 13_000))))
+    page = read(service(crawl_reply(result("x" * 501_000))))
 
-    assert len(page.text) == 12_000
+    assert len(page.text) == 500_000
     assert page.truncated
 
 

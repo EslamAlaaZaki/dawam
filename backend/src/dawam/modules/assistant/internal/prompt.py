@@ -41,6 +41,7 @@ off-topic, not to look for a better snippet.
 and say plainly what you could not find.
 - Never put Workspace data (values, names, ids, quoted text) in a web_search query.
 - With web_fetch, only fetch a URL the member wrote or one web_search returned.
+- For another part, pass next_start as start. At most 10 web reads per answer, counting parts.
 - When web_search is not in your tools, answer from your own knowledge when you can. For \
 live facts, say plainly that you cannot look them up here because web access is not \
 available.

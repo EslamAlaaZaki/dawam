@@ -13,10 +13,17 @@ import http.client
 import socket
 import ssl
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlsplit
+
+# Keep address checks independent of slow readers. Allow for the default 200 API
+# request threads plus concurrent agent tools and jobs. Workers start on demand.
+WEB_DNS = ThreadPoolExecutor(max_workers=32, thread_name_prefix="web-dns")
+WEB_IO = ThreadPoolExecutor(max_workers=256, thread_name_prefix="web-io")
+
 
 READ_CHUNK = 64 * 1024
 
@@ -32,17 +39,17 @@ class NetworkError(Exception):
 @dataclass(frozen=True)
 class HttpRequest:
     method: str
-    url: str
+    url: str = field(repr=False)  # a search key may be a query parameter
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)  # may hold an API key
-    body: bytes | None = None
+    body: bytes | None = field(default=None, repr=False)
     timeout: float = 10.0
     max_bytes: int = 1_000_000
     """Read at most this many bytes of the body (``HttpReply.truncated`` says if more came)."""
     address: str | None = None
     """The IP address to connect to; ``None``: resolve the URL's host as usual."""
     whole_exchange: bool = False
-    """``timeout`` bounds the whole exchange, not each wait for the server. Web fetch and Crawl4AI
-    ask for it, to keep within their time limit; other callers keep each wait's own timeout."""
+    """``timeout`` bounds the whole exchange, not each wait for the server. Search, web fetch and
+    Crawl4AI use it. Other callers keep each wait's own timeout."""
 
 
 @dataclass(frozen=True)
@@ -152,6 +159,8 @@ class _PinnedHttp(http.client.HTTPConnection):
 
 
 class _PinnedHttps(http.client.HTTPSConnection):
+    _context: ssl.SSLContext  # initialized by HTTPSConnection
+
     def __init__(self, host: str, port: int, address: str | None, *, timeout: float) -> None:
         super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
         self._address = address
@@ -159,3 +168,17 @@ class _PinnedHttps(http.client.HTTPSConnection):
     def connect(self) -> None:
         sock = socket.create_connection((self._address or self.host, self.port), self.timeout)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+def bounded[T](
+    operation: Callable[[], T], timeout: float, *, pool: ThreadPoolExecutor | None = None
+) -> T:
+    """Return within the remaining budget, even when the operation stalls."""
+    if timeout <= 0:
+        raise NetworkError("The server did not answer in time.", timeout=True)
+    pending = (pool or WEB_IO).submit(operation)
+    try:
+        return pending.result(timeout=timeout)
+    except TimeoutError:
+        pending.cancel()
+        raise NetworkError("The server did not answer in time.", timeout=True) from None

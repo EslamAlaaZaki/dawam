@@ -4,6 +4,7 @@ import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { ADDITIVITY_LABELS, FACT_TYPE_LABELS, hasIndexes, type DwTable } from "../api/dwModel";
+import { NO_PII, type PiiMarks } from "../api/piiView";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
@@ -16,6 +17,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { typeText } from "../lib/typeText";
+import { PiiDerivedIcon } from "./mappingParts";
 import { tableRelationships } from "./modelRelationships";
 import { ROLES } from "./modelRoles";
 import { Hint, TableCard, h5Classes, linkButtonClasses } from "./parts";
@@ -55,6 +57,7 @@ export function ModelTableDetails({
   onOpenTable,
   onEdit,
   platform,
+  pii = NO_PII,
 }: {
   table: DwTable | null;
   /** Every table the diagram draws, by id. */
@@ -65,6 +68,8 @@ export function ModelTableDetails({
   onEdit?: (id: string) => void;
   /** The target platform: its Indexes show only where indexes exist. */
   platform?: string;
+  /** The PII view's marks by id: PII-derived columns get the PII icon. */
+  pii?: PiiMarks;
 }) {
   return (
     <Dialog open={table !== null} onOpenChange={(open) => !open && onClose()}>
@@ -79,6 +84,7 @@ export function ModelTableDetails({
             onOpenTable={onOpenTable}
             onEdit={onEdit}
             indexed={hasIndexes(platform)}
+            pii={pii}
           />
         </DialogContent>
       )}
@@ -92,12 +98,14 @@ function Details({
   onOpenTable,
   onEdit,
   indexed,
+  pii,
 }: {
   table: DwTable;
   tables: ReadonlyMap<string, DwTable>;
   onOpenTable: (id: string) => void;
   onEdit?: (id: string) => void;
   indexed: boolean;
+  pii: PiiMarks;
 }) {
   const name = (t: DwTable) => `${t.layer}.${t.name}`;
   const link = (id: string | null | undefined) => {
@@ -179,7 +187,10 @@ function Details({
                 <TableRow key={column.id}>
                   <TableCell className="text-subtle-foreground">{i + 1}</TableCell>
                   <TableCell mono className={column.is_system ? "" : "font-medium"}>
-                    {column.name}
+                    <span className="inline-flex items-center gap-1.5">
+                      <PiiDerivedIcon mark={pii.get(column.id)} />
+                      {column.name}
+                    </span>
                   </TableCell>
                   <TableCell mono>{typeText(column.data_type)}</TableCell>
                   <TableCell>

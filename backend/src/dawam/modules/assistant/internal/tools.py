@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import uuid
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,7 +67,7 @@ from dawam.modules.warehouse import (
     StagingMappingsService,
     ValidationService,
 )
-from dawam.modules.web import WebService
+from dawam.modules.web import FetchedPage, WebService
 from dawam.modules.workspaces import Action, WorkspaceService
 from dawam.platform.errors import ApiError
 from dawam.platform.pagination import MAX_PAGE_SIZE
@@ -74,7 +75,7 @@ from dawam.platform.pii_validators import STRUCTURED_KEYS, redact_text
 
 from . import diagrams
 from .agent import ToolOutcome
-from .context import fit_json
+from .context import fit_json, result_char_limit
 
 if TYPE_CHECKING:
     from ..ai_review import AiReviewJobs
@@ -153,6 +154,10 @@ class ToolContext:
     web_results: dict[str, dict[str, str]] = field(default_factory=dict)
     """This answer's web search results by ``web_urls`` key (title, url, snippet), in the order
     they were found: what ``web_fetch`` falls back on when a page cannot be read."""
+    web_pages: dict[str, FetchedPage] = field(default_factory=dict)
+    """Pages for this answer only. Final URL aliases allow a cache hit, never a new request."""
+    web_reads: Iterator[int] = field(default_factory=itertools.count)
+    """Every part uses one read, including cache hits."""
     web_read: set[str] = field(default_factory=set)
     """The ``web_urls`` keys ``web_fetch`` has read, so recovery offers only unread results."""
     web_failed: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -167,6 +172,7 @@ class ToolContext:
     plan: list[dict[str, Any]] = field(default_factory=list)
     """A job's plan (a todo list): ``{"id", "text", "status"}`` per step, shown in the job's
     UI and kept in its checkpoint."""
+    context_window: int | None = None
 
 
 @dataclass(frozen=True)
@@ -3773,6 +3779,8 @@ def _draft_layer_mappings(ctx: ToolContext, args: _DraftLayerMappings, layer: st
     )
 
 
+MAX_WEB_READS = 10
+WEB_PART_CHARS = 12_000
 MAX_WEB_SEARCHES = 5
 """Searches per answer: past it the model is told to answer with what it found (#533)."""
 SEARCH_LIMIT_MESSAGE = (
@@ -3817,6 +3825,11 @@ class _WebSearch(BaseModel):
 
 
 class _WebFetch(BaseModel):
+    start: int = Field(
+        default=0,
+        ge=0,
+        description="Character offset. For more text use next_start from the previous part.",
+    )
     url: str = Field(
         min_length=1,
         max_length=2000,
@@ -3845,11 +3858,16 @@ def _web_search(ctx: ToolContext, args: _WebSearch) -> Any:
             "results": [dataclasses.asdict(r) for r in found.results],
             "note": WEB_NOTE,
         },
-        {"query": found.query, "provider": found.provider, "results": len(found.results)},
+        {
+            "query": found.query,
+            "provider": found.provider,
+            "provider_label": found.provider_label,
+            "results": len(found.results),
+        },
     )
 
 
-_FAILED_READS = frozenset({"http_error", "timeout", "unreachable", "empty_page"})
+_FAILED_READS = frozenset({"http_error", "timeout", "unreachable", "empty_page", "reader_failed"})
 RECOVERY_CHARS = 1500
 """The most a failed read's reply to the model holds, the failure code and reason included."""
 RECOVERY_RESULTS = 3
@@ -3862,7 +3880,10 @@ RECOVERY_HINT = (
 
 
 def _host(url: str) -> str:
-    host = (urlsplit(url).hostname or "").lower()
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
     return host.removeprefix("www.")
 
 
@@ -3908,38 +3929,80 @@ def _recovery(
 
 
 def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
-    if _url_key(args.url.strip()) not in ctx.web_urls:
+    if next(ctx.web_reads) >= MAX_WEB_READS:
+        raise ApiError(
+            403,
+            "read_limit",
+            f"No more reading: this answer already used its {MAX_WEB_READS} web reads. "
+            "Answer now with what you found, cite the URLs, and say what you could not find.",
+        )
+    url = args.url.strip()
+    key = _url_key(url)
+    page = ctx.web_pages.get(key)
+    if page is None and key not in ctx.web_urls:
         raise ApiError(
             403,
             "url_not_given",
             "web_fetch reads only a URL the member wrote in the chat or one a web_search "
             "returned in this answer. Ask the member for the link.",
         )
-    url = args.url.strip()
-    host = _host(url)
-    if host in ctx.web_failed:
-        code, reason = ctx.web_failed[host]
-        raise _recovery(ctx, url, code, reason, retried=False)
-    try:
-        page = _web(ctx).fetch(ctx.user.id, ctx.workspace_id, url)
-        if not page.text:  # empty, and the reader was not tried (or is not allowed)
-            raise ApiError(502, "empty_page", "The page has no text to read.")
-    except ApiError as exc:
-        if exc.code not in _FAILED_READS:
-            raise  # address_blocked, web_fetch_off and the like keep their own reply
-        ctx.web_failed[host] = (exc.code, exc.message)
-        raise _recovery(ctx, url, exc.code, exc.message) from None
-    ctx.web_read.add(_url_key(url))
+    if page is None:
+        host = _host(url)
+        if host in ctx.web_failed:
+            code, reason = ctx.web_failed[host]
+            raise _recovery(ctx, url, code, reason, retried=False)
+        try:
+            page = _web(ctx).fetch(ctx.user.id, ctx.workspace_id, url)
+        except ApiError as exc:
+            if exc.code in _FAILED_READS:
+                ctx.web_failed[host] = (exc.code, exc.message)
+            elif exc.code != "pdf":
+                raise  # address_blocked, web_fetch_off and the like keep their own reply
+            raise _recovery(ctx, url, exc.code, exc.message) from None
+        ctx.web_pages[key] = page
+        ctx.web_pages.setdefault(_url_key(page.url), page)
+        ctx.web_read.update((key, _url_key(page.url)))
+    if args.start >= len(page.text):
+        raise ApiError(
+            422,
+            "invalid_start",
+            f"start is past the end of this page. Use a value from 0 to {len(page.text) - 1}.",
+        )
+    part = page.text[args.start : args.start + WEB_PART_CHARS]
+    content: dict[str, Any] = {
+        "url": page.url,
+        "title": page.title,
+        "content_type": page.content_type,
+        "text": "",
+        "reader_label": page.reader_label,
+        "truncated": False,
+        "next_start": args.start + len(part),
+        "note": WEB_NOTE,
+    }
+    # Reserve room for the cursor and JSON escapes using the same encoding as the result.
+    limit = result_char_limit(ctx.context_window)
+    if len(_json(content)) + 6 > limit:
+        content["title"] = None
+    if len(_json(content)) + 6 > limit:
+        content["url"] = None  # the original link is still in the call arguments
+    available = limit - len(_json(content))
+    size = bisect_right(range(1, len(part) + 1), available, key=lambda n: len(_json(part[:n])) - 2)
+    end = args.start + size
+    more = end < len(page.text)
+    content["text"] = part[:size]
+    content["truncated"] = more or page.truncated
+    if more:
+        content["next_start"] = end
+    else:
+        del content["next_start"]
     return Reported(
+        content,
         {
             "url": page.url,
             "title": page.title,
-            "content_type": page.content_type,
-            "text": page.text,
-            "truncated": page.truncated,
-            "note": WEB_NOTE,
+            "reader": page.reader,
+            "reader_label": page.reader_label,
         },
-        {"url": page.url, "title": page.title, "reader": page.reader},
     )
 
 
@@ -4389,7 +4452,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "web_fetch",
         "Read the text of a web page: a URL the member wrote in the chat, or one from a "
-        "web_search result. Private and internal addresses are never read.",
+        "web_search result. Private and internal addresses are never read. "
+        "Use next_start as start for the next part. At most 10 reads per answer including parts.",
         _WebFetch,
         "read",
         Action.ASK_ASSISTANT,
@@ -4650,6 +4714,10 @@ class BoundTools:
         """Let ``web_fetch`` read the URLs written in ``texts`` (the member's messages)."""
         for text in texts:
             self._ctx.web_urls.update(urls_in(text))
+
+    def set_context_window(self, window: int | None) -> None:
+        """Set the window for tools that size their results before returning them."""
+        self._ctx = dataclasses.replace(self._ctx, context_window=window)
 
     def saved_plan(self) -> list[dict[str, Any]]:
         """The job's plan so far, for its checkpoint and the job's UI."""

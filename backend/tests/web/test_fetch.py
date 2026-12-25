@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -13,9 +14,11 @@ from dawam.modules.web import (
     HttpRequest,
     NetworkError,
     SystemNetwork,
-    fetch_page,
     is_public_address,
 )
+from dawam.modules.web.internal import fetch
+from dawam.modules.web.internal import network as transport
+from dawam.modules.web.internal.fetch import fetch_checked
 from dawam.modules.web.internal.network import _read
 from tests.web.fakes import FakeNetwork, reply
 
@@ -69,7 +72,7 @@ def test_a_public_page_is_fetched_from_the_checked_address_as_text():
         }
     )
 
-    page = fetch_page(network, "https://docs.example.com/kimball")
+    page = fetch_checked(network, "https://docs.example.com/kimball")
 
     assert page.url == "https://docs.example.com/kimball"
     assert page.title == "Kimball"
@@ -89,7 +92,7 @@ def test_a_host_that_resolves_to_a_private_address_is_refused_before_connecting(
     )
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, "http://intranet.example.com/")
+        fetch_checked(network, "http://intranet.example.com/")
 
     assert caught.value.code == "address_blocked"
     assert network.sent == []
@@ -120,7 +123,7 @@ def test_literal_and_encoded_private_addresses_are_refused(url):
     )
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, url)
+        fetch_checked(network, url)
 
     assert caught.value.code == "address_blocked"
     assert network.sent == []
@@ -138,7 +141,7 @@ def test_a_redirect_to_a_private_address_is_refused():
     )
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, "https://docs.example.com/go")
+        fetch_checked(network, "https://docs.example.com/go")
 
     assert caught.value.code == "address_blocked"
     assert [r.url for r in network.sent] == ["https://docs.example.com/go"]
@@ -152,7 +155,7 @@ def test_a_relative_redirect_is_followed_and_checked_again():
         }
     )
 
-    page = fetch_page(network, "https://docs.example.com/old")
+    page = fetch_checked(network, "https://docs.example.com/old")
 
     assert page.url == "https://docs.example.com/new"
     assert "moved here" in page.text
@@ -164,7 +167,7 @@ def test_too_many_redirects_stop():
     )
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, "https://docs.example.com/loop")
+        fetch_checked(network, "https://docs.example.com/loop")
 
     assert caught.value.code == "too_many_redirects"
 
@@ -184,7 +187,7 @@ def test_other_schemes_ports_and_credentials_are_refused(url):
     network = site()
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, url)
+        fetch_checked(network, url)
 
     assert caught.value.code == "invalid_url"
     assert network.sent == []
@@ -196,7 +199,7 @@ def test_only_text_types_are_read():
     )
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, "https://docs.example.com/a.zip")
+        fetch_checked(network, "https://docs.example.com/a.zip")
 
     assert caught.value.code == "unsupported_type"
 
@@ -204,7 +207,7 @@ def test_only_text_types_are_read():
 def test_a_large_page_is_cut_at_the_size_cap():
     network = site(**{"https://docs.example.com/big": reply("<p>" + "x" * 5000 + "</p>")})
 
-    page = fetch_page(network, "https://docs.example.com/big", max_bytes=1000)
+    page = fetch_checked(network, "https://docs.example.com/big", max_bytes=1000)
 
     assert network.sent[0].max_bytes == 1000
     assert page.truncated
@@ -214,14 +217,14 @@ def test_an_error_status_is_reported():
     network = site(**{"https://docs.example.com/gone": reply("nope", status=404)})
 
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, "https://docs.example.com/gone")
+        fetch_checked(network, "https://docs.example.com/gone")
 
     assert caught.value.code == "http_error"
 
 
 def failing_fetch(network, url) -> FetchError:
     with pytest.raises(FetchError) as caught:
-        fetch_page(network, url)
+        fetch_checked(network, url)
     return caught.value
 
 
@@ -314,11 +317,37 @@ def test_a_hop_blocked_by_the_address_check_may_not_be_read_through_the_reader()
 
 
 def test_a_page_dawam_read_itself_says_so():
-    page = fetch_page(
+    page = fetch_checked(
         site(**{"https://docs.example.com/a": reply("<p>hi</p>")}), "https://docs.example.com/a"
     )
 
-    assert page.reader == "dawam"
+    assert page.reader == "builtin"
+
+
+def test_builtin_cleans_nuls_before_extracting_the_title_and_text():
+    url = "https://docs.example.com/guide"
+    page = fetch_checked(site(**{url: reply("<title>雪\x00</title><p>Read\x00 me</p>")}), url)
+
+    assert page.title == "雪\ufffd"
+    assert page.text == "Read\ufffd me"
+
+
+def test_address_check_uses_its_own_pool_and_reports_a_queued_lookup_as_a_timeout(monkeypatch):
+    url = "https://docs.example.com/guide"
+    network = site()
+    release = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as busy:
+        busy.submit(release.wait)
+        try:
+            monkeypatch.setattr(transport, "WEB_IO", busy)
+            assert fetch.checked_addresses(network, url, timeout=1) == [PUBLIC]
+            monkeypatch.setattr(fetch, "WEB_DNS", busy)
+            with pytest.raises(FetchError) as caught:
+                fetch.checked_addresses(network, url, timeout=0.01)
+            assert caught.value.code == "timeout"
+            assert not caught.value.reader_may_try
+        finally:
+            release.set()
 
 
 def test_a_header_the_system_network_refuses_is_a_network_error_that_does_not_quote_it():
@@ -393,7 +422,7 @@ def multi(addresses, **answers):
 def test_the_next_address_is_tried_when_the_first_times_out():
     network = multi(["8.8.8.8", PUBLIC], **{"8.8.8.8": SLOW, PUBLIC: reply("<p>hello</p>")})
 
-    page = fetch_page(network, URL)
+    page = fetch_checked(network, URL)
 
     assert page.text == "hello"
     assert [r.address for r in network.sent] == ["8.8.8.8", PUBLIC]
@@ -474,7 +503,7 @@ def test_a_deadline_shortens_a_hop_and_running_out_is_a_timeout_a_reader_may_fol
     network.pages[URL] = slow
 
     with pytest.raises(FetchError) as raised:
-        fetch_page(network, URL, deadline=14.0, clock=lambda: clock[0])
+        fetch_checked(network, URL, deadline=14.0, clock=lambda: clock[0])
 
     assert [r.timeout for r in network.sent] == [10.0, 4.0]
     assert (raised.value.code, raised.value.reader_may_try) == ("timeout", True)
@@ -492,7 +521,7 @@ def test_a_redirect_past_the_deadline_sends_nothing_more():
     network = FakeNetwork(hosts={"a.example.com": ["8.8.8.8"]}, pages={first: moved})
 
     with pytest.raises(FetchError) as raised:
-        fetch_page(network, first, deadline=45.0, clock=lambda: clock[0])
+        fetch_checked(network, first, deadline=45.0, clock=lambda: clock[0])
 
     assert [r.url for r in network.sent] == [first]
     assert (raised.value.code, raised.value.reader_may_try) == ("timeout", True)
@@ -543,7 +572,7 @@ class _SlowServer:
         self.server.shutdown()
 
 
-def test_by_default_the_timeout_is_each_wait_as_for_search_providers_and_jina():
+def test_by_default_the_timeout_is_each_wait():
     with _SlowServer(0.3) as url:
         got = SystemNetwork().send(HttpRequest("GET", url, timeout=0.5))
 
@@ -560,7 +589,7 @@ def test_asked_for_the_timeout_is_the_whole_exchange():
 def test_only_web_fetch_asks_for_the_whole_exchange():
     network = site(**{"https://docs.example.com/p": reply("<p>x</p>")})
 
-    fetch_page(network, "https://docs.example.com/p")
+    fetch_checked(network, "https://docs.example.com/p")
 
     assert network.sent[0].whole_exchange
     assert not HttpRequest("GET", "https://example.com").whole_exchange
@@ -569,12 +598,12 @@ def test_only_web_fetch_asks_for_the_whole_exchange():
 # -- page furniture and thin pages (#547) ---------------------------------------------------
 
 MIN_USEFUL = 1500  # MIN_USEFUL_TEXT_CHARS
-LIMIT = 12_000  # MAX_TEXT_CHARS
+LIMIT = 500_000  # MAX_TEXT_CHARS
 
 
 def page_of(body: str, *, content_type: str = "text/html; charset=utf-8"):
     network = site(**{"https://docs.example.com/p": reply(body, content_type=content_type)})
-    return fetch_page(network, "https://docs.example.com/p")
+    return fetch_checked(network, "https://docs.example.com/p")
 
 
 def text_of(html: str) -> str:
@@ -652,6 +681,16 @@ def test_html_under_the_useful_minimum_is_thin_and_at_it_is_not():
     assert not page_of("<p>" + "a" * MIN_USEFUL + "</p>").thin
 
 
+@pytest.mark.parametrize("title", ["MySQL: Access denied for user", "What is a CAPTCHA?"])
+def test_a_full_article_about_a_block_phrase_is_read(title):
+    article = "Here is how this works. " * 100
+    page = page_of(f"<title>{title}</title><article>{article}</article>")
+
+    assert page.title == title
+    assert page.text == article.strip()
+    assert not page.thin
+
+
 def test_the_minimum_is_measured_before_the_cut_and_only_for_html():
     assert not page_of("<p>" + "a" * (LIMIT + 500) + "</p>").thin
     for content_type, body in [
@@ -662,3 +701,23 @@ def test_the_minimum_is_measured_before_the_cut_and_only_for_html():
     ]:
         page = page_of(body, content_type=content_type)
         assert not page.thin and page.text == body
+
+
+def test_table_cells_and_rows_remain_separate():
+    html = (
+        "<table><tr><th>Full name</th>\n<th>Age</th><th>Home city</th></tr>"
+        "<tr><td>Alice Smith</td><td></td>\n<td>New York</td></tr>"
+        "<tr><td>Ali</td><td>35</td><td>Cairo</td></tr></table>"
+    )
+    assert (
+        text_of(html) == "Full name | Age | Home city\nAlice Smith | | New York\nAli | 35 | Cairo"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mime", "body"), [("application/pdf", b"..."), ("text/plain", b"%PDF-1.7")]
+)
+def test_pdf_can_pass_to_another_reader(mime, body):
+    with pytest.raises(FetchError) as caught:
+        page_of(body, content_type=mime)
+    assert caught.value.code == "pdf" and caught.value.reader_may_try

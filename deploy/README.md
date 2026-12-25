@@ -91,11 +91,12 @@ Network access the installation needs:
 - **Outbound from `app` and `worker`:** `api.github.com`, so signed-in users see when a newer DAWAM is out (the server asks when someone opens DAWAM and at most every 6 hours; without internet it shows nothing), the LLM providers and source databases you
   configure, the SMTP server (`app` only), plus the S3 endpoint if you use one, and the
   web search provider and fetched pages if an admin turns on the assistant's web access
-  (off by default, [ADR 0008](../docs/adr/0008-assistant-outbound-web-access.md)). When web
-  access is on, the address of a page DAWAM can't read itself goes to **Jina Reader**
-  (`r.jina.ai`), an external service, for Workspaces that are not internal-only (never a
-  URL with a query string; `DAWAM_JINA_API_KEY` is optional). The optional `crawl4ai` profile
-  reads such a page first, and goes out only through `egress-filter`. With local models and no
+  (off by default, [ADR 0008](../docs/adr/0008-assistant-outbound-web-access.md)). Admins choose readers at **Web access → Page reading**.
+  The default order tries the built-in reader, Crawl4AI when available and then Jina Reader
+  (`r.jina.ai`). External readers never get query strings or internal-only Workspace requests.
+  Remove a reader from an order to stop using it for that group. Removing the registration
+  disables its deployment defaults as well. The optional browser leaves only through
+  `egress-filter`. With local models and no
   external services, DAWAM runs fully offline ([`docs/install.md`](../docs/install.md),
   "Air-Gapped Installation").
 - **Browser:** the API docs page (`/api/v1/docs`) loads Swagger UI from
@@ -237,7 +238,7 @@ service, go to **Admin > AI > Web access**, add a SearXNG provider with base URL
 `http://searxng:8080`, test it, and pick it as the provider. It counts as internal,
 so internal-only Workspaces can use it too.
 
-SearXNG depends on public search engines (Google, Brave, DuckDuckGo and others) that can block it with rate limits or CAPTCHAs. Register a second provider (LangSearch, with an API key) in the same place and DAWAM falls back to it when SearXNG cannot answer. Internal-only Workspaces never use it.
+Public engines can block SearXNG with rate limits or CAPTCHAs. In **Web access**, add and test a backup such as LangSearch, Brave, Exa, Perplexity, Parallel, Serper or a custom JSON service. Use **Add a backup** in each search order and **Save**. DAWAM tries only listed services. Internal-only Workspaces can use SearXNG and custom services you mark internal. Mark a service internal only if it runs inside your network.
 
 **A browser for refused pages:** see [Crawl4AI](#crawl4ai-a-browser-for-pages-web-fetch-cant-read).
 
@@ -337,7 +338,7 @@ at the same time.
 
 ## Crawl4AI: a browser for pages web fetch can't read
 
-Optional, in both Compose files. Bot protection refuses many sites to DAWAM's own fetch. With this profile, `web_fetch` tries a real browser inside the installation before Jina Reader (ADR 0008). Internal-only Workspaces can use it, and so can URLs with a query string, because nothing but the page request leaves the installation.
+Optional, in both Compose files. Bot protection refuses many sites to DAWAM's own fetch. This profile provides a real browser inside the installation for the configured reading order (ADR 0008). Internal-only Workspaces can use it, and so can URLs with a query string, because nothing but the page request leaves the installation.
 
 **Memory:** the browser has a 2 GB limit, for at most 2 pages at once. Leave that free on the host.
 
@@ -354,7 +355,7 @@ To enable it:
 
 2. Start it, adding `--profile crawl4ai` to the command you use, for example `docker compose --profile crawl4ai up -d --build`. Use the same flag on every later command. No admin setting is involved: web access in **Admin > AI > Web access** still has to be on.
 
-The chat then shows "Read a web page (Crawl4AI)" for a page read this way. With `DAWAM_CRAWL4AI_URL` unset, nothing calls it. If `172.30.127.0/24` clashes with a network on your host, see the comment on `crawl4ai-internal` in the Compose file.
+The chat then shows "Read a web page (Crawl4AI)" for a page read this way. The URL and token above are defaults. A URL entered on the page requires its own token. Without a URL in either place, Crawl4AI is available under **Add reader**. Jina uses the optional `DAWAM_JINA_API_KEY` unless an admin supplies a key. If `172.30.127.0/24` clashes with a network on your host, see the comment on `crawl4ai-internal` in the Compose file.
 
 **Network.** A browser runs a page's JavaScript and loads whatever the page asks for, so DAWAM's own address check can't cover it:
 

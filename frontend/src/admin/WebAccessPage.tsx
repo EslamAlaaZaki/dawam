@@ -1,43 +1,37 @@
 "use client";
 
-import { Pencil, Shield, Trash2 } from "lucide-react";
+import { Pencil, Plus, Shield, Trash2, TriangleAlert } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
   useDeleteWebProvider,
-  useSaveWebProvider,
   useSaveWebSettings,
   useTestWebProvider,
   useWebSettings,
   type WebProvider,
-  type WebProviderKind,
   type WebSettings,
 } from "../api/web";
 import { ConfirmDialog } from "../components/entity/ConfirmDialog";
 import { EntityRowMenu } from "../components/entity/EntityTable";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import { toast } from "../components/ui/sonner";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/tabs";
 import { Switch } from "../components/ui/switch";
 import { relativeTime } from "../lib/relativeTime";
 import { Loading } from "../shell/Loading";
-import { FieldSelect } from "../components/ui/field-select";
-import { AdminFormDialog, ErrorText, h3Classes, labelClasses } from "./parts";
+import { OrderList } from "./OrderList";
+import { ErrorText, h3Classes } from "./parts";
 import { SettingsCard, SettingsPageHeading } from "./SettingsSection";
+import { ProviderDialog } from "./WebProviderDialog";
 
-const LABELS: Record<WebProviderKind, string> = {
-  searxng: "SearXNG",
-  langsearch: "LangSearch",
-};
-
-/**
- * Web search and web fetch for the assistant (ADR 0008): one switch, off by default; the
- * search providers (SearXNG, internal; LangSearch, external), each tested here; and the
- * provider of normal and of internal-only Workspaces. Admins only.
+/** One switch gates search and fetch. Each Workspace group has its own search and reading orders.
+ * Providers are registered and tested independently of saving those orders (ADR 0008).
  */
 export function WebAccessPage() {
   const settings = useWebSettings();
+  const toggle = useSaveWebSettings();
+  const [active,setActive] = useState("search");
   if (settings.isPending) {
     return <Loading />;
   }
@@ -60,99 +54,112 @@ export function WebAccessPage() {
             : "Off: the assistant has no web access."
         }
       />
-      <WebSwitchForm key={saved.updated_at ?? "none"} saved={saved} />
-      <section aria-labelledby="search-providers" className="mt-4 flex flex-col gap-4">
-        <div>
-          <h2 id="search-providers" className={h3Classes}>Search providers</h2>
-          <p className="text-sm text-muted-foreground">Set one up, test it, then pick it above.</p>
+      <SettingsCard>
+        <div className="flex items-center gap-6 px-5 py-4">
+          <div className="flex-1">
+            <label htmlFor="web-enabled" className="font-medium">Let the assistant use the web</label>
+            <p id="web-enabled-description" className="mt-0.5 text-sm text-muted-foreground">Off: the assistant has no web access at all.</p>
+          </div>
+          <Switch id="web-enabled" aria-describedby="web-enabled-description"
+            checked={toggle.isPending ? toggle.variables.enabled === true : saved.enabled}
+            disabled={toggle.isPending}
+            onCheckedChange={enabled => toggle.mutate({enabled}, {
+              onSuccess: () => toast.success(enabled ? "Web access is on." : "Web access is off."),
+            })} />
         </div>
-        <div className="divide-y divide-border rounded-pill border border-border bg-surface-raised">
-          <ProviderRow kind="searxng" provider={saved.providers.find((provider) => provider.kind === "searxng")} />
-          <ProviderRow kind="langsearch" provider={saved.providers.find((provider) => provider.kind === "langsearch")} />
-        </div>
-      </section>
+        {toggle.isError && <div className="px-5 pb-4"><ErrorText>{toggle.error.message}</ErrorText></div>}
+      </SettingsCard>
+      <Tabs value={active} onValueChange={setActive} className="gap-4">
+        <TabsList aria-label="Web access" className="mt-1 gap-1 px-0">
+          <TabsTrigger value="search" className="h-9 px-3 py-0">Search</TabsTrigger>
+          <TabsTrigger value="reading" className="h-9 px-3 py-0">Page reading</TabsTrigger>
+        </TabsList>
+        {/* Both forms stay mounted so changing tabs preserves each draft. */}
+        {["search","reading"].map(tab => (
+          <TabsContent key={tab} value={tab} forceMount hidden={active !== tab}>
+            <WebTab saved={saved} reading={tab === "reading"} />
+          </TabsContent>
+        ))}
+      </Tabs>
     </section>
   );
 }
 
-function WebSwitchForm({ saved }: { saved: WebSettings }) {
+type TabProps = {saved:WebSettings; reading:boolean};
+
+function WebTab({saved,reading}:TabProps) {
+  const [dialog,setDialog] = useState<string | null>(null);
+  const providers = reading ? saved.readers : saved.providers;
+  const heading = reading ? "page-readers" : "search-providers";
+  return (
+    <>
+      <OrderForm saved={saved} reading={reading} />
+      <section aria-labelledby={heading} className="mt-8 flex flex-col gap-4">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <h2 id={heading} className={h3Classes}>{reading ? "Page readers" : "Search providers"}</h2>
+            <p className="text-sm text-muted-foreground">Add one, test it, then put it in the order above.</p>
+          </div>
+          <Button onClick={() => setDialog("pick")}><Plus />{reading ? "Add reader" : "Add provider"}</Button>
+        </div>
+        <div className="divide-y divide-border rounded-pill border border-border bg-surface-raised">
+          {providers.map(p => (
+            <ProviderRow reading={reading} key={p.kind + p.updated_at} provider={p} onEdit={() => setDialog(p.kind)} />
+          ))}
+          {!reading && !providers.length && <p className="px-5 py-4 text-sm text-muted-foreground">No search providers yet.</p>}
+        </div>
+        {dialog && <ProviderDialog reading={reading} initial={dialog} saved={saved} onClose={() => setDialog(null)} />}
+      </section>
+    </>
+  );
+}
+
+function OrderForm({saved,reading}:TabProps) {
   const save = useSaveWebSettings();
-  const [enabled, setEnabled] = useState(saved.enabled);
-  const internal = saved.providers.filter((p) => p.internal);
+  const providers = reading ? saved.readers : saved.providers;
+  const [normalDraft, setNormal] = useState<string[]>();
+  const [internalDraft, setInternal] = useState<string[]>();
+  // A provider can be removed or made external while an order has unsaved edits.
+  const normal = (normalDraft ?? (reading ? saved.normal_readers : saved.normal_provider ? [saved.normal_provider, ...saved.normal_backups] : []))
+    .filter(kind => providers.some(p => p.kind === kind));
+  const internal = (internalDraft ?? (reading ? saved.internal_readers : saved.internal_provider ? [saved.internal_provider, ...saved.internal_backups] : []))
+    .filter(kind => providers.some(p => p.kind === kind && p.internal));
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const pick = (name: string) =>
-      (String(form.get(name) ?? "") || null) as WebProviderKind | null;
     save.mutate(
-      {
-        enabled,
-        normal_provider: pick("normal_provider"),
-        internal_provider: pick("internal_provider"),
+      reading ? {normal_readers: normal, internal_readers: internal} : {
+        normal_provider: normal[0] ?? null,
+        internal_provider: internal[0] ?? null,
+        normal_backups: normal.slice(1),
+        internal_backups: internal.slice(1),
       },
-      { onSuccess: () => toast.success("Web access saved.") },
+      { onSuccess: () => {
+        setNormal(undefined);
+        setInternal(undefined);
+        toast.success("Web access saved.");
+      } },
     );
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Web access">
+    <form onSubmit={onSubmit} aria-label={reading ? "Page reading" : "Web access"}>
       <SettingsCard
         footer={
           <>
             <p className="flex flex-1 items-start gap-2 text-sm text-muted-foreground">
               <Shield className="mt-0.5 size-4 shrink-0 text-subtle-foreground" aria-hidden />
-              <span>Sensitive data (names, numbers, emails, dates) is removed before a search goes out. DAWAM opens pages itself and never opens internal company addresses.</span>
+              <span>{reading
+                ? "DAWAM checks every link first and never opens internal company addresses. A link with a “?” in it is never sent to an external reader, because it can carry private data."
+                : "Sensitive data (names, numbers, emails, dates) is removed before a search goes out."}</span>
             </p>
             <Button type="submit" variant="primary" className="ms-2" disabled={save.isPending}>Save</Button>
           </>
         }
       >
         <div className="divide-y divide-border">
-          <div className="flex items-center gap-6 px-5 py-4">
-            <div className="flex-1">
-              <label htmlFor="web-enabled" className="font-medium">Let the assistant use the web</label>
-              <p id="web-enabled-description" className="mt-0.5 text-sm text-muted-foreground">Off: the assistant has no web access at all.</p>
-            </div>
-            <Switch id="web-enabled" aria-describedby="web-enabled-description" checked={enabled} onCheckedChange={setEnabled} />
-          </div>
-          <div className="flex items-center gap-6 px-5 py-4">
-            <div className="flex-1">
-              <label htmlFor="web-normal-provider" className="font-medium">Search for Workspaces</label>
-              <p id="web-normal-description" className="mt-0.5 text-sm text-muted-foreground">Used by every Workspace that is not internal-only.</p>
-            </div>
-            <FieldSelect
-              id="web-normal-provider"
-              aria-describedby="web-normal-description"
-              name="normal_provider"
-              className="h-8 w-65"
-              defaultValue={saved.normal_provider ?? ""}
-              options={[
-                { value: "", label: "None: no web search" },
-                ...saved.providers.map((provider) => ({
-                  value: provider.kind,
-                  label: `${provider.label} (${provider.internal ? "internal" : "external"})`,
-                })),
-              ]}
-            />
-          </div>
-          <div className="flex items-center gap-6 px-5 py-4">
-            <div className="flex-1">
-              <label htmlFor="web-internal-provider" className="font-medium">Search for internal-only Workspaces</label>
-              <p id="web-internal-description" className="mt-0.5 text-sm text-muted-foreground">Only internal providers can be picked.</p>
-            </div>
-            <FieldSelect
-              id="web-internal-provider"
-              aria-describedby="web-internal-description"
-              name="internal_provider"
-              className="h-8 w-65"
-              defaultValue={saved.internal_provider ?? ""}
-              options={[
-                { value: "", label: "None: no web access" },
-                ...internal.map((provider) => ({ value: provider.kind, label: `${provider.label} (internal)` })),
-              ]}
-            />
-          </div>
+          <ProviderOrder reading={reading} providers={providers} order={normal} setOrder={setNormal} disabled={save.isPending} />
+          <ProviderOrder reading={reading} internal providers={providers} order={internal} setOrder={setInternal} disabled={save.isPending} />
         </div>
         {save.isError && <div className="px-5 pb-4"><ErrorText>{save.error.message}</ErrorText></div>}
       </SettingsCard>
@@ -160,83 +167,88 @@ function WebSwitchForm({ saved }: { saved: WebSettings }) {
   );
 }
 
-function ProviderRow({ kind, provider }: { kind: WebProviderKind; provider: WebProvider | undefined }) {
-  const test = useTestWebProvider();
-  const remove = useDeleteWebProvider();
-  const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [testedVersion, setTestedVersion] = useState<string>();
-  const label = provider?.label ?? LABELS[kind];
-  const internal = provider?.internal ?? kind === "searxng";
-  const testOk = provider?.test_ok;
-  const headingId = kind + "-provider";
-  const error = provider && (
-    (testedVersion === provider.updated_at ? test.error?.message : undefined) ?? provider.test_error
+function ProviderOrder({reading,internal, providers, order, setOrder, disabled}: {
+  reading: boolean;
+  internal?: boolean;
+  providers: WebProvider[];
+  order: string[];
+  setOrder: (order: string[]) => void;
+  disabled: boolean;
+}) {
+  const entries = providers.map(({ kind, label, internal }) => ({ id: kind, label, internal }));
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const free = entries.filter((entry) => !order.includes(entry.id) && (!internal || entry.internal));
+  const pick = order.length ? "Add a backup" : reading ? "Pick a reader" : "Pick a provider";
+  const title = (reading ? "Reading" : "Search") + (internal ? " for internal-only Workspaces" : " for Workspaces");
+
+  return (
+    <OrderList
+      title={title}
+      description={reading
+        ? internal ? "Only internal readers can be picked." : "Used by every Workspace that is not internal-only. If a reader fails, finds too little text or cannot read a PDF, the next one is tried."
+        : internal ? "Only internal providers can be picked." : "Used by every Workspace that is not internal-only. If the first provider fails, the next one is tried."}
+      entries={order.flatMap((kind) => byId.get(kind) ?? [])}
+      candidates={free}
+      setOrder={setOrder}
+      disabled={disabled}
+      emptyText={reading ? "None: no page reading" : internal ? "None: no web access" : "None: no web search"}
+      placeholder={pick}
+    />
   );
+}
+
+function ProviderRow({reading,provider, onEdit}: {reading:boolean;provider: WebProvider; onEdit: () => void}) {
+  const test = useTestWebProvider(reading);
+  const remove = useDeleteWebProvider(reading);
+  const [removing, setRemoving] = useState(false);
+  const {kind, label, internal, test_ok: testOk} = provider;
+  const custom = kind.startsWith("custom-");
+  const editable = custom || kind === "searxng" || kind === "crawl4ai";
+  const headingId = kind + (reading ? "-reader" : "-provider");
+  const error = test.error?.message ?? provider.test_error;
 
   return (
     <section aria-labelledby={headingId} className="flex items-start gap-4 px-5 py-4">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <h3 id={headingId} className="font-medium">{label}</h3>
+          <h3 id={headingId} className="truncate font-medium" title={label}>{label}</h3>
           <Badge variant="outline" className="bg-surface ring-border">{internal ? "Internal" : "External"}</Badge>
+          {custom && <Badge variant="outline" className="bg-surface ring-border">Custom</Badge>}
         </div>
-        {provider ? (
-          kind === "searxng" ? (
-            <p className="mt-1 truncate font-mono text-sm text-muted-foreground" title={provider.base_url ?? undefined}>{provider.base_url}</p>
-          ) : (
-            <p className="mt-1 text-sm text-muted-foreground">{provider.has_api_key ? "API key saved" : "No API key saved"}</p>
-          )
+        {kind === "builtin" ? (
+          <p className="mt-1 text-sm text-muted-foreground">DAWAM opens the page itself. No key needed. No PDF.</p>
+        ) : editable ? (
+          <p className="mt-1 truncate font-mono text-sm text-muted-foreground" title={provider.base_url}>{provider.base_url}</p>
         ) : (
-          <p className="mt-1 text-sm text-muted-foreground">Not set up</p>
+          <p className="mt-1 text-sm text-muted-foreground">{provider.has_api_key ? "API key saved" : kind === "jina" ? "No key: 20 pages a minute" : "No API key saved"}</p>
         )}
-        {error && <div className="mt-1.5"><ErrorText>{error}</ErrorText></div>}
+        {"url_from_env" in provider && (provider.url_from_env || provider.key_from_env) && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {provider.url_from_env ? (provider.key_from_env ? "URL and API key" : "URL") : "API key"} from .env
+          </p>
+        )}
+        {provider.test_warning && <p className="mt-1.5 flex gap-1.5 text-sm text-warning-strong">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />{provider.test_warning}
+        </p>}
+        {error && <div className="mt-1.5 wrap-anywhere"><ErrorText>{error}</ErrorText></div>}
       </div>
-      {provider ? (
-        <>
-          <div className="text-right">
-            <Badge variant={testOk == null ? "neutral" : testOk ? "success" : "danger"} dot={testOk != null}>
-              {testOk == null ? "Not tested" : testOk ? "Test passed" : "Test failed"}
-            </Badge>
-            {provider.last_tested_at && (
-              <time dateTime={provider.last_tested_at} className="mt-1 block text-xs text-subtle-foreground">
-                {relativeTime(provider.last_tested_at)}
-              </time>
-            )}
-          </div>
-          <Button
-            type="button"
-            disabled={test.isPending}
-            onClick={() => {
-              setTestedVersion(provider.updated_at);
-              test.mutate(kind, {
-                onSuccess: (tested) => tested.test_ok
-                  ? toast.success(label + " answered.")
-                  : toast.error(label + " did not answer."),
-              });
-            }}
-          >
-            Test
-          </Button>
-          <EntityRowMenu name={label} items={[
-            { label: kind === "searxng" ? "Edit" : "Change key", icon: Pencil, opensDialog: true, onSelect: () => setEditing(true) },
-            { label: "Remove", icon: Trash2, danger: true, opensDialog: true, onSelect: () => setRemoving(true) },
-          ]} />
-        </>
-      ) : (
-        <Button type="button" onClick={() => setEditing(true)}>Set up</Button>
-      )}
-      {editing && (
-        <ProviderDialog
-          kind={kind}
-          provider={provider}
-          onClose={() => setEditing(false)}
-          onSaved={() => {
-            test.reset();
-            setEditing(false);
-          }}
-        />
-      )}
+      <div className="text-end">
+        <Badge variant={testOk == null ? "neutral" : testOk ? "success" : "danger"} dot={testOk != null}>
+          {testOk == null ? "Not tested" : testOk ? "Test passed" : "Test failed"}
+        </Badge>
+        {provider.last_tested_at && (
+          <time dateTime={provider.last_tested_at} className="mt-1 block text-xs text-subtle-foreground">
+            {relativeTime(provider.last_tested_at)}
+          </time>
+        )}
+      </div>
+      <Button type="button" disabled={test.isPending} onClick={() => test.mutate(kind, {
+        onSuccess: tested => ("test_ok" in tested ? tested.test_ok : !tested.error) ? toast.success(label + " answered.") : toast.error(label + " did not answer."),
+      })}>{test.isPending ? "Testing…" : "Test"}</Button>
+      {kind === "builtin" ? <span className="w-8" /> : <EntityRowMenu name={label} items={[
+        { label: editable ? "Edit" : provider.has_api_key ? "Change key" : "Add key", icon: Pencil, opensDialog: true, onSelect: onEdit },
+        { label: "Remove", icon: Trash2, danger: true, opensDialog: true, onSelect: () => setRemoving(true) },
+      ]} />}
       <ConfirmDialog
         open={removing}
         onOpenChange={(open) => {
@@ -244,87 +256,17 @@ function ProviderRow({ kind, provider }: { kind: WebProviderKind; provider: WebP
           setRemoving(open);
         }}
         title={"Remove " + label + "?"}
-        description="Workspaces that search through it have no web search until another provider is chosen."
+        description={reading ? "It is also taken out of the reading order above. Workspaces with no reader left cannot open pages." : "It is also taken out of the search order above. Workspaces with no provider left have no web search."}
         confirmLabel="Remove"
         pending={remove.isPending}
         error={remove.error}
         onConfirm={() => remove.mutate(kind, {
           onSuccess: () => {
-            test.reset();
+            toast.success(label + " removed.");
             setRemoving(false);
           },
         })}
       />
     </section>
-  );
-}
-
-function ProviderDialog({
-  kind,
-  provider,
-  onClose,
-  onSaved,
-}: {
-  kind: WebProviderKind;
-  provider: WebProvider | undefined;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const save = useSaveWebProvider();
-  const label = LABELS[kind];
-  const searxng = kind === "searxng";
-  const title = provider ? (searxng ? "Edit SearXNG" : "Change LangSearch key") : "Set up " + label;
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const apiKey = String(form.get("api_key") ?? "").trim();
-    const body = searxng
-      ? { base_url: String(form.get("base_url") ?? "").trim() }
-      : apiKey ? { api_key: apiKey } : {};
-    save.mutate({ kind, body }, {
-      onSuccess: () => {
-        toast.success(label + " saved.");
-        onSaved();
-      },
-    });
-  }
-
-  return (
-    <AdminFormDialog
-      title={title}
-      description={searxng ? (
-        <>
-          Your self-hosted SearXNG server, no API key. Turn on its JSON output: add{" "}
-          <code className="font-mono text-xs">json</code> under{" "}
-          <code className="font-mono text-xs">search.formats</code> in its settings.yml.
-        </>
-      ) : (
-        "A cloud search API with a free tier. Queries go to LangSearch under this installation's key; internal-only Workspaces never use it."
-      )}
-      pending={save.isPending}
-      error={save.error}
-      onClose={onClose}
-      onSubmit={onSubmit}
-    >
-      {searxng ? (
-        <label className={labelClasses}>
-          SearXNG URL
-          <Input name="base_url" className="h-8 font-mono" placeholder="http://searxng:8080" defaultValue={provider?.base_url ?? ""} required />
-        </label>
-      ) : (
-        <label className={labelClasses}>
-          API key
-          <Input
-            name="api_key"
-            type="password"
-            className="h-8"
-            autoComplete="new-password"
-            placeholder={provider?.has_api_key ? "Saved: leave empty to keep it" : ""}
-            required={!provider?.has_api_key}
-          />
-        </label>
-      )}
-    </AdminFormDialog>
   );
 }

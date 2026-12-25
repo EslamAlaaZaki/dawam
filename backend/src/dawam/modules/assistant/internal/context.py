@@ -124,12 +124,17 @@ def _shrink(data: Any, root: Any, cuts: dict[tuple[int, Any], tuple[int, str]]) 
     return False
 
 
+def result_char_limit(window: int | None) -> int:
+    """The serialized characters one tool result may use."""
+    window = FALLBACK_WINDOW if window is None else window
+    return max(200, int(window * RESULT_SHARE)) * CHARS_PER_TOKEN
+
+
 def shorten_result(text: str, window: int | None) -> str:
     """``text`` cut to the share of ``window`` one tool result may use. A JSON result loses
     whole list items (and says how many are shown of the total); any other text is cut with a
     note of the characters left out."""
-    window = FALLBACK_WINDOW if window is None else window
-    limit = max(200, int(window * RESULT_SHARE)) * CHARS_PER_TOKEN
+    limit = result_char_limit(window)
     if len(text) <= limit:
         return text
     fitted = fit_json(text, limit)

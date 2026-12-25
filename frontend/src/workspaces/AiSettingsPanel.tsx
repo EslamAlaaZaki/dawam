@@ -437,8 +437,9 @@ function OwnerForm({
               you choose no internal one, document search matches text only. A
               new embedding model embeds indexed documents again in the
               background, and search matches text only until that finishes. Web
-              search uses only the internal provider (SearXNG), or none when the
-              admin set none for internal-only Workspaces.
+              search uses only internal providers such as SearXNG, in the order
+              the admin chose for internal-only Workspaces. An empty list turns
+              web access off for this Workspace.
             </>
           )
         }
