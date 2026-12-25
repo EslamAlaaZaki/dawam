@@ -43,6 +43,7 @@ import {
   type SaveColumnMappingRequest,
   type TableMapping,
 } from "../api/mappings";
+import { piiMarkLabel, usePiiMarks } from "../api/piiView";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -77,6 +78,7 @@ import {
   ExportSheetMenu,
   LayerStrip,
   MappingsExplorer,
+  PiiIcon,
   StateDot,
 } from "./mappingParts";
 import {
@@ -1067,6 +1069,7 @@ function MappedTable({
 }) {
   const mapping = useTableMapping(workspace.id, tableId);
   const columns = useDwTable(workspace.id, tableId);
+  const marks = usePiiMarks(workspace.id);
   const editable = allows(workspace, "dw_schema.edit");
   const [openKey, setOpenKey] = useState<string | null>(initialColumnId);
   const [branchId, setBranchId] = useState<string | null>(null);
@@ -1166,10 +1169,16 @@ function MappedTable({
           <ul aria-label="Column mappings">
             {(branch ? branch.columns : m.columns).map((column) => {
               const detail = details.get(column.column_id);
+              const mark = marks.get(column.column_id);
               const common = {
                 column,
                 dataType: detail ? typeText(detail.data_type) : null,
-                pii: Boolean(detail?.pii_note),
+                pii:
+                  mark?.kind === "derived"
+                    ? piiMarkLabel(mark)
+                    : detail?.pii_note
+                      ? "PII"
+                      : null,
                 editable: editable && column.mapping_type !== "system",
                 open: openKey === column.column_id,
                 branched: branch !== null,
@@ -1467,7 +1476,8 @@ const KIND_BADGE: Partial<Record<MappingType, string>> = {
 interface RowProps {
   column: ColumnMapping;
   dataType: string | null;
-  pii: boolean;
+  /** The PII icon's label; null for a column that is not PII. */
+  pii: string | null;
   editable: boolean;
   open: boolean;
   branched: boolean;
@@ -1608,16 +1618,12 @@ function ColumnRow({
   const cells = (
     <>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        {pii && <PiiIcon label={pii} />}
         <span className={cn(monoClasses, "font-medium break-all")}>{name}</span>
         {dataType && (
           <span className={cn(monoClasses, "text-xs text-muted-foreground")}>
             {dataType}
           </span>
-        )}
-        {pii && (
-          <Badge variant="danger" className="self-center">
-            PII
-          </Badge>
         )}
       </span>
       <span className="flex">

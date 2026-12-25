@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { piiMarkLabel, type PiiMark } from "../api/piiView";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import {
@@ -110,6 +111,12 @@ export function PiiIcon({ label = "Accepted PII" }: { label?: string }) {
       <ShieldAlert aria-hidden className="size-3.5 text-tag-pii" />
     </span>
   );
+}
+
+/** The PII icon of a Core or Mart column: shown when the PII view says the column is derived
+ * from accepted PII. */
+export function PiiDerivedIcon({ mark }: { mark: PiiMark | undefined }) {
+  return mark?.kind === "derived" ? <PiiIcon label={piiMarkLabel(mark)} /> : null;
 }
 
 /** A state as a coloured dot, named for assistive tech and the tooltip. */

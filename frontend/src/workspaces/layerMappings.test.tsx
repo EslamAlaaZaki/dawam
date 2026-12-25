@@ -469,8 +469,8 @@ describe("the Core and Mart Mappings page", () => {
     expect(within(rows).getByText("stg_cbs_customers.email")).toBeInTheDocument();
     expect(within(rows).getByText("varchar(80) is cut to varchar(40)")).toBeInTheDocument();
     expect(within(rows).getByText("Unmapped")).toBeInTheDocument();
-    // The type and the PII badge come from the table's column.
-    expect(await within(rows).findByText("PII")).toBeInTheDocument();
+    // The type and the PII icon come from the table's column.
+    expect(await within(rows).findByRole("img", { name: "PII" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "fact_sales" }));
     expect(

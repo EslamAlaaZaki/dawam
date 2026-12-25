@@ -262,7 +262,16 @@ describe("the star diagram", () => {
     const diagram = await screen.findByRole("group", { name: "Star diagram" });
     expect(await within(diagram).findByRole("img", { name: "PII-derived" })).toBeInTheDocument();
     expect(within(diagram).getByRole("img", { name: "PII-derived, pseudonymised" })).toBeInTheDocument();
-    // The marks are on the canvas only; no text list under it.
+    // The table's details mark the same columns.
+    fireEvent.click(within(diagram).getByText("dim_customer"));
+    const details = await screen.findByRole("dialog", { name: "core.dim_customer" });
+    expect(within(details).getByRole("img", { name: "PII-derived" })).toBeInTheDocument();
+    expect(within(details).getByRole("img", { name: "PII-derived, pseudonymised" })).toBeInTheDocument();
+    // So does its page in Tables.
+    fireEvent.click(within(details).getByRole("button", { name: "Open in Tables" }));
+    const page = await screen.findByRole("region", { name: "Table dim_customer" });
+    expect(within(page).getByRole("img", { name: "PII-derived" })).toBeInTheDocument();
+    // Icons only; no text list under the diagram.
     expect(screen.queryByRole("list", { name: "PII in the model" })).not.toBeInTheDocument();
   });
 

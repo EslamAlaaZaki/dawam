@@ -40,6 +40,7 @@ import {
   type DwTableSummary,
 } from "../api/dwModel";
 import { useTablesWithColumn } from "../api/dwDiagram";
+import { usePiiMarks } from "../api/piiView";
 import { useMe } from "../api/queries";
 import { allows, type Workspace } from "../api/workspaces";
 import { Badge } from "../components/ui/badge";
@@ -77,6 +78,7 @@ import {
   type SuggestedFilter,
 } from "./DwSuggestedTab";
 import { LayerStrip, MappingsExplorer, StateDot } from "./mappingParts";
+import { PiiDerivedIcon } from "./mappingParts";
 import { ModelDiagram } from "./ModelDiagram";
 import { ModelTableKeys } from "./ModelTableKeys";
 import { ROLES } from "./modelRoles";
@@ -985,6 +987,7 @@ function TableDetail({
   onDeleted: () => void;
 }) {
   const table = useDwTable(workspace.id, tableId);
+  const pii = usePiiMarks(workspace.id);
   // A link from the Checks page opens the table's Edit dialog (`rename`) or one column's
   // (`column`) at once.
   const params = useSearchParams();
@@ -1263,6 +1266,7 @@ function TableDetail({
                     )}
                   >
                     <span role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <PiiDerivedIcon mark={pii.get(column.id)} />
                       <span className={cn(monoClasses, "break-all", !column.is_system && "font-medium")}>
                         {column.name}
                       </span>
