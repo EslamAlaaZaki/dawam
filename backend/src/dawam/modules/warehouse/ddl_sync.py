@@ -182,7 +182,8 @@ def sync(
             sa.select(DdlFileRecord).where(DdlFileRecord.data_warehouse_id == warehouse_id)
         )
     }
-    stamp: Any = now if now is not None else sa.func.now()
+    # Read once: an SQL expression per row would insert the files one statement at a time.
+    stamp = now if now is not None else db.scalar(sa.select(sa.func.now()))
     for table in tables:
         current = table_state(platform, schemas, table, by_id, dates)  # type: ignore[arg-type]
         record = files.pop(table.id, None)

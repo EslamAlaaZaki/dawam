@@ -7,12 +7,14 @@ import {
 } from "react";
 
 import {
+  assistantRunsKey,
   useAssistantRun,
   useAssistantRuns,
   type RunDetail,
   type RunFilters,
   type RunStep,
   type RunSummary,
+  type RunTotals,
 } from "../api/adminRuns";
 import { useAiJobs } from "../api/adminAiJobs";
 import { useAdminWorkspaces } from "../api/adminWorkspaces";
@@ -44,6 +46,8 @@ import { JobsAndSearch } from "./RunExplorerJobs";
 import {
   Cost,
   Details,
+  LoadPageError,
+  OlderPageRow,
   SheetHeader,
   SummaryStats,
   count,
@@ -52,6 +56,7 @@ import {
   rowClasses,
   startOfDay,
   statusVariant,
+  useExplorerFilters,
   useRowSheet,
   when,
 } from "./runExplorerParts";
@@ -69,29 +74,11 @@ function responseTime(run: RunSummary): string {
   return run.status === "running" ? "—" : duration(run.duration_ms);
 }
 
-/** The summary row, worked out from the runs loaded into the table. */
-function summarise(runs: RunSummary[]) {
-  const finished = runs.filter((run) => run.status !== "running");
-  const priced = runs.filter((run) => run.cost);
-  return {
-    runs: runs.length,
-    incomplete: runs.filter((run) => ["failed", "tool_limit", "cancelled"].includes(run.status))
-      .length,
-    average: finished.length
-      ? Math.round(finished.reduce((sum, run) => sum + run.duration_ms, 0) / finished.length)
-      : null,
-    cost: priced.reduce((sum, run) => sum + Number(run.cost!.amount), 0),
-    currency: new Set(priced.map((run) => run.cost!.currency)).size > 1 ? null : (priced[0]?.cost?.currency ?? "USD"),
-    up: runs.reduce((sum, run) => sum + run.thumbs_up, 0),
-    down: runs.reduce((sum, run) => sum + run.thumbs_down, 0),
-  };
-}
-
 /** The admin's view of the AI's runs; a tab per kind of run, Assistant runs first. */
 export function RunExplorerPage() {
   // The tabs' counts, kept in view while the other tab is open (the same lists as each tab's first load).
-  const runCount = useAssistantRuns({}).data?.length;
-  const jobCount = useAiJobs({}).data?.length;
+  const runCount = useAssistantRuns({}).data?.pages[0]?.totals?.runs;
+  const jobCount = useAiJobs({}).data?.pages[0]?.totals?.jobs;
   return (
     <section className="flex flex-col gap-6">
       <PageHead
@@ -118,27 +105,39 @@ function TabCount({ n }: { n: number }) {
   return <span className="ms-1.5 font-mono text-xs text-subtle-foreground">{n}</span>;
 }
 
-/** The assistant's runs across all Workspaces; a row opens the run's step timeline in a side sheet. */
-function AssistantRuns() {
-  const [workspace, setWorkspace] = useState("");
-  const [member, setMember] = useState("");
-  const [status, setStatus] = useState("");
-  const [date, setDate] = useState<FilterDateRange | null>(null);
-  const filters: RunFilters = {
+interface RunFilterForm {
+  workspace: string;
+  member: string;
+  status: string;
+  date: FilterDateRange | null;
+}
+
+const EMPTY_RUN_FILTERS: RunFilterForm = { workspace: "", member: "", status: "", date: null };
+
+function runFilters({ workspace, member, status, date }: RunFilterForm): RunFilters {
+  return {
     ...(workspace && { workspace_id: workspace }),
     ...(member && { member_id: member }),
     ...(status && { status }),
     ...(date?.from && { started_from: startOfDay(date.from) }),
     ...(date?.to && { started_to: startOfDay(date.to, 1) }), // the whole of the "To" day
   };
+}
+
+/** The assistant's runs across all Workspaces; a row opens the run's step timeline in a side sheet. */
+function AssistantRuns() {
+  const [form, setForm] = useExplorerFilters(EMPTY_RUN_FILTERS, (value) => assistantRunsKey(runFilters(value)));
+  const { workspace, member, status, date } = form;
   const sheet = useRowSheet();
-  const runs = useAssistantRuns(filters);
+  const runs = useAssistantRuns(runFilters(form));
+  const totals = runs.data?.pages[0]?.totals;
+  const items = runs.data?.pages.flatMap((page) => page.items) ?? [];
   const workspaces = useAdminWorkspaces();
   const members = useUsers({});
 
   return (
     <div className="flex flex-col gap-4">
-      {runs.data && <SummaryRow runs={runs.data} />}
+      {totals && <SummaryRow totals={totals} />}
       <FilterBar
         label="Filter runs"
         filters={[
@@ -149,7 +148,7 @@ function AssistantRuns() {
             choices: workspaces.data?.pages.flatMap((page) =>
               page.items.map((w) => ({ value: w.id, label: w.name }))) ?? [],
             value: workspace,
-            onChange: setWorkspace,
+            onChange: (workspace) => setForm({ ...form, workspace }),
           },
           {
             name: "Member",
@@ -158,24 +157,23 @@ function AssistantRuns() {
             choices: members.data?.pages.flatMap((page) =>
               page.items.map((u) => ({ value: u.id, label: u.email, keywords: u.display_name }))) ?? [],
             value: member,
-            onChange: setMember,
+            onChange: (member) => setForm({ ...form, member }),
           },
-          { name: "Status", anyLabel: "Any status", choices: STATUSES, value: status, onChange: setStatus },
+          { name: "Status", anyLabel: "Any status", choices: STATUSES, value: status, onChange: (status) => setForm({ ...form, status }) },
         ]}
-        date={{ value: date, onChange: setDate }}
-        onClear={() => {
-          setWorkspace("");
-          setMember("");
-          setStatus("");
-          setDate(null);
-        }}
+        date={{ value: date, onChange: (date) => setForm({ ...form, date }) }}
+        onClear={() => setForm(EMPTY_RUN_FILTERS)}
       />
       {runs.isPending ? (
         <Loading />
-      ) : runs.isError ? (
-        <ErrorText>Could not load the runs: {runs.error.message}</ErrorText>
+      ) : !runs.data ? (
+        <LoadPageError
+          message={`Could not load the runs: ${runs.error?.message}`}
+          retry={() => void runs.refetch({ cancelRefetch: false })}
+        />
       ) : (
         <TableCard>
+          {runs.isRefetchError && <ErrorText>Could not refresh the runs: {runs.error.message}</ErrorText>}
           <Table>
             <TableHeader>
               <TableRow>
@@ -191,7 +189,7 @@ function AssistantRuns() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {runs.data.map((run) => (
+              {items.map((run) => (
                 <TableRow
                   key={run.id}
                   ref={sheet.rowRef(run.id)}
@@ -243,9 +241,10 @@ function AssistantRuns() {
                   </TableCell>
                 </TableRow>
               ))}
+              <OlderPageRow query={runs} columns={9} />
             </TableBody>
           </Table>
-          {runs.data.length === 0 && <EmptyState>No runs match.</EmptyState>}
+          {items.length === 0 && <EmptyState>No runs match.</EmptyState>}
         </TableCard>
       )}
       <Sheet open={sheet.selected !== null} onOpenChange={(isOpen) => !isOpen && sheet.close()}>
@@ -261,11 +260,10 @@ function AssistantRuns() {
   );
 }
 
-/** Runs, runs that did not finish, average response time, cost and feedback for the loaded runs. */
-function SummaryRow({ runs }: { runs: RunSummary[] }) {
-  const sum = summarise(runs);
+/** Runs, runs that did not complete, average response time, cost and feedback across the filters. */
+function SummaryRow({ totals: sum }: { totals: RunTotals }) {
   const stats: { label: string; value: ReactNode; hint: string }[] = [
-    { label: "Runs", value: sum.runs, hint: "in this list" },
+    { label: "Runs", value: sum.runs, hint: "matching the filters" },
     {
       label: "Did not complete",
       value: <span className={sum.incomplete ? "text-danger" : undefined}>{sum.incomplete}</span>,
@@ -273,16 +271,16 @@ function SummaryRow({ runs }: { runs: RunSummary[] }) {
     },
     {
       label: "Avg response time",
-      value: sum.average === null ? "—" : duration(sum.average),
+      value: sum.average_duration_ms === null ? "—" : duration(sum.average_duration_ms),
       hint: "finished runs",
     },
-    { label: "Cost", value: sum.currency ? money({ amount: String(sum.cost), currency: sum.currency }) : "mixed currencies", hint: "priced runs only" },
+    { label: "Cost", value: sum.mixed_currencies ? "mixed currencies" : money(sum.cost), hint: "priced runs only" },
     {
       label: "Feedback",
       value: (
         <>
-          <span className="text-success">{sum.up}</span> /{" "}
-          <span className="text-danger">{sum.down}</span>
+          <span className="text-success">{sum.thumbs_up}</span> /{" "}
+          <span className="text-danger">{sum.thumbs_down}</span>
         </>
       ),
       hint: "thumbs up / down",

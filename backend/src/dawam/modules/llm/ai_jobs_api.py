@@ -5,6 +5,7 @@ output is stored or returned."""
 from __future__ import annotations
 
 import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
@@ -16,6 +17,7 @@ from dawam.modules.auth import AuthService, CurrentUser, User
 from dawam.modules.jobs import JobRunner, JobService
 from dawam.modules.workspaces import INSTALLATION, Action, WorkspaceService, can
 from dawam.platform.errors import ApiError
+from dawam.platform.pagination import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 
 from .ai_jobs import AiCost, AiJobExplorer, AiJobSummary
 from .role_service import RoleService
@@ -52,8 +54,8 @@ def ai_job_explorer(request: Request) -> AiJobExplorer:
         workspaces=WorkspaceService(state.engine, clock=clock),
         roles=RoleService(state.engine, providers=providers, clock=clock),
         jobs=job_service.by_ids,
-        job_finder=job_service.of_types,
-        users=AuthService(state.engine, state.settings, clock=clock).get_user,
+        job_listing=job_service.listing_columns,
+        users=AuthService(state.engine, state.settings, clock=clock).users_by_id,
         clock=clock,
         job_features=AI_FEATURES,
     )
@@ -101,8 +103,23 @@ class AiJobOut(BaseModel):
     models: list[str]
 
 
+class AiJobTotalsOut(BaseModel):
+    jobs: int
+    calls: int
+    failed_calls: int
+    input_tokens: int
+    output_tokens: int
+    cost: AiCostOut | None
+    mixed_currencies: bool
+    priced_jobs: int
+
+
 class AiJobListOut(BaseModel):
     items: list[AiJobOut]
+    next_cursor: str | None
+    totals: AiJobTotalsOut | None = Field(
+        description="Totals across the filters, on the first page."
+    )
 
 
 class ModelCallsOut(BaseModel):
@@ -165,8 +182,10 @@ def list_ai_jobs(
     started_to: Annotated[
         datetime | None, Query(description="Only those started before this time.")
     ] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
 ) -> AiJobListOut:
-    """Model calls made outside the assistant, newest first, at most 100 (admins only): one
+    """Model calls made outside the assistant, newest first (admins only): one
     row per background AI job (from the moment it is queued, with no calls until its first
     one ends), and one per Workspace per day of document searches. A time
     without a time zone is UTC."""
@@ -177,8 +196,16 @@ def list_ai_jobs(
         status=status,
         started_from=_utc(started_from),
         started_to=_utc(started_to),
+        cursor=cursor,
+        limit=limit,
     )
-    return AiJobListOut(items=[_job(j) for j in jobs])
+    return AiJobListOut(
+        items=[_job(j) for j in jobs.items],
+        next_cursor=jobs.next_cursor,
+        totals=AiJobTotalsOut.model_validate(asdict(jobs.totals))
+        if jobs.totals is not None
+        else None,
+    )
 
 
 @router.get("/jobs/{key}", operation_id="getAiJob")

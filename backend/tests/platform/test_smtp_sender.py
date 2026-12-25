@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import datetime as dt
 import ipaddress
+import re
 import socket
 import ssl
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from email import message_from_bytes
+from email import message_from_bytes, policy
 from email.message import Message
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from aiosmtpd.controller import Controller
@@ -22,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from dawam.platform.email import EmailDeliveryError, EmailMessage, SmtpConfig, SmtpEmailSender
+from dawam.platform.email_template import render_email
 
 HOST = "127.0.0.1"
 USERNAME = "dawam"
@@ -169,7 +172,57 @@ def test_delivers_over_plain_smtp_without_credentials(run_server):
     assert received.message["Subject"] == "Reset your password"
     assert received.message["Message-ID"]
     assert received.message["Date"]
+    assert received.message.get_content_type() == "text/plain"
+    assert not received.message.is_multipart()
     assert received.message.get_payload(decode=True).decode().strip() == "Hello Ada"
+
+
+def test_delivers_plain_text_then_html_with_a_related_inline_logo(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr("dawam.platform.email.smtplib.SMTP", lambda *args, **kwargs: client)
+    message = render_email(
+        to="ada@example.com",
+        subject="You are invited to DAWAM",
+        heading="Join “<script> & 'Retail'” in DAWAM",
+        paragraphs=('سارة <script> & "Sara" has invited you to join.',),
+        button=("Accept invitation", 'https://dawam.example.com/a&b#token="sample"'),
+        footnote="The link works once.",
+    )
+
+    sender().send(message, config(25))
+
+    mime = client.__enter__.return_value.send_message.call_args.args[0]
+    wire = mime.as_bytes(policy=policy.SMTP)
+    assert len(wire) < 15_000
+    received = message_from_bytes(wire, policy=policy.default)
+    assert received.get_content_type() == "multipart/alternative"
+    plain, related = received.iter_parts()
+    assert plain.get_content_type() == "text/plain"
+    expected_text = (
+        'سارة <script> & "Sara" has invited you to join.\r\n\r\n'
+        'https://dawam.example.com/a&b#token="sample"\r\n\r\n'
+        "The link works once.\r\n"
+    )
+    assert plain.get_content() == expected_text
+    assert related.get_content_type() == "multipart/related"
+    html, logo = related.iter_parts()
+    assert html.get_content_type() == "text/html"
+    markup = html.get_content()
+    assert '<h1 dir="auto"' in markup
+    assert "Join “&lt;script&gt; &amp; &#x27;Retail&#x27;” in DAWAM" in markup
+    assert "سارة &lt;script&gt; &amp; &quot;Sara&quot; has invited you to join." in markup
+    assert "<script>" not in markup
+    url = "https://dawam.example.com/a&amp;b#token=&quot;sample&quot;"
+    assert markup.count(f'href="{url}"') == 2
+    assert f">{url}</a>" in markup
+    assert "If the button does not work, copy this link into your browser:" in markup
+    cid = re.search(r'<img src="cid:([^"]+)"', markup)
+    assert cid and logo["Content-ID"] == f"<{cid[1]}>"
+    assert logo.get_content_type() == "image/png"
+    assert logo.get_content_disposition() == "inline"
+    png = logo.get_content()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert int.from_bytes(png[16:20], "big") == int.from_bytes(png[20:24], "big") >= 52
 
 
 def test_delivers_over_starttls_with_credentials(run_server, server_tls, trusting_client):
@@ -210,7 +263,7 @@ def test_an_untrusted_certificate_is_refused(run_server, server_tls):
     mailbox = Mailbox()
     port = run_server(mailbox, tls_context=server_tls)
 
-    with pytest.raises(EmailDeliveryError):
+    with pytest.raises(EmailDeliveryError, match="TLS with the SMTP server failed"):
         sender().send(MESSAGE, config(port, security="starttls"))
 
     assert mailbox.received == []
@@ -245,12 +298,23 @@ def test_the_password_is_not_in_the_configs_repr():
     assert PASSWORD not in repr(config(25, username=USERNAME, password=PASSWORD))
 
 
-def test_a_header_with_a_line_break_is_a_delivery_error(run_server):
-    mailbox = Mailbox()
-    port = run_server(mailbox)
-    bad = EmailMessage(to="ada@example.com\r\nBcc: eve@example.com", subject="Hi", body="x")
+@pytest.mark.parametrize(
+    ("from_address", "to", "subject"),
+    [
+        ("dawam@example.com", "ada@example.com\r\nBcc: eve@example.com", "Hi"),
+        ("dawam@example.com", "@", "Hi"),
+        ("dawam@example.com", "ada@example.com", "Hi\n"),
+        ("dawam@example.com\r", "ada@example.com", "Hi"),
+    ],
+)
+def test_invalid_headers_raise_delivery_error_before_connecting(
+    monkeypatch, from_address, to, subject
+):
+    connect = MagicMock()
+    monkeypatch.setattr("dawam.platform.email.smtplib.SMTP", connect)
+    bad = EmailMessage(to=to, subject=subject, body="x")
 
     with pytest.raises(EmailDeliveryError):
-        sender().send(bad, config(port))
+        sender().send(bad, config(25, sender=from_address))
 
-    assert mailbox.received == []
+    connect.assert_not_called()

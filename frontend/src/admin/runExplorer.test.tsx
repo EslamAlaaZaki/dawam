@@ -1,11 +1,12 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AiJob, AiJobDetail } from "../api/adminAiJobs";
-import type { RunDetail, RunSummary } from "../api/adminRuns";
+import type { AiJob, AiJobDetail, AiJobTotals } from "../api/adminAiJobs";
+import type { RunDetail, RunSummary, RunTotals } from "../api/adminRuns";
 import type { Me } from "../api/queries";
 import {
   json,
+  apiError,
   renderApp,
   setCsrfCookie,
   type ApiRequest,
@@ -38,6 +39,16 @@ const RUN: RunSummary = {
   thumbs_up: 0,
   thumbs_down: 1,
   started_at: "2026-10-05T09:00:00Z",
+};
+
+const RUN_TOTALS: RunTotals = {
+  runs: 151,
+  incomplete: 21,
+  average_duration_ms: 320,
+  cost: { amount: "1.25", currency: "USD" },
+  mixed_currencies: false,
+  thumbs_up: 11,
+  thumbs_down: 9,
 };
 
 const DETAIL: RunDetail = {
@@ -96,7 +107,7 @@ function backend(me: Me, seen: ApiRequest[] = []) {
         return json(me);
       case "GET /api/v1/admin/assistant/runs":
         seen.push(r);
-        return json({ items: [RUN] });
+        return json({ items: [RUN], next_cursor: null, totals: RUN_TOTALS });
       case `GET /api/v1/admin/assistant/runs/${RUN.id}`:
         return json({
           ...DETAIL,
@@ -118,7 +129,36 @@ beforeEach(() => {
   toolResult = null;
   clearCookie = setCsrfCookie();
 });
-afterEach(() => clearCookie());
+afterEach(() => {
+  clearCookie();
+  vi.unstubAllGlobals();
+});
+
+function mockScrollToEnd() {
+  let enter: (() => void) | undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) {
+      if (target.tagName === "TR") {
+        enter = () => this.callback([{ isIntersecting: true }]);
+      }
+    }
+    disconnect() {}
+  });
+  return async () => {
+    await waitFor(() => expect(enter).toBeDefined());
+    act(() => {
+      enter?.();
+      enter?.();
+    });
+  };
+}
+
+function pendingPage() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 describe("the assistant run explorer", () => {
   it("is linked from the admin navigation and lists runs", async () => {
@@ -215,7 +255,43 @@ describe("the assistant run explorer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Failed" }));
 
     await screen.findByRole("row", { name: `Run ${RUN.id}` });
-    expect(seen.some((r) => r.query.status === "failed")).toBe(true);
+    await waitFor(() => expect(seen.some((r) => r.query.status === "failed")).toBe(true));
+  });
+
+  it("keeps the first page and server totals after a failed scroll, then retries the same cursor", async () => {
+    const scroll = mockScrollToEnd();
+    const older = { ...RUN, id: "older-run" };
+    const requestPage = vi.fn<(r: ApiRequest) => Response | Promise<Response>>();
+    const base = backend(ADMIN);
+    const pending = pendingPage();
+    requestPage
+      .mockImplementationOnce(() => pending.promise)
+      .mockReturnValueOnce(json({ items: [older], next_cursor: null, totals: null }));
+    renderApp((r) => {
+      if (r.path !== "/api/v1/admin/assistant/runs") return base(r);
+      return r.query.cursor
+        ? requestPage(r)
+        : json({ items: [RUN], next_cursor: "older", totals: RUN_TOTALS });
+    }, "/admin/ai-runs");
+
+    await screen.findByRole("row", { name: `Run ${RUN.id}` });
+    const summary = screen.getByLabelText("Summary");
+    expect(within(summary).getByText("151")).toBeInTheDocument();
+    expect(within(summary).getByText("320 ms")).toBeInTheDocument();
+    await scroll();
+    expect(await screen.findByText("Loading more…")).toBeInTheDocument();
+    expect(requestPage).toHaveBeenCalledTimes(1);
+    expect(within(summary).getByText("151")).toBeInTheDocument();
+
+    pending.resolve(apiError(503, "unavailable", "Temporarily unavailable"));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Temporarily unavailable");
+    expect(screen.getByRole("row", { name: `Run ${RUN.id}` })).toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("row", { name: `Run ${older.id}` })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(requestPage.mock.calls.map(([r]) => r.query.cursor)).toEqual(["older", "older"]);
+    expect(within(summary).getByText("151")).toBeInTheDocument();
   });
 
   it("tells other users the page is for administrators", async () => {
@@ -244,6 +320,16 @@ const JOB: AiJob = {
   output_tokens: 300,
   cost: null,
   models: ["small-model", "big-model"],
+};
+const JOB_TOTALS: AiJobTotals = {
+  jobs: 233,
+  calls: 592,
+  failed_calls: 54,
+  input_tokens: 150_000,
+  output_tokens: 2400,
+  cost: { amount: "12", currency: "USD" },
+  mixed_currencies: false,
+  priced_jobs: 192,
 };
 const SEARCH: AiJob = {
   ...JOB,
@@ -294,7 +380,7 @@ function jobsBackend(seen: ApiRequest[] = []) {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/v1/admin/ai/jobs":
         seen.push(r);
-        return json({ items: [JOB, SEARCH] });
+        return json({ items: [JOB, SEARCH], next_cursor: null, totals: JOB_TOTALS });
       case `GET /api/v1/admin/ai/jobs/${JOB.key}`:
         return json(JOB_DETAIL);
       case `GET /api/v1/admin/ai/jobs/${encodeURIComponent(SEARCH.key)}`:
@@ -310,8 +396,7 @@ function jobsBackend(seen: ApiRequest[] = []) {
 describe("the Jobs & search tab", () => {
   it("lists jobs and search rows with a summary", async () => {
     renderApp(jobsBackend(), "/admin/ai-runs");
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
-    fireEvent.click(screen.getByRole("tab", { name: "Jobs & search" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
 
     const job = await screen.findByRole("row", { name: `Job ${JOB.key}` });
     expect(job).toHaveTextContent("PII scan");
@@ -326,12 +411,15 @@ describe("the Jobs & search tab", () => {
     expect(search).toHaveTextContent("Document search");
     expect(search).toHaveTextContent("3 members");
     expect(search).toHaveTextContent("0.001200 USD");
+    const summary = screen.getByLabelText("Summary");
+    expect(within(summary).getByText("592")).toBeInTheDocument();
+    expect(within(summary).getByText("priced jobs only")).toBeInTheDocument();
   });
 
   it("sends the chosen filters to the API", async () => {
     const seen: ApiRequest[] = [];
     renderApp(jobsBackend(seen), "/admin/ai-runs");
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
     await screen.findByRole("row", { name: `Job ${JOB.key}` });
 
     const filters = screen.getByRole("search", { name: "Filter jobs" });
@@ -341,14 +429,14 @@ describe("the Jobs & search tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Partial" }));
 
     await screen.findByRole("row", { name: `Job ${JOB.key}` });
-    expect(seen.some((r) => r.query.feature === "search" && r.query.status === "partial")).toBe(
-      true,
-    );
+    await waitFor(() => {
+      expect(seen.some((r) => r.query.feature === "search" && r.query.status === "partial")).toBe(true);
+    });
   });
 
   it("shows a job's calls by model, an unpriced cost and its errors", async () => {
     renderApp(jobsBackend(), "/admin/ai-runs");
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
 
     fireEvent.click(await screen.findByRole("row", { name: `Job ${JOB.key}` }));
 
@@ -366,8 +454,45 @@ describe("the Jobs & search tab", () => {
   it("shows both tabs' counts", async () => {
     renderApp(jobsBackend(), "/admin/ai-runs");
 
-    expect(await screen.findByRole("tab", { name: /Jobs & search\s*2/ })).toBeInTheDocument();
-    expect(await screen.findByRole("tab", { name: /Assistant runs\s*1/ })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /Jobs & search\s*233/ })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /Assistant runs\s*151/ })).toBeInTheDocument();
+  });
+
+  it("loads older jobs on scroll and starts a new list when a filter changes", async () => {
+    const scroll = mockScrollToEnd();
+    const pending = pendingPage();
+    const base = jobsBackend();
+    const seen = renderApp((r) => {
+      if (r.path !== "/api/v1/admin/ai/jobs") return base(r);
+      if (r.query.feature === "search") return pending.promise;
+      if (r.query.cursor) return json({ items: [SEARCH], next_cursor: null, totals: null });
+      return json({ items: [JOB], next_cursor: "older-jobs", totals: JOB_TOTALS });
+    }, "/admin/ai-runs");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
+    await screen.findByRole("row", { name: `Job ${JOB.key}` });
+    expect(seen.filter((r) => r.query.cursor === "older-jobs")).toHaveLength(0);
+    await scroll();
+    await screen.findByRole("row", { name: `Job ${SEARCH.key}` });
+    expect(seen.filter((r) => r.query.cursor === "older-jobs")).toHaveLength(1);
+
+    fireEvent.click(within(screen.getByRole("search", { name: "Filter jobs" }))
+      .getByRole("button", { name: "Feature" }));
+    fireEvent.click(screen.getByRole("button", { name: "Document search" }));
+    await waitFor(() => {
+      const filtered = seen.filter((r) => r.query.feature === "search");
+      expect(filtered).toHaveLength(1);
+      expect(filtered[0]?.query.cursor).toBeUndefined();
+    });
+    expect(screen.getByRole("row", { name: `Job ${JOB.key}` })).toBeInTheDocument();
+    pending.resolve(json({ items: [SEARCH], next_cursor: null, totals: { ...JOB_TOTALS, jobs: 4 } }));
+    await waitFor(() => expect(screen.queryByRole("row", { name: `Job ${JOB.key}` })).not.toBeInTheDocument());
+    expect(within(screen.getByLabelText("Summary")).getByText("4")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Jobs & search\s*233/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await screen.findByRole("row", { name: `Job ${JOB.key}` });
+    expect(screen.queryByRole("row", { name: `Job ${SEARCH.key}` })).not.toBeInTheDocument();
+    expect(seen.filter((r) => r.query.cursor === "older-jobs")).toHaveLength(1);
   });
 
   it("opens a search row, asks for its key and notes the per-day grouping", async () => {
@@ -402,7 +527,7 @@ describe("jobs with no model call, and the refresh button", () => {
       const route = `${r.method} ${r.path}`;
       if (route === "GET /api/v1/admin/ai/jobs") {
         seen.push(r);
-        return json({ items: [QUEUED] });
+        return json({ items: [QUEUED], next_cursor: null, totals: JOB_TOTALS });
       }
       if (detail && route === `GET /api/v1/admin/ai/jobs/${QUEUED.key}`) {
         seen.push(r);
@@ -414,7 +539,7 @@ describe("jobs with no model call, and the refresh button", () => {
 
   it("shows a job with 0 calls and the details page says there were no model calls", async () => {
     renderApp(backendWith([], true), "/admin/ai-runs");
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
 
     const row = await screen.findByRole("row", { name: `Job ${QUEUED.key}` });
     expect(row).toHaveTextContent("failed");
@@ -429,7 +554,7 @@ describe("jobs with no model call, and the refresh button", () => {
   it("refreshes the list in place and keeps the filters", async () => {
     const seen: ApiRequest[] = [];
     renderApp(backendWith(seen), "/admin/ai-runs");
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
     await screen.findByRole("row", { name: `Job ${QUEUED.key}` });
     const filters = screen.getByRole("search", { name: "Filter jobs" });
     fireEvent.click(within(filters).getByRole("button", { name: "Status" }));
@@ -446,7 +571,7 @@ describe("jobs with no model call, and the refresh button", () => {
   it("refreshes the job on its details page", async () => {
     const seen: ApiRequest[] = [];
     renderApp(backendWith(seen, true), "/admin/ai-runs");
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Jobs & search" }), { button: 0 });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Jobs & search/ }), { button: 0 });
     fireEvent.click(await screen.findByRole("row", { name: `Job ${QUEUED.key}` }));
     await screen.findByText("No model calls.");
     const detailCalls = () => seen.filter((r) => r.path.endsWith(QUEUED.key)).length;

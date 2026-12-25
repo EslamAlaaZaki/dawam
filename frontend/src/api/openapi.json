@@ -18044,7 +18044,7 @@
           "llm"
         ],
         "summary": "List Ai Jobs",
-        "description": "Model calls made outside the assistant, newest first, at most 100 (admins only): one\nrow per background AI job (from the moment it is queued, with no calls until its first\none ends), and one per Workspace per day of document searches. A time\nwithout a time zone is UTC.",
+        "description": "Model calls made outside the assistant, newest first (admins only): one\nrow per background AI job (from the moment it is queued, with no calls until its first\none ends), and one per Workspace per day of document searches. A time\nwithout a time zone is UTC.",
         "operationId": "listAiJobs",
         "parameters": [
           {
@@ -18137,6 +18137,39 @@
               "title": "Started To"
             },
             "description": "Only those started before this time."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page; omit for the first.",
+              "title": "Cursor"
+            },
+            "description": "`next_cursor` of the previous page; omit for the first."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "How many items to return at most.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "How many items to return at most."
           }
         ],
         "responses": {
@@ -19723,7 +19756,7 @@
           "assistant"
         ],
         "summary": "List Runs",
-        "description": "Assistant runs across all Workspaces, newest first, at most 100 (admins only). A\ntime without a time zone is UTC.",
+        "description": "Assistant runs across all Workspaces, newest first (admins only). A\ntime without a time zone is UTC.",
         "operationId": "listAssistantRuns",
         "parameters": [
           {
@@ -19817,6 +19850,39 @@
               "title": "Started To"
             },
             "description": "Only runs started before this time."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page; omit for the first.",
+              "title": "Cursor"
+            },
+            "description": "`next_cursor` of the previous page; omit for the first."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "How many items to return at most.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "How many items to return at most."
           }
         ],
         "responses": {
@@ -21967,11 +22033,35 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiJobTotalsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Totals across the filters, on the first page."
           }
         },
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next_cursor",
+          "totals"
         ],
         "title": "AiJobListOut"
       },
@@ -22134,6 +22224,60 @@
           "models"
         ],
         "title": "AiJobOut"
+      },
+      "AiJobTotalsOut": {
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "calls": {
+            "type": "integer",
+            "title": "Calls"
+          },
+          "failed_calls": {
+            "type": "integer",
+            "title": "Failed Calls"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mixed_currencies": {
+            "type": "boolean",
+            "title": "Mixed Currencies"
+          },
+          "priced_jobs": {
+            "type": "integer",
+            "title": "Priced Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobs",
+          "calls",
+          "failed_calls",
+          "input_tokens",
+          "output_tokens",
+          "cost",
+          "mixed_currencies",
+          "priced_jobs"
+        ],
+        "title": "AiJobTotalsOut"
       },
       "AiReview": {
         "properties": {
@@ -35724,11 +35868,35 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunTotalsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Totals across the filters, on the first page."
           }
         },
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next_cursor",
+          "totals"
         ],
         "title": "RunListOut"
       },
@@ -36111,6 +36279,62 @@
           "started_at"
         ],
         "title": "RunSummaryOut"
+      },
+      "RunTotalsOut": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "incomplete": {
+            "type": "integer",
+            "title": "Incomplete"
+          },
+          "average_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Duration Ms"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mixed_currencies": {
+            "type": "boolean",
+            "title": "Mixed Currencies"
+          },
+          "thumbs_up": {
+            "type": "integer",
+            "title": "Thumbs Up"
+          },
+          "thumbs_down": {
+            "type": "integer",
+            "title": "Thumbs Down"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "incomplete",
+          "average_duration_ms",
+          "cost",
+          "mixed_currencies",
+          "thumbs_up",
+          "thumbs_down"
+        ],
+        "title": "RunTotalsOut"
       },
       "SaveColumnMappingRequest": {
         "properties": {

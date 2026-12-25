@@ -1,5 +1,5 @@
 // Admin: the background AI jobs and document searches (the "Jobs & search" tab).
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -7,6 +7,8 @@ import type { components } from "./schema";
 
 export type AiJob = components["schemas"]["AiJobOut"];
 export type AiJobDetail = components["schemas"]["AiJobDetailOut"];
+export type AiJobTotals = components["schemas"]["AiJobTotalsOut"];
+type AiJobPage = components["schemas"]["AiJobListOut"];
 
 export interface AiJobFilters {
   workspace_id?: string;
@@ -17,21 +19,26 @@ export interface AiJobFilters {
 }
 
 const key = ["admin", "ai-jobs"] as const;
+export const aiJobsKey = (filters: AiJobFilters) => [...key, filters] as const;
 
 /** Model calls made outside the assistant, newest first. */
 export function useAiJobs(filters: AiJobFilters) {
   const client = useApiClient();
-  return useQuery({
-    queryKey: [...key, filters],
+  return useInfiniteQuery({
+    queryKey: aiJobsKey(filters),
     placeholderData: keepPreviousData,
-    queryFn: async () => {
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: AiJobPage) => last.next_cursor ?? undefined,
+    retry: false,
+    queryFn: async ({ pageParam, signal }): Promise<AiJobPage> => {
       const { data, error, response } = await client.GET("/api/v1/admin/ai/jobs", {
-        params: { query: filters },
+        params: { query: { ...filters, cursor: pageParam } },
+        signal,
       });
       if (error) {
         throw new ApiError(response.status, error.error);
       }
-      return data.items;
+      return data;
     },
   });
 }

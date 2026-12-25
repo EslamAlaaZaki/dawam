@@ -165,7 +165,13 @@ def test_test_send_goes_to_the_admin_when_no_recipient_is_given(admin_client, ad
     response = admin_client.post(f"{SMTP}/test", json={})
 
     assert response.json() == {"to": admin_user.email}
-    assert [m.subject for m in outbox.sent_to(admin_user.email)] == ["DAWAM test email"]
+    [message] = outbox.sent_to(admin_user.email)
+    assert message.subject == "DAWAM test email"
+    assert message.body == "This is a test email from DAWAM: its SMTP settings work."
+    assert message.html is not None
+    assert ">Email is working</h1>" in message.html
+    assert f">{message.body}</p>" in message.html
+    assert "<a " not in message.html
 
 
 def test_test_send_reports_why_delivery_failed(admin_client, outbox: InMemoryOutbox):

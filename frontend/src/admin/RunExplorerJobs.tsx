@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
+  aiJobsKey,
   useAiJob,
   useAiJobs,
-  type AiJob,
   type AiJobDetail,
   type AiJobFilters,
+  type AiJobTotals,
 } from "../api/adminAiJobs";
 import { useAdminWorkspaces } from "../api/adminWorkspaces";
 import { FilterBar, type FilterDateRange } from "../components/FilterBar";
@@ -26,6 +27,8 @@ import { EmptyState, ErrorText, TableCard } from "./parts";
 import {
   Cost,
   Details,
+  LoadPageError,
+  OlderPageRow,
   RefreshButton,
   SheetHeader,
   SummaryStats,
@@ -34,6 +37,7 @@ import {
   rowClasses,
   startOfDay,
   statusVariant,
+  useExplorerFilters,
   useRowSheet,
   when,
   type Stat,
@@ -62,15 +66,12 @@ function featureName(feature: string): string {
   return FEATURES.find(([value]) => value === feature)?.[1] ?? feature;
 }
 
-/** Jobs, model calls, failed calls, tokens and cost for the loaded rows. */
-function summarise(jobs: AiJob[]): Stat[] {
-  const priced = jobs.filter((job) => job.cost);
-  const currencies = new Set(priced.map((job) => job.cost!.currency));
-  const cost = priced.reduce((sum, job) => sum + Number(job.cost!.amount), 0);
-  const failed = jobs.reduce((sum, job) => sum + job.failed_calls, 0);
+/** Jobs, model calls, failed calls, tokens and cost across the filters. */
+function summaryStats(totals: AiJobTotals): Stat[] {
+  const failed = totals.failed_calls;
   return [
-    { label: "Jobs", value: jobs.length, hint: "jobs and search days" },
-    { label: "Model calls", value: jobs.reduce((sum, job) => sum + job.calls, 0), hint: "in this list" },
+    { label: "Jobs", value: totals.jobs, hint: "jobs and search days" },
+    { label: "Model calls", value: totals.calls, hint: "matching the filters" },
     {
       label: "Failed calls",
       value: <span className={failed ? "text-danger" : undefined}>{failed}</span>,
@@ -80,42 +81,46 @@ function summarise(jobs: AiJob[]): Stat[] {
       label: "Tokens",
       value: (
         <span className="font-mono">
-          {count(jobs.reduce((sum, job) => sum + job.input_tokens, 0))} /{" "}
-          {count(jobs.reduce((sum, job) => sum + job.output_tokens, 0))}
+          {count(totals.input_tokens)} / {count(totals.output_tokens)}
         </span>
       ),
       hint: "in / out",
     },
     {
       label: "Cost",
-      value:
-        currencies.size > 1 ? (
-          "mixed"
-        ) : (
-          <Cost
-            cost={priced.length ? { amount: String(cost), currency: [...currencies][0]! } : null}
-          />
-        ),
-      hint: priced.length < jobs.length ? "priced jobs only" : "all jobs priced",
+      value: totals.mixed_currencies ? "mixed" : <Cost cost={totals.cost} />,
+      hint: totals.priced_jobs < totals.jobs ? "priced jobs only" : "all jobs priced",
     },
   ];
 }
 
-/** Model calls made outside the assistant; a row opens the job's calls per model in a side sheet. */
-export function JobsAndSearch() {
-  const [workspace, setWorkspace] = useState("");
-  const [feature, setFeature] = useState("");
-  const [status, setStatus] = useState("");
-  const [date, setDate] = useState<FilterDateRange | null>(null);
-  const filters: AiJobFilters = {
+interface JobFilterForm {
+  workspace: string;
+  feature: string;
+  status: string;
+  date: FilterDateRange | null;
+}
+
+const EMPTY_JOB_FILTERS: JobFilterForm = { workspace: "", feature: "", status: "", date: null };
+
+function jobFilters({ workspace, feature, status, date }: JobFilterForm): AiJobFilters {
+  return {
     ...(workspace && { workspace_id: workspace }),
     ...(feature && { feature }),
     ...(status && { status }),
     ...(date?.from && { started_from: startOfDay(date.from) }),
     ...(date?.to && { started_to: startOfDay(date.to, 1) }), // the whole of the "To" day
   };
+}
+
+/** Model calls made outside the assistant; a row opens the job's calls per model in a side sheet. */
+export function JobsAndSearch() {
+  const [form, setForm] = useExplorerFilters(EMPTY_JOB_FILTERS, (value) => aiJobsKey(jobFilters(value)));
+  const { workspace, feature, status, date } = form;
   const sheet = useRowSheet();
-  const jobs = useAiJobs(filters);
+  const jobs = useAiJobs(jobFilters(form));
+  const totals = jobs.data?.pages[0]?.totals;
+  const items = jobs.data?.pages.flatMap((page) => page.items) ?? [];
   const workspaces = useAdminWorkspaces();
 
   return (
@@ -125,9 +130,9 @@ export function JobsAndSearch() {
           Model calls made outside the assistant. One row per background AI job, from the moment
           it is queued; document searches are one row per Workspace per day.
         </p>
-        <RefreshButton fetching={jobs.isFetching} onClick={() => void jobs.refetch()} />
+        <RefreshButton fetching={jobs.isFetching} onClick={() => void jobs.refetch({ cancelRefetch: false })} />
       </div>
-      {jobs.data && <SummaryStats stats={summarise(jobs.data)} />}
+      {totals && <SummaryStats stats={summaryStats(totals)} />}
       <FilterBar
         label="Filter jobs"
         filters={[
@@ -138,31 +143,30 @@ export function JobsAndSearch() {
             choices: workspaces.data?.pages.flatMap((page) =>
               page.items.map((w) => ({ value: w.id, label: w.name }))) ?? [],
             value: workspace,
-            onChange: setWorkspace,
+            onChange: (workspace) => setForm({ ...form, workspace }),
           },
           {
             name: "Feature",
             anyLabel: "Any feature",
             choices: FEATURES.map(([value, label]) => ({ value, label })),
             value: feature,
-            onChange: setFeature,
+            onChange: (feature) => setForm({ ...form, feature }),
           },
-          { name: "Status", anyLabel: "Any status", choices: STATUSES, value: status, onChange: setStatus },
+          { name: "Status", anyLabel: "Any status", choices: STATUSES, value: status, onChange: (status) => setForm({ ...form, status }) },
         ]}
-        date={{ value: date, onChange: setDate }}
-        onClear={() => {
-          setWorkspace("");
-          setFeature("");
-          setStatus("");
-          setDate(null);
-        }}
+        date={{ value: date, onChange: (date) => setForm({ ...form, date }) }}
+        onClear={() => setForm(EMPTY_JOB_FILTERS)}
       />
       {jobs.isPending ? (
         <Loading />
-      ) : jobs.isError ? (
-        <ErrorText>Could not load the jobs: {jobs.error.message}</ErrorText>
+      ) : !jobs.data ? (
+        <LoadPageError
+          message={`Could not load the jobs: ${jobs.error?.message}`}
+          retry={() => void jobs.refetch({ cancelRefetch: false })}
+        />
       ) : (
         <TableCard>
+          {jobs.isRefetchError && <ErrorText>Could not refresh the jobs: {jobs.error.message}</ErrorText>}
           <Table>
             <TableHeader>
               <TableRow>
@@ -178,7 +182,7 @@ export function JobsAndSearch() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {jobs.data.map((job) => (
+              {items.map((job) => (
                 <TableRow
                   key={job.key}
                   ref={sheet.rowRef(job.key)}
@@ -237,9 +241,10 @@ export function JobsAndSearch() {
                   </TableCell>
                 </TableRow>
               ))}
+              <OlderPageRow query={jobs} columns={9} />
             </TableBody>
           </Table>
-          {jobs.data.length === 0 && <EmptyState>No jobs match.</EmptyState>}
+          {items.length === 0 && <EmptyState>No jobs match.</EmptyState>}
         </TableCard>
       )}
       <Sheet open={sheet.selected !== null} onOpenChange={(isOpen) => !isOpen && sheet.close()}>

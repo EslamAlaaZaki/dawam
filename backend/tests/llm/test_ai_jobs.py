@@ -16,6 +16,7 @@ from dawam.modules.jobs.tables import JobRecord
 from dawam.modules.llm import LlmError, Reply, ai_call_context, ai_jobs
 from dawam.modules.llm.gateway import AUTH
 from dawam.modules.llm.tables import UsageRecord
+from dawam.platform.pagination import encode_cursor
 from tests.llm.test_model_fallback import text
 from tests.llm.test_roles_budgets import BASE, role_service, setup  # noqa: F401
 from tests.roles import RoleClients
@@ -66,10 +67,14 @@ def call(role_service, workspace_id, fake_llm, outcome=None, user_id=None):
         text(gateway)
 
 
-def listed(admin, **params) -> list[dict]:
+def page(admin, **params) -> dict:
     response = admin.get(JOBS, params=params)
     assert response.status_code == 200, response.text
-    return response.json()["items"]
+    return response.json()
+
+
+def listed(admin, **params) -> list[dict]:
+    return page(admin, **params)["items"]
 
 
 def test_only_admins_can_open_it(roles: RoleClients, setup):
@@ -254,7 +259,7 @@ def test_a_job_is_one_row_whatever_workspaces_its_calls_name(
     assert (row["key"], row["calls"]) == (str(job), 2)
 
 
-def test_a_status_filter_looks_at_the_newest_candidates_only(
+def test_a_status_filter_can_find_a_match_past_the_newest_candidates(
     app, clock, roles: RoleClients, role_service, setup, fake_llm, monkeypatch
 ):
     old = a_job(app, clock, setup)
@@ -267,10 +272,93 @@ def test_a_status_filter_looks_at_the_newest_candidates_only(
     admin = roles.client("admin")
     assert [r["key"] for r in listed(admin, status="completed")] == [str(old)]
 
-    monkeypatch.setattr(ai_jobs, "STATUS_CANDIDATES", 1)
+    # Should still work if the old Python candidate window is one row.
+    monkeypatch.setattr(ai_jobs, "STATUS_CANDIDATES", 1, raising=False)
 
-    assert listed(admin, status="completed") == []
-    assert [r["key"] for r in listed(admin, status="running")] == [str(new)]
+    assert [r["key"] for r in listed(admin, status="completed", limit=1)] == [str(old)]
+    assert [r["key"] for r in listed(admin, status="running", limit=1)] == [str(new)]
+
+
+def test_pages_merge_jobs_and_search_days_and_total_every_match(
+    app, clock, roles: RoleClients, role_service, setup, fake_llm, admin_client
+):
+    old = a_job(app, clock, setup, type="pii_scan")
+    clock.advance(timedelta(minutes=1))
+    at = clock()
+    callless = a_job(app, clock, setup, type="pii_scan", status="failed")
+    called = a_job(app, clock, setup)
+    with ai_call_context("pii_scan", job_id=called):
+        call(role_service, setup, fake_llm)
+        call(role_service, setup, fake_llm, LlmError(AUTH, "bad key"))
+    with Session(app.state.engine) as db, db.begin():
+        db.add(
+            UsageRecord(
+                id=uuid.uuid4(),
+                created_at=at,
+                role="embedding",
+                model_name="euro-embedder",
+                workspace_id=setup,
+                prompt_tokens=125,
+                completion_tokens=0,
+                estimated=False,
+                feature="search",
+            )
+        )
+    for name, currency in [("big-model", "USD"), ("euro-embedder", "EUR")]:
+        assert admin_client.put(
+            f"{BASE}/prices",
+            json={
+                "model_name": name,
+                "currency": currency,
+                "input_per_million": "3",
+                "output_per_million": "15",
+                "cached_input_per_million": "0.3",
+            },
+        ).is_success
+
+    admin = roles.client("admin")
+    first = page(admin, limit=2)
+    clock.advance(timedelta(minutes=1))
+    new = a_job(app, clock, setup, type="infer_relationships")
+    last = page(admin, limit=2, cursor=first["next_cursor"])
+    assert last["next_cursor"] is None and last["totals"] is None
+    assert [r["key"] for r in first["items"]] == sorted([str(callless), str(called)])
+    assert [r["key"] for r in last["items"]] == [f"search:{setup}:{at.date()}", str(old)]
+    assert page(admin, limit=1)["items"][0]["key"] == str(new)
+    rows = first["items"] + last["items"]
+
+    def totals_over(these_rows):
+        return {
+            "jobs": len(these_rows),
+            "priced_jobs": sum(r["cost"] is not None for r in these_rows),
+            **{
+                field: sum(r[field] for r in these_rows)
+                for field in ("calls", "failed_calls", "input_tokens", "output_tokens")
+            },
+        }
+
+    assert first["totals"] == {**totals_over(rows), "cost": None, "mixed_currencies": True}
+    pii = {"feature": "pii_scan"}
+    filtered = page(admin, limit=2, **pii)
+    tail = page(admin, limit=2, cursor=filtered["next_cursor"], **pii)
+    filtered_rows = filtered["items"] + tail["items"]
+    assert [r["key"] for r in filtered_rows] == [*sorted([str(callless), str(called)]), str(old)]
+    assert tail["totals"] is None and tail["next_cursor"] is None
+    assert filtered["totals"] == {
+        **totals_over(filtered_rows),
+        "cost": next(r["cost"] for r in rows if r["key"] == str(called)),
+        "mixed_currencies": False,
+    }
+    unpriced = page(admin, status="failed")["totals"]
+    assert (unpriced["jobs"], unpriced["priced_jobs"], unpriced["cost"]) == (1, 0, None)
+
+
+def test_invalid_job_cursor(roles: RoleClients):
+    admin = roles.client("admin")
+    for cursor in ("bogus", encode_cursor("2026-12-01T00:00:00Z", "search:invalid:2026-12-01")):
+        response = admin.get(JOBS, params={"cursor": cursor})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_cursor"
 
 
 def test_a_queued_job_is_listed_before_its_first_call_and_fills_in(

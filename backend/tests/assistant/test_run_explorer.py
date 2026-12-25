@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
+from sqlalchemy.orm import Session
+
+from dawam.modules.assistant.tables import MessageRecord, RunRecord
 from dawam.modules.llm import Reply, Usage
+from dawam.platform.pagination import encode_cursor
+from tests.llm.test_roles_budgets import BASE, register
 
 from .test_chat import (  # noqa: F401  (model: fixture)
     add_kpi,
@@ -88,8 +94,6 @@ def test_cost_comes_from_the_model_price_and_is_unknown_without_one(
     admin = roles.client("admin")
     assert admin.get(f"{RUNS}/{run['id']}").json()["run"]["cost"] is None
 
-    from tests.llm.test_roles_budgets import BASE
-
     priced = admin_client.put(
         f"{BASE}/prices",
         json={
@@ -139,3 +143,122 @@ def test_feedback_and_filters(roles, model, fake_llm):  # noqa: F811
     assert ids(started_to="2999-01-01T00:00:00Z") == [run["id"]]
     assert admin.get(RUNS, params={"status": "bogus"}).status_code == 422
     assert admin.get(f"{RUNS}/{uuid.uuid4()}").status_code == 404
+
+
+def test_run_pages_and_totals(app, roles, model, fake_llm, admin_client):  # noqa: F811
+    cid, run = run_one(roles, fake_llm)
+    assert rate(roles.client("owner"), roles, cid, run["id"], rating="up").is_success
+    euro_model = register(admin_client, "euro-model", tested=False)
+    for name, currency in [(model["name"], "USD"), (euro_model["name"], "EUR")]:
+        assert admin_client.put(
+            f"{BASE}/prices",
+            json={
+                "model_name": name,
+                "currency": currency,
+                "input_per_million": "3",
+                "output_per_million": "15",
+                "cached_input_per_million": "0.3",
+            },
+        ).is_success
+
+    running, failed, newest = (uuid.UUID(int=i) for i in (1, 2, 3))
+    run_id = uuid.UUID(run["id"])
+    with Session(app.state.engine) as db, db.begin():
+        template = db.get(RunRecord, run_id)
+        template.duration_ms = 12
+        answer_id = uuid.uuid4()
+        at = template.started_at
+        db.add(
+            MessageRecord(
+                id=answer_id,
+                conversation_id=template.conversation_id,
+                position=3,
+                role="assistant",
+                model_id=uuid.UUID(euro_model["id"]),
+                content="An answer",
+                created_at=at,
+            )
+        )
+        db.flush()
+        common = dict(
+            conversation_id=template.conversation_id,
+            user_message_id=template.user_message_id,
+            cancel_requested=False,
+            tool_calls=[],
+            input_tokens=30,
+            output_tokens=10,
+        )
+        db.add_all(
+            [
+                RunRecord(id=running, status="running", duration_ms=999, started_at=at, **common),
+                RunRecord(
+                    id=failed,
+                    status="failed",
+                    duration_ms=13,
+                    started_at=at,
+                    finished_at=at,
+                    answer_message_id=answer_id,
+                    **common,
+                ),
+            ]
+        )
+
+    # a client starts the app, which closes the running runs without a heartbeat
+    app.state.assistant_live.beat(running)
+    admin = roles.client("admin")
+
+    def page(**params):
+        response = admin.get(RUNS, params={"limit": 1, **params})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = page()
+    with Session(app.state.engine) as db, db.begin():
+        db.add(
+            RunRecord(
+                id=newest,
+                status="running",
+                duration_ms=0,
+                started_at=at + timedelta(seconds=1),
+                **common,
+            )
+        )
+    second = page(cursor=first["next_cursor"])
+    third = page(cursor=second["next_cursor"])
+    assert third["next_cursor"] is None
+    assert second["totals"] is None and third["totals"] is None
+    rows = [result["items"][0] for result in (first, second, third)]
+    assert [r["id"] for r in rows] == [str(running), str(failed), str(run_id)]
+    assert rows[0]["cost"] is None
+    assert first["totals"] == {
+        "runs": len(rows),
+        "incomplete": 1,
+        "average_duration_ms": 13,
+        "cost": None,
+        "mixed_currencies": True,
+        "thumbs_up": sum(r["thumbs_up"] for r in rows),
+        "thumbs_down": 0,
+    }
+    assert page()["items"][0]["id"] == str(newest)
+    filtered = page(status="completed", workspace_id=roles.workspace_id)
+    assert filtered["next_cursor"] is None
+    assert filtered["totals"] == {
+        "runs": 1,
+        "incomplete": 0,
+        "average_duration_ms": 12,
+        "cost": rows[-1]["cost"],
+        "mixed_currencies": False,
+        "thumbs_up": 1,
+        "thumbs_down": 0,
+    }
+    unpriced = page(status="running")["totals"]
+    assert unpriced["cost"] is None and unpriced["average_duration_ms"] is None
+    assert not unpriced["mixed_currencies"]
+
+
+def test_invalid_run_cursor(roles):
+    admin = roles.client("admin")
+    for cursor in ("bogus", encode_cursor("not a date", str(uuid.uuid4()))):
+        response = admin.get(RUNS, params={"cursor": cursor})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_cursor"

@@ -4983,7 +4983,7 @@ export interface paths {
         };
         /**
          * List Ai Jobs
-         * @description Model calls made outside the assistant, newest first, at most 100 (admins only): one
+         * @description Model calls made outside the assistant, newest first (admins only): one
          *     row per background AI job (from the moment it is queued, with no calls until its first
          *     one ends), and one per Workspace per day of document searches. A time
          *     without a time zone is UTC.
@@ -5455,7 +5455,7 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description Assistant runs across all Workspaces, newest first, at most 100 (admins only). A
+         * @description Assistant runs across all Workspaces, newest first (admins only). A
          *     time without a time zone is UTC.
          */
         get: operations["listAssistantRuns"];
@@ -6145,6 +6145,10 @@ export interface components {
         AiJobListOut: {
             /** Items */
             items: components["schemas"]["AiJobOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** @description Totals across the filters, on the first page. */
+            totals: components["schemas"]["AiJobTotalsOut"] | null;
         };
         /** AiJobOut */
         AiJobOut: {
@@ -6208,6 +6212,24 @@ export interface components {
             cost: components["schemas"]["AiCostOut"] | null;
             /** Models */
             models: string[];
+        };
+        /** AiJobTotalsOut */
+        AiJobTotalsOut: {
+            /** Jobs */
+            jobs: number;
+            /** Calls */
+            calls: number;
+            /** Failed Calls */
+            failed_calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            cost: components["schemas"]["AiCostOut"] | null;
+            /** Mixed Currencies */
+            mixed_currencies: boolean;
+            /** Priced Jobs */
+            priced_jobs: number;
         };
         /** AiReview */
         AiReview: {
@@ -12291,6 +12313,10 @@ export interface components {
         RunListOut: {
             /** Items */
             items: components["schemas"]["RunSummaryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** @description Totals across the filters, on the first page. */
+            totals: components["schemas"]["RunTotalsOut"] | null;
         };
         /** RunOut */
         RunOut: {
@@ -12419,6 +12445,22 @@ export interface components {
              * Format: date-time
              */
             started_at: string;
+        };
+        /** RunTotalsOut */
+        RunTotalsOut: {
+            /** Runs */
+            runs: number;
+            /** Incomplete */
+            incomplete: number;
+            /** Average Duration Ms */
+            average_duration_ms: number | null;
+            cost: components["schemas"]["RunCostOut"] | null;
+            /** Mixed Currencies */
+            mixed_currencies: boolean;
+            /** Thumbs Up */
+            thumbs_up: number;
+            /** Thumbs Down */
+            thumbs_down: number;
         };
         /** SaveColumnMappingRequest */
         SaveColumnMappingRequest: {
@@ -27178,6 +27220,10 @@ export interface operations {
                 started_from?: string | null;
                 /** @description Only those started before this time. */
                 started_to?: string | null;
+                /** @description `next_cursor` of the previous page; omit for the first. */
+                cursor?: string | null;
+                /** @description How many items to return at most. */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -28306,6 +28352,10 @@ export interface operations {
                 started_from?: string | null;
                 /** @description Only runs started before this time. */
                 started_to?: string | null;
+                /** @description `next_cursor` of the previous page; omit for the first. */
+                cursor?: string | null;
+                /** @description How many items to return at most. */
+                limit?: number;
             };
             header?: never;
             path?: never;

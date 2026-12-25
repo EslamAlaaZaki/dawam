@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from dawam.platform.clock import Clock
 from dawam.platform.config import Settings
-from dawam.platform.email import Delivery, EmailMessage, Mailer, OneTimeLink
+from dawam.platform.email import Delivery, Mailer, OneTimeLink
+from dawam.platform.email_template import render_email
 from dawam.platform.errors import ApiError
 from dawam.platform.pagination import decode_cursor, encode_cursor
 
@@ -359,20 +360,22 @@ class Invitations:
     ) -> Delivery:
         url = f"{self._public_url}/accept-invitation#token={token}"
         days = INVITATION_LIFETIME.days
+        heading = "Join DAWAM"
         to_join = "DAWAM"
         if workspace_name is not None:
-            to_join = f'the Workspace "{workspace_name}" in DAWAM'
+            heading = f"Join “{workspace_name}” in DAWAM"
+            to_join = f"the Workspace “{workspace_name}” in DAWAM"
         return self._mailer.send(
-            EmailMessage(
+            render_email(
                 to=invitation.email,
                 subject="You are invited to DAWAM",
-                body=(
-                    f"{invitation.invited_by.display_name} has invited you to join {to_join}.\n\n"
-                    f"To accept, open this link within {days} days and choose a display "
-                    f"name and a password:\n\n"
-                    f"{url}\n\n"
-                    "The link works once. If you were not expecting it, ignore this email.\n"
+                heading=heading,
+                paragraphs=(
+                    f"{invitation.invited_by.display_name} has invited you to join {to_join}.",
+                    f"To accept, choose a display name and a password within {days} days.",
                 ),
+                button=("Accept invitation", url),
+                footnote="The link works once. If you were not expecting it, ignore this email.",
             ),
             link=OneTimeLink(url=url, purpose=LINK_PURPOSE, expires_at=invitation.expires_at),
         )

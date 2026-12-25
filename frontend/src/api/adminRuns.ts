@@ -1,5 +1,5 @@
 // Admin: the assistant run explorer.
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { ApiError } from "./client";
 import { useApiClient } from "./context";
@@ -8,6 +8,8 @@ import type { components } from "./schema";
 export type RunSummary = components["schemas"]["RunSummaryOut"];
 export type RunDetail = components["schemas"]["RunDetailOut"];
 export type RunStep = components["schemas"]["RunStepOut"];
+export type RunTotals = components["schemas"]["RunTotalsOut"];
+type RunPage = components["schemas"]["RunListOut"];
 
 export interface RunFilters {
   workspace_id?: string;
@@ -18,22 +20,26 @@ export interface RunFilters {
 }
 
 const key = ["admin", "assistant-runs"] as const;
+export const assistantRunsKey = (filters: RunFilters) => [...key, filters] as const;
 
 /** Runs across all Workspaces, newest first. */
 export function useAssistantRuns(filters: RunFilters) {
   const client = useApiClient();
-  return useQuery({
-    queryKey: [...key, filters],
+  return useInfiniteQuery({
+    queryKey: assistantRunsKey(filters),
     placeholderData: keepPreviousData,
-    queryFn: async () => {
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: RunPage) => last.next_cursor ?? undefined,
+    retry: false,
+    queryFn: async ({ pageParam, signal }): Promise<RunPage> => {
       const { data, error, response } = await client.GET(
         "/api/v1/admin/assistant/runs",
-        { params: { query: filters } },
+        { params: { query: { ...filters, cursor: pageParam } }, signal },
       );
       if (error) {
         throw new ApiError(response.status, error.error);
       }
-      return data.items;
+      return data;
     },
   });
 }
