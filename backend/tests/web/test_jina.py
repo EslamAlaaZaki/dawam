@@ -42,7 +42,7 @@ def test_the_request_is_a_get_with_the_noise_headers_and_a_30_second_timeout():
     [sent] = network.sent
     assert (sent.method, sent.url) == ("GET", READER)
     assert sent.timeout == 30.0
-    assert not sent.whole_exchange
+    assert sent.whole_exchange
     assert sent.address is None
     assert sent.headers["Accept"] == "text/plain"
     assert sent.headers["X-Retain-Images"] == "none"
@@ -71,9 +71,9 @@ def test_with_a_key_it_is_sent_as_a_bearer_token_and_not_shown_in_the_request_re
 
 
 def test_the_text_is_cut_to_the_limit_and_flagged():
-    page = read_through_jina(jina(jina_text("x" * 13_000)), PAGE)
+    page = read_through_jina(jina(jina_text("x" * 501_000)), PAGE)
 
-    assert len(page.text) == 12_000
+    assert len(page.text) == 500_000
     assert page.truncated
 
 
@@ -86,7 +86,7 @@ def test_a_very_long_title_is_cut():
 def test_a_body_cut_at_the_size_cap_is_flagged():
     page = read_through_jina(jina(jina_text("x" * 2_000_100)), PAGE)
 
-    assert len(page.text) == 12_000
+    assert len(page.text) == 500_000
     assert page.truncated
 
 
@@ -151,3 +151,10 @@ def test_a_redirected_source_is_reported():
     page = read_through_jina(jina(jina_text(source=moved)), PAGE)
 
     assert page.url == moved
+
+
+def test_cache_warning_is_harmless_but_block_page_is_not():
+    warning = "This is a cached snapshot of the original page"
+    assert read_through_jina(jina(jina_text("Facts", warning=warning)), PAGE).text == "Facts"
+    with pytest.raises(FetchError):
+        read_through_jina(jina(jina_text("Access denied", warning=warning)), PAGE)

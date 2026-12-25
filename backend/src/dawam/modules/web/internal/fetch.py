@@ -34,8 +34,8 @@ HOP_TIMEOUT_SECONDS = 20.0
 """All attempts for one hop together."""
 MAX_REDIRECTS = 5
 MAX_URL_LENGTH = 2000
-MAX_TEXT_CHARS = 12_000
-"""What of a page's text reaches the model."""
+MAX_TEXT_CHARS = 500_000
+"""Text retained per page for paging within an answer."""
 MAX_TITLE_CHARS = 300
 """What of a title a reader's answer may set."""
 MIN_USEFUL_TEXT_CHARS = 1500
@@ -71,7 +71,7 @@ first ``BLOCK_CHECK_CHARS`` characters hold one is a block page, not the page (#
 BLOCK_CHECK_CHARS = 600
 PORTS = {"http": 80, "https": 443}
 USER_AGENT = "DAWAM-web-fetch/1.0"
-OWN_READER = "dawam"
+OWN_READER = "builtin"
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
@@ -93,7 +93,8 @@ class FetchedPage:
     text: str
     truncated: bool
     reader: str = OWN_READER
-    """Who read it: DAWAM itself or, through the fallback, ``crawl4ai`` or ``jina``."""
+    """Kind of the reader that returned this page."""
+    reader_label: str = "Built-in reader"
     thin: bool = False
     """An HTML page with under ``MIN_USEFUL_TEXT_CHARS`` of text once cleaned (before the cut)."""
 
@@ -135,14 +136,23 @@ def _checked(url: str) -> tuple[str, int]:
     invalid = FetchError(
         "invalid_url", "Only http:// and https:// URLs on the usual ports can be read."
     )
-    if len(url) > MAX_URL_LENGTH:
+    if (
+        len(url) > MAX_URL_LENGTH
+        or "\\" in url
+        or any(c.isspace() or not c.isprintable() for c in url)
+    ):
         raise invalid
     try:
         parts = urlsplit(url)
         port = parts.port
     except ValueError:
         raise invalid from None
-    if parts.scheme not in PORTS or not parts.hostname or parts.username or parts.password:
+    if (
+        parts.scheme not in PORTS
+        or not parts.hostname
+        or parts.username is not None
+        or "%" in parts.netloc
+    ):
         raise invalid
     if port is not None and port != PORTS[parts.scheme]:
         raise invalid
@@ -164,6 +174,11 @@ def _public_addresses(network: Network, host: str, port: int) -> list[str]:
     return addresses[:MAX_ADDRESS_ATTEMPTS]
 
 
+def checked_addresses(network: Network, url: str) -> list[str]:
+    """Validate the original target before any reader, and each built-in redirect."""
+    return _public_addresses(network, *_checked(url))
+
+
 def fetch_page(
     network: Network,
     url: str,
@@ -172,14 +187,15 @@ def fetch_page(
     timeout: float = FETCH_TIMEOUT_SECONDS,
     deadline: float | None = None,
     clock: Callable[[], float] | None = None,
+    first_addresses: list[str] | None = None,
 ) -> FetchedPage:
     """``deadline``, on ``clock`` (monotonic by default), is when the whole fetch must stop:
     running out of it is a timeout, like a site that never answers."""
     now = clock or time.monotonic
-    current = url.strip()
+    current = url.strip().partition("#")[0]
     for _ in range(MAX_REDIRECTS + 1):
-        host, port = _checked(current)
-        addresses = _public_addresses(network, host, port)  # one lookup for the whole hop
+        addresses = first_addresses or checked_addresses(network, current)
+        first_addresses = None
         hop_ends = now() + HOP_TIMEOUT_SECONDS
         if deadline is not None:
             hop_ends = min(hop_ends, deadline)
@@ -213,13 +229,18 @@ def fetch_page(
             location = got.headers.get("location")
             if not location:
                 raise FetchError("http_error", "The page redirected without saying where.")
-            current = urljoin(current, location)
+            try:
+                current = urljoin(current, location).partition("#")[0]
+            except ValueError:
+                raise FetchError("invalid_url", "Invalid redirect address.") from None
             continue
         if got.status >= 400:
             raise FetchError(
                 "http_error", f"The server answered with HTTP {got.status}.", reader_may_try=True
             )
         content_type = got.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type == "application/pdf" or got.body.startswith(b"%PDF-"):
+            raise FetchError("pdf", "This page is a PDF.", reader_may_try=True)
         if content_type not in TEXT_TYPES:
             raise FetchError(
                 "unsupported_type",
@@ -228,6 +249,8 @@ def fetch_page(
         raw = decoded(got)
         is_html = "html" in content_type
         title, text = _html_text(raw) if is_html else (None, raw.strip())
+        if looks_blocked(title, text):
+            raise FetchError("blocked_page", "The site returned a block page.", reader_may_try=True)
         truncated = got.truncated or len(text) > MAX_TEXT_CHARS
         thin = is_html and len(text) < MIN_USEFUL_TEXT_CHARS
         return FetchedPage(
@@ -301,7 +324,9 @@ class _TextOnly(HTMLParser):
                 self._held = []
             self._open.append(tag)
             self._counts[tag] = self._counts.get(tag, 0) + 1
-        if tag in self.BLOCK:
+        if tag in ("td", "th"):
+            self._emit(" ")
+        elif tag in self.BLOCK:
             self._emit("\n")
 
     def handle_endtag(self, tag: str) -> None:
@@ -357,4 +382,4 @@ def _html_text(html: str) -> tuple[str | None, str]:
     text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
     text = re.sub(r"\s*\n\s*", "\n", text).strip()
     title = " ".join("".join(parser.title).split()) or None
-    return title, text
+    return title[:MAX_TITLE_CHARS] if title else None, text

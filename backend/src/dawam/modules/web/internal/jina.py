@@ -1,10 +1,10 @@
-"""Jina Reader: an outside service that reads a page DAWAM's own fetch could not (ADR 0008).
+"""Jina Reader: an outside service that reads a public page (ADR 0008).
 
 The URL leaves the installation, so this is the caller's decision, not this adapter's: only
 a URL that passed the address checks, has no query string and belongs to a Workspace that is
 not internal-only comes here (``WebService.fetch``). Works without a key; the optional key
 goes in the ``Authorization`` header and nowhere else. Jina answers HTTP 200 even when the
-site refused it, so a ``Warning:`` line above the text or no text at all is a failed read.
+site refused it, so a target error warning or no text at all is a failed read.
 """
 
 from __future__ import annotations
@@ -20,8 +20,10 @@ from .fetch import (
     FetchedPage,
     FetchError,
     decoded,
+    looks_blocked,
 )
 from .network import HttpReply, HttpRequest, Network, NetworkError
+from .redaction import redacted
 
 READER = "jina"
 READER_URL = "https://r.jina.ai/"
@@ -36,7 +38,7 @@ NOISE_HEADERS = {
 }
 
 _CONTENT_MARKER = re.compile(r"^Markdown Content:[ \t]*\r?$", re.MULTILINE)
-_WARNING = re.compile(r"^Warning:", re.MULTILINE)
+_WARNING = re.compile(r"^Warning:[ \t]*Target URL returned error\b", re.MULTILINE | re.IGNORECASE)
 _TITLE = re.compile(r"^Title:[ \t]*(.*?)[ \t]*\r?$", re.MULTILINE)
 _SOURCE = re.compile(r"^URL Source:[ \t]*(\S*)[ \t]*\r?$", re.MULTILINE)
 
@@ -64,6 +66,7 @@ def read_through_jina(
                 f"{READER_URL}{url}",
                 headers=headers,
                 timeout=timeout,
+                whole_exchange=True,
                 max_bytes=MAX_FETCH_BYTES,
             )
         )
@@ -73,11 +76,11 @@ def read_through_jina(
         ) from None
     if got.status != 200:
         raise _failed(f"it answered with HTTP {got.status}")
-    return _page(got, url)
+    return _page(got, url, api_key)
 
 
-def _page(got: HttpReply, url: str) -> FetchedPage:
-    raw = decoded(got)
+def _page(got: HttpReply, url: str, key: str | None) -> FetchedPage:
+    raw = redacted(decoded(got), key)
     marker = _CONTENT_MARKER.search(raw)
     if marker is None:
         raise _failed("it returned no text")
@@ -88,6 +91,8 @@ def _page(got: HttpReply, url: str) -> FetchedPage:
     if not text:
         raise _failed("it returned no text")
     title = _TITLE.search(header)
+    if looks_blocked(title.group(1) if title else None, text):
+        raise _failed("the site refused it")
     return FetchedPage(
         _source(header) or url,
         "text/markdown",
@@ -95,6 +100,7 @@ def _page(got: HttpReply, url: str) -> FetchedPage:
         text[:MAX_TEXT_CHARS],
         got.truncated or len(text) > MAX_TEXT_CHARS,
         reader=READER,
+        reader_label="Jina Reader",
     )
 
 

@@ -200,9 +200,9 @@ def test_a_token_is_sent_as_a_bearer_token_and_not_shown_in_the_request_repr():
 
 
 def test_the_text_is_cut_to_the_limit_and_flagged():
-    page = read(service(crawl_reply(result("x" * 13_000))))
+    page = read(service(crawl_reply(result("x" * 501_000))))
 
-    assert len(page.text) == 12_000
+    assert len(page.text) == 500_000
     assert page.truncated
 
 

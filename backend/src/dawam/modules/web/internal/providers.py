@@ -1,19 +1,28 @@
-"""Search adapters behind the Network port (ADR 0008)."""
+"""Search and page reading adapters behind the Network port (ADR 0008)."""
 
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Any, Protocol
-from urllib.parse import quote, quote_plus, urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
-from .config import PRESETS, SearchConfig, origin
-from .fetch import MAX_ADDRESS_ATTEMPTS, is_public_address
+from .config import PRESETS, ReaderConfig, RequestConfig, SearchConfig, origin
+from .fetch import (
+    MAX_ADDRESS_ATTEMPTS,
+    MAX_FETCH_BYTES,
+    MAX_TEXT_CHARS,
+    MAX_TITLE_CHARS,
+    FetchedPage,
+    decoded,
+    is_public_address,
+    looks_blocked,
+)
 from .network import HttpRequest, Network, NetworkError
+from .redaction import redacted
 
 # Socket deadlines cannot interrupt a blocked resolver (including the implicit
 # lookup in the two dedicated adapters). Limit both the wait and outstanding workers.
@@ -68,24 +77,7 @@ def _wait[T](pending: Future[T], timeout: float, label: str) -> T:
         raise
 
 
-def _key_forms(key: str) -> list[str]:
-    forms = {key, json.dumps(key)[1:-1], quote(key, safe=""), quote_plus(key), quote(key)}
-    forms.update(re.sub(r"%[A-F0-9]{2}", lambda m: m[0].lower(), form) for form in list(forms))
-    return sorted(forms, key=len, reverse=True)
-
-
-def _redact(value: Any, forms: list[str]) -> Any:
-    if isinstance(value, dict):
-        return {_redact(k, forms): _redact(v, forms) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_redact(v, forms) for v in value]
-    if isinstance(value, str):
-        for form in forms:
-            value = value.replace(form, "[redacted]")
-    return value
-
-
-def _json(
+def _answer(
     network: Network,
     request: HttpRequest,
     label: str,
@@ -93,11 +85,12 @@ def _json(
     key: str = "",
     preview: list[str] | None = None,
     *,
+    plain: bool = False,
     bad_request_hint: str = "",
     addresses: Sequence[str | None] = (None,),
     deadline: float | None = None,
 ) -> Any:
-    """Read the JSON answer, trying checked addresses within one deadline.
+    """Read a JSON or plain text answer, trying checked addresses within one deadline.
     ``denied`` replaces the 401/403 error, and ``bad_request_hint`` explains a 400/422."""
     for address in addresses[:MAX_ADDRESS_ATTEMPTS]:
         left = deadline - monotonic() if deadline is not None else request.timeout
@@ -113,17 +106,17 @@ def _json(
         # Even the URL may contain the credential. Never forward a transport diagnostic.
         raise SearchError(f"{label} could not be reached.") from None
     try:
-        data = json.loads(got.body)
+        data = decoded(got) if plain else json.loads(got.body)
         # Decode JSON escapes first. Redact before extracting fields, building diagnostics
         # or truncating the preview, including when the service echoes the request URL.
         if key:
-            data = _redact(data, _key_forms(key))
+            data = redacted(data, key)
         if preview is not None:
-            preview.append(json.dumps(data, ensure_ascii=False)[:4000])
+            preview.append((data if plain else json.dumps(data, ensure_ascii=False))[:4000])
     except (ValueError, RecursionError):
         if preview is not None:
             raw = got.body.decode(errors="replace")
-            preview.append(_redact(raw, _key_forms(key))[:4000] if key else raw[:4000])
+            preview.append(redacted(raw, key)[:4000] if key else raw[:4000])
         data = None
     if got.status in (401, 403):
         raise SearchError(denied)
@@ -184,7 +177,7 @@ class Searxng:
     def search(
         self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
     ) -> list[SearchResult]:
-        data = _json(
+        data = _answer(
             self._network,
             HttpRequest(
                 "GET",
@@ -229,7 +222,7 @@ class LangSearch:
         self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
     ) -> list[SearchResult]:
         body = {"query": query, "count": limit, "summary": True, "freshness": "noLimit"}
-        data = _json(
+        data = _answer(
             self._network,
             HttpRequest(
                 "POST",
@@ -269,9 +262,12 @@ class LangSearch:
 
 def _at(data: Any, path: str) -> Any:
     for part in path.split("."):
-        if not isinstance(data, dict):
+        if isinstance(data, list) and part.isdecimal() and len(part) <= 9 and int(part) < len(data):
+            data = data[int(part)]
+        elif isinstance(data, dict):
+            data = data.get(part)
+        else:
             return None
-        data = data.get(part)
     return data
 
 
@@ -292,13 +288,13 @@ def _field_value(value: str) -> Any:
         return value
 
 
-class GenericSearch:
+class _Connector[C: RequestConfig]:
     """GET or JSON POST. Draft tests can preview the redacted answer."""
 
     def __init__(
         self,
         url: str,
-        config: SearchConfig,
+        config: C,
         api_key: str,
         network: Network,
         *,
@@ -314,12 +310,22 @@ class GenericSearch:
         self.label = label
         self.preview = preview
 
-    def search(
-        self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
-    ) -> list[SearchResult]:
+    def _request(self, query: str, timeout: float, *, limit: int | None = None) -> Any:
+        c = self.config
+        reader = isinstance(c, ReaderConfig)
+        plain = isinstance(c, ReaderConfig) and c.format == "text"
+        url = self.url
         deadline = monotonic() + timeout
         try:
-            _, host, port = origin(self.url, internal=self.internal)
+            original = origin(url, internal=self.internal)
+            if isinstance(c, ReaderConfig):
+                c.check_url(url)
+                if "{url}" in url:
+                    link = quote(query, safe="") if "{url}" in urlsplit(url).query else query
+                    url = url.replace("{url}", link)
+                    if origin(url, internal=self.internal) != original:
+                        raise ValueError
+            _, host, port = original
             addresses = _wait(
                 _SEARCH_IO.submit(self._network.resolve, host, port), timeout, self.label
             )
@@ -331,12 +337,13 @@ class GenericSearch:
             is_public_address(a, allow_private=self.internal) for a in addresses
         ):
             raise SearchError(f"{self.label} resolves to a blocked address.")
-        c = self.config
         post = c.method == "POST"
-        fields: dict[str, Any] = {c.query_field: [query] if c.query_list else query}
-        if c.count_field:
+        fields: dict[str, Any] = {}
+        if c.query_field:
+            fields[c.query_field] = [query] if c.query_list else query
+        if isinstance(c, SearchConfig) and c.count_field:
             fields[c.count_field] = limit
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "text/plain" if plain else "application/json"}
         if post:
             headers["Content-Type"] = "application/json"
         for f in c.fixed:
@@ -348,7 +355,6 @@ class GenericSearch:
         if self._key:
             target = {"header": headers, "body": fields, "url": params}[c.key_place]
             target[c.key_name] = f"{c.prefix} {self._key}" if c.prefix else self._key
-        url = self.url
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params, quote_via=quote)
         request = HttpRequest(
@@ -357,9 +363,9 @@ class GenericSearch:
             headers=headers,
             body=json.dumps(fields).encode() if post else None,
             whole_exchange=True,
-            max_bytes=MAX_SEARCH_BYTES,
+            max_bytes=MAX_FETCH_BYTES if reader else MAX_SEARCH_BYTES,
         )
-        data = _json(
+        return _answer(
             self._network,
             request,
             self.label,
@@ -367,9 +373,18 @@ class GenericSearch:
             self._key,
             self.preview,
             bad_request_hint=" Check the API key and the settings.",
+            plain=plain,
             addresses=addresses,
             deadline=deadline,
         )
+
+
+class GenericSearch(_Connector[SearchConfig]):
+    def search(
+        self, query: str, *, limit: int, timeout: float = SEARCH_TIMEOUT_SECONDS
+    ) -> list[SearchResult]:
+        c = self.config
+        data = self._request(query, timeout, limit=limit)
         items = _at(data, c.results_path)
         if not isinstance(items, list):
             path = _list_path(data)
@@ -401,3 +416,32 @@ class GenericSearch:
         if items and not results:
             raise SearchError(f"{self.label}: The results have no usable HTTP or HTTPS links.")
         return results
+
+
+class GenericReader(_Connector[ReaderConfig]):
+    """A single page, either plain text or fields of a JSON answer."""
+
+    def read(self, url: str, *, timeout: float = 20.0) -> FetchedPage:
+        c = self.config
+        data = self._request(url, min(timeout, 20.0))
+        text = data if c.format == "text" else _at(data, c.text_path)
+        if not isinstance(text, str) or not text.strip():
+            raise SearchError(
+                f"{self.label}: No page text at {c.text_path!r}."
+                if c.format == "json"
+                else f"{self.label} returned no text."
+            )
+        text = text.strip()
+        title = _at(data, c.title_path) if c.format == "json" and c.title_path else None
+        title = title[:MAX_TITLE_CHARS] if isinstance(title, str) else None
+        if looks_blocked(title, text):
+            raise SearchError(f"{self.label} returned a block page.")
+        return FetchedPage(
+            url,
+            "text/plain",
+            title,
+            text[:MAX_TEXT_CHARS],
+            len(text) > MAX_TEXT_CHARS,
+            reader="custom",
+            reader_label=self.label,
+        )

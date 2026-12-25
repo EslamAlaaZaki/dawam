@@ -27,12 +27,13 @@ and ``workspaces`` (for the admin policy).
 """
 
 from .api import router
-from .internal.config import PRESETS, SearchConfig
+from .internal.config import PRESETS, READER_PRESETS, ReaderConfig, SearchConfig
 from .internal.crawl4ai import read_through_crawl4ai
 from .internal.fetch import FetchedPage, FetchError, fetch_page, is_public_address
 from .internal.jina import read_through_jina
 from .internal.network import HttpReply, HttpRequest, Network, NetworkError, SystemNetwork
 from .internal.providers import (
+    GenericReader,
     GenericSearch,
     LangSearch,
     SearchError,
@@ -45,14 +46,17 @@ from .service import WebProvider, WebSearch, WebService, WebSettings
 
 __all__ = [
     "PRESETS",
+    "READER_PRESETS",
     "FetchError",
     "FetchedPage",
+    "GenericReader",
     "GenericSearch",
     "HttpReply",
     "HttpRequest",
     "LangSearch",
     "Network",
     "NetworkError",
+    "ReaderConfig",
     "SearchConfig",
     "SearchError",
     "SearchProvider",

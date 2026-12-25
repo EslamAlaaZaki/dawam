@@ -26,6 +26,7 @@ from .fetch import (
     looks_blocked,
 )
 from .network import HttpReply, HttpRequest, Network, NetworkError
+from .redaction import redacted
 
 READER = "crawl4ai"
 READER_TIMEOUT_SECONDS = 25.0
@@ -95,7 +96,7 @@ def read_through_crawl4ai(
         ) from None
     if got.status != 200:
         raise _failed(f"it answered with HTTP {got.status}")
-    return _page(_first_result(got), url)
+    return _page(redacted(_first_result(got), api_token), url)
 
 
 def _first_result(got: HttpReply) -> dict[str, Any]:
@@ -103,7 +104,7 @@ def _first_result(got: HttpReply) -> dict[str, Any]:
         raise _failed("its reply was too large")  # half a JSON document
     try:
         reply = json.loads(got.body)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise _failed("its reply could not be read") from None
     results = reply.get("results") if isinstance(reply, dict) else None
     if not reply or not isinstance(results, list) or not results:
@@ -136,6 +137,7 @@ def _page(result: dict[str, Any], url: str) -> FetchedPage:
         text[:MAX_TEXT_CHARS],
         len(text) > MAX_TEXT_CHARS,
         reader=READER,
+        reader_label="Crawl4AI",
     )
 
 

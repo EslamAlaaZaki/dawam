@@ -318,7 +318,7 @@ def test_a_page_dawam_read_itself_says_so():
         site(**{"https://docs.example.com/a": reply("<p>hi</p>")}), "https://docs.example.com/a"
     )
 
-    assert page.reader == "dawam"
+    assert page.reader == "builtin"
 
 
 def test_a_header_the_system_network_refuses_is_a_network_error_that_does_not_quote_it():
@@ -543,7 +543,7 @@ class _SlowServer:
         self.server.shutdown()
 
 
-def test_by_default_the_timeout_is_each_wait_as_for_jina():
+def test_by_default_the_timeout_is_each_wait():
     with _SlowServer(0.3) as url:
         got = SystemNetwork().send(HttpRequest("GET", url, timeout=0.5))
 
@@ -569,7 +569,7 @@ def test_only_web_fetch_asks_for_the_whole_exchange():
 # -- page furniture and thin pages (#547) ---------------------------------------------------
 
 MIN_USEFUL = 1500  # MIN_USEFUL_TEXT_CHARS
-LIMIT = 12_000  # MAX_TEXT_CHARS
+LIMIT = 500_000  # MAX_TEXT_CHARS
 
 
 def page_of(body: str, *, content_type: str = "text/html; charset=utf-8"):
@@ -662,3 +662,19 @@ def test_the_minimum_is_measured_before_the_cut_and_only_for_html():
     ]:
         page = page_of(body, content_type=content_type)
         assert not page.thin and page.text == body
+
+
+def test_table_cells_and_rows_remain_separate():
+    assert (
+        text_of("<tr><th>Name</th><th>Age</th></tr><tr><td>A</td><td>5</td></tr>")
+        == "Name Age\nA 5"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mime", "body"), [("application/pdf", b"..."), ("text/plain", b"%PDF-1.7")]
+)
+def test_pdf_can_pass_to_another_reader(mime, body):
+    with pytest.raises(FetchError) as caught:
+        page_of(body, content_type=mime)
+    assert caught.value.code == "pdf" and caught.value.reader_may_try
