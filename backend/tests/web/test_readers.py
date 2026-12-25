@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from dawam.modules.web import READER_PRESETS, GenericReader, ReaderConfig, SearchError
+from dawam.modules.web import READER_PRESETS, FetchError, GenericReader, ReaderConfig, SearchError
 from tests.web.fakes import FakeNetwork, reply
 
 PAGE = "https://docs.example/a?x=1&y=2"
@@ -102,3 +102,16 @@ def test_bad_answers_are_not_pages(body, status):
             internal=False,
         ).read(PAGE)
     assert len(net.sent) == 1
+
+
+def test_plain_reader_must_not_return_a_binary_pdf_as_text():
+    url = "https://service.example"
+    net = FakeNetwork(hosts={"service.example": ["8.8.8.8"]}, pages={url: reply(b"%PDF-1.7")})
+    with pytest.raises(FetchError, match="PDF"):
+        GenericReader(
+            url,
+            ReaderConfig(method="POST", query_field="link", format="text"),
+            "",
+            net,
+            internal=False,
+        ).read(PAGE)

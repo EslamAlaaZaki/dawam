@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Any, Protocol
@@ -20,13 +20,11 @@ from .fetch import (
     decoded,
     is_public_address,
     looks_blocked,
+    reject_pdf,
 )
-from .network import HttpRequest, Network, NetworkError
+from .network import WEB_IO, HttpRequest, Network, NetworkError
 from .redaction import redacted
 
-# Socket deadlines cannot interrupt a blocked resolver (including the implicit
-# lookup in the two dedicated adapters). Limit both the wait and outstanding workers.
-_SEARCH_IO = ThreadPoolExecutor(max_workers=16, thread_name_prefix="web-search")
 SEARCH_TIMEOUT_SECONDS = 8.0
 MAX_SEARCH_BYTES = 1_000_000
 MAX_SNIPPET_CHARS = 600
@@ -86,6 +84,7 @@ def _answer(
     preview: list[str] | None = None,
     *,
     plain: bool = False,
+    reader: bool = False,
     bad_request_hint: str = "",
     addresses: Sequence[str | None] = (None,),
     deadline: float | None = None,
@@ -98,13 +97,15 @@ def _answer(
             raise SearchError(f"{label} took too long to respond.")
         attempt = replace(request, address=address, timeout=left)
         try:
-            got = _wait(_SEARCH_IO.submit(network.send, attempt), left, label)
+            got = _wait(WEB_IO.submit(network.send, attempt), left, label)
             break  # Any HTTP reply ends the attempts.
         except NetworkError:
             continue
     else:
         # Even the URL may contain the credential. Never forward a transport diagnostic.
         raise SearchError(f"{label} could not be reached.") from None
+    if reader and 200 <= got.status < 300:
+        reject_pdf(got)
     try:
         data = decoded(got) if plain else json.loads(got.body)
         # Decode JSON escapes first. Redact before extracting fields, building diagnostics
@@ -326,9 +327,7 @@ class _Connector[C: RequestConfig]:
                     if origin(url, internal=self.internal) != original:
                         raise ValueError
             _, host, port = original
-            addresses = _wait(
-                _SEARCH_IO.submit(self._network.resolve, host, port), timeout, self.label
-            )
+            addresses = _wait(WEB_IO.submit(self._network.resolve, host, port), timeout, self.label)
         except (NetworkError, ValueError):
             raise SearchError(
                 f"{self.label}: Check the service address and HTTPS setting."
@@ -374,6 +373,7 @@ class _Connector[C: RequestConfig]:
             self.preview,
             bad_request_hint=" Check the API key and the settings.",
             plain=plain,
+            reader=reader,
             addresses=addresses,
             deadline=deadline,
         )

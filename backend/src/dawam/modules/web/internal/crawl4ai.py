@@ -20,12 +20,13 @@ from typing import Any
 from .fetch import (
     MAX_TEXT_CHARS,
     MAX_TITLE_CHARS,
-    MAX_URL_LENGTH,
     FetchedPage,
     FetchError,
+    final_url,
     looks_blocked,
+    reject_pdf,
 )
-from .network import HttpReply, HttpRequest, Network, NetworkError
+from .network import HttpReply, HttpRequest, Network, NetworkError, bounded
 from .redaction import redacted
 
 READER = "crawl4ai"
@@ -72,6 +73,7 @@ def read_through_crawl4ai(
     url: str,
     *,
     api_token: str | None = None,
+    timeout: float = READER_TIMEOUT_SECONDS,
 ) -> FetchedPage:
     """One read of ``url``, never retried; ``reader_failed`` when it gave no page."""
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -79,16 +81,19 @@ def read_through_crawl4ai(
         headers["Authorization"] = f"Bearer {api_token}"
     body = {"urls": [url], "browser_config": {}, "crawler_config": CRAWLER_CONFIG}
     try:
-        got = network.send(
-            HttpRequest(
-                "POST",
-                f"{service_url}/crawl",
-                headers=headers,
-                body=json.dumps(body).encode(),
-                timeout=READER_TIMEOUT_SECONDS,
-                max_bytes=MAX_REPLY_BYTES,
-                whole_exchange=True,
-            )
+        got = bounded(
+            lambda: network.send(
+                HttpRequest(
+                    "POST",
+                    f"{service_url}/crawl",
+                    headers=headers,
+                    body=json.dumps(body).encode(),
+                    timeout=min(timeout, READER_TIMEOUT_SECONDS),
+                    max_bytes=MAX_REPLY_BYTES,
+                    whole_exchange=True,
+                )
+            ),
+            min(timeout, READER_TIMEOUT_SECONDS),
         )
     except NetworkError as exc:
         raise _failed(
@@ -96,7 +101,11 @@ def read_through_crawl4ai(
         ) from None
     if got.status != 200:
         raise _failed(f"it answered with HTTP {got.status}")
-    return _page(redacted(_first_result(got), api_token), url)
+    reject_pdf(got)
+    try:
+        return _page(redacted(_first_result(got), api_token), url)
+    except RecursionError:
+        raise _failed("its reply could not be read") from None
 
 
 def _first_result(got: HttpReply) -> dict[str, Any]:
@@ -131,7 +140,7 @@ def _page(result: dict[str, Any], url: str) -> FetchedPage:
     if looks_blocked(title, text):
         raise _failed("the site refused it")
     return FetchedPage(
-        _final_url(result) or url,
+        final_url(result.get("redirected_url"), url),
         "text/markdown",
         title,
         text[:MAX_TEXT_CHARS],
@@ -146,15 +155,3 @@ def _raw_markdown(markdown: object) -> str:
     if isinstance(markdown, dict):
         markdown = markdown.get("raw_markdown")
     return markdown if isinstance(markdown, str) else ""
-
-
-def _final_url(result: dict[str, Any]) -> str | None:
-    """Where the browser ended up, if that is a web address."""
-    where = result.get("redirected_url")
-    if (
-        isinstance(where, str)
-        and where.startswith(("http://", "https://"))
-        and len(where) <= MAX_URL_LENGTH
-    ):
-        return where
-    return None

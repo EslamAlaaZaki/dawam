@@ -13,10 +13,16 @@ import http.client
 import socket
 import ssl
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlsplit
+
+# A socket timeout does not bound DNS. Bound the calling thread's wait and the
+# number of outstanding lookups or exchanges, including dedicated readers.
+WEB_IO = ThreadPoolExecutor(max_workers=16, thread_name_prefix="web-io")
+
 
 READ_CHUNK = 64 * 1024
 
@@ -161,3 +167,15 @@ class _PinnedHttps(http.client.HTTPSConnection):
     def connect(self) -> None:
         sock = socket.create_connection((self._address or self.host, self.port), self.timeout)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+def bounded[T](operation: Callable[[], T], timeout: float) -> T:
+    """Return within the remaining budget, even when a DNS lookup stalls."""
+    if timeout <= 0:
+        raise NetworkError("The server did not answer in time.", timeout=True)
+    pending = WEB_IO.submit(operation)
+    try:
+        return pending.result(timeout=timeout)
+    except TimeoutError:
+        pending.cancel()
+        raise NetworkError("The server did not answer in time.", timeout=True) from None

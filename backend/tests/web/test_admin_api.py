@@ -294,3 +294,78 @@ def test_failed_draft_and_saved_test_keep_echoed_keys_out_of_diagnostics(admin_c
     tested = admin_client.post(f"{WEB}/providers/{saved['kind']}/test")
     assert tested.json()["test_ok"] is False
     assert "a+b /?" not in tested.text and "a%2Bb" not in tested.text
+
+
+READERS = f"{WEB}/readers"
+SAMPLE = "https://www.postgresql.org/support/versioning/"
+
+
+def test_reader_orders_are_independent_of_switch_and_search(admin_client):
+    body = register_both(admin_client)
+    assert [p["kind"] for p in body["readers"]] == ["builtin", "jina"]
+    assert body["normal_readers"] == ["builtin", "jina"] and body["internal_readers"] == ["builtin"]
+    assert admin_client.put(WEB, json={"internal_readers": ["jina"]}).status_code == 422
+    assert admin_client.put(WEB, json={"normal_readers": ["missing"]}).status_code == 422
+    assert admin_client.delete(f"{READERS}/builtin").status_code == 422
+    admin_client.put(WEB, json={"normal_provider": "langsearch", "normal_backups": ["searxng"]})
+    admin_client.put(WEB, json={"normal_readers": ["jina"], "internal_readers": []})
+    body = admin_client.put(WEB, json={"enabled": True}).json()
+    assert body["normal_provider"] == "langsearch" and body["normal_backups"] == ["searxng"]
+    assert body["normal_readers"] == ["jina"] and body["internal_readers"] == []
+    assert admin_client.delete(f"{READERS}/jina").status_code == 204
+    assert admin_client.get(WEB).json()["normal_readers"] == []
+
+
+def test_reader_draft_receipt_origin_and_redaction(admin_client, network):
+    network.hosts.update({"www.postgresql.org": ["8.8.8.8"], "reader.example": ["1.1.1.1"]})
+    network.pages["https://reader.example/" + SAMPLE] = reply("A fake-key page")
+    fields = {
+        "name": "Reader",
+        "base_url": "https://reader.example/{url}",
+        "api_key": "fake-key",
+        "config": {"method": "GET", "key_name": "X-Key", "format": "text"},
+    }
+    draft = admin_client.post(f"{READERS}/test", json={"kind": "custom", **fields}).json()
+    assert draft["results"][0]["url"] == SAMPLE and "fake-key" not in str(draft)
+    assert draft["answer"] == "A [redacted] page"
+    saved = admin_client.post(READERS, json={**fields, "test_token": draft["test_token"]}).json()
+    item = next(r for r in saved["readers"] if r["label"] == "Reader")
+    assert item["test_ok"] and item["has_api_key"] and "fake-key" not in str(item)
+    kind = item["kind"]
+    del fields["api_key"]
+    assert admin_client.post(f"{READERS}/{kind}/test").json()["results"] == draft["results"]
+    fields["base_url"] = "https://reader.example:443/other/{url}"
+    edited = admin_client.put(
+        f"{READERS}/{kind}", json={**fields, "test_token": draft["test_token"]}
+    ).json()
+    assert next(r for r in edited["readers"] if r["kind"] == kind)["test_ok"] is None
+    fields["base_url"] = "https://reader.example:8443/{url}"
+    assert admin_client.put(f"{READERS}/{kind}", json=fields).status_code == 422
+    assert admin_client.post(f"{READERS}/test", json={**fields, "kind": kind}).status_code == 422
+    assert len(network.sent) == 2
+
+
+def test_deployment_defaults_never_follow_an_admin_url(
+    admin_client, network, settings, monkeypatch
+):
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(settings, "crawl4ai_url", "http://browser")
+    monkeypatch.setattr(settings, "crawl4ai_api_token", SecretStr("browser-token"))
+    monkeypatch.setattr(settings, "jina_api_key", SecretStr("jina-token"))
+    network.hosts["www.postgresql.org"] = ["8.8.8.8"]
+    body = admin_client.get(WEB).json()
+    assert "browser-token" not in str(body) and "jina-token" not in str(body)
+    _, browser, jina = body["readers"]
+    assert browser["url_from_env"] and browser["key_from_env"] and jina["key_from_env"]
+    admin_client.post(f"{READERS}/crawl4ai/test")
+    assert network.sent[-1].headers["Authorization"] == "Bearer browser-token"
+    for url in ["http://other", "http://browser"]:
+        admin_client.post(f"{READERS}/test", json={"kind": "crawl4ai", "base_url": url})
+        assert (
+            network.sent[-1].url == url + "/crawl"
+            and "Authorization" not in network.sent[-1].headers
+        )
+    for kind in ("crawl4ai", "jina"):
+        assert admin_client.delete(f"{READERS}/{kind}").status_code == 204
+    assert len(admin_client.get(WEB).json()["readers"]) == 1

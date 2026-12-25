@@ -665,9 +665,13 @@ def test_the_minimum_is_measured_before_the_cut_and_only_for_html():
 
 
 def test_table_cells_and_rows_remain_separate():
+    html = (
+        "<table><tr><th>Full name</th>\n<th>Age</th><th>Home city</th></tr>"
+        "<tr><td>Alice Smith</td><td></td>\n<td>New York</td></tr>"
+        "<tr><td>Ali</td><td>35</td><td>Cairo</td></tr></table>"
+    )
     assert (
-        text_of("<tr><th>Name</th><th>Age</th></tr><tr><td>A</td><td>5</td></tr>")
-        == "Name Age\nA 5"
+        text_of(html) == "Full name | Age | Home city\nAlice Smith | | New York\nAli | 35 | Cairo"
     )
 
 

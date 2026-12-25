@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
-from .network import HttpReply, HttpRequest, Network, NetworkError
+from .network import HttpReply, HttpRequest, Network, NetworkError, bounded
 
 MAX_FETCH_BYTES = 2_000_000
 """What is read of a page's body; the rest is cut."""
@@ -159,14 +159,14 @@ def _checked(url: str) -> tuple[str, int]:
     return parts.hostname, PORTS[parts.scheme]
 
 
-def _public_addresses(network: Network, host: str, port: int) -> list[str]:
+def _public_addresses(network: Network, host: str, port: int, timeout: float) -> list[str]:
     """The addresses of ``host`` to try, in order, when every address it has is public."""
     blocked = FetchError(
         "address_blocked",
         "This address is on a private or internal network, which web fetch never reads.",
     )
     try:
-        addresses = network.resolve(host, port)
+        addresses = bounded(lambda: network.resolve(host, port), timeout)
     except NetworkError:
         raise FetchError("unreachable", "The host name could not be resolved.") from None
     if not addresses or not all(is_public_address(a) for a in addresses):
@@ -174,9 +174,28 @@ def _public_addresses(network: Network, host: str, port: int) -> list[str]:
     return addresses[:MAX_ADDRESS_ATTEMPTS]
 
 
-def checked_addresses(network: Network, url: str) -> list[str]:
+def final_url(value: object, original: str) -> str:
+    """A reader may report a redirect. Only keep a well-formed web address."""
+    if isinstance(value, str):
+        try:
+            _checked(value)
+        except FetchError:
+            pass
+        else:
+            return value.partition("#")[0]
+    return original
+
+
+def reject_pdf(got: HttpReply) -> None:
+    """A binary PDF is never page text, even if a reader mislabels it."""
+    mime = got.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if mime == "application/pdf" or got.body.startswith(b"%PDF-"):
+        raise FetchError("pdf", "This page is a PDF.", reader_may_try=True)
+
+
+def checked_addresses(network: Network, url: str, timeout: float = 45.0) -> list[str]:
     """Validate the original target before any reader, and each built-in redirect."""
-    return _public_addresses(network, *_checked(url))
+    return _public_addresses(network, *_checked(url), timeout)
 
 
 def fetch_page(
@@ -187,14 +206,39 @@ def fetch_page(
     timeout: float = FETCH_TIMEOUT_SECONDS,
     deadline: float | None = None,
     clock: Callable[[], float] | None = None,
-    first_addresses: list[str] | None = None,
 ) -> FetchedPage:
     """``deadline``, on ``clock`` (monotonic by default), is when the whole fetch must stop:
     running out of it is a timeout, like a site that never answers."""
-    now = clock or time.monotonic
     current = url.strip().partition("#")[0]
+    return fetch_checked(
+        network,
+        current,
+        None,
+        max_bytes=max_bytes,
+        timeout=timeout,
+        deadline=deadline,
+        clock=clock,
+    )
+
+
+def fetch_checked(
+    network: Network,
+    current: str,
+    first_addresses: list[str] | None,
+    *,
+    max_bytes: int = MAX_FETCH_BYTES,
+    timeout: float = FETCH_TIMEOUT_SECONDS,
+    deadline: float | None = None,
+    clock: Callable[[], float] | None = None,
+) -> FetchedPage:
+    """Use the initial checked IPs once. Redirects always require fresh validation."""
+    now = clock or time.monotonic
     for _ in range(MAX_REDIRECTS + 1):
-        addresses = first_addresses or checked_addresses(network, current)
+        if deadline is not None and now() >= deadline:
+            raise FetchError("timeout", "The server did not answer in time.", reader_may_try=True)
+        addresses = first_addresses or checked_addresses(
+            network, current, deadline - now() if deadline is not None else HOP_TIMEOUT_SECONDS
+        )
         first_addresses = None
         hop_ends = now() + HOP_TIMEOUT_SECONDS
         if deadline is not None:
@@ -239,8 +283,7 @@ def fetch_page(
                 "http_error", f"The server answered with HTTP {got.status}.", reader_may_try=True
             )
         content_type = got.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if content_type == "application/pdf" or got.body.startswith(b"%PDF-"):
-            raise FetchError("pdf", "This page is a PDF.", reader_may_try=True)
+        reject_pdf(got)
         if content_type not in TEXT_TYPES:
             raise FetchError(
                 "unsupported_type",
@@ -300,6 +343,7 @@ class _TextOnly(HTMLParser):
         self._skipping = 0
         self._in_title = False
         self._open: list[str] = []
+        self._row_has_cell: list[bool] = []  # one entry per open row, including nested tables
         self._counts: dict[str, int] = {}  # open tags by name, so no end tag scans the stack
         self._furniture_at: int | None = None  # index in ``_open`` of the outermost furniture
         self._held: list[str] = []  # what the open furniture contains, kept in case it never closes
@@ -324,8 +368,15 @@ class _TextOnly(HTMLParser):
                 self._held = []
             self._open.append(tag)
             self._counts[tag] = self._counts.get(tag, 0) + 1
+            if tag == "tr":
+                self._row_has_cell.append(False)
         if tag in ("td", "th"):
-            self._emit(" ")
+            if self._row_has_cell:
+                if self._row_has_cell[-1]:
+                    self._emit(" | ")
+                self._row_has_cell[-1] = True  # empty cells still occupy a column
+            else:
+                self._emit(" ")
         elif tag in self.BLOCK:
             self._emit("\n")
 
@@ -345,6 +396,8 @@ class _TextOnly(HTMLParser):
                         else:
                             self._end_furniture()  # an ancestor closed it: keep what it held
                     closed = self._open.pop()
+                    if closed == "tr":
+                        self._row_has_cell.pop()
                     self._counts[closed] -= 1
                     if closed == tag:
                         break
@@ -355,7 +408,8 @@ class _TextOnly(HTMLParser):
         if self._in_title:
             self.title.append(data)
         elif not self._skipping:
-            self._emit(data)
+            # Source indentation between cells must not split a row across lines.
+            self._emit(data.replace("\n", " ") if self._row_has_cell else data)
 
     def _in_content(self) -> bool:
         return any(self._counts.get(root) for root in self.CONTENT_ROOTS)

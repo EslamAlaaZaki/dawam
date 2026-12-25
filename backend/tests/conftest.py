@@ -294,4 +294,11 @@ def _reset_database(engine: sa.Engine) -> None:
     if tables:
         with engine.begin() as conn:
             conn.execute(sa.text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+            # Restore the initial registrations seeded by the page reader migration.
+            conn.execute(
+                sa.text("""INSERT INTO web_readers(kind,base_url,internal,created_at,updated_at)
+            VALUES ('builtin','',true,now(),now()),
+                   ('crawl4ai','',true,now(),now()),
+                   ('jina','https://r.jina.ai/{url}',false,now(),now())""")
+            )
     engine.dispose()

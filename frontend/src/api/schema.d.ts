@@ -5034,9 +5034,7 @@ export interface paths {
         get: operations["getWebSettings"];
         /**
          * Update Settings
-         * @description Turn web access on or off and pick the providers (admins only). 422
-         *     `invalid_web_config` for a provider that is not registered, or an external one for
-         *     internal-only Workspaces.
+         * @description Change the switch or orders independently. Omitted settings keep their values.
          */
         put: operations["updateWebSettings"];
         post?: never;
@@ -5125,6 +5123,90 @@ export interface paths {
          * @description Run one search through the provider and keep the result (admins only).
          */
         post: operations["testWebProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/web/readers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Reader
+         * @description Register a custom reader with a permanent identifier.
+         */
+        post: operations["createWebReader"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/web/readers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Reader Draft
+         * @description Read the sample page and issue a five-minute receipt for this exact draft.
+         */
+        post: operations["testWebReaderDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/web/readers/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Reader
+         * @description Register a preset or update a reader without changing the order.
+         */
+        put: operations["saveWebReader"];
+        post?: never;
+        /**
+         * Delete Reader
+         * @description Remove a reader and its entries in both orders.
+         */
+        delete: operations["deleteWebReader"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/web/readers/{kind}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Reader
+         * @description Read the sample page with one registered reader and record its test status.
+         */
+        post: operations["testWebReader"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11698,6 +11780,70 @@ export interface components {
              */
             status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
         };
+        /** ReaderConfig */
+        ReaderConfig: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "GET" | "POST";
+            /**
+             * Key Place
+             * @default header
+             * @enum {string}
+             */
+            key_place: "header" | "url" | "body";
+            /**
+             * Key Name
+             * @default
+             */
+            key_name: string;
+            /**
+             * Prefix
+             * @default
+             */
+            prefix: string;
+            /**
+             * Query Field
+             * @default
+             */
+            query_field: string;
+            /**
+             * Query List
+             * @default false
+             */
+            query_list: boolean;
+            /** Fixed */
+            fixed?: components["schemas"]["FixedField"][];
+            /**
+             * Title Path
+             * @default
+             */
+            title_path: string;
+            /**
+             * Text Path
+             * @default
+             */
+            text_path: string;
+            /**
+             * Format
+             * @default json
+             * @enum {string}
+             */
+            format: "json" | "text";
+        };
+        /** ReaderPreset */
+        ReaderPreset: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** About */
+            about: string;
+            /** Base Url */
+            base_url: string;
+            config: components["schemas"]["ReaderConfig"];
+        };
         /** ReassignOwnerRequest */
         ReassignOwnerRequest: {
             /**
@@ -12424,21 +12570,21 @@ export interface components {
              * @default false
              */
             query_list: boolean;
+            /** Fixed */
+            fixed?: components["schemas"]["FixedField"][];
+            /** Title Path */
+            title_path: string;
+            /** Text Path */
+            text_path: string;
             /**
              * Count Field
              * @default
              */
             count_field: string;
-            /** Fixed */
-            fixed?: components["schemas"]["FixedField"][];
             /** Results Path */
             results_path: string;
             /** Link Path */
             link_path: string;
-            /** Title Path */
-            title_path: string;
-            /** Text Path */
-            text_path: string;
         };
         /** SearchHit */
         SearchHit: {
@@ -14932,12 +15078,11 @@ export interface components {
             name?: string | null;
             /** Internal */
             internal?: boolean;
-            config?: components["schemas"]["SearchConfig"] | null;
             /** Test Token */
             test_token?: string | null;
             /**
              * Base Url
-             * @description SearXNG server URL or custom JSON endpoint.
+             * @description Server URL or custom service endpoint.
              */
             base_url?: string | null;
             /**
@@ -14945,6 +15090,7 @@ export interface components {
              * @description Omit the key to keep it at the same origin.
              */
             api_key?: string | null;
+            config?: components["schemas"]["SearchConfig"] | null;
             /** Kind */
             kind: string;
         };
@@ -14954,12 +15100,11 @@ export interface components {
             name?: string | null;
             /** Internal */
             internal?: boolean;
-            config?: components["schemas"]["SearchConfig"] | null;
             /** Test Token */
             test_token?: string | null;
             /**
              * Base Url
-             * @description SearXNG server URL or custom JSON endpoint.
+             * @description Server URL or custom service endpoint.
              */
             base_url?: string | null;
             /**
@@ -14967,6 +15112,7 @@ export interface components {
              * @description Omit the key to keep it at the same origin.
              */
             api_key?: string | null;
+            config?: components["schemas"]["SearchConfig"] | null;
         };
         /** WebProviderOut */
         WebProviderOut: {
@@ -14983,7 +15129,6 @@ export interface components {
             base_url: string;
             /** Has Api Key */
             has_api_key: boolean;
-            config: components["schemas"]["SearchConfig"] | null;
             /** Test Warning */
             test_warning: string | null;
             /**
@@ -15000,11 +15145,95 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            config: components["schemas"]["SearchConfig"] | null;
+        };
+        /** WebReaderDraftIn */
+        WebReaderDraftIn: {
+            /** Name */
+            name?: string | null;
+            /** Internal */
+            internal?: boolean;
+            /** Test Token */
+            test_token?: string | null;
+            /**
+             * Base Url
+             * @description Server URL or custom service endpoint.
+             */
+            base_url?: string | null;
+            /**
+             * Api Key
+             * @description Omit the key to keep it at the same origin.
+             */
+            api_key?: string | null;
+            config?: components["schemas"]["ReaderConfig"] | null;
+            /** Kind */
+            kind: string;
+        };
+        /** WebReaderIn */
+        WebReaderIn: {
+            /** Name */
+            name?: string | null;
+            /** Internal */
+            internal?: boolean;
+            /** Test Token */
+            test_token?: string | null;
+            /**
+             * Base Url
+             * @description Server URL or custom service endpoint.
+             */
+            base_url?: string | null;
+            /**
+             * Api Key
+             * @description Omit the key to keep it at the same origin.
+             */
+            api_key?: string | null;
+            config?: components["schemas"]["ReaderConfig"] | null;
+        };
+        /** WebReaderOut */
+        WebReaderOut: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /**
+             * Internal
+             * @description Runs inside the installation's network: the only kind internal-only Workspaces may use.
+             */
+            internal: boolean;
+            /** Base Url */
+            base_url: string;
+            /** Has Api Key */
+            has_api_key: boolean;
+            /** Test Warning */
+            test_warning: string | null;
+            /**
+             * Test Ok
+             * @description Null: not tested since it was saved.
+             */
+            test_ok: boolean | null;
+            /** Test Error */
+            test_error: string | null;
+            /** Last Tested At */
+            last_tested_at: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            config: components["schemas"]["ReaderConfig"] | null;
+            /** Url From Env */
+            url_from_env: boolean;
+            /** Key From Env */
+            key_from_env: boolean;
         };
         /** WebSettingsIn */
         WebSettingsIn: {
             /** Enabled */
-            enabled: boolean;
+            enabled?: boolean | null;
+            /** Normal Readers */
+            normal_readers?: string[] | null;
+            /** Internal Readers */
+            internal_readers?: string[] | null;
             /** Normal Backups */
             normal_backups?: string[] | null;
             /** Internal Backups */
@@ -15019,6 +15248,14 @@ export interface components {
         };
         /** WebSettingsOut */
         WebSettingsOut: {
+            /** Normal Readers */
+            normal_readers: string[];
+            /** Internal Readers */
+            internal_readers: string[];
+            /** Readers */
+            readers: components["schemas"]["WebReaderOut"][];
+            /** Reader Presets */
+            reader_presets: components["schemas"]["ReaderPreset"][];
             /**
              * Enabled
              * @description Web search and web fetch for the assistant; off by default.
@@ -27281,6 +27518,212 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebProviderOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createWebReader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebReaderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebSettingsOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    testWebReaderDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebReaderDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftResult"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveWebReader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebReaderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebSettingsOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteWebReader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    testWebReader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftResult"];
                 };
             };
             /** @description Validation error */

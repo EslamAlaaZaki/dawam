@@ -10,17 +10,9 @@ picked for the others. Every query and every fetch is audited (channel ``ai``) b
 leaves. API keys are sealed with ``SecretBox`` and never returned: callers get
 ``has_api_key``.
 
-A page DAWAM cannot read itself goes down a chain of readers when the fetch says it may
-(``reader_may_try``), or when the page is empty or thin (#547: a reader's text is used only if
-it is longer and not a block page); the first read that is used stops the chain:
-
-- Crawl4AI (#545), a browser on the installation's own locked-down network, when
-  ``DAWAM_CRAWL4AI_URL`` is set. Internal-only Workspaces and URLs with a query string may use it.
-- Jina Reader, an outside service, only when the URL has no query string and the Workspace is
-  not internal-only. The optional key (``DAWAM_JINA_API_KEY``) is only ever sent to Jina.
-
-There is no setting for either beyond the web access switch. One fetch spends at most
-``FETCH_BUDGET_SECONDS`` across all its steps.
+Page readers follow separate orders. The original link is checked before any attempt.
+Only internal readers may receive a query string or serve an internal-only Workspace.
+One fetch spends at most FETCH_BUDGET_SECONDS across all attempts.
 """
 
 from __future__ import annotations
@@ -28,12 +20,12 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from time import monotonic
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -44,10 +36,10 @@ from dawam.platform.crypto import DecryptionError, SecretBox
 from dawam.platform.errors import ApiError
 from dawam.platform.pii_validators import redact_text
 
-from .internal.config import PRESETS, SearchConfig, origin
+from .internal.config import PRESETS, READER_PRESETS, ReaderConfig, SearchConfig, origin
 from .internal.crawl4ai import READER as CRAWL4AI_READER
 from .internal.crawl4ai import read_through_crawl4ai
-from .internal.fetch import FetchedPage, FetchError, fetch_page, looks_blocked
+from .internal.fetch import FetchedPage, FetchError, checked_addresses, fetch_checked
 from .internal.jina import READER as JINA_READER
 from .internal.jina import READER_TIMEOUT_SECONDS as JINA_TIMEOUT_SECONDS
 from .internal.jina import read_through_jina
@@ -56,15 +48,29 @@ from .internal.providers import (
     KINDS,
     LANGSEARCH_URL,
     SEARCH_TIMEOUT_SECONDS,
+    GenericReader,
     GenericSearch,
     LangSearch,
+    ProviderKind,
     SearchError,
     SearchProvider,
     SearchResult,
     Searxng,
 )
 from .internal.strip import strip_values
-from .tables import URL_MAX_LENGTH, WebProviderRecord, WebSettingsRecord
+from .tables import URL_MAX_LENGTH, WebProviderRecord, WebReaderRecord, WebSettingsRecord
+
+READER_KINDS = {
+    "builtin": ProviderKind("builtin", "Built-in reader", True),
+    "crawl4ai": ProviderKind("crawl4ai", "Crawl4AI", True),
+    "jina": ProviderKind("jina", "Jina Reader", False),
+    **{k: ProviderKind(k, p.label, False) for k, p in READER_PRESETS.items()},
+}
+TEST_PAGE = "https://www.postgresql.org/support/versioning/"
+DEFAULT_READERS = ["builtin", "crawl4ai", "jina"]
+READER_KEY_CONTEXT = "web.reader.api_key"
+Record = WebProviderRecord | WebReaderRecord
+_UNSET = object()
 
 API_KEY_CONTEXT = "web.search_provider.api_key"
 API_KEY_MAX_LENGTH = 1000
@@ -89,12 +95,14 @@ class WebProvider:
     internal: bool
     base_url: str
     has_api_key: bool
-    config: SearchConfig | None
+    config: SearchConfig | ReaderConfig | None
     test_warning: str | None
     test_ok: bool | None
     test_error: str | None
     last_tested_at: datetime | None
     updated_at: datetime
+    url_from_env: bool = False
+    key_from_env: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +113,9 @@ class WebSettings:
     normal_backups: list[str]
     internal_backups: list[str]
     providers: list[WebProvider]
+    readers: list[WebProvider]
+    normal_readers: list[str]
+    internal_readers: list[str]
     updated_at: datetime | None
 
 
@@ -123,13 +134,20 @@ class _Draft:
     url: str
     internal: bool
     name: str | None = None
-    config: SearchConfig | None = None
+    config: SearchConfig | ReaderConfig | None = None
     key: str = field(default="", repr=False)
+
+    reader: bool = False
+    url_from_env: bool = False
+    key_from_env: bool = False
 
     def context(self) -> str:
         # SecretBox authenticates the exact normalized draft, including the resolved key.
         return "web.test." + json.dumps(
             [
+                self.reader,
+                self.url_from_env,
+                self.key_from_env,
                 self.kind,
                 self.url,
                 self.internal,
@@ -164,9 +182,10 @@ def _lock_settings(db: Session) -> None:
     db.execute(sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext("web.settings"))))
 
 
-def _internal(record: WebProviderRecord) -> bool:
-    if record.kind in KINDS:
-        return KINDS[record.kind].internal
+def _internal(record: Record) -> bool:
+    kinds = READER_KINDS if isinstance(record, WebReaderRecord) else KINDS
+    if record.kind in kinds:
+        return kinds[record.kind].internal
     return record.kind.startswith("custom-") and record.internal
 
 
@@ -174,7 +193,9 @@ def _invalid(message: str, field: str) -> ApiError:
     return ApiError(422, "invalid_web_config", message, {"field": field})
 
 
-def _unknown_kind(kind: str) -> ApiError:
+def _unknown_kind(kind: str, reader: bool = False) -> ApiError:
+    if reader:
+        return ApiError(404, "web_reader_not_found", f"There is no page reader {kind!r}.")
     return ApiError(404, "web_provider_not_found", f"There is no search provider `{kind}`.")
 
 
@@ -224,9 +245,11 @@ class WebService:
     def update_settings(
         self,
         *,
-        enabled: bool,
-        normal_provider: str | None,
-        internal_provider: str | None,
+        enabled: bool | None = None,
+        normal_provider: str | object | None = _UNSET,
+        internal_provider: str | object | None = _UNSET,
+        normal_readers: list[str] | None = None,
+        internal_readers: list[str] | None = None,
         normal_backups: list[str] | None = None,
         internal_backups: list[str] | None = None,
     ) -> WebSettings:
@@ -235,7 +258,7 @@ class WebService:
             registered = {r.kind: r for r in db.scalars(sa.select(WebProviderRecord))}
             row = db.get(WebSettingsRecord, 1)
             if row is None:
-                row = WebSettingsRecord(id=1, normal_backups=[], internal_backups=[])
+                row = WebSettingsRecord(id=1, enabled=False, normal_backups=[], internal_backups=[])
                 db.add(row)
 
             def backups(first: str | None, others: list[str], group: str) -> list[str]:
@@ -249,55 +272,96 @@ class WebService:
                         raise _invalid("Only internal providers can be picked.", field)
                 return list(dict.fromkeys(k for k in others if k != first))
 
-            row.enabled = enabled
-            row.normal_provider = normal_provider
-            row.internal_provider = internal_provider
-            row.normal_backups = backups(
-                normal_provider,
-                row.normal_backups if normal_backups is None else normal_backups,
-                "normal",
-            )
-            row.internal_backups = backups(
-                internal_provider,
-                row.internal_backups if internal_backups is None else internal_backups,
-                "internal",
-            )
             row.updated_at = self._clock()
+            if enabled is not None:
+                row.enabled = enabled
+            if normal_provider is None or isinstance(normal_provider, str):
+                row.normal_provider = normal_provider
+            if internal_provider is None or isinstance(internal_provider, str):
+                row.internal_provider = internal_provider
+            if normal_provider is not _UNSET or normal_backups is not None:
+                row.normal_backups = backups(
+                    row.normal_provider,
+                    row.normal_backups if normal_backups is None else normal_backups,
+                    "normal",
+                )
+            if internal_provider is not _UNSET or internal_backups is not None:
+                row.internal_backups = backups(
+                    row.internal_provider,
+                    row.internal_backups if internal_backups is None else internal_backups,
+                    "internal",
+                )
+            for group, order in (
+                ("normal_readers", normal_readers),
+                ("internal_readers", internal_readers),
+            ):
+                if order is None:
+                    continue
+                for kind in order:
+                    reader = db.get(WebReaderRecord, kind)
+                    if not reader or not self._added(reader):
+                        raise _invalid("Register the reader before choosing it.", group)
+                    if group == "internal_readers" and not _internal(reader):
+                        raise _invalid("Only internal readers can be picked.", group)
+                setattr(row, group, list(dict.fromkeys(order)))
             db.flush()
             return self._settings(db)
+
+    def _added(self, r: WebReaderRecord) -> bool:
+        return r.kind != "crawl4ai" or bool(r.base_url or self._crawl4ai_url)
+
+    def _env_key(self, kind: str, url_from_env: bool) -> str:
+        if kind == "jina":
+            return self._jina_api_key or ""
+        if kind == "crawl4ai" and url_from_env:
+            return self._crawl4ai_api_token or ""
+        return ""
 
     def _draft(
         self,
         db: Session,
         kind: str,
         *,
+        reader: bool = False,
         base_url: str | None = None,
         api_key: str | None = None,
         name: str | None = None,
         internal: bool = False,
-        config: SearchConfig | None = None,
+        config: SearchConfig | ReaderConfig | None = None,
     ) -> _Draft:
-        """Saving and testing resolve the same settings, including the stored key's origin."""
-        record = db.get(WebProviderRecord, kind)
-        if kind == "searxng":
+        """Resolve the same effective address and key for tests and saves. Never persist
+        deployment secrets. An explicitly supplied browser URL always needs its own token."""
+        kinds = READER_KINDS if reader else KINDS
+        record = db.get(WebReaderRecord, kind) if reader else db.get(WebProviderRecord, kind)
+        url_from_env = False
+        if not reader and kind == "searxng":
             return _Draft(kind, _clean_url(base_url or ""), True)
-        if kind in KINDS:
-            preset = PRESETS.get(kind)
-            url = preset.base_url if preset else LANGSEARCH_URL
-            config = None
+        if reader and kind == "builtin":
+            raise _invalid("The built-in reader cannot be changed.", "kind")
+        if kind in kinds:
             name = None
-            internal = False
+            config = None
+            internal = kinds[kind].internal
+            if reader and kind == "crawl4ai":
+                url_from_env = base_url is None
+                url = _clean_url((self._crawl4ai_url if url_from_env else base_url) or "")
+            elif reader:
+                url = "https://r.jina.ai/{url}" if kind == "jina" else READER_PRESETS[kind].base_url
+            else:
+                url = PRESETS[kind].base_url if kind in PRESETS else LANGSEARCH_URL
         else:
             if kind != "custom" and (not kind.startswith("custom-") or record is None):
-                raise _unknown_kind(kind)
+                raise _unknown_kind(kind, reader)
             name = (name or "").strip()
             if not name or len(name) > 100 or not name.isprintable():
-                raise _invalid("Enter a provider name of up to 100 characters.", "name")
-            if config is None:
+                raise _invalid("Enter a name of up to 100 characters.", "name")
+            if config is None or reader != isinstance(config, ReaderConfig):
                 raise _invalid("Enter the request and answer settings.", "config")
             url = (base_url or "").strip()
         try:
             address = origin(url, internal=internal)
+            if isinstance(config, ReaderConfig):
+                config.check_url(url)
         except ValueError as exc:
             raise _invalid(str(exc), "base_url") from None
         key = (api_key or "").strip()
@@ -305,11 +369,15 @@ class WebService:
             if address != origin(record.base_url, internal=True):
                 raise _invalid("Enter the API key again for the new address.", "api_key")
             key = self._key(record)
-        if not key and kind in KINDS:
+        key_from_env = False
+        if reader and not key:
+            key = self._env_key(kind, url_from_env)
+            key_from_env = bool(key)
+        if not key and kind in kinds and kind not in ("crawl4ai", "jina"):
             raise ApiError(
                 422,
                 "api_key_required",
-                f"{KINDS[kind].label} needs an API key.",
+                f"{kinds[kind].label} needs an API key.",
                 {"field": "api_key"},
             )
         if (api_key and not api_key.isprintable()) or len(key) > API_KEY_MAX_LENGTH:
@@ -318,7 +386,7 @@ class WebService:
             raise _invalid("Enter a name for the API key.", "key_name")
         if key and (not config or config.key_place == "header") and not key.isascii():
             raise _invalid("Use printable ASCII for header values.", "api_key")
-        return _Draft(kind, url, internal, name, config, key)
+        return _Draft(kind, url, internal, name, config, key, reader, url_from_env, key_from_env)
 
     def save_provider(
         self,
@@ -328,8 +396,9 @@ class WebService:
         api_key: str | None = None,
         name: str | None = None,
         internal: bool = False,
-        config: SearchConfig | None = None,
+        config: SearchConfig | ReaderConfig | None = None,
         test_token: str | None = None,
+        reader: bool = False,
     ) -> WebSettings:
         """Register a preset, create a custom kind or edit a provider. An omitted key
         keeps the stored one at the same origin. Only a recent, matching server test counts."""
@@ -338,37 +407,50 @@ class WebService:
             draft = self._draft(
                 db,
                 kind,
+                reader=reader,
                 base_url=base_url,
                 api_key=api_key,
                 name=name,
                 internal=internal,
                 config=config,
             )
+            table = WebReaderRecord if reader else WebProviderRecord
             if kind == "custom":
                 count = db.scalar(
                     sa.select(sa.func.count())
-                    .select_from(WebProviderRecord)
-                    .where(WebProviderRecord.kind.startswith("custom-"))
+                    .select_from(table)
+                    .where(table.kind.startswith("custom-"))
                 )
                 if count is not None and count >= 20:
-                    raise _invalid("At most 20 custom providers can be registered.", "kind")
+                    noun = "readers" if reader else "providers"
+                    raise _invalid(f"At most 20 custom {noun} can be registered.", "kind")
                 kind = "custom-" + secrets.token_hex(4)
-                while db.get(WebProviderRecord, kind) is not None:
+                while db.get(table, kind) is not None:
                     kind = "custom-" + secrets.token_hex(4)
             now = self._clock()
-            record = db.get(WebProviderRecord, kind)
+            record = db.get(WebReaderRecord, kind) if reader else db.get(WebProviderRecord, kind)
             if record is None:
-                record = WebProviderRecord(kind=kind, created_at=now)
+                record = table(kind=kind, created_at=now)
                 db.add(record)
             elif _internal(record) and not draft.internal:
-                self._unpick(db, kind, internal_only=True)
-            record.base_url = draft.url
+                self._unpick(db, kind, reader=reader, internal_only=True)
+            store_key = bool(draft.key and not draft.key_from_env)
+            # Pin an explicit token to the current address even if the URL came from deployment.
+            record.base_url = "" if draft.url_from_env and not store_key else draft.url
             record.name = draft.name
             record.internal = draft.internal
             record.config = draft.config.model_dump() if draft.config else None
-            record.secret_encrypted = self._seal(draft.key) if draft.key else None
+            record.secret_encrypted = (
+                self._box.encrypt(
+                    draft.key, context=READER_KEY_CONTEXT if reader else API_KEY_CONTEXT
+                )
+                if store_key
+                else None
+            )
             record.updated_at = now
-            record.test_ok = record.test_error = record.test_warning = record.last_tested_at = None
+            record.test_ok = record.test_error = record.last_tested_at = None
+            if isinstance(record, WebProviderRecord):
+                record.test_warning = None
             if test_token:
                 try:
                     receipt = self._box.decrypt(test_token, context=draft.context())
@@ -380,13 +462,30 @@ class WebService:
                     if 0 <= (now - at).total_seconds() <= 300:
                         record.test_ok = error is None
                         record.test_error = error
-                        record.test_warning = warning
+                        if isinstance(record, WebProviderRecord):
+                            record.test_warning = warning
                         record.last_tested_at = at
             db.flush()
             return self._settings(db)
 
-    def _unpick(self, db: Session, kind: str, *, internal_only: bool = False) -> None:
+    def _unpick(
+        self, db: Session, kind: str, *, reader: bool = False, internal_only: bool = False
+    ) -> None:
         row = db.get(WebSettingsRecord, 1)
+        if reader:
+            if row is None:
+                row = WebSettingsRecord(
+                    id=1,
+                    enabled=False,
+                    normal_readers=DEFAULT_READERS,
+                    internal_readers=DEFAULT_READERS[:2],
+                )
+                db.add(row)
+            row.internal_readers = [k for k in row.internal_readers if k != kind]
+            if not internal_only:
+                row.normal_readers = [k for k in row.normal_readers if k != kind]
+            row.updated_at = self._clock()
+            return
         if row is None:
             return
 
@@ -405,15 +504,17 @@ class WebService:
             )
         row.updated_at = self._clock()
 
-    def delete_provider(self, kind: str) -> WebSettings:
+    def delete_provider(self, kind: str, *, reader: bool = False) -> WebSettings:
         """Remove a provider from both orders, promoting its first backup."""
         with Session(self._engine) as db, db.begin():
             _lock_settings(db)
-            record = db.get(WebProviderRecord, kind)
-            if record is None:
-                raise _unknown_kind(kind)
+            if reader and kind == "builtin":
+                raise _invalid("The built-in reader cannot be removed.", "kind")
+            record = db.get(WebReaderRecord, kind) if reader else db.get(WebProviderRecord, kind)
+            if record is None or (isinstance(record, WebReaderRecord) and not self._added(record)):
+                raise _unknown_kind(kind, reader)
             db.delete(record)
-            self._unpick(db, kind)
+            self._unpick(db, kind, reader=reader)
             db.flush()
             return self._settings(db)
 
@@ -421,8 +522,11 @@ class WebService:
         with Session(self._engine) as db:
             draft = self._draft(db, kind, **fields)
         preview: list[str] = []
-        provider = self._provider(draft, preview)
-        results, error, warning = _test(provider)
+        if draft.reader:
+            results, error = self._test_reader(draft, preview)
+            warning = None
+        else:
+            results, error, warning = _test(self._provider(draft, preview))
         receipt = json.dumps([self._clock().isoformat(), error, warning])
         return DraftResult(
             results,
@@ -452,6 +556,41 @@ class WebService:
                 record.last_tested_at = self._clock()
             return _provider_view(record)
 
+    def _test_reader(
+        self, draft: _Draft, preview: list[str]
+    ) -> tuple[list[SearchResult], str | None]:
+        try:
+            deadline = monotonic() + FETCH_BUDGET_SECONDS
+            addresses = checked_addresses(self._network, TEST_PAGE)
+            page = self._read(draft, TEST_PAGE, addresses, deadline, preview)
+            if not page.text:
+                return [], "The page has no text to read."
+            return [SearchResult(page.title or page.url, page.url, page.text[:600])], None
+        except (FetchError, SearchError) as exc:
+            return [], str(exc)
+
+    def test_reader(self, kind: str) -> DraftResult:
+        """Read the sample outside the transaction. An intervening edit invalidates the test."""
+        with Session(self._engine) as db:
+            record = db.get(WebReaderRecord, kind)
+            if record is None or not self._added(record):
+                raise _unknown_kind(kind, True)
+            draft = self._stored_reader(record)
+        preview: list[str] = []
+        results, error = self._test_reader(draft, preview)
+        with Session(self._engine) as db, db.begin():
+            _lock_settings(db)
+            record = db.get(WebReaderRecord, kind)
+            if record is None:
+                raise _unknown_kind(kind, True)
+            if self._stored_reader(record) == draft:
+                record.test_ok = error is None
+                record.test_error = error
+                record.last_tested_at = self._clock()
+        return DraftResult(
+            results, error, None, preview[0] if preview and draft.config else None, ""
+        )
+
     # -- the assistant's tools -------------------------------------------------------------
 
     def search_provider(self, workspace_id: uuid.UUID) -> str | None:
@@ -468,16 +607,32 @@ class WebService:
                 return None
             return record.kind
 
+    def _reader_order(self, db: Session, internal_only: bool) -> dict[str, WebReaderRecord]:
+        """Return only eligible registrations, in the selected order. Use the same
+        records to check eligibility and build an attempt, even during an admin edit."""
+        row = db.get(WebSettingsRecord, 1)
+        if not row or not row.enabled:
+            return {}
+        if internal_only:
+            provider = (
+                db.get(WebProviderRecord, row.internal_provider) if row.internal_provider else None
+            )
+            if not provider or not _internal(provider):
+                return {}
+        order = row.internal_readers if internal_only else row.normal_readers
+        if not order:
+            return {}
+        registered = {
+            r.kind: r
+            for r in db.scalars(sa.select(WebReaderRecord).where(WebReaderRecord.kind.in_(order)))
+            if self._added(r) and (not internal_only or _internal(r))
+        }
+        return {k: registered[k] for k in order if k in registered}
+
     def fetch_available(self, workspace_id: uuid.UUID) -> bool:
-        """Web fetch shares the switch. An internal-only Workspace reads the web only once
-        the admin gave internal-only Workspaces web access (an internal provider)."""
+        """Internal-only Workspaces need both an internal search provider and a reader."""
         with Session(self._engine) as db:
-            row = db.get(WebSettingsRecord, 1)
-            if row is None or not row.enabled:
-                return False
-        if not self._internal_only(workspace_id):
-            return True
-        return self.search_provider(workspace_id) is not None
+            return bool(self._reader_order(db, self._internal_only(workspace_id)))
 
     def search(
         self, actor_id: uuid.UUID, workspace_id: uuid.UUID, query: str, *, limit: int = 5
@@ -569,108 +724,112 @@ class WebService:
         return provider, label
 
     def fetch(self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str) -> FetchedPage:
-        if not self.fetch_available(workspace_id):
-            raise ApiError(403, "web_fetch_off", "Web fetch is not available here.")
+        """Check the original URL once. Stop on an unsafe redirect, keep a thin page
+        unless a later read improves it, and preserve the first failure for recovery."""
         deadline = monotonic() + FETCH_BUDGET_SECONDS
-        self._audit_fetch(actor_id, workspace_id, url)
+        with Session(self._engine) as db:
+            order = list(self._reader_order(db, self._internal_only(workspace_id)))
+        if not order:
+            raise ApiError(403, "web_fetch_off", "Web fetch is not available here.")
+        target = url.strip().partition("#")[0]
         try:
-            page = fetch_page(self._network, url, deadline=deadline, clock=monotonic)
+            addresses = checked_addresses(self._network, target, deadline - monotonic())
         except FetchError as exc:
-            if exc.reader_may_try:
-                read = next(self._reader_reads(actor_id, workspace_id, url, deadline), None)
-                if read is not None:
-                    return read
-            status = 403 if exc.code == "address_blocked" else 502
-            raise ApiError(status, exc.code, exc.message) from None
-        if page.text and not page.thin:
-            return page
-        # Empty or thin (#547): the readers get the same chance as after an error, and the
-        # longer text wins. Nothing is lost: failed or shorter reads leave DAWAM's own text.
-        for read in self._reader_reads(actor_id, workspace_id, url, deadline):
-            if len(read.text) > len(page.text) and not (
-                page.text and looks_blocked(read.title, read.text)
+            raise _fetch_error(exc) from None
+        thin: FetchedPage | None = None
+        error: ApiError | None = None
+        pdf = False
+        for kind in order:
+            if pdf and kind in ("builtin", "crawl4ai"):
+                continue
+            with Session(self._engine) as db:
+                record = self._reader_order(db, self._internal_only(workspace_id)).get(kind)
+                if record is None or ("?" in target and not _internal(record)):
+                    continue
+                try:
+                    draft = self._stored_reader(record)
+                except ApiError as exc:
+                    error = error or exc
+                    continue
+            left = deadline - monotonic()
+            if left <= 0:
+                break
+            if (kind == "crawl4ai" and left < MIN_CRAWL4AI_SECONDS) or (
+                kind == "jina" and left < MIN_JINA_SECONDS
             ):
-                return read  # a thin page's own text is not replaced by a block page
-        if not page.text:
-            raise ApiError(502, "empty_page", "The page has no text to read.")
-        return page
-
-    def _reader_reads(
-        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, deadline: float
-    ) -> Iterator[FetchedPage]:
-        """What each reader in the chain could read. One at a time: the caller stops the chain
-        by not asking for the next, so nothing further is audited or sent."""
-        if (read := self._read_through_crawl4ai(actor_id, workspace_id, url, deadline)) is not None:
-            yield read
-        if (read := self._read_through_jina(actor_id, workspace_id, url, deadline)) is not None:
-            yield read
-
-    def _crawl4ai_target(self, workspace_id: uuid.UUID, url: str) -> str | None:
-        """What may be sent to Crawl4AI, ``None``: nothing may. It stays on this network, so
-        the query string may too; the switch is read again here, right before the call."""
-        if self._crawl4ai_url is None or not self.fetch_available(workspace_id):
-            return None
-        return urlunsplit(urlsplit(url.strip())._replace(fragment=""))
-
-    def _jina_target(self, workspace_id: uuid.UUID, url: str) -> str | None:
-        """What may be sent to Jina, ``None``: nothing may. A query string can carry a token or
-        data; a fragment is not part of the address. Internal-only and the switch are read
-        again here, right before the call, not when the fetch began."""
-        parts = urlsplit(url.strip())
-        if parts.query:
-            return None
-        if self._internal_only(workspace_id) or not self.fetch_available(workspace_id):
-            return None
-        return urlunsplit(parts._replace(fragment=""))
-
-    def _read_through_crawl4ai(
-        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, deadline: float
-    ) -> FetchedPage | None:
-        """The page through Crawl4AI, ``None`` when it was not tried or could not read it."""
-        target = self._crawl4ai_target(workspace_id, url)
-        if (
-            target is None
-            or self._crawl4ai_url is None
-            or deadline - monotonic() < MIN_CRAWL4AI_SECONDS
-        ):
-            return None
-        self._audit_fetch(actor_id, workspace_id, target, reader=CRAWL4AI_READER)
-        try:
-            return read_through_crawl4ai(
-                self._network,
-                self._crawl4ai_url,
-                target,
-                api_token=self._crawl4ai_api_token,
+                continue
+            self._audit_fetch(actor_id, workspace_id, target, reader=kind)
+            try:
+                page = self._read(draft, target, addresses, deadline)
+            except FetchError as exc:
+                if kind == "builtin" and not exc.reader_may_try:
+                    raise _fetch_error(exc) from None
+                pdf = pdf or exc.code == "pdf"
+                error = error or _fetch_error(exc)
+                continue
+            except SearchError as exc:
+                error = error or ApiError(502, "reader_failed", str(exc))
+                continue
+            if not page.text:
+                error = error or ApiError(502, "empty_page", "The page has no text to read.")
+            elif thin:
+                if len(page.text) > len(thin.text):
+                    return page
+            elif page.thin:
+                thin = page
+            else:
+                return page
+        if thin:
+            return thin
+        if pdf:
+            raise ApiError(
+                502, "pdf", "This page is a PDF and no reader in the list could read it."
             )
-        except FetchError:
-            return None
+        raise error or ApiError(502, "reader_failed", "No eligible reader could read this page.")
 
-    def _read_through_jina(
-        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, deadline: float
-    ) -> FetchedPage | None:
-        """The page through Jina, ``None`` when it was not tried or could not read it."""
-        target = self._jina_target(workspace_id, url)
+    def _read(
+        self,
+        draft: _Draft,
+        url: str,
+        addresses: list[str],
+        deadline: float,
+        preview: list[str] | None = None,
+    ) -> FetchedPage:
         left = deadline - monotonic()
-        if target is None or left < MIN_JINA_SECONDS:
-            return None
-        self._audit_fetch(actor_id, workspace_id, target, reader=JINA_READER)
-        try:
-            return read_through_jina(
-                self._network,
-                target,
-                api_key=self._jina_api_key,
-                timeout=min(JINA_TIMEOUT_SECONDS, left),
+        if left <= 0:
+            raise FetchError("timeout", "The page took too long to read.", reader_may_try=True)
+        if draft.kind == "builtin":
+            return fetch_checked(
+                self._network, url, deadline=deadline, clock=monotonic, first_addresses=addresses
             )
-        except FetchError:
-            return None
+        if draft.kind == CRAWL4AI_READER:
+            return read_through_crawl4ai(
+                self._network, draft.url, url, api_token=draft.key, timeout=left
+            )
+        if draft.kind == JINA_READER:
+            return read_through_jina(
+                self._network, url, api_key=draft.key, timeout=min(JINA_TIMEOUT_SECONDS, left)
+            )
+        preset = READER_PRESETS.get(draft.kind)
+        config = preset.config if preset else draft.config
+        if not isinstance(config, ReaderConfig):
+            raise FetchError("reader_failed", "Missing reader configuration.")
+        reader = GenericReader(
+            preset.base_url if preset else draft.url,
+            config,
+            draft.key,
+            self._network,
+            internal=draft.internal,
+            label=preset.label if preset else draft.name or draft.kind,
+            preview=None if preset else preview,
+        )
+        return replace(reader.read(url, timeout=left), reader=draft.kind)
 
     def _audit_fetch(
-        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, *, reader: str | None = None
+        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, *, reader: str
     ) -> None:
-        host = (urlsplit(url.strip()).hostname or "")[:64] or "unknown"
-        new = {"url": redact_text(url.strip(), entities=False)[:MAX_AUDIT_URL_CHARS]}
-        if reader is not None:
-            new["reader"] = reader
+        host = (urlsplit(url).hostname or "")[:64] or "unknown"
+        new = {"url": redact_text(url, entities=False)[:MAX_AUDIT_URL_CHARS], "reader": reader}
         with Session(self._engine) as db, db.begin():
             record_audit(
                 db,
@@ -688,18 +847,60 @@ class WebService:
 
     # -- helpers -------------------------------------------------------------------------
 
-    def _seal(self, secret: str) -> str:
-        return self._box.encrypt(secret, context=API_KEY_CONTEXT)
-
-    def _key(self, record: WebProviderRecord) -> str:
-        if not record.secret_encrypted and record.kind.startswith("custom-"):
+    def _key(self, record: Record) -> str:
+        reader = isinstance(record, WebReaderRecord)
+        if not record.secret_encrypted and (
+            record.kind.startswith("custom-") or (reader and record.kind not in READER_PRESETS)
+        ):
             return ""
         try:
-            return self._box.decrypt(record.secret_encrypted or "", context=API_KEY_CONTEXT)
+            return self._box.decrypt(
+                record.secret_encrypted or "",
+                context=READER_KEY_CONTEXT if reader else API_KEY_CONTEXT,
+            )
         except DecryptionError:
             raise ApiError(
                 409, "api_key_unreadable", "The stored API key cannot be read: enter it again."
             ) from None
+
+    def _stored_reader(self, record: WebReaderRecord) -> _Draft:
+        view = self._reader_view(record)
+        key = (
+            self._env_key(record.kind, view.url_from_env)
+            if view.key_from_env
+            else self._key(record)
+        )
+        return _Draft(
+            record.kind,
+            view.base_url,
+            view.internal,
+            record.name,
+            view.config,
+            key,
+            True,
+            view.url_from_env,
+            view.key_from_env,
+        )
+
+    def _reader_view(self, record: WebReaderRecord) -> WebProvider:
+        kind = READER_KINDS.get(record.kind)
+        env_url = record.kind == "crawl4ai" and not record.base_url
+        env_key = not record.secret_encrypted and bool(self._env_key(record.kind, env_url))
+        return WebProvider(
+            kind=record.kind,
+            label=kind.label if kind else record.name or record.kind,
+            internal=_internal(record),
+            base_url=(self._crawl4ai_url or "") if env_url else record.base_url,
+            has_api_key=bool(record.secret_encrypted or env_key),
+            config=ReaderConfig.model_validate(record.config) if record.config else None,
+            test_warning=None,
+            test_ok=record.test_ok,
+            test_error=record.test_error,
+            last_tested_at=record.last_tested_at,
+            updated_at=record.updated_at,
+            url_from_env=env_url,
+            key_from_env=env_key,
+        )
 
     def _stored(self, record: WebProviderRecord) -> _Draft:
         return _Draft(
@@ -718,7 +919,7 @@ class WebService:
             return LangSearch(draft.key, self._network)
         preset = PRESETS.get(draft.kind)
         config = preset.config if preset else draft.config
-        if config is None:
+        if not isinstance(config, SearchConfig):
             raise _unknown_kind(draft.kind)
         return GenericSearch(
             preset.base_url if preset else draft.url,
@@ -736,7 +937,27 @@ class WebService:
             _provider_view(r)
             for r in db.scalars(sa.select(WebProviderRecord).order_by(WebProviderRecord.kind))
         ]
+        readers = [
+            self._reader_view(r)
+            for r in db.scalars(
+                sa.select(WebReaderRecord).order_by(
+                    WebReaderRecord.created_at, WebReaderRecord.kind
+                )
+            )
+            if self._added(r)
+        ]
+        readers.sort(
+            key=lambda r: (
+                DEFAULT_READERS.index(r.kind) if r.kind in DEFAULT_READERS else len(DEFAULT_READERS)
+            )
+        )
+        registered = {r.kind for r in readers}
+        normal = row.normal_readers if row else DEFAULT_READERS
+        internal = row.internal_readers if row else DEFAULT_READERS[:2]
         return WebSettings(
+            readers=readers,
+            normal_readers=[k for k in normal if k in registered],
+            internal_readers=[k for k in internal if k in registered],
             enabled=row.enabled if row else False,
             normal_provider=row.normal_provider if row else None,
             internal_provider=row.internal_provider if row else None,
@@ -762,3 +983,7 @@ def _provider_view(record: WebProviderRecord) -> WebProvider:
         last_tested_at=record.last_tested_at,
         updated_at=record.updated_at,
     )
+
+
+def _fetch_error(exc: FetchError) -> ApiError:
+    return ApiError(403 if exc.code == "address_blocked" else 502, exc.code, exc.message)

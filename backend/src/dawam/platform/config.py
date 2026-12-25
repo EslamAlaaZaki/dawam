@@ -221,11 +221,9 @@ class Settings(DatabaseSettings):
     """Tests only: replace every LLM provider with a rule-based fake that never calls a model
     (the browser end-to-end suite). Never on in a real installation."""
     jina_api_key: SecretStr | None = None
-    """Optional key for Jina Reader, which web fetch falls back to for a page it cannot read
-    (ADR 0008). It works without one, at a lower rate limit. Empty counts as unset."""
+    """Default key for Jina Reader. Without a key the service has a lower rate limit."""
     crawl4ai_url: str | None = None
-    """The Crawl4AI server web fetch tries first for a page it cannot read (ADR 0008), such as
-    ``http://crawl4ai:11235``. Unset: that step is skipped. Empty counts as unset."""
+    """Default internal browser address. Without a URL here or on the page, it is skipped."""
     crawl4ai_api_token: SecretStr | None = None
     """The token that server requires (its ``CRAWL4AI_API_TOKEN``; the Compose files set it from
     this same variable). It is only ever sent to that server. Empty counts as unset."""

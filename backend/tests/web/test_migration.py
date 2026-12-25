@@ -36,6 +36,15 @@ def test_search_order_upgrade_and_downgrade(monkeypatch, fresh_database_url, fir
             assert db.scalars(
                 sa.text("SELECT kind FROM web_search_providers WHERE internal")
             ).all() == ["searxng"]
+        command.upgrade(alembic_config(), "d50f86cb7149")
+        with engine.connect() as db:
+            row = db.execute(sa.text("SELECT * FROM web_settings")).one()
+            assert row.normal_readers == ["builtin", "crawl4ai", "jina"]
+            assert row.internal_readers == ["builtin", "crawl4ai"]
+            assert set(db.scalars(sa.text("SELECT kind FROM web_readers"))) == set(
+                row.normal_readers
+            )
+            assert row.normal_provider == first and row.normal_backups == [backup]
         command.downgrade(alembic_config(), before)
         with engine.connect() as db:
             assert db.scalar(sa.text("SELECT normal_provider FROM web_settings")) == first

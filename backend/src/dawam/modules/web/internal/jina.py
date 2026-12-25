@@ -15,14 +15,15 @@ from .fetch import (
     MAX_FETCH_BYTES,
     MAX_TEXT_CHARS,
     MAX_TITLE_CHARS,
-    MAX_URL_LENGTH,
     USER_AGENT,
     FetchedPage,
     FetchError,
     decoded,
+    final_url,
     looks_blocked,
+    reject_pdf,
 )
-from .network import HttpReply, HttpRequest, Network, NetworkError
+from .network import HttpReply, HttpRequest, Network, NetworkError, bounded
 from .redaction import redacted
 
 READER = "jina"
@@ -60,15 +61,18 @@ def read_through_jina(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     try:
-        got = network.send(
-            HttpRequest(
-                "GET",
-                f"{READER_URL}{url}",
-                headers=headers,
-                timeout=timeout,
-                whole_exchange=True,
-                max_bytes=MAX_FETCH_BYTES,
-            )
+        got = bounded(
+            lambda: network.send(
+                HttpRequest(
+                    "GET",
+                    f"{READER_URL}{url}",
+                    headers=headers,
+                    timeout=timeout,
+                    whole_exchange=True,
+                    max_bytes=MAX_FETCH_BYTES,
+                )
+            ),
+            min(timeout, READER_TIMEOUT_SECONDS),
         )
     except NetworkError as exc:
         raise _failed(
@@ -76,6 +80,7 @@ def read_through_jina(
         ) from None
     if got.status != 200:
         raise _failed(f"it answered with HTTP {got.status}")
+    reject_pdf(got)
     return _page(got, url, api_key)
 
 
@@ -93,8 +98,9 @@ def _page(got: HttpReply, url: str, key: str | None) -> FetchedPage:
     title = _TITLE.search(header)
     if looks_blocked(title.group(1) if title else None, text):
         raise _failed("the site refused it")
+    source = _SOURCE.search(header)
     return FetchedPage(
-        _source(header) or url,
+        final_url(source.group(1) if source else None, url),
         "text/markdown",
         (title.group(1)[:MAX_TITLE_CHARS] or None) if title else None,
         text[:MAX_TEXT_CHARS],
@@ -102,12 +108,3 @@ def _page(got: HttpReply, url: str, key: str | None) -> FetchedPage:
         reader=READER,
         reader_label="Jina Reader",
     )
-
-
-def _source(header: str) -> str | None:
-    """Where Jina says it read the page, if that is a web address."""
-    match = _SOURCE.search(header)
-    source = match.group(1) if match else ""
-    if source.startswith(("http://", "https://")) and len(source) <= MAX_URL_LENGTH:
-        return source
-    return None

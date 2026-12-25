@@ -329,7 +329,7 @@ a.tlink:hover { text-decoration: underline; }
 
 <script id="erd-data" type="application/json">{
  "alembic_head": [
-  "e9ac7b03d612"
+  "d50f86cb7149"
  ],
  "modules": [
   {
@@ -21325,6 +21325,209 @@ a.tlink:hover { text-decoration: underline; }
    "description": null
   },
   {
+   "name": "web_readers",
+   "columns": [
+    {
+     "name": "kind",
+     "type": "character varying(16)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "kind",
+     "app_default": null,
+     "description": "Built-in, dedicated or preset identifier, or an assigned custom identifier.",
+     "pk": true,
+     "fk": []
+    },
+    {
+     "name": "base_url",
+     "type": "character varying(500)",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "base_url",
+     "app_default": null,
+     "description": "Service address. Empty for the built-in reader or a deployment-supplied Crawl4AI URL.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "name",
+     "type": "character varying(100)",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "name",
+     "app_default": null,
+     "description": "Admin's display name for a custom reader.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "internal",
+     "type": "boolean",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "internal",
+     "app_default": null,
+     "description": "Runs inside the installation and may serve internal-only Workspaces.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "config",
+     "type": "json",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "config",
+     "app_default": null,
+     "description": "Non-secret request and response settings for a custom reader.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "secret_encrypted",
+     "type": "text",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "secret_encrypted",
+     "app_default": null,
+     "description": "Sealed API key or token. Deployment defaults are never copied here.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "test_ok",
+     "type": "boolean",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "test_ok",
+     "app_default": null,
+     "description": "Null until this configuration is tested.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "test_error",
+     "type": "text",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "test_error",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "last_tested_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "last_tested_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "created_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "updated_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": null,
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "updated_at",
+     "app_default": null,
+     "description": null,
+     "pk": false,
+     "fk": []
+    }
+   ],
+   "primary_key": [
+    "kind"
+   ],
+   "foreign_keys": [],
+   "constraints": [
+    {
+     "name": "pk_web_readers",
+     "kind": "PRIMARY KEY",
+     "columns": [
+      "kind"
+     ],
+     "definition": "PRIMARY KEY (kind)"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "pk_web_readers",
+     "unique": true,
+     "method": "btree",
+     "columns": [
+      "kind"
+     ],
+     "predicate": null,
+     "definition": "CREATE UNIQUE INDEX pk_web_readers ON public.web_readers USING btree (kind)",
+     "backs_constraint": true
+    }
+   ],
+   "triggers": [],
+   "in_orm": true,
+   "module": "web",
+   "orm_class": "WebReaderRecord",
+   "source": "backend/src/dawam/modules/web/tables.py",
+   "description": "A registered page reader. Removing its row also disables deployment defaults."
+  },
+  {
    "name": "web_search_providers",
    "columns": [
     {
@@ -21647,6 +21850,36 @@ a.tlink:hover { text-decoration: underline; }
      "attribute": "internal_backups",
      "app_default": null,
      "description": "Remaining internal search providers in order for internal-only Workspaces.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "normal_readers",
+     "type": "json",
+     "nullable": false,
+     "default": "'[\"builtin\",\"crawl4ai\",\"jina\"]'::json",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "normal_readers",
+     "app_default": null,
+     "description": "Page readers in order for normal Workspaces. Empty disables page reading.",
+     "pk": false,
+     "fk": []
+    },
+    {
+     "name": "internal_readers",
+     "type": "json",
+     "nullable": false,
+     "default": "'[\"builtin\",\"crawl4ai\"]'::json",
+     "identity": null,
+     "generated": null,
+     "enum": null,
+     "in_orm": true,
+     "attribute": "internal_readers",
+     "app_default": null,
+     "description": "Internal page readers in order for internal-only Workspaces.",
      "pk": false,
      "fk": []
     }
