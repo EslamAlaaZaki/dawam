@@ -103,11 +103,19 @@ def test_an_admin_invites_someone_by_email(admin_client, admin_user, outbox, clo
     )
     [message] = outbox.sent_to("newcomer@example.com")
     assert message.subject == "You are invited to DAWAM"
-    assert "Root Admin" in message.body
-    assert "7 days" in message.body
-    assert LINK.search(message.body)["url"].startswith(
-        "http://localhost:8000/accept-invitation#token="
+    url = LINK.search(message.body)["url"]
+    assert url.startswith("http://localhost:8000/accept-invitation#token=")
+    copy = (
+        "Root Admin has invited you to join DAWAM.",
+        "To accept, choose a display name and a password within 7 days.",
+        url,
+        "The link works once. If you were not expecting it, ignore this email.",
     )
+    assert message.body == "\n\n".join(copy)
+    assert message.html is not None
+    assert ">Join DAWAM</h1>" in message.html
+    assert ">Accept invitation</a>" in message.html
+    assert all(part in message.html for part in copy)
 
 
 def test_inviting_an_existing_users_email_is_rejected(admin_client, create_user):

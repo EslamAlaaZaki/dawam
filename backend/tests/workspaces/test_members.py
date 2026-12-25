@@ -177,7 +177,14 @@ def test_an_owner_invites_a_non_user_when_registration_is_open(
     assert body["invitation"]["email"] == "newcomer@example.com"
     assert body["delivery"] == "sent"
     [message] = outbox.sent_to("newcomer@example.com")
-    assert "Permission Matrix" in message.body
+    assert (
+        "Owner has invited you to join the Workspace “Permission Matrix” in DAWAM." in message.body
+    )
+    assert message.html is not None
+    assert ">Join “Permission Matrix” in DAWAM</h1>" in message.html
+    assert ">Owner has invited you to join the Workspace “Permission Matrix” in DAWAM.</p>" in (
+        message.html
+    )
     token = LINK.search(message.body)["token"]  # type: ignore[index]
 
     accepted = anonymous_client.post(

@@ -24,6 +24,7 @@ from dawam.platform.email import (
     SmtpConfig,
     SmtpSecurity,
 )
+from dawam.platform.email_template import render_email
 from dawam.platform.errors import ApiError
 
 from .tables import SMTP_SETTINGS_ID, SmtpSettingsRecord, UndeliveredLinkRecord
@@ -249,10 +250,11 @@ class MailService:
         smtp = self._smtp_config()
         if smtp is None:
             raise ApiError(409, "smtp_not_configured", "Save the SMTP settings first.")
-        message = EmailMessage(
+        message = render_email(
             to=to,
             subject="DAWAM test email",
-            body="This is a test email from DAWAM: its SMTP settings work.\n",
+            heading="Email is working",
+            paragraphs=("This is a test email from DAWAM: its SMTP settings work.",),
         )
         try:
             self._sender.send(message, smtp)

@@ -12,6 +12,7 @@
 - Core and Mart columns that come from accepted PII now show the PII icon in Tables, in Mappings and in the table details opened from the diagram.
 - Generating the Staging Layer now scores it right away and creates its DDL files. Before, Staging checks kept saying "Staging has no tables yet".
 - The AI runs page loads older runs and jobs as you scroll, and its counts and totals cover all matching results instead of the newest 100.
+- Invitation, password reset and SMTP test emails now share a design with a plain-text version.
 
 ## 1.9.0 — 2026-12-20
 

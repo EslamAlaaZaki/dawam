@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from dawam.platform.clock import Clock
 from dawam.platform.config import ConfigError, Settings
-from dawam.platform.email import Delivery, EmailMessage, Mailer, OneTimeLink
+from dawam.platform.email import Delivery, Mailer, OneTimeLink
+from dawam.platform.email_template import render_email
 from dawam.platform.errors import ApiError
 
 from .internal.credentials import (
@@ -767,27 +768,27 @@ class PasswordResets:
         url = f"{self._public_url}/reset-password#token={token}"
         minutes = int(RESET_LINK_LIFETIME.total_seconds() // 60)
         if forced:
+            heading = "An administrator reset your password"
             why = (
                 "A DAWAM administrator has reset the password of your account, so the old "
-                "one no longer works and every session of yours has ended.\n\n"
+                "one no longer works and every session of yours has ended."
             )
-            ending = "The link works once. Ask an administrator for a new one if it expires.\n"
+            footnote = "The link works once. Ask an administrator for a new one if it expires."
         else:
-            why = "Someone (hopefully you) asked to reset the password of your DAWAM account.\n\n"
-            ending = (
+            heading = "Reset your password"
+            why = "We received a request to reset the password of your DAWAM account."
+            footnote = (
                 "The link works once. If you did not ask for it, ignore this email: "
-                "your password stays as it is.\n"
+                "your password stays as it is."
             )
         return self._mailer.send(
-            EmailMessage(
+            render_email(
                 to=address,
                 subject="Reset your DAWAM password",
-                body=(
-                    f"{why}"
-                    f"To choose a new password, open this link within {minutes} minutes:\n\n"
-                    f"{url}\n\n"
-                    f"{ending}"
-                ),
+                heading=heading,
+                paragraphs=(why, f"Choose a new password within {minutes} minutes."),
+                button=("Choose a new password", url),
+                footnote=footnote,
             ),
             link=OneTimeLink(url=url, purpose="password_reset", expires_at=expires_at),
         )

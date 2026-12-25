@@ -82,9 +82,20 @@ def test_a_reset_link_is_emailed(anonymous_client, grace, outbox):
     assert response.status_code == 202
     message = reset_email(outbox, "grace@example.com")
     assert message.subject == "Reset your DAWAM password"
-    assert "30 minutes" in message.body
     url = LINK.search(message.body)["url"]
     assert url.startswith("http://localhost:8000/reset-password#token=")
+    copy = (
+        "We received a request to reset the password of your DAWAM account.",
+        "Choose a new password within 30 minutes.",
+        url,
+        "The link works once. If you did not ask for it, ignore this email: "
+        "your password stays as it is.",
+    )
+    assert message.body == "\n\n".join(copy)
+    assert message.html is not None
+    assert ">Reset your password</h1>" in message.html
+    assert ">Choose a new password</a>" in message.html
+    assert all(part in message.html for part in copy)
 
 
 @pytest.mark.usefixtures("smtp")

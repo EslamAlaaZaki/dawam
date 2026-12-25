@@ -285,6 +285,19 @@ def test_a_forced_reset_emails_a_link_and_ends_the_users_sessions(
     [message] = outbox.sent_to(signed_in_user.email)
     match = RESET_LINK.search(message.body)
     assert match, message.body
+    assert message.subject == "Reset your DAWAM password"
+    copy = (
+        "A DAWAM administrator has reset the password of your account, so the old one no longer "
+        "works and every session of yours has ended.",
+        "Choose a new password within 30 minutes.",
+        f"http://localhost:8000{match[0]}",
+        "The link works once. Ask an administrator for a new one if it expires.",
+    )
+    assert message.body == "\n\n".join(copy)
+    assert message.html is not None
+    assert ">An administrator reset your password</h1>" in message.html
+    assert ">Choose a new password</a>" in message.html
+    assert all(part in message.html for part in copy)
     assert (
         _reset_password(anonymous_client, match["token"], "a fresh new password").status_code == 204
     )

@@ -21,11 +21,15 @@ import ssl
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.errors import HeaderParseError, InvalidHeaderDefect, NonPrintableDefect
 from email.message import EmailMessage as MimeMessage
 from email.utils import formatdate, make_msgid
+from importlib.resources import files
 from typing import Literal, Protocol
 
 logger = logging.getLogger(__name__)
+
+LOGO_CONTENT_ID = "dawam-logo@dawam"
 
 SmtpSecurity = Literal["none", "starttls", "tls"]
 """``none``: plain SMTP (port 25); ``starttls``: upgrade to TLS after connecting (587);
@@ -37,6 +41,7 @@ class EmailMessage:
     to: str
     subject: str
     body: str
+    html: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,8 +56,8 @@ class SmtpConfig:
 
 
 class EmailDeliveryError(Exception):
-    """The SMTP server could not be reached or refused the message. The message says
-    why, and never contains the password."""
+    """The message was malformed, or the SMTP server was unreachable or refused it.
+    The error says why and never contains the password."""
 
 
 class EmailSender(Protocol):
@@ -78,20 +83,41 @@ class SmtpEmailSender:
     def send(self, message: EmailMessage, smtp: SmtpConfig) -> None:
         try:
             mime = MimeMessage()
-            mime["From"] = smtp.sender
-            mime["To"] = message.to
-            mime["Subject"] = message.subject
+            for name, value in (
+                ("From", smtp.sender),
+                ("To", message.to),
+                ("Subject", message.subject),
+            ):
+                if any(character in value for character in "\r\n\0"):
+                    raise ValueError(f"The {name} header contains a newline or NUL character.")
+                mime[name] = value
+                if any(
+                    isinstance(defect, (InvalidHeaderDefect, NonPrintableDefect))
+                    for defect in mime[name].defects
+                ):
+                    raise ValueError(f"The {name} header is malformed.")
             mime["Date"] = formatdate(localtime=False, usegmt=True)
             mime["Message-ID"] = make_msgid(domain=smtp.sender.rpartition("@")[2] or None)
-            mime.set_content(message.body)
-        except ValueError as exc:
-            # A header with a line break (header injection) or otherwise malformed.
-            raise EmailDeliveryError(f"The message cannot be sent: {exc}") from None
-        try:
+            mime.set_content(
+                message.body, cte="quoted-printable" if message.html is not None else None
+            )
+            if message.html is not None:
+                mime.add_alternative(message.html, subtype="html", cte="quoted-printable")
+                related = mime.get_payload()[-1]
+                related.add_related(
+                    files("dawam.platform").joinpath("email_logo.png").read_bytes(),
+                    maintype="image",
+                    subtype="png",
+                    cid=f"<{LOGO_CONTENT_ID}>",
+                    disposition="inline",
+                )
+                related.set_param("type", "text/html")
             with self._connect(smtp) as client:
                 if smtp.username:
                     client.login(smtp.username, smtp.password or "")
                 client.send_message(mime)
+        except (ValueError, HeaderParseError, IndexError) as exc:
+            raise EmailDeliveryError(f"The message cannot be sent: {exc}") from None
         except smtplib.SMTPAuthenticationError:
             raise EmailDeliveryError("The SMTP server rejected the username or password.") from None
         except smtplib.SMTPException as exc:
