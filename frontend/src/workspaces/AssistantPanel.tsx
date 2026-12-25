@@ -560,7 +560,7 @@ function webOf(tools: readonly ToolCall[]): WebStep[] {
       return [
         {
           kind: "search",
-          label: `Searched the web (${SEARCH_PROVIDERS[provider] ?? provider})`,
+          label: `Searched the web (${tool.result.provider_label ?? SEARCH_PROVIDERS[provider] ?? provider})`,
           detail: tool.result.query,
         },
       ];

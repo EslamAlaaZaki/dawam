@@ -9,7 +9,9 @@ export type WebSettings = components["schemas"]["WebSettingsOut"];
 export type WebSettingsInput = components["schemas"]["WebSettingsIn"];
 export type WebProvider = components["schemas"]["WebProviderOut"];
 export type WebProviderInput = components["schemas"]["WebProviderIn"];
-export type WebProviderKind = WebProvider["kind"];
+export type WebDraft = components["schemas"]["WebDraftIn"];
+export type SearchConfig = components["schemas"]["SearchConfig"];
+export type DraftResult = components["schemas"]["DraftResult"];
 
 const webKey = ["admin", "web"] as const;
 
@@ -52,10 +54,12 @@ export function useSaveWebProvider() {
       kind,
       body,
     }: {
-      kind: WebProviderKind;
+      kind: string;
       body: WebProviderInput;
     }) => {
-      const { data, error, response } = await client.PUT(
+      const { data, error, response } = kind === "custom"
+        ? await client.POST("/api/v1/admin/web/providers", { body })
+        : await client.PUT(
         "/api/v1/admin/web/providers/{kind}",
         { params: { path: { kind } }, body },
       );
@@ -68,11 +72,22 @@ export function useSaveWebProvider() {
   });
 }
 
+export function useTestWebDraft() {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: async (body: WebDraft) => {
+      const { data, error, response } = await client.POST("/api/v1/admin/web/providers/test", { body });
+      if (error) throw new ApiError(response.status, error.error);
+      return data;
+    },
+  });
+}
+
 export function useDeleteWebProvider() {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (kind: WebProviderKind) => {
+    mutationFn: async (kind: string) => {
       const { error, response } = await client.DELETE(
         "/api/v1/admin/web/providers/{kind}",
         { params: { path: { kind } } },
@@ -89,7 +104,7 @@ export function useTestWebProvider() {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (kind: WebProviderKind) => {
+    mutationFn: async (kind: string) => {
       const { data, error, response } = await client.POST(
         "/api/v1/admin/web/providers/{kind}/test",
         { params: { path: { kind } } },

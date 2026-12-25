@@ -26,6 +26,8 @@ const SEARXNG: WebProvider = {
   internal: true,
   base_url: "http://searxng:8080",
   has_api_key: false,
+  config: null,
+  test_warning: null,
   test_ok: null,
   test_error: null,
   last_tested_at: null,
@@ -38,6 +40,8 @@ const LANGSEARCH: WebProvider = {
   internal: false,
   base_url: "https://api.langsearch.com/v1/web-search",
   has_api_key: true,
+  config: null,
+  test_warning: null,
   test_ok: null,
   test_error: null,
   last_tested_at: null,
@@ -49,6 +53,9 @@ const OFF: WebSettings = {
   normal_provider: null,
   internal_provider: null,
   providers: [],
+  presets: [],
+  internal_backups: [],
+  normal_backups: [],
   updated_at: null,
 };
 
@@ -90,8 +97,8 @@ describe("web access admin page", () => {
       "/admin/web",
     );
 
-    const searx = within(await screen.findByRole("region", { name: "SearXNG" }));
-    fireEvent.click(searx.getByRole("button", { name: "Set up" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add provider" }));
+    fireEvent.click(screen.getByRole("button", { name: /SearXNG/ }));
     const searxDialog = within(await screen.findByRole("dialog", { name: "Set up SearXNG" }));
     fireEvent.change(searxDialog.getByLabelText("SearXNG URL"), {
       target: { value: "http://searxng:8080" },
@@ -108,8 +115,10 @@ describe("web access admin page", () => {
     );
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const lang = within(screen.getByRole("region", { name: "LangSearch" }));
-    fireEvent.click(lang.getByRole("button", { name: "Set up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(screen.getByRole("button", {name:/SearXNG/})).toBeDisabled());
+    expect(screen.getByText("Added")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /LangSearch/ }));
     const langDialog = within(await screen.findByRole("dialog", { name: "Set up LangSearch" }));
     fireEvent.change(langDialog.getByLabelText("API key"), {
       target: { value: "sk-lang" },
@@ -174,19 +183,20 @@ describe("web access admin page", () => {
     );
 
     const form = await screen.findByRole("form", { name: "Web access" });
-    const internalOnly = within(form).getByLabelText(
-      "Search for internal-only Workspaces",
-    );
+    const internalGroup = within(form).getByRole("region",{name:"Search for internal-only Workspaces"});
+    const internalOnly = within(internalGroup).getByRole("combobox",{name:"Pick a provider"});
     fireEvent.click(within(form).getByRole("switch"));
     // Internal-only Workspaces are offered internal providers only.
     fireEvent.click(internalOnly);
     expect(screen.queryByRole("option", { name: /LangSearch/ })).toBeNull();
     selectOption(internalOnly, "SearXNG (internal)");
-    const normal = within(form).getByLabelText("Search for Workspaces");
+    const normal = within(form).getByRole("combobox",{name:"Pick a provider"});
     selectOption(normal, "LangSearch (external)");
-    selectOption(normal, "None: no web search");
-    expect(new FormData(form as HTMLFormElement).get("normal_provider")).toBe("");
-    selectOption(normal, "LangSearch (external)");
+    fireEvent.click(within(form).getByLabelText("Take LangSearch out"));
+    expect(within(form).getByText("None: no web search")).toBeInTheDocument();
+    selectOption(normal,"SearXNG (internal)");
+    selectOption(within(form).getByRole("combobox",{name:"Add a backup"}),"LangSearch (external)");
+    fireEvent.click(within(form).getByLabelText("Move LangSearch up"));
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -198,6 +208,8 @@ describe("web access admin page", () => {
         body: {
           enabled: true,
           normal_provider: "langsearch",
+          normal_backups: ["searxng"],
+          internal_backups: [],
           internal_provider: "searxng",
         },
       }),
@@ -206,4 +218,71 @@ describe("web access admin page", () => {
       await screen.findByText(/may search the web/),
     ).toBeInTheDocument();
   });
+});
+
+it("tests a custom POST before saving it and shows the service's answer on failure", async () => {
+  const requests = renderApp(as(r => {
+    if (r.path === "/api/v1/admin/web") return json(OFF);
+    if (r.path === "/api/v1/admin/web/providers/test") return json({
+      error:"No list of results at `items`.", answer:'{"data":[]}', results:[], warning:null, test_token:"proof",
+    });
+    if (r.path === "/api/v1/admin/web/providers") return json(OFF);
+    return undefined;
+  }),"/admin/web");
+  fireEvent.click(await screen.findByRole("button",{name:"Add provider"}));
+  fireEvent.click(screen.getByRole("button",{name:/Custom/}));
+  const dialog = within(await screen.findByRole("dialog",{name:"Add a custom provider"}));
+  selectOption(dialog.getByRole("combobox",{name:"Method"}),"POST");
+  selectOption(dialog.getByRole("combobox",{name:"Send the key in"}),"Request body");
+  fireEvent.click(dialog.getByRole("checkbox",{name:/as a list/}));
+  fireEvent.click(dialog.getByRole("button",{name:"Add a fixed field"}));
+  selectOption(dialog.getByLabelText("Where the field goes"),"Header");
+  for (const [label,value] of Object.entries({
+    "Name":"My API","Address":"https://lookup.example","API key":"fake","Body field":"secret",
+    "Search text field":"q","List of results":"items","Link field":"url","Title field":"title",
+    "Text field":"snippet","Extra field name":"X-Mode","Extra field value":"fast",
+  })) {
+    fireEvent.change(dialog.getByLabelText(label),{target:{value}});
+  }
+  fireEvent.click(dialog.getByRole("button",{name:"Test"}));
+  expect((await dialog.findByText("Answer from the service")).closest("details")).toHaveAttribute("open");
+  expect(dialog.getByText('{"data":[]}')).toBeVisible();
+  expect(requests.at(-1)?.body).toMatchObject({kind:"custom",name:"My API",config:{
+    method:"POST",key_place:"body",key_name:"secret",query_list:true,
+    fixed:[{name:"X-Mode",place:"header",value:"fast"}],
+  }});
+  fireEvent.click(dialog.getByRole("button",{name:"Save"}));
+  await waitFor(() => expect(requests.at(-1)).toMatchObject({
+    method:"POST", path:"/api/v1/admin/web/providers", body:{test_token:"proof",name:"My API"},
+  }));
+});
+
+it("shows a preset from the server and forgets the draft result when the key changes", async () => {
+  const preset = {
+    kind: "brave", label: "Brave", about: "Its own search index.", base_url: "https://example.org/search",
+    config: {method: "GET", key_name: "X-Test-Key", query_field: "query", results_path: "web.results",
+      title_path: "title", link_path: "url", text_path: "text"},
+  };
+  const requests = renderApp(as(r => {
+    if (r.path === "/api/v1/admin/web") return json({...OFF, presets: [preset]});
+    if (r.path === "/api/v1/admin/web/providers/test") return json({
+      error: null, answer: null, warning: null, test_token: "receipt",
+      results: [{title: "Example title", url: "https://example.org/", snippet: "Example snippet"}],
+    });
+    if (r.path === "/api/v1/admin/web/providers/brave") return json(OFF);
+    return undefined;
+  }), "/admin/web");
+  fireEvent.click(await screen.findByRole("button", {name: "Add provider"}));
+  fireEvent.click(screen.getByRole("button", {name: /Brave/}));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("How DAWAM calls it").closest("details")).not.toHaveAttribute("open");
+  expect(dialog.getByText("X-Test-Key")).toBeInTheDocument();
+  const input = dialog.getByLabelText("API key");
+  fireEvent.input(input, {target: {value: "first"}});
+  fireEvent.click(dialog.getByRole("button", {name: "Test"}));
+  expect(await dialog.findByText("Example title")).toBeVisible();
+  fireEvent.input(input, {target: {value: "second"}});
+  await waitFor(() => expect(dialog.queryByText("Example title")).toBeNull());
+  fireEvent.click(dialog.getByRole("button", {name: "Save"}));
+  await waitFor(() => expect(requests.at(-1)?.body).toEqual({api_key: "second"}));
 });
