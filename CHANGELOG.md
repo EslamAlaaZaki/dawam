@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.10.0 — 2026-12-25
+## 1.9.1 — 2026-12-25
 
 - **Web access: more search services.** Admins can add Brave, Exa, Perplexity, Parallel, Serper or any custom JSON search service, test it before saving, and set the order in which they are tried. If one fails, the next one is used.
 - **Web access: page readers.** A new Page reading tab shows what reads web pages for the Assistant: the built-in reader, Crawl4AI, Jina Reader, and now Firecrawl, Tavily, Exa, Parallel or a custom service. Add, test and order them the same way as search.
