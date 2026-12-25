@@ -441,6 +441,10 @@ describe("the assistant's chat panel", () => {
       duration_ms: 40,
       result: { url: "https://ifrs.example/9", title: "IFRS 9", reader: "dawam" },
     };
+    const throughReader = {
+      ...fetched,
+      result: {...fetched.result,reader:"custom-12345678",reader_label:"Team reader"},
+    };
     const throughJina = {
       name: "web_fetch",
       arguments: { url: "https://guarded.example/report" },
@@ -463,11 +467,12 @@ describe("the assistant's chat panel", () => {
             frame("tool", search),
             frame("tool", custom),
             frame("tool", fetched),
+            frame("tool", throughReader),
             frame("tool", throughJina),
             frame("tool", throughCrawl4ai),
             frame("text", { text: "Three stages." }),
             frame("done", {
-              run: run({ tool_calls: [search, custom, fetched, throughJina, throughCrawl4ai] }),
+              run: run({ tool_calls: [search, custom, fetched, throughReader, throughJina, throughCrawl4ai] }),
               message_id: "a",
             }),
           ]),
@@ -479,7 +484,7 @@ describe("the assistant's chat panel", () => {
               role: "user",
               content: "IFRS 9 stages?",
               created_at: "2026-01-05T10:00:00Z",
-              run: run({ tool_calls: [search, custom, fetched, throughJina, throughCrawl4ai] }),
+              run: run({ tool_calls: [search, custom, fetched, throughReader, throughJina, throughCrawl4ai] }),
               sender: ADA_SENDER,
               model: null,
               fell_back: false,
@@ -504,7 +509,7 @@ describe("the assistant's chat panel", () => {
     await ask("IFRS 9 stages?");
 
     const summary = await screen.findByText(
-      "Searched the web 2 times · read 3 pages",
+      "Searched the web 2 times · read 4 pages",
     );
     fireEvent.click(summary);
     const web = await screen.findByRole("list", { name: "Web access" });
@@ -512,6 +517,7 @@ describe("the assistant's chat panel", () => {
     expect(web).toHaveTextContent("Searched the web (Team search): Risk");
     expect(web).not.toHaveTextContent("Ahmed");
     expect(web).toHaveTextContent("Read a web page: https://ifrs.example/9");
+    expect(web).toHaveTextContent("Read a web page (Team reader): https://ifrs.example/9");
     expect(web).toHaveTextContent(
       "Read a web page (Jina): https://guarded.example/report",
     );
