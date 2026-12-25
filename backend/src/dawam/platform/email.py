@@ -116,8 +116,6 @@ class SmtpEmailSender:
                 if smtp.username:
                     client.login(smtp.username, smtp.password or "")
                 client.send_message(mime)
-        except (ValueError, HeaderParseError, IndexError) as exc:
-            raise EmailDeliveryError(f"The message cannot be sent: {exc}") from None
         except smtplib.SMTPAuthenticationError:
             raise EmailDeliveryError("The SMTP server rejected the username or password.") from None
         except smtplib.SMTPException as exc:
@@ -128,6 +126,9 @@ class SmtpEmailSender:
             raise EmailDeliveryError(
                 f"Could not reach the SMTP server {smtp.host}:{smtp.port}: {exc}"
             ) from None
+        # Last: a certificate error is a ValueError too.
+        except (ValueError, HeaderParseError, IndexError) as exc:
+            raise EmailDeliveryError(f"The message cannot be sent: {exc}") from None
         logger.info("email sent", extra={"email_to": message.to, "email_subject": message.subject})
 
     def _connect(self, smtp: SmtpConfig) -> smtplib.SMTP:

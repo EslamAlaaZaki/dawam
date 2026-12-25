@@ -65,6 +65,7 @@ If the button does not work, copy this link into your browser:<br>
 <style>
   @media (prefers-color-scheme: dark) {{
     .stage {{ background-color:#1c1c23 !important; color:#ededf0 !important; }}
+    .card, .brand {{ color:#ededf0 !important; }}
     .card {{ background-color:#17171d !important; border-color:#25252d !important; }}
     .fallback {{ border-color:#25252d !important; }}
     .fallback, .footnote {{ color:#a1a1aa !important; }}
@@ -89,11 +90,13 @@ If the button does not work, copy this link into your browser:<br>
 <td width="26" valign="middle">
 <img src="cid:{LOGO_CONTENT_ID}" width="26" height="26" alt="" style="display:block;border:0">
 </td>
-<td valign="middle" style="padding-left:9px;font-size:16px;font-weight:600">DAWAM</td>
+<td class="brand" valign="middle"
+    style="padding-left:9px;color:#16161a;font-size:16px;font-weight:600">DAWAM</td>
 </tr></table>
 </td></tr>
 <tr><td class="card" align="left" bgcolor="#ffffff"
-        style="background-color:#fff;border:1px solid #e6e6e9;border-radius:8px;padding:32px">
+        style="background-color:#fff;border:1px solid #e6e6e9;border-radius:8px;
+               padding:32px;color:#16161a">
 <h1 dir="auto" style="margin:0 0 12px;font-size:20px;line-height:1.35;
                       font-weight:600;overflow-wrap:anywhere">{escape(heading)}</h1>
 {paragraphs_html}

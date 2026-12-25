@@ -263,7 +263,7 @@ def test_an_untrusted_certificate_is_refused(run_server, server_tls):
     mailbox = Mailbox()
     port = run_server(mailbox, tls_context=server_tls)
 
-    with pytest.raises(EmailDeliveryError):
+    with pytest.raises(EmailDeliveryError, match="TLS with the SMTP server failed"):
         sender().send(MESSAGE, config(port, security="starttls"))
 
     assert mailbox.received == []
