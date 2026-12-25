@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import json
+from itertools import count
+from types import SimpleNamespace
+from typing import cast
+
+import pytest
+
 from dawam.modules.assistant.internal.context import (
     estimate_tokens,
     fit_messages,
     shorten_result,
 )
+from dawam.modules.assistant.internal.tools import ToolContext, _json, _web_fetch, _WebFetch
 from dawam.modules.llm import Message, ToolCall
+from dawam.modules.web import FetchedPage
 
 
 def total(messages) -> int:
@@ -21,6 +30,25 @@ def test_a_small_result_is_left_alone_and_a_large_one_is_cut_with_a_note():
     cut = shorten_result("x" * 100_000, 1000)
 
     assert len(cut) < 100_000 // 4 and cut.startswith("xxx") and "left out" in cut
+
+
+@pytest.mark.parametrize("window", [1000, 4500, 8000, 16000])
+def test_web_parts_survive_shortening_and_resume_at_the_end_of_the_text(window):
+    url = "https://docs.example/guide"
+    text = '"雪\\\n😀\t' * 2500
+    page = FetchedPage(url, "text/plain", '"A guide"', text, False)
+    ctx = cast(
+        ToolContext,
+        SimpleNamespace(web_reads=count(), web_pages={url: page}, context_window=window),
+    )
+    start = 0
+    for _ in range(2):
+        result = _web_fetch(ctx, _WebFetch(url=url, start=start))
+        sent = json.loads(shorten_result(_json(result.content), window))
+        end = sent["next_start"]
+        assert start < end <= start + 12000
+        assert sent["text"] == text[start:end]
+        start = end
 
 
 def test_without_a_known_window_nothing_is_trimmed():

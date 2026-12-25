@@ -34,6 +34,13 @@ def test_a_read_returns_the_title_source_and_text_after_the_marker():
     assert not page.truncated
 
 
+def test_nuls_are_cleaned_in_the_decoded_title_and_text():
+    page = read_through_jina(jina(jina_text("Read\x00 me", title="雪\x00")), PAGE)
+
+    assert page.title == "雪\ufffd"
+    assert page.text == "Read\ufffd me"
+
+
 def test_the_request_is_a_get_with_the_noise_headers_and_a_30_second_timeout():
     network = jina(jina_text())
 

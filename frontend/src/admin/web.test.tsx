@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Me } from "../api/queries";
@@ -8,7 +9,7 @@ import {
   json,
   renderApp,
   setCsrfCookie,
-  type ApiRequest,
+  type FakeApi,
 } from "../test/renderApp";
 import { selectOption } from "../test/selectOption";
 
@@ -64,9 +65,8 @@ const OFF: WebSettings = {
   updated_at: null,
 };
 
-function as(handle: (r: ApiRequest) => Response | undefined) {
-  return (request: ApiRequest) =>
-    request.path === "/api/v1/me" ? json(ROOT) : handle(request);
+function as(handle: FakeApi): FakeApi {
+  return request => request.path === "/api/v1/me" ? json(ROOT) : handle(request);
 }
 
 let clearCookie: () => void;
@@ -294,6 +294,12 @@ function selectTab(name: string) {
   fireEvent.mouseDown(screen.getByRole("tab",{name}), {button:0});
 }
 
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 it("uses the deployment token only while the deployment URL is untouched", async () => {
   const browser = {
     ...SEARXNG, kind:"crawl4ai", label:"Crawl4AI", base_url:"http://browser",
@@ -316,9 +322,12 @@ it("uses the deployment token only while the deployment URL is untouched", async
   fireEvent.click(dialog.getByRole("button",{name:"Test"}));
   expect(await dialog.findByText("No page")).toBeVisible();
   expect(requests.at(-1)?.body).toEqual({kind:"crawl4ai"});
+  const key = dialog.getByLabelText("API key");
+  expect(key).toHaveAttribute("placeholder", "Saved: leave empty to keep it");
   const address = dialog.getByLabelText("Crawl4AI URL");
   fireEvent.input(address,{target:{value:"http://other"}});
   fireEvent.input(address,{target:{value:browser.base_url}});
+  expect(key).toHaveAttribute("placeholder", "");
   fireEvent.click(dialog.getByRole("button",{name:"Save"}));
   await waitFor(()=>expect(requests.at(-1)?.body).toEqual({base_url:browser.base_url}));
 });
@@ -343,6 +352,61 @@ it("keeps the orders separate from each other and the switch", async () => {
   await waitFor(()=>expect(requests.at(-1)?.body).toEqual({
     normal_readers:["jina","builtin"],internal_readers:["builtin"],
   }));
+});
+
+it("disables both reader orders until their save completes", async () => {
+  const saving = deferredResponse();
+  renderApp(as(r => {
+    if (r.path === "/api/v1/admin/web") return r.method === "PUT" ? saving.promise : json(OFF);
+  }), "/admin/web");
+  await screen.findByRole("tab", {name: "Page reading"});
+  selectTab("Page reading");
+  const move = screen.getByLabelText("Move Jina Reader up");
+  const remove = within(screen.getByRole("region", {name: "Reading for internal-only Workspaces"}))
+    .getByLabelText("Take Built-in reader out");
+  expect(move).toBeEnabled();
+  expect(remove).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", {name: "Save"}));
+  await waitFor(() => expect(move).toBeDisabled());
+  expect(remove).toBeDisabled();
+  saving.resolve(json(OFF));
+  await waitFor(() => expect(move).toBeEnabled());
+  expect(remove).toBeEnabled();
+});
+
+it.each(["settings", "provider"])("keeps a %s save when an older GET finishes later", async save => {
+  const older = deferredResponse();
+  let reads = 0;
+  renderApp(as(r => {
+    if (r.path === "/api/v1/admin/web/providers/searxng") return json({...OFF, providers: [SEARXNG]});
+    if (r.path !== "/api/v1/admin/web") return undefined;
+    if (r.method === "PUT") return json({...OFF, enabled: true});
+    return ++reads === 1 ? json(OFF) : older.promise;
+  }), "/admin/web");
+  await screen.findByText("Off: the assistant has no web access.");
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(reads).toBe(2));
+
+  if (save === "settings") {
+    fireEvent.click(screen.getByRole("switch"));
+    await screen.findByText("Web access is on.");
+  } else {
+    fireEvent.click(screen.getByRole("button", {name: "Add provider"}));
+    fireEvent.click(screen.getByRole("button", {name: /SearXNG/}));
+    const dialog = within(await screen.findByRole("dialog", {name: "Set up SearXNG"}));
+    fireEvent.change(dialog.getByLabelText("SearXNG URL"), {target: {value: SEARXNG.base_url}});
+    fireEvent.click(dialog.getByRole("button", {name: "Save"}));
+    await screen.findByRole("region", {name: "SearXNG"});
+  }
+
+  await act(async () => { older.resolve(json(OFF)); });
+  // React Query batches observer notifications on the next task.
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  if (save === "settings") expect(screen.getByRole("switch")).toBeChecked();
+  else expect(screen.getByRole("region", {name: "SearXNG"})).toBeInTheDocument();
 });
 
 it("tests and saves a plain text reader with the link in its address",async()=>{

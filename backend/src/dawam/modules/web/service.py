@@ -44,6 +44,7 @@ from .internal.fetch import (
     FetchedPage,
     FetchError,
     checked_addresses,
+    clean_text,
     fetch_checked,
 )
 from .internal.jina import READER as JINA_READER
@@ -309,7 +310,23 @@ class WebService:
                         raise _invalid("Register the reader before choosing it.", group)
                     if group == "internal_readers" and not _internal(reader):
                         raise _invalid("Only internal readers can be picked.", group)
-                setattr(row, group, list(dict.fromkeys(order)))
+                updated = list(dict.fromkeys(order))
+                previous = getattr(row, group)
+                if previous is None:
+                    previous = (
+                        DEFAULT_READERS[:2] if group == "internal_readers" else DEFAULT_READERS
+                    )
+                position = 0
+                for kind in previous:
+                    if kind in updated:
+                        position += 1
+                        continue
+                    reader = db.get(WebReaderRecord, kind)
+                    if reader is not None and not self._added(reader):
+                        # Preserve the slot of a reader the admin could not see in the form.
+                        updated.insert(position, kind)
+                        position += 1
+                setattr(row, group, updated)
             db.flush()
             return self._settings(db)
 
@@ -746,6 +763,7 @@ class WebService:
         try:
             addresses = checked_addresses(self._network, target, deadline - monotonic())
         except FetchError as exc:
+            self._audit_fetch(actor_id, workspace_id, target)
             raise _fetch_error(exc) from None
         thin: FetchedPage | None = None
         error: ApiError | None = None
@@ -780,6 +798,8 @@ class WebService:
                 page = self._read(draft, target, addresses, deadline)
             except FetchError as exc:
                 if kind == "builtin" and not exc.reader_may_try:
+                    if thin is not None and exc.code not in ("address_blocked", "invalid_url"):
+                        return thin
                     raise _fetch_error(exc) from None
                 pdf = pdf or exc.code == "pdf"
                 error = error or _fetch_error(exc)
@@ -845,10 +865,20 @@ class WebService:
         return replace(reader.read(url, timeout=left), reader=draft.kind)
 
     def _audit_fetch(
-        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, *, reader: str
+        self, actor_id: uuid.UUID, workspace_id: uuid.UUID, url: str, *, reader: str | None = None
     ) -> None:
-        host = (urlsplit(url).hostname or "")[:64] or "unknown"
-        new = {"url": redact_text(url, entities=False)[:MAX_AUDIT_URL_CHARS], "reader": reader}
+        url = clean_text(url)
+        try:
+            parts = urlsplit(url)
+            host = (parts.hostname or "")[:64] or "unknown"
+            if parts.username is not None:
+                url = parts._replace(netloc=parts.netloc.rpartition("@")[2]).geturl()
+        except ValueError:
+            host = "unknown"
+            url = "[invalid URL]"
+        new = {"url": redact_text(url, entities=False)[:MAX_AUDIT_URL_CHARS]}
+        if reader is not None:
+            new["reader"] = reader
         with Session(self._engine) as db, db.begin():
             record_audit(
                 db,

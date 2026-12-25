@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import uuid
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -74,7 +75,7 @@ from dawam.platform.pii_validators import STRUCTURED_KEYS, redact_text
 
 from . import diagrams
 from .agent import ToolOutcome
-from .context import fit_json
+from .context import fit_json, result_char_limit
 
 if TYPE_CHECKING:
     from ..ai_review import AiReviewJobs
@@ -171,6 +172,7 @@ class ToolContext:
     plan: list[dict[str, Any]] = field(default_factory=list)
     """A job's plan (a todo list): ``{"id", "text", "status"}`` per step, shown in the job's
     UI and kept in its checkpoint."""
+    context_window: int | None = None
 
 
 @dataclass(frozen=True)
@@ -3966,19 +3968,35 @@ def _web_fetch(ctx: ToolContext, args: _WebFetch) -> Any:
             "invalid_start",
             f"start is past the end of this page. Use a value from 0 to {len(page.text) - 1}.",
         )
-    end = args.start + WEB_PART_CHARS
+    part = page.text[args.start : args.start + WEB_PART_CHARS]
+    content: dict[str, Any] = {
+        "url": page.url,
+        "title": page.title,
+        "content_type": page.content_type,
+        "text": "",
+        "reader_label": page.reader_label,
+        "truncated": False,
+        "next_start": args.start + len(part),
+        "note": WEB_NOTE,
+    }
+    # Reserve room for the cursor and JSON escapes using the same encoding as the result.
+    limit = result_char_limit(ctx.context_window)
+    if len(_json(content)) + 6 > limit:
+        content["title"] = None
+    if len(_json(content)) + 6 > limit:
+        content["url"] = None  # the original link is still in the call arguments
+    available = limit - len(_json(content))
+    size = bisect_right(range(1, len(part) + 1), available, key=lambda n: len(_json(part[:n])) - 2)
+    end = args.start + size
     more = end < len(page.text)
+    content["text"] = part[:size]
+    content["truncated"] = more or page.truncated
+    if more:
+        content["next_start"] = end
+    else:
+        del content["next_start"]
     return Reported(
-        {
-            "url": page.url,
-            "title": page.title,
-            "content_type": page.content_type,
-            "text": page.text[args.start : end],
-            "reader_label": page.reader_label,
-            "truncated": more or page.truncated,
-            **({"next_start": end} if more else {}),
-            "note": WEB_NOTE,
-        },
+        content,
         {
             "url": page.url,
             "title": page.title,
@@ -4696,6 +4714,10 @@ class BoundTools:
         """Let ``web_fetch`` read the URLs written in ``texts`` (the member's messages)."""
         for text in texts:
             self._ctx.web_urls.update(urls_in(text))
+
+    def set_context_window(self, window: int | None) -> None:
+        """Set the window for tools that size their results before returning them."""
+        self._ctx = dataclasses.replace(self._ctx, context_window=window)
 
     def saved_plan(self) -> list[dict[str, Any]]:
         """The job's plan so far, for its checkpoint and the job's UI."""

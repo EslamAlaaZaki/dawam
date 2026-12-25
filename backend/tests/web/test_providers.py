@@ -99,6 +99,41 @@ def test_langsearch_is_called_with_the_bearer_key():
     ]
 
 
+@pytest.mark.parametrize("kind", ["searxng", "langsearch", "custom"])
+def test_search_cleans_strings_in_decoded_results_and_draft_previews(kind):
+    result = {"url": "https://example.org", "title": "雪\ud800", "text": "Read\x00 me"}
+    preview = []
+    network = FakeNetwork(hosts={"example.org": ["8.8.8.8"]})
+    if kind == "searxng":
+        network.pages["http://searx.internal/search"] = reply(
+            json.dumps({"results": [{**result, "content": result["text"]}]})
+        )
+        provider = Searxng("http://searx.internal", network)
+    elif kind == "langsearch":
+        hit = {**result, "name": result["title"], "snippet": result["text"]}
+        network.pages["https://api.langsearch.com/v1/web-search"] = reply(
+            json.dumps({"code": 200, "data": {"webPages": {"value": [hit]}}})
+        )
+        provider = LangSearch("sample", network)
+    else:
+        network.pages["https://example.org"] = reply(json.dumps({"items": [result]}))
+        provider = GenericSearch(
+            "https://example.org",
+            custom(network).config,
+            "sample",
+            network,
+            internal=False,
+            preview=preview,
+        )
+
+    [hit] = provider.search("test", limit=1)
+
+    assert hit.title == "雪\ufffd"
+    assert hit.snippet == "Read\ufffd me"
+    if kind == "custom":
+        assert json.loads(preview[0])["items"][0]["title"] == hit.title
+
+
 @pytest.mark.parametrize("data", [{}, {"webPages": None}, {"webPages": {"value": None}}])
 def test_langsearch_without_pages_is_an_empty_result(data):
     network = FakeNetwork(pages={"https://example.org": reply(json.dumps({"data": data}))})
@@ -338,6 +373,7 @@ def test_internal_json_post_body_key_fixed_header_and_client_side_limits():
         (True, "::ffff:169.254.169.254"),
         (True, "224.0.0.1"),
         (True, "fe80::1"),
+        (True, "fd00:ec2::254"),
         (True, "ff02::1"),
     ],
 )

@@ -174,7 +174,7 @@ def test_custom_draft_redacts_echo_and_only_the_exact_tested_settings_keep_statu
     admin_client, network
 ):
     network.hosts["example.org"] = ["1.1.1.1"]
-    item = {"url": "https://example.org", "title": "a+b /?", "text": "a%2Bb%20%2F%3F"}
+    item = {"url": "https://example.org", "title": "a+b /?\ud800", "text": "a%2Bb%20%2F%3F\x00"}
     network.pages[CUSTOM["base_url"]] = reply(
         json.dumps({"items": [item] * 4, "padding": "x" * 5000})
     )
@@ -182,6 +182,8 @@ def test_custom_draft_redacts_echo_and_only_the_exact_tested_settings_keep_statu
     assert draft.status_code == 200
     assert "a+b /?" not in draft.text and "a%2Bb" not in draft.text
     assert len(draft.json()["results"]) == 3 and len(draft.json()["answer"]) == 4000
+    assert draft.json()["results"][0]["title"] == "[redacted]\ufffd"
+    assert draft.json()["results"][0]["snippet"] == "[redacted]\ufffd"
     assert not admin_client.get(WEB).json()["providers"]
     body = {**CUSTOM, "test_token": draft.json()["test_token"]}
     saved = admin_client.post(f"{WEB}/providers", json=body).json()["providers"][0]
@@ -343,6 +345,29 @@ def test_reader_draft_receipt_origin_and_redaction(admin_client, network):
     assert admin_client.put(f"{READERS}/{kind}", json=fields).status_code == 422
     assert admin_client.post(f"{READERS}/test", json={**fields, "kind": kind}).status_code == 422
     assert len(network.sent) == 2
+
+
+def test_saving_visible_orders_preserves_the_hidden_deployment_reader(
+    admin_client, settings, monkeypatch
+):
+    monkeypatch.setattr(settings, "crawl4ai_url", None)
+    response = admin_client.put(
+        WEB, json={"normal_readers": ["jina", "builtin"], "internal_readers": ["builtin"]}
+    )
+    assert response.status_code == 200
+    assert response.json()["normal_readers"] == ["jina", "builtin"]
+
+    monkeypatch.setattr(settings, "crawl4ai_url", "http://browser")
+    body = admin_client.get(WEB).json()
+    assert body["normal_readers"] == ["jina", "crawl4ai", "builtin"]
+    assert body["internal_readers"] == ["builtin", "crawl4ai"]
+
+    assert admin_client.delete(f"{READERS}/crawl4ai").status_code == 204
+    body = admin_client.put(
+        WEB, json={"normal_readers": ["builtin", "jina"], "internal_readers": ["builtin"]}
+    ).json()
+    assert body["normal_readers"] == ["builtin", "jina"]
+    assert body["internal_readers"] == ["builtin"]
 
 
 def test_deployment_defaults_never_follow_an_admin_url(

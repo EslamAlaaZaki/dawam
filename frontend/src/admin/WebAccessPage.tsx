@@ -158,8 +158,8 @@ function OrderForm({saved,reading}:TabProps) {
         }
       >
         <div className="divide-y divide-border">
-          <ProviderOrder reading={reading} providers={providers} order={normal} setOrder={setNormal} />
-          <ProviderOrder reading={reading} internal providers={providers} order={internal} setOrder={setInternal} />
+          <ProviderOrder reading={reading} providers={providers} order={normal} setOrder={setNormal} disabled={save.isPending} />
+          <ProviderOrder reading={reading} internal providers={providers} order={internal} setOrder={setInternal} disabled={save.isPending} />
         </div>
         {save.isError && <div className="px-5 pb-4"><ErrorText>{save.error.message}</ErrorText></div>}
       </SettingsCard>
@@ -167,12 +167,13 @@ function OrderForm({saved,reading}:TabProps) {
   );
 }
 
-function ProviderOrder({reading,internal, providers, order, setOrder}: {
+function ProviderOrder({reading,internal, providers, order, setOrder, disabled}: {
   reading: boolean;
   internal?: boolean;
   providers: WebProvider[];
   order: string[];
   setOrder: (order: string[]) => void;
+  disabled: boolean;
 }) {
   const entries = providers.map(({ kind, label, internal }) => ({ id: kind, label, internal }));
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
@@ -189,6 +190,7 @@ function ProviderOrder({reading,internal, providers, order, setOrder}: {
       entries={order.flatMap((kind) => byId.get(kind) ?? [])}
       candidates={free}
       setOrder={setOrder}
+      disabled={disabled}
       emptyText={reading ? "None: no page reading" : internal ? "None: no web access" : "None: no web search"}
       placeholder={pick}
     />

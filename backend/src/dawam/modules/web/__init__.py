@@ -16,7 +16,7 @@ Public interface. Other modules import only what is re-exported here:
   and GenericReader run presets and custom configurations through the shared connector.
 - ``Network`` (``HttpRequest``, ``HttpReply``, ``NetworkError``): the network as a port;
   ``SystemNetwork`` is the real one, tests fake it, so CI never reaches a provider.
-  ``fetch_page`` and ``is_public_address`` are the fetch and its SSRF guard;
+  ``is_public_address`` is the fetch's SSRF guard;
   ``read_through_crawl4ai`` is the adapter for the optional browser inside the installation,
   and ``read_through_jina`` is the Jina Reader adapter (never for an internal-only
   Workspace or a URL with a query string).
@@ -29,7 +29,7 @@ Imports ``auth``, ``audit`` and ``workspaces`` (for the admin policy).
 from .api import router
 from .internal.config import PRESETS, READER_PRESETS, ReaderConfig, SearchConfig
 from .internal.crawl4ai import read_through_crawl4ai
-from .internal.fetch import FetchedPage, FetchError, fetch_page, is_public_address
+from .internal.fetch import FetchedPage, FetchError, is_public_address
 from .internal.jina import read_through_jina
 from .internal.network import HttpReply, HttpRequest, Network, NetworkError, SystemNetwork
 from .internal.providers import (
@@ -67,7 +67,6 @@ __all__ = [
     "WebSearch",
     "WebService",
     "WebSettings",
-    "fetch_page",
     "is_public_address",
     "read_through_crawl4ai",
     "read_through_jina",

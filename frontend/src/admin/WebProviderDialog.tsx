@@ -124,12 +124,12 @@ function Result({result,reading}: {result: DraftResult;reading:boolean}) {
   );
 }
 
-function KeyInput({provider, optional, jina}: {provider?: WebProvider; optional?: boolean;jina?:boolean}) {
+function KeyInput({hasSavedKey, optional, jina}: {hasSavedKey?: boolean; optional?: boolean;jina?:boolean}) {
   return (
     <label className={labelClasses}>API key
       <Input name="api_key" type="password" className="h-8" autoComplete="new-password"
-        aria-label="API key" placeholder={provider?.has_api_key ? "Saved: leave empty to keep it" : ""}
-        required={!optional && !provider?.has_api_key} />
+        aria-label="API key" placeholder={hasSavedKey ? "Saved: leave empty to keep it" : ""}
+        required={!optional && !hasSavedKey} />
       {optional && <small className={hint}>{jina ? "Optional. Without a key, all users share 20 pages a minute." : "Leave empty if the service needs no key."} It is stored encrypted.</small>}
     </label>
   );
@@ -179,7 +179,7 @@ function CustomFields({reading,provider, reset}: {reading:boolean;provider?: Web
       </div>
       <fieldset className={group}>
         <legend className="float-start w-full font-semibold">API key</legend>
-        <KeyInput provider={provider} optional />
+        <KeyInput hasSavedKey={provider?.has_api_key} optional />
         <div className={header ? "grid grid-cols-3 gap-3" : pair}>
           <label className={labelClasses}>Send the key in
             <FieldSelect name="key_place" value={place} options={[
@@ -307,6 +307,7 @@ export function ProviderDialog({reading,initial,saved,onClose}: {
   const [urlEdited, setUrlEdited] = useState(false);
   const deploymentUrl = !urlEdited && provider && "url_from_env" in provider && provider.url_from_env
     ? provider.base_url : undefined;
+  const hasSavedKey = provider?.has_api_key && !(browser && urlEdited && "key_from_env" in provider && provider.key_from_env);
   const label = provider?.label ?? preset?.label ?? (browser ? "Crawl4AI" : searxng ? "SearXNG" : "LangSearch");
   const title = provider
     ? (custom || searxng || browser ? "Edit " + label : (provider.has_api_key ? "Change " : "Add a ") + label + " key")
@@ -365,7 +366,7 @@ export function ProviderDialog({reading,initial,saved,onClose}: {
                     <Field name="base_url" label="SearXNG URL" placeholder="http://searxng:8080" value={provider?.base_url} />
                   ) : <>
                     {browser && <Field name="base_url" label="Crawl4AI URL" placeholder="http://crawl4ai:11235" value={provider?.base_url} />}
-                    <KeyInput provider={provider} optional={browser || kind==="jina"} jina={kind==="jina"} />
+                    <KeyInput hasSavedKey={hasSavedKey} optional={browser || kind==="jina"} jina={kind==="jina"} />
                   </>}
                   {preset && <CallDetails preset={preset} />}
                 </fieldset>

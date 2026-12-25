@@ -22,6 +22,7 @@ from .fetch import (
     MAX_TITLE_CHARS,
     FetchedPage,
     FetchError,
+    decoded_json,
     final_url,
     looks_blocked,
     reject_pdf,
@@ -112,7 +113,7 @@ def _first_result(got: HttpReply) -> dict[str, Any]:
     if got.truncated:
         raise _failed("its reply was too large")  # half a JSON document
     try:
-        reply = json.loads(got.body)
+        reply = decoded_json(got.body)
     except (ValueError, RecursionError):
         raise _failed("its reply could not be read") from None
     results = reply.get("results") if isinstance(reply, dict) else None

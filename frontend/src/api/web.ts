@@ -21,8 +21,8 @@ export function useWebSettings() {
   const client = useApiClient();
   return useQuery({
     queryKey: webKey,
-    queryFn: async () => {
-      const { data, error, response } = await client.GET("/api/v1/admin/web");
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await client.GET("/api/v1/admin/web", { signal });
       if (error) {
         throw new ApiError(response.status, error.error);
       }
@@ -45,7 +45,10 @@ export function useSaveWebSettings() {
       }
       return data;
     },
-    onSuccess: (settings) => queryClient.setQueryData(webKey, settings),
+    onSuccess: async (settings) => {
+      await queryClient.cancelQueries({ queryKey: webKey, exact: true });
+      queryClient.setQueryData(webKey, settings);
+    },
   });
 }
 
@@ -71,7 +74,10 @@ export function useSaveWebProvider(reading: boolean) {
       }
       return data;
     },
-    onSuccess: (settings) => queryClient.setQueryData(webKey, settings),
+    onSuccess: async (settings) => {
+      await queryClient.cancelQueries({ queryKey: webKey, exact: true });
+      queryClient.setQueryData(webKey, settings);
+    },
   });
 }
 

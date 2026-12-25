@@ -16,14 +16,16 @@ unless a failure turns it on, so a new failure stays inside the installation by 
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from .network import HttpReply, HttpRequest, Network, NetworkError, bounded
+from .network import WEB_DNS, HttpReply, HttpRequest, Network, NetworkError, bounded
 
 MAX_FETCH_BYTES = 2_000_000
 """What is read of a page's body; the rest is cut."""
@@ -74,6 +76,8 @@ USER_AGENT = "DAWAM-web-fetch/1.0"
 OWN_READER = "builtin"
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_AWS_IPV6_METADATA = ipaddress.ip_address("fd00:ec2::254")
+_INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 
 
 class FetchError(Exception):
@@ -113,6 +117,8 @@ def is_public_address(address: str, *, allow_private: bool = False) -> bool:
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
+        return False
+    if ip == _AWS_IPV6_METADATA:
         return False
     if isinstance(ip, ipaddress.IPv6Address):
         embedded = ip.ipv4_mapped or ip.sixtofour
@@ -166,8 +172,10 @@ def _public_addresses(network: Network, host: str, port: int, timeout: float) ->
         "This address is on a private or internal network, which web fetch never reads.",
     )
     try:
-        addresses = bounded(lambda: network.resolve(host, port), timeout)
-    except NetworkError:
+        addresses = bounded(lambda: network.resolve(host, port), timeout, pool=WEB_DNS)
+    except NetworkError as exc:
+        if exc.timeout:
+            raise FetchError("timeout", "The host name lookup took too long.") from None
         raise FetchError("unreachable", "The host name could not be resolved.") from None
     if not addresses or not all(is_public_address(a) for a in addresses):
         raise blocked
@@ -198,40 +206,18 @@ def checked_addresses(network: Network, url: str, timeout: float = 45.0) -> list
     return _public_addresses(network, *_checked(url), timeout)
 
 
-def fetch_page(
-    network: Network,
-    url: str,
-    *,
-    max_bytes: int = MAX_FETCH_BYTES,
-    timeout: float = FETCH_TIMEOUT_SECONDS,
-    deadline: float | None = None,
-    clock: Callable[[], float] | None = None,
-) -> FetchedPage:
-    """``deadline``, on ``clock`` (monotonic by default), is when the whole fetch must stop:
-    running out of it is a timeout, like a site that never answers."""
-    current = url.strip().partition("#")[0]
-    return fetch_checked(
-        network,
-        current,
-        None,
-        max_bytes=max_bytes,
-        timeout=timeout,
-        deadline=deadline,
-        clock=clock,
-    )
-
-
 def fetch_checked(
     network: Network,
     current: str,
-    first_addresses: list[str] | None,
+    first_addresses: list[str] | None = None,
     *,
     max_bytes: int = MAX_FETCH_BYTES,
     timeout: float = FETCH_TIMEOUT_SECONDS,
     deadline: float | None = None,
     clock: Callable[[], float] | None = None,
 ) -> FetchedPage:
-    """Use the initial checked IPs once. Redirects always require fresh validation."""
+    """Use initial checked IPs, if supplied, for the first hop only. Redirects always
+    require fresh validation. Running past ``deadline`` on ``clock`` is a timeout."""
     now = clock or time.monotonic
     for _ in range(MAX_REDIRECTS + 1):
         if deadline is not None and now() >= deadline:
@@ -301,7 +287,28 @@ def fetch_checked(
 
 
 def decoded(got: HttpReply) -> str:
-    return got.body.decode(_charset(got.headers.get("content-type", "")), errors="replace")
+    charset = _charset(got.headers.get("content-type", ""))
+    return clean_text(got.body.decode(charset, errors="replace"))
+
+
+def clean_text(text: str) -> str:
+    """Replace NULs and lone surrogates, which cannot be stored in PostgreSQL JSONB."""
+    return _INVALID_TEXT.sub("\ufffd", text)
+
+
+def decoded_json(body: bytes) -> Any:
+    """Decode JSON escapes, then clean all strings including keys and nested values."""
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return clean_text(value)
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {clean_text(key): clean(item) for key, item in value.items()}
+        return value
+
+    return clean(json.loads(body))
 
 
 def _charset(content_type: str) -> str:

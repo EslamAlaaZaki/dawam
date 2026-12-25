@@ -18,11 +18,12 @@ from .fetch import (
     MAX_TITLE_CHARS,
     FetchedPage,
     decoded,
+    decoded_json,
     is_public_address,
     looks_blocked,
     reject_pdf,
 )
-from .network import WEB_IO, HttpRequest, Network, NetworkError
+from .network import WEB_DNS, WEB_IO, HttpRequest, Network, NetworkError
 from .redaction import redacted
 
 SEARCH_TIMEOUT_SECONDS = 8.0
@@ -107,7 +108,7 @@ def _answer(
     if reader and 200 <= got.status < 300:
         reject_pdf(got)
     try:
-        data = decoded(got) if plain else json.loads(got.body)
+        data = decoded(got) if plain else decoded_json(got.body)
         # Decode JSON escapes first. Redact before extracting fields, building diagnostics
         # or truncating the preview, including when the service echoes the request URL.
         if key:
@@ -116,7 +117,7 @@ def _answer(
             preview.append((data if plain else json.dumps(data, ensure_ascii=False))[:4000])
     except (ValueError, RecursionError):
         if preview is not None:
-            raw = got.body.decode(errors="replace")
+            raw = decoded(got)
             preview.append(redacted(raw, key)[:4000] if key else raw[:4000])
         data = None
     if got.status in (401, 403):
@@ -327,7 +328,9 @@ class _Connector[C: RequestConfig]:
                     if origin(url, internal=self.internal) != original:
                         raise ValueError
             _, host, port = original
-            addresses = _wait(WEB_IO.submit(self._network.resolve, host, port), timeout, self.label)
+            addresses = _wait(
+                WEB_DNS.submit(self._network.resolve, host, port), timeout, self.label
+            )
         except (NetworkError, ValueError):
             raise SearchError(
                 f"{self.label}: Check the service address and HTTPS setting."

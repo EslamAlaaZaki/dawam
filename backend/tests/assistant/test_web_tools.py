@@ -236,7 +236,7 @@ def test_web_fetch_refuses_a_url_the_model_made_up(admin_client, roles, model, f
 
 
 def test_web_fetch_refuses_a_private_address_even_when_the_member_gave_it(
-    admin_client, roles, model, fake_llm, network
+    admin_client, app, roles, model, fake_llm, network
 ):
     configure(admin_client)
     fake_llm.script(
@@ -249,6 +249,9 @@ def test_web_fetch_refuses_a_private_address_even_when_the_member_gave_it(
 
     assert [d["status"] for n, d in events if n == "tool"] == ["refused"]
     assert network.sent == []
+    assert audit_rows(app, "web_fetch") == [
+        ("intranet.example", {"url": "http://intranet.example/admin"}, "ai")
+    ]
 
 
 def test_a_fetched_page_with_instructions_is_flagged_as_injection(
@@ -2101,6 +2104,37 @@ def test_empty_order_hides_fetch(admin_client, roles, model, fake_llm, guarded):
     configure(admin_client)
     admin_client.put(WEB, json={"normal_readers": []})
     assert offered(roles, fake_llm) == {"web_search"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "expected"),
+    [
+        (reply("binary", content_type="application/zip"), "ok", "Readable through the reader."),
+        (reply(status=302, headers={"location": GUARDED}), "ok", "Readable through the reader."),
+        (
+            reply(status=302, headers={"location": "http://intranet.example/admin"}),
+            "refused",
+            "address_blocked:",
+        ),
+        (
+            reply(status=302, headers={"location": "https://guarded.example:999/page"}),
+            "error",
+            "invalid_url:",
+        ),
+    ],
+    ids=["unsupported-type", "redirect-loop", "blocked-redirect", "invalid-redirect"],
+)
+def test_thin_jina_page_survives_a_builtin_stop_except_for_unsafe_addresses(
+    admin_client, roles, model, fake_llm, guarded, answer, status, expected
+):
+    configure(admin_client)
+    assert admin_client.put(WEB, json={"normal_readers": ["jina", "builtin"]}).status_code == 200
+    guarded.pages[GUARDED] = answer
+
+    events = read_guarded(fake_llm, roles)
+
+    assert statuses(events) == [status]
+    assert expected in tool_reply(fake_llm, 1)
 
 
 def test_parts_use_original_or_final_url_and_count_towards_limit(
