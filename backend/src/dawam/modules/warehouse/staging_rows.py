@@ -116,13 +116,10 @@ def write_rows(db: Session, rows: _Rows) -> None:
         (ColumnMappingRecord, rows.column_mappings),
         (LineageEdgeRecord, rows.edges),
     ):
-        if not items:
-            continue
-        # One multi-row INSERT per chunk (a round trip per row is what made it slow),
-        # kept under the driver's 65 535 bind parameters.
-        step = max(1, 30_000 // len(items[0]))
-        for start in range(0, len(items), step):
-            db.execute(sa.insert(model.__table__).values(items[start : start + step]))
+        if items:
+            # The rows go as parameters of one short INSERT, which the driver sends in a
+            # pipeline: no round trip per row, and no huge multi-row statement to build.
+            db.execute(sa.insert(model.__table__), items)
 
 
 def _stage_table(
